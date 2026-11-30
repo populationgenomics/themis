@@ -9,7 +9,7 @@ from __future__ import annotations
 import concurrent.futures
 import contextlib
 import pathlib
-import time
+import threading
 from collections.abc import Callable, Iterator, Sequence
 from typing import override
 
@@ -22,15 +22,10 @@ from themis.services.sandbox_worker.tests import fakes
 
 
 class _ScriptedHello(hello_pb2_grpc.HelloServicer):
-    """Aborts with each scripted status in turn, then serves; records how many calls it saw.
+    """Aborts with each scripted status in turn, then serves; records how many calls it saw."""
 
-    ``stall`` holds each call open for that many seconds first, standing in for an upstream that
-    does not answer.
-    """
-
-    def __init__(self, statuses: Sequence[grpc.StatusCode], *, stall: float = 0.0) -> None:
+    def __init__(self, statuses: Sequence[grpc.StatusCode]) -> None:
         self._statuses = list(statuses)
-        self._stall = stall
         self.calls = 0
         self.deadlines: list[float | None] = []
 
@@ -38,10 +33,28 @@ class _ScriptedHello(hello_pb2_grpc.HelloServicer):
     def SayHello(self, request: hello_pb2.SayHelloRequest, context: grpc.ServicerContext) -> hello_pb2.SayHelloResponse:
         self.calls += 1
         self.deadlines.append(context.time_remaining())
-        time.sleep(self._stall)
         if self._statuses:
             context.abort(self._statuses.pop(0), 'scripted failure')
         return hello_pb2.SayHelloResponse(greeting=f'hi {request.note}', project_id='p', analysis_id='a')
+
+
+def _hold_until_ended(context: grpc.ServicerContext) -> None:
+    """Block a handler until its call has ended, so the call is not answered before its deadline."""
+    ended = threading.Event()
+    # `add_callback` returns False for a call that has ended already, and then never runs the callback.
+    if context.add_callback(ended.set):
+        # Every call here ends within its deadline. The limit keeps a callback that never runs from holding
+        # the server's thread past the end of the test run.
+        ended.wait(timeout=60)
+
+
+class _NeverAnswers(hello_pb2_grpc.HelloServicer):
+    """Holds every call open until the call itself has ended, standing in for an upstream that does not answer."""
+
+    @override
+    def SayHello(self, request: hello_pb2.SayHelloRequest, context: grpc.ServicerContext) -> hello_pb2.SayHelloResponse:
+        _hold_until_ended(context)
+        return hello_pb2.SayHelloResponse()
 
 
 @contextlib.contextmanager
@@ -122,8 +135,7 @@ class _RecordingClock:
 
 
 def test_backoff_grows_between_attempts(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Rebind the module's own `time` name; patching `time.sleep` itself would also capture the
-    # serving threads' sleeps.
+    # Rebind the module's own `time` name; patching `time.sleep` itself would reach every thread of the process.
     clock = _RecordingClock()
     monkeypatch.setattr(retry, 'time', clock)
     servicer = _ScriptedHello([grpc.StatusCode.UNAVAILABLE] * 2)
@@ -175,58 +187,91 @@ def test_a_call_that_would_never_answer_ends_at_the_deadline() -> None:
     The snippet gets control back with a status it can print, instead of being killed with the
     results of every call before it in the same script still unreported.
     """
-    servicer = _ScriptedHello([], stall=1.0)
-    with _serving(servicer) as stub, pytest.raises(grpc.RpcError) as raised:
+    with _serving(_NeverAnswers()) as stub, pytest.raises(grpc.RpcError) as raised:
         _say_hello(stub, timeout=0.1)
     assert raised.value.code() is grpc.StatusCode.DEADLINE_EXCEEDED
 
 
+type _SayHello = retry.UnaryMethod[hello_pb2.SayHelloRequest, hello_pb2.SayHelloResponse]
+
+
+def _recording(method: _SayHello, issued: list[float | None]) -> _SayHello:
+    """`method`, with the deadline of each attempt appended to `issued` where the caller issues it.
+
+    The servicer never sees an attempt whose deadline passes before the server has entered the call,
+    so its own count can miss one.
+    """
+
+    def recording(request: hello_pb2.SayHelloRequest, timeout: float | None = None) -> hello_pb2.SayHelloResponse:
+        issued.append(timeout)
+        return method(request, timeout=timeout)
+
+    return recording
+
+
 def test_a_deadline_this_caller_set_is_not_retried() -> None:
     """Reissuing spends the same budget on the same slow path — four times over, to the same end."""
-    servicer = _ScriptedHello([], stall=1.0)
-    with _serving(servicer) as stub, pytest.raises(grpc.RpcError):
-        _say_hello(stub, timeout=0.1, attempts=4)
+    issued: list[float | None] = []
+    with _serving(_NeverAnswers()) as stub, pytest.raises(grpc.RpcError) as raised:
+        retry.call(
+            _recording(stub.SayHello, issued), hello_pb2.SayHelloRequest(note='n'), attempts=4, backoff=0.0, timeout=0.1
+        )
+    assert raised.value.code() is grpc.StatusCode.DEADLINE_EXCEEDED
+    assert len(issued) == 1
+
+
+def test_a_deadline_the_service_reports_is_not_retried() -> None:
+    """The service ran out of its own time, with this caller's budget unspent. A reissue takes the same slow path."""
+    servicer = _ScriptedHello([grpc.StatusCode.DEADLINE_EXCEEDED] * 5)
+    with _serving(servicer) as stub, pytest.raises(grpc.RpcError) as raised:
+        _say_hello(stub, timeout=30.0, attempts=4)
     assert servicer.calls == 1
+    assert raised.value.code() is grpc.StatusCode.DEADLINE_EXCEEDED
 
 
-def test_the_budget_covers_the_retries_not_each_attempt_separately() -> None:
+def test_the_budget_covers_the_retries_not_each_attempt_separately(monkeypatch: pytest.MonkeyPatch) -> None:
     """Four attempts each granted the full budget would overrun it fourfold, which is what it bounds.
 
     Here the backoff alone outlasts the budget, so the retry is abandoned and the failure that
     actually happened is what the caller sees — not a deadline standing in for it.
     """
+    # On this clock only a backoff spends the budget, so the first attempt has all 30 s to be answered in.
+    monkeypatch.setattr(retry, 'time', _RecordingClock())
     servicer = _ScriptedHello([grpc.StatusCode.UNAVAILABLE] * 5)
     with _serving(servicer) as stub, pytest.raises(grpc.RpcError) as raised:
-        retry.call(stub.SayHello, hello_pb2.SayHelloRequest(note='n'), timeout=0.3, backoff=0.5)
+        retry.call(stub.SayHello, hello_pb2.SayHelloRequest(note='n'), timeout=30.0, backoff=60.0)
     assert servicer.calls == 1
     assert raised.value.code() is grpc.StatusCode.UNAVAILABLE
 
 
 class _FailsThenStalls(hello_pb2_grpc.HelloServicer):
-    """Fails its first call UNAVAILABLE with a cause, then holds every later one open past any budget here."""
+    """Fails its first call UNAVAILABLE with a cause, then holds every later one open until it has ended."""
 
     def __init__(self) -> None:
-        self.calls = 0
+        self._calls = 0
 
     @override
     def SayHello(self, request: hello_pb2.SayHelloRequest, context: grpc.ServicerContext) -> hello_pb2.SayHelloResponse:
-        self.calls += 1
-        if self.calls == 1:
+        self._calls += 1
+        if self._calls == 1:
             context.abort(grpc.StatusCode.UNAVAILABLE, 'reg.clinicalgenome.org did not answer in time')
-        time.sleep(1.0)
+        _hold_until_ended(context)
         return hello_pb2.SayHelloResponse(greeting='late')
 
 
-def test_a_retry_the_budget_cuts_short_names_the_failure_that_prompted_it() -> None:
+def test_a_retry_the_budget_cuts_short_names_the_failure_that_prompted_it(monkeypatch: pytest.MonkeyPatch) -> None:
     """The deadline is how the call ended, not why: the failure before it is what the caller has to act on.
 
     Raised alone, the retry's DEADLINE_EXCEEDED reads as a slow service, when the upstream had already
     said it was down.
     """
-    servicer = _FailsThenStalls()
-    with _serving(servicer) as stub, pytest.raises(grpc.RpcError) as raised:
-        retry.call(stub.SayHello, hello_pb2.SayHelloRequest(note='n'), timeout=0.3, backoff=0.0)
-    assert servicer.calls == 2
+    # On this clock only a backoff spends the budget: the first attempt has all 30 s to fail in, and the
+    # backoff leaves the retry 0.1 s.
+    monkeypatch.setattr(retry, 'time', _RecordingClock())
+    issued: list[float | None] = []
+    with _serving(_FailsThenStalls()) as stub, pytest.raises(grpc.RpcError) as raised:
+        retry.call(_recording(stub.SayHello, issued), hello_pb2.SayHelloRequest(note='n'), timeout=30.0, backoff=29.9)
+    assert issued == [30.0, pytest.approx(0.1)]
     assert raised.value.code() is grpc.StatusCode.DEADLINE_EXCEEDED
     cause = raised.value.__cause__
     assert isinstance(cause, grpc.Call)
@@ -240,8 +285,7 @@ def test_a_retry_the_budget_cuts_short_names_the_failure_that_prompted_it() -> N
 
 def test_a_deadline_on_the_first_attempt_carries_no_earlier_cause() -> None:
     """Nothing failed before it, so nothing is named: a note there would invent a cause."""
-    servicer = _ScriptedHello([], stall=1.0)
-    with _serving(servicer) as stub, pytest.raises(grpc.RpcError) as raised:
+    with _serving(_NeverAnswers()) as stub, pytest.raises(grpc.RpcError) as raised:
         _say_hello(stub, timeout=0.1)
     assert raised.value.__cause__ is None
     assert not getattr(raised.value, '__notes__', [])

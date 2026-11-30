@@ -52,6 +52,7 @@ class _Seen:
     def __init__(self) -> None:
         self.contexts: list[auth_context.AuthContext] = []
         self.received = 0
+        self.stream_out_finalised = asyncio.Event()  # set when the stream-out generator is closed, drained or not
 
 
 def _register(seen: _Seen, *, chunks: int = 3) -> Callable[[grpc.aio.Server], None]:
@@ -61,9 +62,12 @@ def _register(seen: _Seen, *, chunks: int = 3) -> Callable[[grpc.aio.Server], No
         del request, context
         # One context read per chunk: the binding has to hold while the response is drawn, not only
         # while the generator is created.
-        for _ in range(chunks):
-            seen.contexts.append(auth_context.current())
-            yield sheaf_pb2.PackChunk(content=b'x')
+        try:
+            for _ in range(chunks):
+                seen.contexts.append(auth_context.current())
+                yield sheaf_pb2.PackChunk(content=b'x')
+        finally:
+            seen.stream_out_finalised.set()
 
     async def publish(
         requests: AsyncIterator[sheaf_pb2.PublishRequest], context: grpc.aio.ServicerContext
@@ -182,8 +186,9 @@ def test_a_client_cancelling_a_stream_out_rpc_mid_way_leaves_no_unhandled_error_
 
     async def run() -> None:
         asyncio.get_running_loop().set_exception_handler(record)
+        seen = _Seen()
         gate = interceptor_mod.AuthInterceptor(fixture.authorizer())
-        async with in_process_grpc.serving(_register(_Seen(), chunks=100_000), server_interceptors=(gate,)) as channel:
+        async with in_process_grpc.serving(_register(seen, chunks=100_000), server_interceptors=(gate,)) as channel:
             method = channel.unary_stream(
                 _FETCH,
                 request_serializer=sheaf_pb2.FetchPackRequest.SerializeToString,
@@ -193,7 +198,14 @@ def test_a_client_cancelling_a_stream_out_rpc_mid_way_leaves_no_unhandled_error_
             await call.read()
             await call.read()
             call.cancel()
-            await asyncio.sleep(0.2)  # the server-side cancellation and any finaliser run here
+            # Covers an error raised in the step in which the loop closes the gate's generator and leaves
+            # the handler's for the loop to finalise: it is reported when the closing task is released,
+            # which is before the handler's finaliser sets the event.
+            try:
+                async with asyncio.timeout(30):
+                    await seen.stream_out_finalised.wait()
+            except TimeoutError:
+                pytest.fail('the stream-out handler was not finalised within 30 s of the cancel')
 
     asyncio.run(run())
     assert unhandled == []
