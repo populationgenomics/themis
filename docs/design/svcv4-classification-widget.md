@@ -189,13 +189,32 @@ the exon relevance survive only as a combined multiplier, and the decision-tree 
 in a path's label. Because the builder receives the inputs directly, the routes and paths it writes into the payload
 name the arm, the mechanism level, and the exon relevance, and those always match the points beside them.
 
-The payload's CEL validation rules in
-[`svcv4_classification.proto`](../../schema/proto/themis/widgets/models/svcv4_classification.proto) enforce the
-consistency that the renderer relies on: a scored code carries points and a rationale, while any unscored code carries a
-reason why it was not scored; exactly one path is the one counted; and the reported class agrees with the tally. A
-revision draws only if its payload passes its schema rules, and a pushed revision must keep drawing later, so tightening
-a rule after release would hide every earlier revision that violates it. Validation rules can loosen later but never
-tighten, so they are written into the schema from the start.
+The payload's validation rules in
+[`svcv4_classification.proto`](../../schema/proto/themis/widgets/models/svcv4_classification.proto) bound each field on
+its own: a pattern, a length, the size of a list. Two rules read across the fields of a code, and both hold what only
+the agent can state about it: a code that was not scored says why, and a scored code carries a rationale and the agent's
+confidence in it. The builder validates the payload as its last step, so the agent is told the broken rule and the
+code's place in the record (`codes[4]`) while it can still restate the annotation. Without the confidence, the widget
+would show a call the agent never weighed as one that needs no review.
+
+What the builder writes from the library's result has no rule across fields: a scored code's points, the one path the
+tally counts, the paths in the routing's order, the codes an alternative moves, and the reported class. On a record the
+builder wrote, a rule there could fail only on a defect in the builder, which neither the agent nor a curator can
+correct, so the builder's own checks and its tests hold those properties
+([`general.md`](../style/general.md#make-the-invalid-state-unrepresentable)). Two codes under one name are refused by
+the ownership rule, which matches a curator's tick to its code by that name
+([`document-widgets.md`](document-widgets.md) §"A user's judgement stands only while what it judges is unchanged").
+
+A record that the agent assembled by hand, without the builder, is outside what these checks guarantee. It is held to
+the rules on each field, to the two rules on what the agent states and to the ownership rule, and to nothing that ties
+its numbers to one another. Rules of that kind never made such a record true, because a hand-built record can carry
+invented numbers that agree with each other. The widget does not draw a default for a state the builder never writes: a
+code or a line on a path the record does not list, a path without a route, or any number of counted paths but one makes
+it fail to draw with that reason.
+
+A revision draws only if its payload passes its schema rules, and a pushed revision must keep drawing later, so
+tightening a rule after release would hide every earlier revision that violates it. Validation rules can loosen later
+but never tighten, so a rule on what the agent states is written into the schema from the start.
 
 The entity's required `mode_of_inheritance` field is a rule added after the first release. A record written before that
 change stated its mode only in a string field that the schema has since retired, so an older record fails the new rule:

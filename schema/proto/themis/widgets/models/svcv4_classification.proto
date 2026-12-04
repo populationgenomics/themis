@@ -25,46 +25,6 @@ import "themis/widgets/models/widget.proto";
 
 message Svcv4Classification {
   option (themis.widgets.models.widget) = true;
-  option (buf.validate.message).cel = {
-    id: "svcv4_classification.one_selected_path"
-    message: "exactly one path is the one the tally counts"
-    expression: "this.paths.filter(path, path.selected).size() == 1"
-  };
-  option (buf.validate.message).cel = {
-    id: "svcv4_classification.paths_unique"
-    message: "every path is listed once"
-    expression: "this.paths.map(path, path.family).unique()"
-  };
-  option (buf.validate.message).cel = {
-    id: "svcv4_classification.paths_routed"
-    message: "the paths scored are the routes taken"
-    expression: "this.paths.size() == this.routing.routes.size() && this.paths.all(path, this.routing.routes.exists(route, route.family == path.family))"
-  };
-  option (buf.validate.message).cel = {
-    id: "svcv4_classification.paths_in_routing_order"
-    message: "the paths come in the routing's order"
-    expression: "this.paths.size() < 2 || this.routing.routes.size() < 2 || (this.paths[0].family == this.routing.routes[0].family && this.paths[1].family == this.routing.routes[1].family)"
-  };
-  option (buf.validate.message).cel = {
-    id: "svcv4_classification.codes_on_paths"
-    message: "a code on a path names one of the paths scored"
-    expression: "this.codes.all(code, code.path_family == '' || this.paths.exists(path, path.family == code.path_family))"
-  };
-  option (buf.validate.message).cel = {
-    id: "svcv4_classification.lines_on_paths"
-    message: "a line on a path names one of the paths scored"
-    expression: "this.lines.all(line, line.path_family == '' || this.paths.exists(path, path.family == line.path_family))"
-  };
-  option (buf.validate.message).cel = {
-    id: "svcv4_classification.alternatives_name_codes"
-    message: "an alternative names only codes the record lists"
-    expression: "this.open_values.all(value, value.codes.all(name, this.codes.exists(code, code.code == name))) && this.sensitivity.all(value, value.codes.all(name, this.codes.exists(code, code.code == name)))"
-  };
-  option (buf.validate.message).cel = {
-    id: "svcv4_classification.reported_class"
-    message: "the class reported is the tally's where every open value agrees with it, and not established where one does not"
-    expression: "this.open_values.all(value, value.tally.final_class == this.tally.final_class) ? this.classification == this.tally.final_class : this.classification == 6"
-  };
 
   // A curator's sign-off on the whole record. It judges every field below, so any change the agent
   // makes anywhere clears it; a tick or a note on the routing or on a code does not.
@@ -332,16 +292,6 @@ message Svcv4Classification {
   // it, and the evidence and reasoning behind the call.
   message Code {
     option (buf.validate.message).cel = {
-      id: "code.family_prefix"
-      message: "a code's family is the prefix of its name"
-      expression: "this.code.startsWith(this.family + '_')"
-    };
-    option (buf.validate.message).cel = {
-      id: "code.points_when_scored"
-      message: "a scored code carries its points and raw points, and any other carries neither"
-      expression: "(this.status == 1) == (this.points != '') && (this.points != '') == (this.raw_points != '')"
-    };
-    option (buf.validate.message).cel = {
       id: "code.reason_when_not_scored"
       message: "a code not scored says why, and a scored one carries no such reason"
       expression: "(this.status == 1) == (this.status_reason == '')"
@@ -367,7 +317,7 @@ message Svcv4Classification {
       (themis.widgets.models.element_key) = true,
       (buf.validate.field).string.pattern = "^[A-Z]{3}_[A-Z]{3}$"
     ];
-    // The code's family, the prefix the framework groups it under, e.g. `POP`.
+    // The code's family as the library's reference states it, e.g. `POP`: the prefix of its name.
     string family = 4 [(buf.validate.field).string.pattern = "^[A-Z]{3}$"];
     // The code's name in words, as the library's transcription states it.
     string title = 5 [(buf.validate.field).string = {
@@ -381,34 +331,27 @@ message Svcv4Classification {
     // Why the code was not scored; set exactly when `status` is not SCORED.
     string status_reason = 7 [(buf.validate.field).string.max_len = 20000];
 
-    // The points the tally counts for the code, after the matrix and any cap that bounds it alone;
-    // set exactly when `status` is SCORED. A code on a path the max-path rule did not select carries
-    // its points too, and the tally does not count them.
+    // The points the tally counts for the code, after the matrix and any cap that bounds it alone.
+    // The builder sets them exactly when `status` is SCORED. A code on a path the max-path rule did
+    // not select carries its points too, and the tally does not count them.
     string points = 8 [(buf.validate.field).string.pattern = "^(-?[0-9]+(\\.[0-9]+)?)?$"];
-    // The points as they reached the library, before the matrix or a cap; set exactly when `points`
-    // is. Equal to `points` where nothing adjusted them.
+    // The points as they reached the library, before the matrix or a cap. The builder sets them
+    // exactly when it sets `points`. Equal to `points` where nothing adjusted them.
     string raw_points = 9 [(buf.validate.field).string.pattern = "^(-?[0-9]+(\\.[0-9]+)?)?$"];
     // What the library did to the raw points, e.g. "matrix x0.5"; empty where it did nothing.
     string adjustment = 10 [(buf.validate.field).string.max_len = 20000];
     // Where the library read the value from, e.g. the frequency and the threshold it was binned
     // against; empty where the value was the agent's own reduction.
     string basis = 11 [(buf.validate.field).string.max_len = 2000];
-    // The family of the path the code sits on (`MIS`, `SPL`, `NUL`, `CDS`), naming one of `paths`;
-    // empty for a code scored outside any path.
+    // The family of the path the code sits on (`MIS`, `SPL`, `NUL`, `CDS`), which the builder takes
+    // from one of `paths`; empty for a code scored outside any path.
     string path_family = 12 [(buf.validate.field).string.pattern = "^([A-Z]{3})?$"];
     // The decision-tree cell the agent chose for a code on a path, in the framework's words, e.g.
     // "NMD predicted, +6"; empty for a code priced by `cells`. The library prices a path code from a
     // tier and names no cell for it, so this is the agent's statement of the cell it read.
     string decision = 13 [(buf.validate.field).string.max_len = 2000];
     // The per-observation rows the points were priced from; empty for a code priced otherwise.
-    repeated Cell cells = 14 [
-      (buf.validate.field).repeated.max_items = 64,
-      (buf.validate.field).cel = {
-        id: "code.cells.unique"
-        message: "every row is listed once, with its count"
-        expression: "this.map(cell, cell.cell_id).unique()"
-      }
-    ];
+    repeated Cell cells = 14 [(buf.validate.field).repeated.max_items = 64];
     // The upstream releases the library read the value at; empty for a code on a path, whose
     // releases the path carries.
     repeated Release releases = 15 [(buf.validate.field).repeated.max_items = 32];
@@ -428,10 +371,11 @@ message Svcv4Classification {
 
   // The scores of a path taken, with its matrix-adjusted predictive points retained.
   message Path {
-    // The path's family, naming one of the routing's routes.
+    // The path's family. The builder writes one path for each of the routing's routes, under the
+    // route's family.
     string family = 1 [(buf.validate.field).string.pattern = "^[A-Z]{3}$"];
-    // Whether the tally counts it. Of a missense variant's two paths, the max-path rule selects one;
-    // a single path is always selected.
+    // Whether the tally counts it. The builder marks one path: of a missense variant's two, the one
+    // the max-path rule selects, and a single path otherwise.
     bool selected = 2;
     string total = 3 [(buf.validate.field).string.pattern = "^-?[0-9]+(\\.[0-9]+)?$"];
     // The fraction the matrix scaled the positive predictive points by.
@@ -475,18 +419,13 @@ message Svcv4Classification {
     string raw_points = 3 [(buf.validate.field).string.pattern = "^-?[0-9]+(\\.[0-9]+)?$"];
     // The bound or the account, as the library states it.
     string note = 4 [(buf.validate.field).string.max_len = 20000];
-    // The path the line belongs to, naming one of `paths`; empty for a line outside any path.
+    // The path the line belongs to, which the builder takes from one of `paths`; empty for a line
+    // outside any path.
     string path_family = 5 [(buf.validate.field).string.pattern = "^([A-Z]{3})?$"];
   }
 
   // A total, and the class the library mapped it to.
   message Tally {
-    option (buf.validate.message).cel = {
-      id: "tally.vus_subband"
-      message: "a VUS total names its sub-band, and no other total names one"
-      expression: "(this.band == 3) == (this.vus_subband != '')"
-    };
-
     string total = 1 [(buf.validate.field).string.pattern = "^-?[0-9]+(\\.[0-9]+)?$"];
     // The class band the total falls in, before the gate.
     themis.svcv4.models.Classification band = 2 [(buf.validate.field).enum = {
@@ -499,7 +438,8 @@ message Svcv4Classification {
         5
       ]
     }];
-    // The VUS sub-band as the reference names it ("VUS-low"); set exactly when `band` is VUS.
+    // The VUS sub-band as the reference names it ("VUS-low"). The library states one exactly when
+    // `band` is VUS.
     string vus_subband = 3 [(buf.validate.field).string.max_len = 64];
     // The class after the gene-disease-validity gate.
     themis.svcv4.models.Classification final_class = 4 [(buf.validate.field).enum = {
@@ -520,14 +460,11 @@ message Svcv4Classification {
       min_len: 1
       max_len: 1000
     }];
-    // The codes whose points differ from the ones `codes` shows, as the library computed them, each
-    // once and each one `codes` lists.
+    // The codes whose points differ from the ones `codes` shows, as the library computed them. The
+    // builder picks them out of `codes`, so it lists each once.
     repeated string codes = 2 [(buf.validate.field).repeated = {
       max_items: 64
-      unique: true
-      items: {
-        string: {pattern: "^[A-Z]{3}_[A-Z]{3}$"}
-      }
+      items: {string: {pattern: "^[A-Z]{3}_[A-Z]{3}$"}}
     }];
     Tally tally = 3 [(buf.validate.field).required = true];
   }
@@ -559,20 +496,14 @@ message Svcv4Classification {
 
   Framework framework = 3 [(buf.validate.field).required = true];
   Routing routing = 4 [(buf.validate.field).required = true];
-  // Every code the paths taken admit, each once, in the reference's order: every independent code,
-  // and every code of each route.
-  repeated Code codes = 5 [
-    (buf.validate.field).repeated = {
-      min_items: 1
-      max_items: 64
-    },
-    (buf.validate.field).cel = {
-      id: "svcv4_classification.codes.unique"
-      message: "every code is listed once"
-      expression: "this.map(code, code.code).unique()"
-    }
-  ];
-  // The scores of each route, in the routing's order.
+  // Every code the paths taken admit, in the reference's order: every independent code, and every
+  // code of each route. The builder lists each once, and a curator's tick is matched to its code by
+  // the code's name.
+  repeated Code codes = 5 [(buf.validate.field).repeated = {
+    min_items: 1
+    max_items: 64
+  }];
+  // The scores of each route. The builder writes them in the routing's order.
   repeated Path paths = 6 [(buf.validate.field).repeated = {
     min_items: 1
     max_items: 2
@@ -586,8 +517,8 @@ message Svcv4Classification {
   repeated Alternative open_values = 9 [(buf.validate.field).repeated.max_items = 16];
   // The tallies under each judgement input varied across its plausible range.
   repeated Alternative sensitivity = 10 [(buf.validate.field).repeated.max_items = 32];
-  // The class the record reports: the tally's, where every open value's class agrees with it, and
-  // NOT_ESTABLISHED where one does not.
+  // The class the record reports. The builder sets the tally's where every open value's class
+  // agrees with it, and NOT_ESTABLISHED where one does not.
   themis.svcv4.models.Classification classification = 11 [(buf.validate.field).enum = {
     defined_only: true
     not_in: [0]

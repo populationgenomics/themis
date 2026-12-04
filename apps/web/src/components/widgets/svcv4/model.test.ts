@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { create } from "@bufbuild/protobuf";
 import {
+  AssessmentStatus,
   Classification,
   Confidence,
   ModeOfInheritance,
@@ -27,6 +28,7 @@ import {
   pointsOf,
   position,
   reviewReason,
+  routedPaths,
   segmentAt,
   signedNumber,
   signedPoints,
@@ -361,6 +363,65 @@ describe("the codes' groups", () => {
       codes: [{ code: "XYZ_ABC", family: "XYZ" }],
     });
     expect(codeGroups(payload).map((group) => group.heading)).toEqual(["XYZ"]);
+  });
+});
+
+describe("a record the builder does not write is refused", () => {
+  test("when a code sits on a path the record does not list", () => {
+    const payload = fbn1Classification();
+    payload.codes[0].pathFamily = "NUL";
+    expect(() => codeGroups(payload)).toThrow(
+      "no path of the record is named NUL",
+    );
+  });
+
+  test("when a line sits on a path the record does not list", () => {
+    const payload = fbn1Classification();
+    payload.lines.push(
+      create(Svcv4Classification_LineSchema, {
+        kind: Svcv4Classification_Line_Kind.AWARD,
+        label: "critical residue",
+        points: "1",
+        rawPoints: "1",
+        pathFamily: "NUL",
+      }),
+    );
+    expect(() => stacks(payload)).toThrow("no path of the record is named NUL");
+  });
+
+  test("when no route names a path", () => {
+    const payload = fbn1Classification();
+    payload.paths[1].family = "NUL";
+    expect(() => routedPaths(payload)).toThrow(
+      "0 routes of the record are named NUL",
+    );
+  });
+
+  test("when two paths have one family", () => {
+    const payload = fbn1Classification();
+    payload.paths[1].family = payload.paths[0].family;
+    expect(() => routedPaths(payload)).toThrow(
+      "the record lists two paths named MIS",
+    );
+  });
+
+  test("when the tally counts two paths", () => {
+    const payload = fbn1Classification();
+    payload.paths[0].selected = true;
+    payload.paths[1].selected = true;
+    expect(() => routedPaths(payload)).toThrow(
+      "the record marks 2 paths as the one the tally counts",
+    );
+  });
+
+  test("when a code that is not scored carries points", () => {
+    const payload = fbn1Classification();
+    const [code] = payload.codes;
+    code.status = AssessmentStatus.NO_DATA;
+    code.points = "1";
+    expect(() => counted(payload, code)).toThrow(
+      "POP_FRQ is not scored and carries points",
+    );
   });
 });
 

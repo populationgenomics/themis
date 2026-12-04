@@ -113,6 +113,24 @@ describe("ticking a checklist item", () => {
     ).toThrow("has no items[bs1].checked");
   });
 
+  test("fails, never guesses, when two items share the id", () => {
+    const shared = toBinary(
+      AnySchema,
+      anyPack(
+        ChecklistSchema,
+        create(ChecklistSchema, {
+          items: [
+            { id: "ps3", label: "one" },
+            { id: "ps3", label: "two" },
+          ],
+        }),
+      ),
+    );
+    expect(() =>
+      apply({ path: PATH, itemId: "ps3", checked: true }, shared),
+    ).toThrow("2 elements of items share the key ps3");
+  });
+
   test("fails when the asset is no valid checklist, or its path none an asset may be at", () => {
     const emptied = toBinary(
       AnySchema,

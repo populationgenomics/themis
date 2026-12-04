@@ -13,7 +13,7 @@ import {
   entityModeLabel,
   gateLevelLabel,
   lettered,
-  routeLabel,
+  routedPaths,
   samePoints,
   signedPoints,
   type Tone,
@@ -116,10 +116,10 @@ export function RoutingSection({
             {consequenceLabel(routing.consequence)}
           </div>
           <ul className="m-0 flex list-none flex-col gap-[1px] p-0">
-            {payload.paths.map((path) => (
+            {routedPaths(payload).map(({ path, label }) => (
               <li key={path.family}>
                 <span className="font-mono text-[12.5px] text-ink-label">
-                  {routeLabel(payload, path.family)}
+                  {label}
                 </span>{" "}
                 <span className="font-mono text-[12.5px]">
                   {signedPoints(path.total)}

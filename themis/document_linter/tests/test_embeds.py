@@ -168,6 +168,16 @@ def test_an_asset_that_undoes_a_committed_tick_is_reported(workspace: pathlib.Pa
     assert 'items[ps3].checked' in issue
 
 
+def test_an_asset_whose_elements_share_a_key_is_reported(workspace: pathlib.Path) -> None:
+    shared = _Checklist(items=[_Checklist.Item(id='a', label='x'), _Checklist.Item(id='a', label='y')])
+    (workspace / _ASSET).write_bytes(_packed(shared))
+    _git(workspace, 'add', _ASSET)
+
+    [issue] = linter.lint_document(_document(workspace, f'::embed[{_ASSET}]'))
+
+    assert 'items[a#2] shares its key with another element' in issue
+
+
 def test_a_violating_local_commit_is_still_reported_against_the_pushed_tip(
     workspace: pathlib.Path, tmp_path: pathlib.Path
 ) -> None:

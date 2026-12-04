@@ -461,6 +461,102 @@ def test_a_record_stating_no_mode_fails_its_rules(ref: reference.Reference) -> N
         protovalidate.validate(payload)
 
 
+_UNCONFIRMED = Record.Cell(cell_id='CLN_DNV.specific.unconfirmed', count=1)
+
+
+@pytest.mark.parametrize(
+    ('code', 'annotation', 'rule', 'said'),
+    [
+        (
+            'CLN_CCS',
+            Record.Code(status=NO_DATA),
+            'code.reason_when_not_scored',
+            'codes[2]: a code not scored says why, and a scored one carries no such reason',
+        ),
+        (
+            'CLN_DNV',
+            Record.Code(
+                status=SCORED,
+                status_reason='no trio',
+                rationale='r',
+                confidence=svcv4_pb2.CONFIDENCE_SETTLED,
+                cells=[_UNCONFIRMED],
+            ),
+            'code.reason_when_not_scored',
+            'codes[4]: a code not scored says why, and a scored one carries no such reason',
+        ),
+        (
+            'CLN_DNV',
+            Record.Code(status=SCORED, confidence=svcv4_pb2.CONFIDENCE_SETTLED, cells=[_UNCONFIRMED]),
+            'code.reasoned_when_scored',
+            "codes[4]: a scored code carries its rationale and the agent's confidence in it",
+        ),
+        (
+            'CLN_DNV',
+            Record.Code(status=SCORED, rationale='r', cells=[_UNCONFIRMED]),
+            'code.reasoned_when_scored',
+            "codes[4]: a scored code carries its rationale and the agent's confidence in it",
+        ),
+    ],
+    ids=['not scored, no reason', 'scored, with a reason', 'scored, no rationale', 'scored, no confidence'],
+)
+def test_an_annotation_leaving_out_what_only_the_agent_can_state_is_refused(
+    ref: reference.Reference,
+    code: str,
+    annotation: svcv4_classification_pb2.Svcv4Classification.Code,
+    rule: str,
+    said: str,
+) -> None:
+    inputs = _missense()
+    codes = _annotations(ref, inputs)
+    codes[code] = annotation
+    with pytest.raises(protovalidate.ValidationError) as refused:
+        widget.build(ref, inputs, routing=_routing(), codes=codes)
+    assert [violation.proto.rule_id for violation in refused.value.violations] == [rule]
+    # The agent reads this text, which gives the code by its place among the record's codes.
+    assert str(refused.value) == said
+
+
+def test_the_paths_are_the_routes_in_the_workflow_s_order_whichever_the_tally_counts(ref: reference.Reference) -> None:
+    payload = _built(ref, _yellow_or_orange(splice_tree.SpliceColour.YELLOW))
+    assert [route.family for route in payload.routing.routes] == ['MIS', 'SPL']
+    assert [(path.family, path.selected) for path in payload.paths] == [('MIS', False), ('SPL', True)]
+
+
+def test_a_line_on_a_path_names_the_path(ref: reference.Reference) -> None:
+    inputs = dataclasses.replace(
+        _missense(),
+        evidence=builders.MissensePaths(
+            amino_acid=builders.AminoAcidEvidence(
+                mis_prd=D('1'), exon=scoring.ExonRelevance.ALL, critical_residue=D('1')
+            ),
+        ),
+    )
+    payload = _built(ref, inputs)
+    assert [line.path_family for line in payload.lines if line.label == 'critical residue'] == ['MIS']
+
+
+def test_a_code_the_matrix_scaled_carries_its_points_and_the_raw_points_they_came_from(
+    ref: reference.Reference,
+) -> None:
+    inputs = dataclasses.replace(
+        _missense(),
+        evidence=builders.MissensePaths(
+            amino_acid=builders.AminoAcidEvidence(mis_prd=D('1'), exon=scoring.ExonRelevance.ALL),
+            splice=builders.SpliceEvidence(
+                colour=splice_tree.SpliceColour.YELLOW,
+                spl_prd=D('3'),
+                mechanism=scoring.MechanismLevel.LIKELY,
+                exon=scoring.ExonRelevance.ALL,
+            ),
+        ),
+    )
+    payload = _built(ref, inputs)
+    assert [(D(code.points), D(code.raw_points)) for code in payload.codes if code.code == 'SPL_PRD'] == [
+        (D('1.5'), D('3'))
+    ]
+
+
 def _observed(ref: reference.Reference, cell_id: str) -> tuple[widget.Inputs, dict[str, Record.Code]]:
     """The missense inputs with one observation priced from `cell_id` under its code, and every code annotated."""
     code = cell_id.split('.', 1)[0]

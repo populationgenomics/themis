@@ -64,7 +64,7 @@ export class AddressError extends Error {
  *  step naming no message field, a key on a singular field or none on a list, or a guard naming no
  *  plain tick or text guard of the element. A guard with presence, a proto3 `optional` or a message,
  *  is refused, since a tick or text cannot say it is unset. Raises `AssetError` when two elements of
- *  a list share the key a step names, which the payload's rules and the agent's hook both refuse. */
+ *  a list share the key a step names, which the agent's hook refuses. */
 function guardIn(
   schema: DescMessage,
   payload: Message,

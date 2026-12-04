@@ -28,6 +28,7 @@ from google.protobuf import (
     timestamp_pb2,
 )
 
+from themis.svcv4.models import svcv4_pb2
 from themis.widgets import asset
 from themis.widgets.models import checklist_pb2, svcv4_classification_pb2, widget_pb2
 from themis.widgets.tests import case_files, ownership_cases
@@ -99,7 +100,6 @@ def test_a_payload_round_trips_through_its_asset() -> None:
     ('payload', 'reason'),
     [
         (_checklist(), 'at least 1'),
-        (_checklist(_item('a'), _item('a')), 'id of its own'),
         (_checklist(_item('-a')), 'regex'),
         (_checklist(_item(label='')), 'at least 1 characters'),
         (_checklist(_Checklist.Item(id='a', label='x', citation=_Checklist.Citation(doc_id='nope'))), 'UUID'),
@@ -117,7 +117,12 @@ def test_a_payload_failing_its_rules_is_refused_both_ways(payload: checklist_pb2
     ('payload', 'path'),
     [
         (_checklist(_item(label='')), 'items[0].label: '),
-        (svcv4_classification_pb2.Svcv4Classification(), '<message>: exactly one path is the one the tally counts'),
+        (
+            svcv4_classification_pb2.Svcv4Classification(
+                codes=[svcv4_classification_pb2.Svcv4Classification.Code(status=svcv4_pb2.ASSESSMENT_STATUS_SCORED)]
+            ),
+            'codes[0]: a scored code carries its rationale',
+        ),
     ],
 )
 def test_a_refusal_names_where_the_payload_broke_its_rules(payload: message.Message, path: str) -> None:

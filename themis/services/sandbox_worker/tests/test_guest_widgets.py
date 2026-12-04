@@ -69,14 +69,21 @@ def test_an_absolute_path_is_held_to_what_an_embed_may_name_from_the_root(worksp
 
 @pytest.mark.parametrize(
     'payload',
-    [_Checklist(), _Checklist(items=[_Checklist.Item(id='a', label='x')] * 2), timestamp_pb2.Timestamp(seconds=1)],
-    ids=['no items', 'duplicate ids', 'not a payload type'],
+    [_Checklist(), timestamp_pb2.Timestamp(seconds=1)],
+    ids=['no items', 'not a payload type'],
 )
 def test_write_refuses_a_payload_that_would_not_draw(
     workspace: pathlib.Path, payload: checklist_pb2.Checklist | timestamp_pb2.Timestamp
 ) -> None:
     with pytest.raises(asset.AssetError):
         widgets.write('assets/checklist.binpb', payload, workspace=workspace)
+    assert _written(workspace) == []
+
+
+def test_write_refuses_two_elements_under_one_key(workspace: pathlib.Path) -> None:
+    shared = _Checklist(items=[_Checklist.Item(id='a', label='x'), _Checklist.Item(id='a', label='y')])
+    with pytest.raises(asset.AssetError, match=r'items\[a#2\] shares its key.*give each element a key of its own'):
+        widgets.write('assets/checklist.binpb', shared, workspace=workspace)
     assert _written(workspace) == []
 
 

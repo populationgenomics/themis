@@ -146,7 +146,7 @@ function RowBar({
   counted: boolean;
   scale: number;
 }): React.ReactElement {
-  const value = points === "" ? 0 : pointsOf(points);
+  const value = pointsOf(points);
   const half = 28;
   const length = scale === 0 ? 0 : (Math.abs(value) / scale) * half;
   const fill = !counted
@@ -297,8 +297,9 @@ function Details({
       {code.cells.length > 0 && (
         <Entry term={code.cells.length === 1 ? "Cell" : "Cells"}>
           <ul className="flex flex-col gap-[2px]">
-            {code.cells.map((cell) => (
-              <li key={cell.cellId}>
+            {code.cells.map((cell, index) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: the rows are drawn as written, and a row may be listed twice
+              <li key={index}>
                 <span className="font-mono text-[12.5px] text-ink-label">
                   {cell.count} × {cell.cellId}
                 </span>{" "}

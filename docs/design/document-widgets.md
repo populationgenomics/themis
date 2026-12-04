@@ -630,6 +630,12 @@ committed `working_document.md` before writing all of its assets. A runtime erro
 caught by a React error boundary around that single embed and replaced by the same placeholder, isolating the failure to
 that widget.
 
+An asset can meet every condition in the list and still fail to draw through that boundary. The case the framework knows
+is a keyed list with two elements under one key, which the ownership rule forbids (§"A user's judgement stands only
+while what it judges is unchanged"): the widget cannot tell which element a judgement belongs to, raises when it reads
+its guards, and the placeholder gives that reason. The agent's helper and the push hook refuse such an asset, and the
+linter reports it once the file is tracked.
+
 The linter ([`themis/document_linter/`](../../themis/document_linter/)) reports every drawability or ownership problem
 to the agent while the agent can still fix it before pushing. It runs in the sandbox alongside the widget helper, reads
 the marked types from the same protobuf descriptors, and checks both markdown syntax and git tracking state: if an

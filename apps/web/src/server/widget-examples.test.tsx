@@ -16,6 +16,9 @@ import { WIDGETS } from "@/components/widgets/registry";
 import type { WidgetRevision } from "@/components/widgets/revision";
 import { WidgetStatesProvider } from "@/components/widgets/widget-state";
 import { Svcv4ClassificationSchema } from "@/models/widgets";
+import { readAny, readPayload, writePayload } from "@/widgets/asset";
+import { atListLimits } from "@/widgets/list-limits.test-support";
+import { payloadSchema } from "@/widgets/payloads";
 import { fbn1Classification } from "@/widgets/svcv4-classification-fixture";
 import { parseTextproto } from "@/widgets/textproto";
 import { WORKING_DOCUMENT_PATH } from "@/workspace-copy/service";
@@ -75,6 +78,26 @@ describe("the committed examples", () => {
     expect(drawn(example.asset).length).toBeGreaterThan(0);
     expect(example.description).not.toBe("");
   });
+
+  test.each(
+    examples.map((example) => [`${example.group}/${example.name}`, example]),
+  )(
+    "%s with its lists at their limits still passes its rules",
+    (_id, example) => {
+      const schema = payloadSchema(example.typeName);
+      if (schema === undefined || example.asset === undefined) {
+        throw new Error("no payload");
+      }
+      const longest = atListLimits(
+        schema,
+        readPayload(readAny(example.asset), schema),
+      );
+      // `writePayload` raises on a payload failing a rule, and on a rule it cannot evaluate.
+      expect(writePayload(schema, longest).length).toBeGreaterThan(
+        example.asset.length,
+      );
+    },
+  );
 });
 
 test("the FBN1 example is the widget tests' fixture, read back exactly", () => {
@@ -126,14 +149,14 @@ describe("an example that does not draw", () => {
   test("that parses and fails its rules is still written, so its embed says why", () => {
     const read = readExample(
       "checklist",
-      "duplicate-ids",
-      `${CHECKLIST_HEADER}items { id: "a" label: "x" }\nitems { id: "a" label: "y" }\n`,
+      "no-label",
+      `${CHECKLIST_HEADER}items { id: "a" }\n`,
     );
     expect(read.error).toBeUndefined();
     if (read.asset === undefined) throw new Error("no asset");
     const result = drawAsset({ bytes: read.asset, mode: "100644" }, WIDGETS);
     if (result.kind !== "placeholder") throw new Error("drawn");
-    expect(result.reason).toContain("every item needs an id of its own");
+    expect(result.reason).toContain("items[0].label");
   });
 
   test("is reported when its file name makes no asset path", () => {

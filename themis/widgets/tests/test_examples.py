@@ -4,6 +4,11 @@ The browser reads them with its own text-format parser. Parsing them here with p
 file to the standard format: a file the browser reads and the reference refuses fails here. The two parsers are
 compared on one example only: the reference printer wrote the FBN1 file from the web app's FBN1 fixture, and
 apps/web/src/server/widget-examples.test.tsx checks that the browser reads it back as that fixture.
+
+Each example is also validated in a lengthened form: every list that the example fills is repeated up to the
+`max_items` its contract states, and the copies of an element with an `element_key` get keys of their own. A list that
+the example leaves empty stays empty, and so does a text at any length below its limit. The rules have to be evaluated
+on that record too, and apps/web/src/server/widget-examples.test.tsx holds the browser's validator to the same.
 """
 
 from __future__ import annotations
@@ -12,14 +17,28 @@ import pathlib
 import re
 
 import pytest
-from google.protobuf import descriptor_pool, message_factory, text_format
+from google.protobuf import descriptor_pool, message, message_factory, text_format
 
 from themis.widgets import asset
+from themis.widgets.models import checklist_pb2, svcv4_classification_pb2
+from themis.widgets.tests import list_limits
 
 _REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
 _EXAMPLES = _REPO_ROOT / 'apps' / 'web' / 'src' / 'widgets' / 'examples'
 _FILES = sorted(_EXAMPLES.glob('*/*.txtpb'))
 _MESSAGE_HEADER = re.compile(r'^# proto-message: (\S+)$', re.MULTILINE)
+
+
+def _payload(path: pathlib.Path) -> message.Message:
+    """The payload the example at `path` holds, as protobuf's reference parser reads it."""
+    text = path.read_text('utf-8')
+    header = _MESSAGE_HEADER.search(text)
+    assert header is not None, f'{path.name} names no "# proto-message:"'
+    desc = descriptor_pool.Default().FindMessageTypeByName(header.group(1))
+    assert asset.is_payload_type(desc), f'{header.group(1)} is not a widget payload type'
+    payload = message_factory.GetMessageClass(desc)()
+    text_format.Parse(text, payload)
+    return payload
 
 
 def test_the_examples_are_found() -> None:
@@ -28,12 +47,44 @@ def test_the_examples_are_found() -> None:
 
 @pytest.mark.parametrize('path', _FILES, ids=lambda path: f'{path.parent.name}/{path.name}')
 def test_an_example_is_a_payload_an_embed_could_hold(path: pathlib.Path) -> None:
-    text = path.read_text('utf-8')
-    header = _MESSAGE_HEADER.search(text)
-    assert header is not None, f'{path.name} names no "# proto-message:"'
-    desc = descriptor_pool.Default().FindMessageTypeByName(header.group(1))
-    assert asset.is_payload_type(desc), f'{header.group(1)} is not a widget payload type'
-    payload = message_factory.GetMessageClass(desc)()
-    text_format.Parse(text, payload)
     # `encode` refuses what an embed would not draw: a payload failing its rules.
-    asset.decode(asset.encode(payload))
+    asset.decode(asset.encode(_payload(path)))
+
+
+@pytest.mark.parametrize('path', _FILES, ids=lambda path: f'{path.parent.name}/{path.name}')
+def test_an_example_with_its_lists_at_their_limits_still_passes_its_rules(path: pathlib.Path) -> None:
+    # A rule the validator cannot evaluate on a payload this long raises here.
+    asset.decode(asset.encode(list_limits.at_list_limits(_payload(path))))
+
+
+def test_a_list_holding_an_element_is_filled_to_its_limit() -> None:
+    one_item = checklist_pb2.Checklist(items=[checklist_pb2.Checklist.Item(id='ps3', label='x')])
+    assert len(list_limits.at_list_limits(one_item).items) == 100
+
+
+def test_the_copies_of_a_keyed_element_get_keys_of_their_own_in_the_first_one_s_shape() -> None:
+    two_items = checklist_pb2.Checklist(
+        items=[checklist_pb2.Checklist.Item(id='ps-8', label='x'), checklist_pb2.Checklist.Item(id='ps-9', label='y')]
+    )
+    ids = [item.id for item in list_limits.at_list_limits(two_items).items]
+    assert ids[:5] == ['ps-8', 'ps-9', 'pt-0', 'pt-1', 'pt-2']
+    assert len(set(ids)) == 100
+
+
+def test_a_keyed_list_longer_than_the_keys_of_its_shape_is_refused() -> None:
+    one_item = checklist_pb2.Checklist(items=[checklist_pb2.Checklist.Item(id='a', label='x')])
+    with pytest.raises(ValueError, match="no key of the shape of 'z' is left"):
+        list_limits.at_list_limits(one_item)
+
+
+def test_a_list_beneath_a_repeated_element_is_filled_to_its_limit() -> None:
+    record = svcv4_classification_pb2.Svcv4Classification
+    one_cell = record(codes=[record.Code(code='CLN_DNV', cells=[record.Cell(cell_id='CLN_DNV.specific.confirmed')])])
+    filled = list_limits.at_list_limits(one_cell)
+    assert (len(filled.codes), len(filled.codes[63].cells)) == (64, 64)
+
+
+def test_an_empty_list_stays_empty() -> None:
+    record = svcv4_classification_pb2.Svcv4Classification
+    no_cells = record(codes=[record.Code(code='CLN_DNV')])
+    assert len(list_limits.at_list_limits(no_cells).codes[0].cells) == 0

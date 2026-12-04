@@ -958,7 +958,7 @@ def asset_cases() -> Json:
     value = ticked.SerializeToString()
     canonical = asset.encode(ticked)
     invalid = any_pb2.Any()
-    invalid.Pack(_Checklist(items=[_Checklist.Item(id='a', label='x'), _Checklist.Item(id='a', label='y')]))
+    invalid.Pack(_Checklist(items=[_Checklist.Item(id='a')]))
     stamp = any_pb2.Any()
     stamp.Pack(timestamp_pb2.Timestamp(seconds=1))
     unknown_type = any_pb2.Any(type_url='type.googleapis.com/themis.widgets.models.Pedigree', value=b'\x08\x01')

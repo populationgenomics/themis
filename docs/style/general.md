@@ -28,6 +28,15 @@ Fail loud ([above](#fail-loud-never-silently-degrade)) governs the invalid input
 wire, or a caller outside the type system. Prefer the shape that cannot hold the error; validate what remains, and test
 that validation ([`writing-tests.md`](writing-tests.md)).
 
+A stored record is such input. The rules on each of its fields and the rules across them validate it wherever it is
+read, and a rule that fails there costs the reader the whole record. A rule across fields is for a mistake that a writer
+makes by judgement and can still correct when told, where a reader would otherwise show something false or fail to draw:
+a scored evidence code without the agent's confidence, which only the agent can leave out and which would read as
+needing no review. What deterministic code writes, such as the class that a builder copies from a library's result, gets
+a test of that code or a type that cannot hold the state, because a rule on it fires only on our own defect and reports
+it to a writer who cannot correct it. Every rule across fields has a test that it refuses the mistake and a test that
+every validator evaluates it on a record at the contract's limits.
+
 ## Comments
 
 Default to *no* comment. Add one only for a non-obvious *mechanism* or *constraint* a reader cannot recover from the

@@ -8,7 +8,7 @@
     },
     {
       "name": "a checklist failing its rules",
-      "bytes": "CjN0eXBlLmdvb2dsZWFwaXMuY29tL3RoZW1pcy53aWRnZXRzLm1vZGVscy5DaGVja2xpc3QSEAoGEgFhGgF4CgYSAWEaAXk=",
+      "bytes": "CjN0eXBlLmdvb2dsZWFwaXMuY29tL3RoZW1pcy53aWRnZXRzLm1vZGVscy5DaGVja2xpc3QSBQoDEgFh",
       "rule": "type themis.widgets.models.Checklist",
       "draws": false
     },

@@ -85,18 +85,13 @@ describe("an asset", () => {
   });
 
   test("of a type registered with a placeholder still has its payload checked", () => {
-    const duplicated = asset(
-      checklist([
-        { id: "a", label: "one" },
-        { id: "a", label: "two" },
-      ]),
-    );
+    const unlabelled = asset(checklist([{ id: "a", label: "" }]));
     const drawn = drawAsset(
-      { bytes: duplicated, mode: "100644" },
+      { bytes: unlabelled, mode: "100644" },
       new Map([[ChecklistSchema.typeName, placeholder(ChecklistSchema)]]),
     );
     if (drawn.kind !== "placeholder") throw new Error("the asset drew");
-    expect(drawn.reason).toContain("every item needs an id");
+    expect(drawn.reason).toContain("fails its rules");
   });
 
   test("whose payload does not parse draws a placeholder", () => {
@@ -108,12 +103,32 @@ describe("an asset", () => {
   });
 
   test("whose payload fails its rules draws a placeholder", () => {
-    const duplicated = checklist([
+    expect(reason(asset(checklist([])))).toContain("fails its rules");
+  });
+
+  test("whose items share an id fails to draw, with the reason", () => {
+    const shared = checklist([
       { id: "a", label: "one" },
       { id: "a", label: "two" },
     ]);
-    expect(reason(asset(duplicated))).toContain("every item needs an id");
-    expect(reason(asset(checklist([])))).toContain("fails its rules");
+    const drawn = drawAsset({ bytes: asset(shared), mode: "100644" }, WIDGETS);
+    if (drawn.kind !== "drawn") throw new Error(drawn.reason);
+    // The embed's boundary draws the placeholder with what the component raised.
+    expect(() =>
+      renderToStaticMarkup(
+        <QueryClientProvider client={new QueryClient()}>
+          <WidgetStatesProvider>
+            {drawn.draw({
+              path: "assets/c.binpb",
+              drawnAt: COMMIT,
+              revision: REVISION,
+              current: true,
+              onCitation: () => {},
+            })}
+          </WidgetStatesProvider>
+        </QueryClientProvider>,
+      ),
+    ).toThrow("2 elements of items share the key a");
   });
 
   test("that is valid draws its component, labels as text", () => {

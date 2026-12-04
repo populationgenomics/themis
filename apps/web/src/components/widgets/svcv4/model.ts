@@ -18,8 +18,8 @@ import {
 // the points ruler. Every number here is one the payload carries; nothing is scored in the client
 // (docs/design/svcv4-classification-widget.md).
 
-/** A decimal the payload carries, as a number to position and compare. Raises on text the payload's
- *  rules admit none of. */
+/** A decimal the payload carries, as a number to position and compare. Raises on any other text,
+ *  the empty text of a code without points included. */
 export function pointsOf(text: string): number {
   if (!/^-?[0-9]+(\.[0-9]+)?$/.test(text)) {
     throw new Error(`not decimal text: ${JSON.stringify(text)}`);
@@ -144,19 +144,15 @@ export function codeGroups(payload: Svcv4Classification): CodeGroup[] {
       code.pathFamily === "" ? code.family : `path:${code.pathFamily}`;
     let group = groups.find((each) => groupKey(each) === key);
     if (group === undefined) {
-      group =
-        code.pathFamily === ""
-          ? {
-              heading: INDEPENDENT_FAMILIES.get(code.family) ?? code.family,
-              codes: [],
-            }
-          : {
-              heading: routeLabel(payload, code.pathFamily),
-              path: payload.paths.find(
-                (path) => path.family === code.pathFamily,
-              ),
-              codes: [],
-            };
+      if (code.pathFamily === "") {
+        group = {
+          heading: INDEPENDENT_FAMILIES.get(code.family) ?? code.family,
+          codes: [],
+        };
+      } else {
+        const { path, label } = pathNamed(payload, code.pathFamily);
+        group = { heading: label, path, codes: [] };
+      }
       groups.push(group);
     }
     group.codes.push(code);
@@ -170,30 +166,68 @@ function groupKey(group: CodeGroup): string {
     : `path:${group.path.family}`;
 }
 
-/** The label the routing gives a path, e.g. "amino-acid (MIS_)". */
-export function routeLabel(
-  payload: Svcv4Classification,
-  family: string,
-): string {
-  const route = payload.routing?.routes.find((each) => each.family === family);
-  return route?.label ?? `${family}_`;
+/** A path of the record under the label its route gives it, e.g. "amino-acid (MIS_)". */
+export interface RoutedPath {
+  path: Svcv4Classification["paths"][number];
+  label: string;
 }
 
-/** The families of the paths the tally counts. */
-function countedFamilies(payload: Svcv4Classification): Set<string> {
-  return new Set(
-    payload.paths.filter((path) => path.selected).map((path) => path.family),
+/** The record's paths in its order, each under its route's label. The builder writes one path per
+ *  route and marks one as the path the tally counts; raises on a record that holds two paths of one
+ *  family, a path whose family no route or more than one names, or any number of counted paths but
+ *  one. */
+export function routedPaths(payload: Svcv4Classification): RoutedPath[] {
+  const families = payload.paths.map((path) => path.family);
+  const twice = families.find(
+    (family, index) => families.indexOf(family) !== index,
   );
+  if (twice !== undefined) {
+    throw new Error(`the record lists two paths named ${twice}`);
+  }
+  const selected = payload.paths.filter((path) => path.selected).length;
+  if (selected !== 1) {
+    throw new Error(
+      `the record marks ${selected} paths as the one the tally counts`,
+    );
+  }
+  return payload.paths.map((path) => {
+    const routes = (payload.routing?.routes ?? []).filter(
+      (route) => route.family === path.family,
+    );
+    if (routes.length !== 1) {
+      throw new Error(
+        `${routes.length} routes of the record are named ${path.family}`,
+      );
+    }
+    return { path, label: routes[0].label };
+  });
 }
 
-/** Whether the tally counts `code`: it is scored, and off any path or on the one the tally counts. */
+/** The path a code or a line names by its family. Raises when the record lists no such path. */
+function pathNamed(payload: Svcv4Classification, family: string): RoutedPath {
+  const named = routedPaths(payload).find(
+    (each) => each.path.family === family,
+  );
+  if (named === undefined) {
+    throw new Error(`no path of the record is named ${family}`);
+  }
+  return named;
+}
+
+/** Whether the tally counts `code`: it is scored, and off any path or on the one the tally counts.
+ *  Raises on a code that is not scored and carries points, which the builder does not write. */
 export function counted(
   payload: Svcv4Classification,
   code: Svcv4Classification_Code,
 ): boolean {
+  if (code.status !== AssessmentStatus.SCORED) {
+    if (code.points !== "") {
+      throw new Error(`${code.code} is not scored and carries points`);
+    }
+    return false;
+  }
   return (
-    code.points !== "" &&
-    (code.pathFamily === "" || countedFamilies(payload).has(code.pathFamily))
+    code.pathFamily === "" || pathNamed(payload, code.pathFamily).path.selected
   );
 }
 
@@ -347,9 +381,10 @@ export function stacks(payload: Svcv4Classification): Segment[] {
   for (const code of payload.codes) {
     if (counted(payload, code)) push(code.code, pointsOf(code.points));
   }
-  const families = countedFamilies(payload);
   const lines = payload.lines.filter(
-    (line) => line.pathFamily === "" || families.has(line.pathFamily),
+    (line) =>
+      line.pathFamily === "" ||
+      pathNamed(payload, line.pathFamily).path.selected,
   );
   // An award adds points like a code; a cap then cuts the end of the stack it bounded.
   for (const line of lines) {

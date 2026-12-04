@@ -524,6 +524,11 @@ def test_a_code_that_does_not_name_itself_is_refused(ref: reference.Reference, b
         dataclasses.replace(ref.code('MIS_PRD'), **{blank: '   '})
 
 
+def test_every_code_s_family_is_the_prefix_of_its_name(ref: reference.Reference) -> None:
+    """A reader of a classification finds a code under its family's heading, and by the prefix of its name."""
+    assert [spec.code for spec in ref.codes.values() if not spec.code.startswith(f'{spec.family}_')] == []
+
+
 def test_a_gate_row_naming_no_gate_level_is_refused(ref: reference.Reference) -> None:
     """An untyped code-mode caller can hand these structures an integer the enum does not name."""
     rows = [_gate_row(cast('gene_disease_pb2.GateLevel', 99), ['VUS', 'LB', 'B'])]
