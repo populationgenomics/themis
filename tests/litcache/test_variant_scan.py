@@ -110,11 +110,15 @@ def _entry(verbatim: str, line: int = 1, context: str = 'observed') -> dict[str,
         'disposition': 'has_candidates',
         'reason': '',
         'candidates': [],
+        'partner': None,
+        'dismissed_accessions': [],
     }
 
 
 def _toolbox(references: variant_reference.References, text: str) -> variant_tools.Toolbox:
-    return variant_tools.Toolbox(references, markdown=text, pdf_bytes=None, hits=variant_scan.scan(text))
+    return variant_tools.Toolbox(
+        references, rendering=text, reads_rendering=True, pdf_bytes=None, hits=variant_scan.scan(text)
+    )
 
 
 def test_hits_are_outstanding_until_recorded_or_dismissed(references: variant_reference.References) -> None:
@@ -165,7 +169,7 @@ def test_dismissing_an_unknown_hit_is_an_input_error(references: variant_referen
 def test_without_a_scan_there_is_no_dismiss_tool_and_nothing_outstanding(
     references: variant_reference.References,
 ) -> None:
-    toolbox = variant_tools.Toolbox(references, markdown=None, pdf_bytes=None, hits=None)
+    toolbox = variant_tools.Toolbox(references, rendering=None, reads_rendering=False, pdf_bytes=None, hits=None)
     assert 'dismiss_hits' not in {tool['name'] for tool in toolbox.definitions}
     assert toolbox.outstanding() == []
 
@@ -214,7 +218,7 @@ def test_printed_accessions_gather_versions_and_printings() -> None:
 def test_check_says_what_to_do_with_an_unparseable_shape(
     references: variant_reference.References, expression: str, advice: str, error_name: str
 ) -> None:
-    toolbox = variant_tools.Toolbox(references, markdown=None, pdf_bytes=None, hits=None)
+    toolbox = variant_tools.Toolbox(references, rendering=None, reads_rendering=False, pdf_bytes=None, hits=None)
     (result,) = json.loads(typing.cast('str', toolbox.call('check', {'expressions': [expression]})))
     assert result['result'] == 'unparseable'
     assert advice in result['detail']
@@ -241,13 +245,24 @@ def test_an_entry_whose_line_does_not_print_it_is_returned_and_the_rest_recorded
 
 
 @pytest.mark.parametrize(
-    ('markdown', 'pdf_bytes', 'located_by'),
-    [('R337H', None, {'line'}), (None, b'%PDF', {'page', 'box'}), ('R337H', b'%PDF', {'line', 'page', 'box'})],
+    ('rendering', 'reads_rendering', 'pdf_bytes', 'located_by'),
+    [
+        ('R337H', True, None, {'line'}),
+        (None, False, b'%PDF', {'page', 'box'}),
+        ('R337H', False, b'%PDF', {'page', 'box'}),
+        ('R337H', True, b'%PDF', {'line', 'page', 'box'}),
+    ],
 )
 def test_an_entry_is_located_by_what_the_reading_holds(
-    references: variant_reference.References, markdown: str | None, pdf_bytes: bytes | None, located_by: set[str]
+    references: variant_reference.References,
+    rendering: str | None,
+    reads_rendering: bool,
+    pdf_bytes: bytes | None,
+    located_by: set[str],
 ) -> None:
-    toolbox = variant_tools.Toolbox(references, markdown=markdown, pdf_bytes=pdf_bytes, hits=None)
+    toolbox = variant_tools.Toolbox(
+        references, rendering=rendering, reads_rendering=reads_rendering, pdf_bytes=pdf_bytes, hits=None
+    )
     (tool,) = [t for t in toolbox.definitions if t['name'] == 'record_mentions']
     schema = typing.cast('dict[str, dict[str, dict[str, dict[str, dict[str, object]]]]]', tool['input_schema'])
     entry = schema['properties']['mentions']['items']

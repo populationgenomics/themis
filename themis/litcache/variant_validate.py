@@ -1111,6 +1111,99 @@ def _stated_of_gene(
     return transcripts, list(dict.fromkeys(proteins))
 
 
+def place(
+    gene: str,
+    changes: Sequence[str],
+    *,
+    mention_set: variants_pb2.MentionSet,
+    dismissed: Sequence[variants_pb2.DismissedAccession],
+    text: str,
+    references: variant_reference.References,
+) -> list[tuple[variants_pb2.Mention, variants_pb2.MentionVerdict]]:
+    """What this step chooses for a change printed for a gene without an accession, as a mention of its own.
+
+    The change is written on each sequence of the gene the paper states, less those dismissed (a c. change also on
+    the transcripts, at any version held, encoding a stated protein), and on its MANE transcript or protein, or, for a
+    gene with neither, on each of its sequences; then validated alone with the paper's declarations: so the rules that
+    choose among a mention's candidates choose here, from the stated sequences, MANE, and the gene's other transcripts
+    in turn. A c. and a p. change are two mentions printed as partners. The paper's other mentions of the gene
+    are not consulted, so the fit their validation makes can still choose otherwise.
+
+    Args:
+        gene: The gene as printed.
+        changes: One change, or a c. change and a p. change, without accession: "c.1304T>C", "p.Y435C".
+        mention_set: The mention set recorded so far, for the paper's declarations.
+        dismissed: Accessions the paper prints that do not number this change.
+        text: The paper's text, for the accessions it prints.
+        references: The reference stores.
+
+    Returns:
+        Per change in order, its mention and the verdict on it.
+
+    Raises:
+        ValueError: The gene names no single gene, or the changes are not one c. and at most one p. change, or one p.
+    """
+    symbol = references.current_symbol(gene)
+    if symbol is None:
+        raise ValueError(f'{gene!r} names no single gene in the reference stores')
+    kinds = []
+    for change in changes:
+        if not change.startswith(('c.', 'p.')):
+            raise ValueError(f'{change!r}: give a c. or p. change without its accession')
+        try:
+            # Any accession of the right kind: the change is parsed before the gene's sequences are known.
+            weaver.parse(f'{"NM_000001.1" if change[0] == "c" else "NP_000001.1"}:{change}')
+        except weaver.HGVSError as error:
+            raise ValueError(f'{change!r} does not parse: {error}') from error
+        kinds.append(change[0])
+    if not kinds or len(set(kinds)) != len(kinds):
+        raise ValueError('give one c. change, one p. change, or one of each')
+    probe = variants_pb2.MentionSet(
+        references=mention_set.references, builds=mention_set.builds, conventions=mention_set.conventions
+    )
+    stub = variants_pb2.Mention(verbatim=changes[0], gene=gene, dismissed_accessions=dismissed)
+    stated = _stated(probe, stub, _normalise(text), variant_scan.printed_accessions(text))
+    transcripts, proteins = _stated_of_gene(stated, symbol, references)
+    # A c. change is written on the transcripts encoding a protein the paper prints too, as a reading writing it on
+    # one of the gene's transcripts would have it moved there to follow its p. partner.
+    current = references.transcripts(symbol)
+    transcripts += [
+        version
+        for t in current
+        for version in references.held_versions(t.accession) or [t.accession]
+        if references.protein_of(version) in proteins and _base(version) not in stated.dismissed
+    ]
+    mane = next((t for t in current if t.mane_select), None)
+    if mane is not None:
+        transcripts.append(mane.accession)
+        if mane.protein is not None:
+            proteins.append(mane.protein)
+    elif not transcripts and not proteins:
+        # Nothing singles a sequence out, so the change is written on all of them; the veto keeps one it merely holds
+        # on from being chosen.
+        transcripts = [t.accession for t in current if _base(t.accession) not in stated.dismissed]
+        proteins = [t.protein for t in current if t.protein is not None and _base(t.protein) not in stated.dismissed]
+    for change, kind in zip(changes, kinds, strict=True):
+        mention = probe.mentions.add(
+            verbatim=change,
+            gene=gene,
+            known_species=variants_pb2.SPECIES_HUMAN,
+            disposition=variants_pb2.DISPOSITION_HAS_CANDIDATES,
+            dismissed_accessions=dismissed,
+        )
+        partner = next((c for c in changes if c != change), None)
+        mention.occurrences.add(page=1, context=variants_pb2.CONTEXT_UNCLEAR, partner=partner)
+        for accession in dict.fromkeys(transcripts if kind == 'c' else proteins):
+            try:
+                # weaver's spelling: p.Y435C is written p.Tyr435Cys.
+                hgvs = weaver.parse(f'{accession}:{change}').format()
+            except weaver.HGVSError as error:
+                raise ValueError(f'{change!r} does not parse: {error}') from error
+            mention.candidates.add(hgvs=hgvs)
+    completed, verdicts, _ = validate(probe, text=text, references=references)
+    return list(zip(completed.mentions, verdicts.mentions, strict=True))
+
+
 def construction(references: variant_reference.References) -> variants_pb2.VariantValidationConstruction:
     """How `validate` makes verdicts over `references`: the record's construction, and what makes older ones stale."""
     return variants_pb2.VariantValidationConstruction(

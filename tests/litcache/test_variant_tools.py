@@ -9,14 +9,24 @@ import pytest
 
 from themis.litcache import variant_reference, variant_tools
 from themis.litcache.models import variants_pb2
+from themis.testing import litcache_variants
 
 _MARKDOWN = 'Methods\nThe patient carried exon 3 deletion in FWD.\n'
 
 
+@pytest.fixture(scope='module')
+def references(tmp_path_factory: pytest.TempPathFactory) -> variant_reference.References:
+    return litcache_variants.build_references(tmp_path_factory.mktemp('variant-tools-refs'))
+
+
 def _toolbox() -> variant_tools.Toolbox:
-    # The recording tools never read the stores.
+    # Recording without dismissals never reads the stores.
     return variant_tools.Toolbox(
-        cast(variant_reference.References, object()), markdown=_MARKDOWN, pdf_bytes=None, hits=None
+        cast(variant_reference.References, object()),
+        rendering=_MARKDOWN,
+        reads_rendering=True,
+        pdf_bytes=None,
+        hits=None,
     )
 
 
@@ -29,6 +39,8 @@ def _entry(**fields: object) -> dict[str, object]:
         'disposition': 'not_writable',
         'reason': 'an exon-level deletion with no breakpoints',
         'candidates': [],
+        'partner': None,
+        'dismissed_accessions': [],
     }
     entry.update(fields)
     return entry
@@ -63,7 +75,11 @@ def test_a_float_where_an_integer_belongs_is_refused_as_input_the_agent_can_corr
 def test_a_value_the_proto_cannot_hold_is_refused_and_records_nothing_of_its_call() -> None:
     # Pages are offered, so an entry may be read from a figure on a page; the page is past int32's range.
     toolbox = variant_tools.Toolbox(
-        cast(variant_reference.References, object()), markdown=_MARKDOWN, pdf_bytes=b'%PDF', hits=None
+        cast(variant_reference.References, object()),
+        rendering=_MARKDOWN,
+        reads_rendering=True,
+        pdf_bytes=b'%PDF',
+        hits=None,
     )
     text = _entry(page=None, box=None)
     toolbox.call('record_mentions', {'mentions': [text]})
@@ -94,7 +110,11 @@ def test_a_call_that_would_leave_an_invalid_mention_set_records_nothing() -> Non
 
 def test_an_entry_the_markdown_prints_is_cited_by_its_line_not_also_its_page() -> None:
     toolbox = variant_tools.Toolbox(
-        cast(variant_reference.References, object()), markdown=_MARKDOWN, pdf_bytes=b'%PDF', hits=None
+        cast(variant_reference.References, object()),
+        rendering=_MARKDOWN,
+        reads_rendering=True,
+        pdf_bytes=b'%PDF',
+        hits=None,
     )
     with pytest.raises(variant_tools.ToolInputError, match='exactly one'):
         toolbox.call('record_mentions', {'mentions': [_entry(page=1, box=None)]})
@@ -132,7 +152,8 @@ def test_a_mention_records_a_listed_species_by_value_and_any_other_as_printed(
 def test_each_alternative_of_a_slash_form_is_a_mention_of_its_own_that_later_printings_merge_into() -> None:
     toolbox = variant_tools.Toolbox(
         cast(variant_reference.References, object()),
-        markdown='Results\nCarriers of R482Q/W in LMNA.\nDiscussion\nR482Q/W recurs.\n',
+        rendering='Results\nCarriers of R482Q/W in LMNA.\nDiscussion\nR482Q/W recurs.\n',
+        reads_rendering=True,
         pdf_bytes=None,
         hits=None,
     )
@@ -157,3 +178,104 @@ def test_each_alternative_of_a_slash_form_is_a_mention_of_its_own_that_later_pri
         ('R482Q/W', alleles[1:]),
     ]
     assert [[o.line for o in m.occurrences] for m in toolbox.mention_set.mentions] == [[2, 4], [2, 4]]
+
+
+_ROW_AND_PROSE = 'Results\n| c.30C>T | p.Thr10Ile |\nDiscussion\nc.30C>T recurs; NM_000103.1 and NM_000102.1 too.\n'
+
+
+def _written(**fields: object) -> dict[str, object]:
+    return _entry(
+        verbatim='c.30C>T',
+        gene='GENE1',
+        disposition='has_candidates',
+        reason='',
+        candidates=[{'hgvs': 'NM_000101.1:c.30C>T', 'flanking': None, 'rewrites': []}],
+        **fields,
+    )
+
+
+def _row_and_prose(references: variant_reference.References) -> variant_tools.Toolbox:
+    return variant_tools.Toolbox(references, rendering=_ROW_AND_PROSE, reads_rendering=True, pdf_bytes=None, hits=None)
+
+
+def test_each_printing_keeps_its_partner(references: variant_reference.References) -> None:
+    toolbox = _row_and_prose(references)
+    toolbox.call('record_mentions', {'mentions': [_written(line=2, partner='p.Thr10Ile'), _written(line=4)]})
+
+    (mention,) = toolbox.mention_set.mentions
+    assert [(o.line, o.partner if o.HasField('partner') else None) for o in mention.occurrences] == [
+        (2, 'p.Thr10Ile'),
+        (4, None),
+    ]
+
+
+def test_a_mention_gathers_each_dismissed_accession_once_whatever_version_it_was_given_at(
+    references: variant_reference.References,
+) -> None:
+    construct = {'accession': 'NM_000103.1', 'reason': 'the expression construct'}
+    unversioned = {'accession': ' NM_000103', 'reason': 'the expression construct'}
+    other = {'accession': 'NM_000102.1', 'reason': 'the isoform the paper numbers other variants on'}
+    toolbox = _row_and_prose(references)
+    toolbox.call(
+        'record_mentions',
+        {
+            'mentions': [
+                _written(line=2, dismissed_accessions=[construct]),
+                _written(line=4, dismissed_accessions=[unversioned, other]),
+            ]
+        },
+    )
+
+    (mention,) = toolbox.mention_set.mentions
+    assert [d.accession for d in mention.dismissed_accessions] == ['NM_000103.1', 'NM_000102.1']
+
+
+@pytest.mark.parametrize(
+    ('accession', 'refusal'),
+    [
+        ('nm_000103.1', 'is not an accession'),
+        ('NM_000104.1', 'not an accession the paper prints'),
+    ],
+)
+def test_a_dismissal_of_an_accession_the_paper_does_not_state_is_refused_when_recorded(
+    references: variant_reference.References, accession: str, refusal: str
+) -> None:
+    toolbox = _row_and_prose(references)
+    dismissed = [{'accession': accession, 'reason': 'the expression construct'}]
+
+    with pytest.raises(variant_tools.ToolInputError, match=refusal):
+        toolbox.call('record_mentions', {'mentions': [_written(line=2, dismissed_accessions=dismissed)]})
+
+
+def test_a_mention_naming_itself_as_its_partner_is_refused(references: variant_reference.References) -> None:
+    toolbox = _row_and_prose(references)
+
+    with pytest.raises(variant_tools.ToolInputError, match='names itself as its partner'):
+        toolbox.call('record_mentions', {'mentions': [_written(line=2, partner='c.30 C>T')]})
+
+
+def test_a_paper_without_a_rendering_records_mentions_without_dismissals() -> None:
+    toolbox = variant_tools.Toolbox(
+        cast(variant_reference.References, object()),
+        rendering=None,
+        reads_rendering=False,
+        pdf_bytes=b'%PDF',
+        hits=None,
+    )
+    entry = _entry(page=1, box=None)
+    del entry['line'], entry['dismissed_accessions']
+
+    toolbox.call('record_mentions', {'mentions': [entry]})
+
+    assert [m.verbatim for m in toolbox.mention_set.mentions] == ['exon 3 deletion']
+
+
+def test_a_printed_lrg_transcript_can_be_dismissed(references: variant_reference.References) -> None:
+    rendering = 'Results\nc.30C>T on GENE1; the construct LRG_1t1.\n'
+    toolbox = variant_tools.Toolbox(references, rendering=rendering, reads_rendering=True, pdf_bytes=None, hits=None)
+    dismissed = [{'accession': 'LRG_1t1', 'reason': 'the expression construct'}]
+
+    toolbox.call('record_mentions', {'mentions': [_written(line=2, dismissed_accessions=dismissed)]})
+
+    (mention,) = toolbox.mention_set.mentions
+    assert [d.accession for d in mention.dismissed_accessions] == ['LRG_1t1']

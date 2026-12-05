@@ -7,6 +7,7 @@ Every tool only reads, except the two that record what the agent found, and thos
 from __future__ import annotations
 
 import base64
+import functools
 import json
 import re
 from collections.abc import Callable, Mapping, Sequence
@@ -18,7 +19,7 @@ import jsonschema.validators
 import protovalidate
 import weaver
 
-from themis.litcache import pdf, variant_fit, variant_reference, variant_scan
+from themis.litcache import pdf, variant_fit, variant_reference, variant_scan, variant_validate
 from themis.litcache.models import variants_pb2
 
 # How many expressions one check call takes, and how many matches find_sequence returns.
@@ -70,6 +71,14 @@ SPECIES = {
     'saccharomyces cerevisiae': variants_pb2.SPECIES_BUDDING_YEAST,
 }
 _COMPLEMENT = str.maketrans('ACGT', 'TGCA')
+# A c. substitution at any position: coding, intronic (c.123+1), or in either UTR (c.-15, c.*20).
+_SUBSTITUTION = re.compile(r'^c\.([-*]?\d+(?:[+-]\d+)?)([ACGT])>([ACGT])$')
+# What a chosen candidate is anchored on, as transcript_for says it.
+_ANCHOR_NAMES = {
+    value: name.removeprefix('ANCHOR_').lower().replace('_', ' ').replace('mane', 'MANE')
+    for name, value in variants_pb2.Anchor.items()
+    if value != variants_pb2.ANCHOR_UNSPECIFIED
+}
 # What an unparseable expression's shape says the agent should do instead.
 _IN_TRANS = re.compile(r'\]\s*;\s*\[')
 _WITH_CONSEQUENCE = re.compile(r'[cgmnr]\.\S*?\(p\.')
@@ -127,12 +136,17 @@ _CANDIDATE = _object(
     }
 )
 _BOX = _object({side: {'type': 'number', 'minimum': 0, 'maximum': 1} for side in ('left', 'top', 'right', 'bottom')})
+_DISMISSED_ACCESSIONS = {
+    'type': 'array',
+    'items': _object({'accession': {'type': 'string', 'minLength': 1}, 'reason': {'type': 'string', 'minLength': 1}}),
+}
 
 
-def _mention_schema(*, lines: bool, pages: bool) -> dict[str, Any]:
+def _mention_schema(*, lines: bool, pages: bool, rendered: bool) -> dict[str, Any]:
     """One record_mentions entry, located by its markdown line, or failing that by its page, as the agent reads them.
 
-    Every field is required except species, which is omitted for a human variant.
+    Every field is required except species, which is omitted for a human variant. Dismissed accessions are asked for
+    only of a paper with a rendering, which the accessions it prints are found in.
     """
     where: dict[str, Any] = {}
     if lines:
@@ -185,6 +199,23 @@ def _mention_schema(*, lines: bool, pages: bool) -> dict[str, Any]:
             'disposition': {'type': 'string', 'enum': sorted(_DISPOSITIONS)},
             'reason': {'type': 'string', 'description': 'why, for a disposition other than has_candidates; else ""'},
             'candidates': {'type': 'array', 'items': _CANDIDATE},
+            'partner': _nullable(
+                {
+                    'type': 'string',
+                    'minLength': 1,
+                    'description': (
+                        'the verbatim of the mention printed here for the same variant at the other level, such as '
+                        "the row's p. change for its c. change; else null"
+                    ),
+                }
+            ),
+            'dismissed_accessions': {
+                **_DISMISSED_ACCESSIONS,
+                'description': (
+                    'the accessions the paper prints for the gene that do not number this mention, as given to '
+                    'transcript_for, each with why; else []'
+                ),
+            },
             'alternative': {
                 'type': 'integer',
                 'minimum': 1,
@@ -197,10 +228,13 @@ def _mention_schema(*, lines: bool, pages: bool) -> dict[str, Any]:
     )
     schema['required'].remove('species')
     schema['required'].remove('alternative')
+    if not rendered:
+        del schema['properties']['dismissed_accessions']
+        schema['required'].remove('dismissed_accessions')
     return schema
 
 
-def _record_mentions_tool(*, lines: bool, pages: bool) -> anthropic.types.ToolParam:
+def _record_mentions_tool(*, lines: bool, pages: bool, rendered: bool) -> anthropic.types.ToolParam:
     unit = 'line' if lines else 'page'
     return {
         'name': 'record_mentions',
@@ -211,9 +245,39 @@ def _record_mentions_tool(*, lines: bool, pages: bool) -> anthropic.types.ToolPa
             f'only once. A string that prints no position is merged only with entries from the same {unit}. Call as '
             'often as needed; each call adds to what is recorded.'
         ),
-        'input_schema': _object({'mentions': {'type': 'array', 'items': _mention_schema(lines=lines, pages=pages)}}),
+        'input_schema': _object(
+            {'mentions': {'type': 'array', 'items': _mention_schema(lines=lines, pages=pages, rendered=rendered)}}
+        ),
     }
 
+
+_TRANSCRIPT_FOR: anthropic.types.ToolParam = {
+    'name': 'transcript_for',
+    'description': (
+        'The candidate a change printed without an accession is written as, chosen as the validation step '
+        'chooses: on an accession the paper prints for the gene (less those dismissed), else on the MANE Select '
+        'transcript or its protein, else on another transcript where the change holds and predicts the p. change '
+        'printed with it. Give the c. change, the p. change printed with it, '
+        'or both. Where it makes no choice, it gives what the stores say instead: for a c. change, the transcripts '
+        'it holds on, the GRCh38 position each puts it at and the protein change each predicts, the base MANE has at '
+        'the position, and for a substitution, the same change with its bases complemented, on MANE; for a p. '
+        "change, the proteins it holds on. The validation step also weighs the paper's other mentions of the gene, "
+        'which can single out another transcript.'
+    ),
+    'input_schema': _object(
+        {
+            'gene': {'type': 'string', 'description': 'the gene as printed'},
+            'c': _nullable({'type': 'string', 'description': 'the c. change as printed, without accession'}),
+            'p': _nullable({'type': 'string', 'description': 'the p. change as printed, without accession'}),
+            'dismissed': {
+                **_DISMISSED_ACCESSIONS,
+                'description': (
+                    'accessions the paper prints for the gene that do not number this change, each with why'
+                ),
+            },
+        }
+    ),
+}
 
 _TOOLS: list[anthropic.types.ToolParam] = [
     {
@@ -351,10 +415,13 @@ def surface() -> list[object]:
 
     What the extraction version digests: a change here changes what the agent is told.
     """
-    combos = [(lines, pages) for lines in (True, False) for pages in (True, False)]
+    combos = [
+        (lines, pages, rendered) for lines in (True, False) for pages in (True, False) for rendered in (True, False)
+    ]
     return [
         *_TOOLS,
-        *(_record_mentions_tool(lines=lines, pages=pages) for lines, pages in combos),
+        _TRANSCRIPT_FOR,
+        *(_record_mentions_tool(lines=lines, pages=pages, rendered=rendered) for lines, pages, rendered in combos),
         _DISMISS_HITS,
         _VIEW_PAGE,
         [advice for _shape, advice in _ADVICE],
@@ -375,15 +442,25 @@ def _row(entry: Mapping[str, Any]) -> tuple[int | None, int | None]:
     return entry.get('line'), entry.get('page')
 
 
-def _merge(mention: variants_pb2.Mention, entry: Mapping[str, Any]) -> None:
-    """Add one recorded entry to its mention: an occurrence, and any candidate the mention does not yet hold."""
+def _merge(
+    mention: variants_pb2.Mention,
+    entry: Mapping[str, Any],
+    dismissed_accessions: Sequence[variants_pb2.DismissedAccession],
+) -> None:
+    """Add one recorded entry to its mention: an occurrence, its dismissals, and candidates the mention lacks."""
     box = entry.get('box')
     mention.occurrences.add(
         line=entry.get('line'),
         page=entry.get('page'),
         box=variants_pb2.Box(**box) if box is not None else None,
         context=_CONTEXTS[entry['context']],
+        partner=entry['partner'],
     )
+    dismissed = {d.accession.partition('.')[0] for d in mention.dismissed_accessions}
+    for d in dismissed_accessions:
+        if d.accession.partition('.')[0] not in dismissed:
+            dismissed.add(d.accession.partition('.')[0])
+            mention.dismissed_accessions.append(d)
     held = {c.hgvs for c in mention.candidates}
     for c in entry['candidates']:
         if c['hgvs'] in held:
@@ -421,7 +498,8 @@ class Toolbox:
         self,
         references: variant_reference.References,
         *,
-        markdown: str | None,
+        rendering: str | None,
+        reads_rendering: bool,
         pdf_bytes: bytes | None,
         hits: Sequence[variant_scan.Hit] | None,
     ) -> None:
@@ -429,12 +507,18 @@ class Toolbox:
 
         Args:
             references: The reference stores.
-            markdown: The markdown the agent reads, whose lines it locates mentions by; None when it reads only pages.
+            rendering: The paper's markdown rendering, which the validation step reads the printed accessions from,
+                whether or not the agent reads it; None for a paper without one, which is offered no transcript_for.
+            reads_rendering: Whether the agent reads the rendering and locates mentions by its lines; otherwise it
+                reads only pages.
             pdf_bytes: The pdf the page viewer renders from, or None when the agent reads only markdown.
             hits: The scan's hits the agent must cover or dismiss, or None when it is given no scan.
         """
+        if reads_rendering and rendering is None:
+            raise ValueError('the agent cannot read a rendering the paper does not have')
         self._references = references
-        self._lines = markdown.split('\n') if markdown is not None else None
+        self._rendering = rendering
+        self._lines = rendering.split('\n') if reads_rendering and rendering is not None else None
         self._pdf_bytes = pdf_bytes
         self._hits = {hit.id: hit for hit in hits} if hits is not None else None
         self._dismissed: set[int] = set()
@@ -455,6 +539,8 @@ class Toolbox:
             'record_declarations': self._record_declarations,
             'record_mentions': self._record_mentions,
         }
+        if rendering is not None:
+            self._handlers['transcript_for'] = functools.partial(self._transcript_for, rendering=rendering)
         if pdf_bytes is not None:
             self._handlers['view_page'] = self._view_page
         if hits is not None:
@@ -470,7 +556,10 @@ class Toolbox:
         """
         return [
             *_TOOLS,
-            _record_mentions_tool(lines=self._lines is not None, pages=self._pdf_bytes is not None),
+            *([_TRANSCRIPT_FOR] if self._rendering is not None else []),
+            _record_mentions_tool(
+                lines=self._lines is not None, pages=self._pdf_bytes is not None, rendered=self._rendering is not None
+            ),
             *([_DISMISS_HITS] if self._hits is not None else []),
             *([_VIEW_PAGE] if self._pdf_bytes is not None else []),
         ]
@@ -526,6 +615,130 @@ class Toolbox:
                 }
             )
         return json.dumps(rows)
+
+    def _transcript_for(self, arguments: Mapping[str, Any], *, rendering: str) -> str:
+        given = {k: ''.join(arguments[k].split()) for k in ('c', 'p') if arguments[k] is not None}
+        if not given:
+            raise ToolInputError('give the c. change, the p. change printed with it, or both')
+        for kind, change in given.items():
+            if not change.startswith(f'{kind}.') or ':' in change:
+                raise ToolInputError(f'{kind}: give the {kind}. change as printed, without its accession')
+        symbol = self._references.current_symbol(arguments['gene'])
+        if symbol is None:
+            raise ToolInputError(f'{arguments["gene"]!r} names no single gene in the reference stores')
+        try:
+            placed = variant_validate.place(
+                arguments['gene'],
+                list(given.values()),
+                mention_set=self.mention_set,
+                dismissed=self._dismissals(arguments['dismissed']),
+                text=rendering,
+                references=self._references,
+            )
+        except ValueError as error:
+            raise ToolInputError(str(error)) from error
+        answer: dict[str, Any] = {}
+        for (kind, change), (mention, verdict) in zip(given.items(), placed, strict=True):
+            if verdict.HasField('chosen'):
+                anchor = verdict.candidates[verdict.chosen].anchor
+                answer[kind] = {
+                    'candidate': mention.candidates[verdict.chosen].hgvs,
+                    'on': _ANCHOR_NAMES[anchor],
+                }
+                continue
+            choice = 'ambiguous' if verdict.choice == variants_pb2.CHOICE_AMBIGUOUS else 'none'
+            answer[kind] = {'choice': choice, **self._placement_facts(symbol, kind, change)}
+        return json.dumps(answer)
+
+    def _dismissals(self, given: Sequence[Mapping[str, str]]) -> list[variants_pb2.DismissedAccession]:
+        """The dismissed accessions as recorded, one per accession; each must be one the paper states.
+
+        A dismissal covers every version of its accession. The paper states an accession it prints, one the agent
+        declared, and the protein of a transcript it prints.
+
+        Raises:
+            ToolInputError: An accession is malformed or one the paper does not state.
+        """
+        if not given:
+            return []
+        if self._rendering is None:
+            raise ToolInputError('this paper has no rendering, so no accession it prints can be dismissed')
+        stated = {a.base for a in variant_scan.printed_accessions(self._rendering)}
+        stated |= {r.accession.partition('.')[0] for r in self.mention_set.references}
+        for base in list(stated):
+            for held in self._references.held_versions(base):
+                protein = self._references.protein_of(held)
+                if protein is not None:
+                    stated.add(protein.partition('.')[0])
+        out: dict[str, variants_pb2.DismissedAccession] = {}
+        for d in given:
+            accession = d['accession'].strip()
+            if variant_validate.ACCESSION.fullmatch(accession) is None:
+                raise ToolInputError(f'{d["accession"]!r} is not an accession, such as NM_000123.4')
+            base = accession.partition('.')[0]
+            if base not in stated:
+                raise ToolInputError(f'{accession} is not an accession the paper prints or that you declared')
+            out.setdefault(base, variants_pb2.DismissedAccession(accession=accession, reason=d['reason']))
+        return list(out.values())
+
+    def _placement_facts(self, gene: str, kind: str, change: str) -> dict[str, Any]:
+        """Where a change holds among a gene's current transcripts or proteins, and for a c. change what MANE has."""
+        transcripts = self._references.transcripts(gene)
+        if kind == 'p':
+            proteins = dict.fromkeys(t.protein for t in transcripts if t.protein is not None)
+            return {'holds_on': [p for p in proteins if self._validates(f'{p}:{change}')]}
+        holds = []
+        for t in transcripts:
+            if self._validates(f'{t.accession}:{change}'):
+                holds.append({'transcript': t.accession, **self._lands(f'{t.accession}:{change}')})
+        facts: dict[str, Any] = {
+            'holds_on': holds,
+            'grch38_positions': len({h['grch38'] for h in holds if h['grch38'].startswith('NC_')}),
+        }
+        mane = next((t.accession for t in transcripts if t.mane_select), None)
+        if mane is None:
+            return facts
+        expression = f'{mane}:{change}'
+        facts['mane'] = {'transcript': mane, 'check': _OUTCOME_NAMES[self._references.check(expression).outcome]}
+        substitution = _SUBSTITUTION.match(change)
+        if substitution is None:
+            return facts
+        position, ref, alt = substitution[1], substitution[2], substitution[3]
+        c1 = self._references.cds_start(mane)
+        if position.isdigit() and c1 is not None:
+            try:
+                base = self._references.sequence(mane, int(position) + c1 - 1, int(position) + c1 - 1)
+            except (ValueError, weaver.HGVSError):
+                base = ''
+            if not base:
+                # Past the end of the transcript: the store reads no base there, and nothing holds there.
+                return facts
+            facts['mane']['base_at_position'] = base
+        complemented = f'{mane}:c.{position}{ref.translate(_COMPLEMENT)}>{alt.translate(_COMPLEMENT)}'
+        facts['complemented_on_mane'] = {
+            'candidate': complemented,
+            'check': _OUTCOME_NAMES[self._references.check(complemented).outcome],
+            **self._lands(complemented),
+        }
+        return facts
+
+    def _validates(self, expression: str) -> bool:
+        return self._references.check(expression).outcome == variants_pb2.OUTCOME_VALIDATED
+
+    def _lands(self, expression: str) -> dict[str, str]:
+        """The GRCh38 position a c. change projects to, and the protein change it predicts, each found apart."""
+        variant = weaver.parse(expression)
+        mapper = self._references.mapper(variant.ac)
+        try:
+            genomic = mapper.c_to_g(variant, None)
+            grch38 = genomic.format() if self._references.build_of(genomic.ac) == 'GRCh38' else 'not on GRCh38'
+        except (weaver.HGVSError, ValueError, KeyError):
+            grch38 = 'not projected'
+        try:
+            predicted = mapper.c_to_p(variant, None).format().partition(':')[2]
+        except (weaver.HGVSError, ValueError, KeyError):
+            predicted = 'not projected'
+        return {'grch38': grch38, 'predicts': predicted}
 
     def _held_versions(self, arguments: Mapping[str, Any]) -> str:
         return json.dumps(self._references.held_versions(arguments['accession']))
@@ -675,13 +888,21 @@ class Toolbox:
                 )
             if m.get('box') is not None and m.get('page') is None:
                 raise ToolInputError(f'{m["verbatim"]!r} has a box on no page: give the page it is on')
+            if m['partner'] is not None and ''.join(m['partner'].split()) == ''.join(m['verbatim'].split()):
+                raise ToolInputError(
+                    f'{m["verbatim"]!r} names itself as its partner: a partner is the verbatim of the other mention'
+                )
             if m['disposition'] == 'not_writable' and variant_scan.parses_as_hgvs(m['verbatim']):
                 raise ToolInputError(
                     f'{m["verbatim"]!r} parses as HGVS, so it is writable: write a candidate for it, whatever its '
                     'check says'
                 )
+        dismissals = [
+            self._dismissals(m['dismissed_accessions']) if self._rendering is not None else []
+            for m in arguments['mentions']
+        ]
         misplaced = [m for m in arguments['mentions'] if self._misplaced(m)]
-        for m in arguments['mentions']:
+        for m, dismissed in zip(arguments['mentions'], dismissals, strict=True):
             if self._misplaced(m):
                 continue
             printed = ''.join(m['verbatim'].split())
@@ -695,7 +916,7 @@ class Toolbox:
             if index is None:
                 self.mention_set.mentions.add(verbatim=m['verbatim'], gene=m['gene'], **_organism(m.get('species')))
                 index = self._by_key[key] = len(self.mention_set.mentions) - 1
-            _merge(self.mention_set.mentions[index], m)
+            _merge(self.mention_set.mentions[index], m, dismissed)
         recorded = f'recorded; {len(self.mention_set.mentions)} mentions so far{self._hits_left()}'
         if not misplaced:
             return recorded

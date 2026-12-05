@@ -28,7 +28,7 @@ _LOG = logging.getLogger(__name__)
 
 # A change to what the agent does that `harness_version` does not digest, such as how a tool words its result or how
 # the harness builds the first message, bumps this.
-_REVISION = '19'
+_REVISION = '22'
 MODEL = 'claude-sonnet-5-5'
 # Per turn. A turn that records a large table's mentions writes a long tool call.
 _MAX_TOKENS = 32_000
@@ -60,20 +60,17 @@ c. and its p. form, each printed string is its own mention, with its own candida
 and its position in separate cells (| 157 | Arg→His |), the verbatim is the two cells joined with a space: \
 157 Arg→His.
 
-First record the genome builds and numbering conventions the paper declares, and any reference sequence it names \
-that the printed-references table lacks (a GenBank accession, an accession broken across lines, a transcript named \
-only through a citation), each with the sentence that declares it, copied exactly (record_declarations).
+First record the genome builds and numbering conventions the paper declares, and any reference sequence it \
+names{whole} (a GenBank accession, an accession broken across lines, a transcript named only through a citation), \
+each with the sentence that declares it, copied exactly (record_declarations).
 
 Then write HGVS candidates for each mention and check them (check takes many at once):
 - Copy the mention exactly as printed into verbatim.
-- A candidate is a full expression with an accession: a c. change on a transcript, a p. change on a protein. After \
-the paper is a table of the transcript and protein accessions it prints, by gene, found by pattern, with the protein \
-each printed transcript encodes. It is a guide, not a rule: for a gene's variants, prefer an \
-accession the paper prints for that gene, and where it prints several, the one the variant's sentence or table names. \
-A variant the paper cites may be numbered on another transcript, and a check that disagrees on a printed accession is \
-a reason to try others. Otherwise use the gene's RefSeq MANE Select transcript or its protein (gene_transcripts), \
-then other RefSeq transcripts. Use an Ensembl accession only when the paper prints one, or when RefSeq has no \
-transcript that fits.
+- A candidate is a full expression with an accession: a c. change on a transcript, a p. change on a protein.\
+{printed} A single base holds on some transcript of most genes by chance, and chance matches \
+fall at scattered genome positions and predict protein changes other than the printed one. A change read off a cDNA \
+clone or a genome strand opposite the gene is printed with complemented bases at the transcript's position; written \
+with the transcript's bases, it is a strand rewrite.
 - A candidate states only the bases and residues the paper states. Never take a base or residue from \
 reference_sequence into a candidate: that would make the check circular. Where the paper states none, use the HGVS \
 form that omits it where HGVS allows; where HGVS requires one the paper does not give, write no candidate.
@@ -106,6 +103,9 @@ the same way, once per alternative.
 - Record every candidate you wrote for a mention, failed ones included, in the order written, each with the \
 rewrites that took the printed mention to it; mark a rewrite declared only if the paper states that convention.
 - flanking: if you located a position by a printed stretch of bases (find_sequence), give that stretch as printed.
+- partner: where the same place prints the variant at both levels, such as a table row's c. and p. changes, each \
+entry names the other's verbatim.
+- dismissed_accessions: the printed accessions that number none of the mention's changes, each with the reason.
 - disposition: has_candidates; not_writable (cannot be written in HGVS from what is stated; say why in reason); \
 registry (an rsID or a star allele); not_sequence_change (a karyotype, a repeat count, an eponym).
 - species: omit for a human variant; for a variant in another organism, one of the tool's listed names where it is \
@@ -126,7 +126,7 @@ An example, not from any paper. A results table has the row
 | P3 | ABC1 | c.1691G>A | p.(Arg564His) | heterozygous |
 
 and the discussion says "p.Arg564His was previously reported in two families [14]." Record three entries: \
-"c.1691G>A" and "p.(Arg564His)", each located at the row, with context observed; and \
+"c.1691G>A" and "p.(Arg564His)", each located at the row, with context observed, each the other's partner; and \
 "p.Arg564His", located at the discussion's sentence, with context cited. Later rows and \
 sentences printing any of these strings again are further entries for the same strings.
 
@@ -134,6 +134,17 @@ Be exhaustive. Record every row of every variant table and every occurrence in t
 and however repetitive they seem; never summarise, sample or stop early because a list is long. Work through a long \
 table in batches until its last row is recorded. When every mention is recorded, reply with a one-line summary and \
 stop."""
+
+# Facts the agent is given only where the paper has a rendering to read its printed accessions from.
+_WHOLE = ' other than as a RefSeq, Ensembl or LRG accession printed whole'
+_PRINTED = """\
+ The accession a change printed without one is named on is fixed, and transcript_for gives it: from the gene, the \
+change, the p. change printed with it, and the accessions the paper prints for the gene; the validation step chooses \
+the same way, and also weighs the paper's other mentions of the gene. After the paper is a table of the transcript \
+and protein accessions it prints, by gene, found by pattern, with the protein each printed transcript encodes. Each \
+one printed for a gene counts as numbering its variants, unless it is dismissed for a mention with the reason, such \
+as an expression construct, or an isoform the paper names for other variants. Where transcript_for gives no \
+candidate, it reports what the stores hold."""
 
 _SCAN = """\
 After the paper is a list of strings a pattern scan flagged in it, each with its number, its line in the markdown \
@@ -178,7 +189,7 @@ def harness_version(
         'effort': _EFFORT,
         'max_tokens': _MAX_TOKENS,
         'max_turns': _MAX_TURNS,
-        'prompts': [_SYSTEM, _SCAN, _LINES, _PAGES, _INSTRUCTION],
+        'prompts': [_SYSTEM, _WHOLE, _PRINTED, _SCAN, _LINES, _PAGES, _INSTRUCTION],
         'tools': variant_tools.surface() if tool_surface is None else list(tool_surface),
         'scan': variant_scan.surface() if scan_surface is None else list(scan_surface),
     }
@@ -355,7 +366,8 @@ async def extract(
         client: The Anthropic client the conversation runs on.
         references: The reference stores the tools read.
         reading: What the agent reads: the markdown, the pages, or both.
-        markdown: The paper's rendering, for a reading that includes it.
+        markdown: The paper's rendering, or None for a paper without one. A reading of pages alone still gets its
+            printed-accessions table and transcript_for.
         pdf_bytes: The paper's pdf, for a reading that includes pages; the page viewer is offered with it.
         tokens: Where each turn's usage is counted, whatever the outcome.
         model: The model to run.
@@ -376,13 +388,16 @@ async def extract(
     read_markdown = markdown if reading != 'pages' else None
     paper = await _paper_blocks(reading, markdown, pdf_bytes)
     hits = variant_scan.scan(read_markdown) if scan and read_markdown is not None else None
-    toolbox = variant_tools.Toolbox(references, markdown=read_markdown, pdf_bytes=viewer_pdf, hits=hits)
+    toolbox = variant_tools.Toolbox(
+        references, rendering=markdown, reads_rendering=read_markdown is not None, pdf_bytes=viewer_pdf, hits=hits
+    )
     first: list[Any] = [*paper]
-    if read_markdown is not None:
+    if markdown is not None:
         # Store reads, from gs:// in the worker: kept off the event loop the worker's other papers share.
-        table = await asyncio.to_thread(_printed_references, variant_scan.printed_accessions(read_markdown), references)
+        table = await asyncio.to_thread(_printed_references, variant_scan.printed_accessions(markdown), references)
         first.append({'type': 'text', 'text': table})
-    parts = [_SYSTEM]
+    rendered = markdown is not None
+    parts = [_SYSTEM.format(printed=_PRINTED if rendered else '', whole=_WHOLE if rendered else '')]
     if read_markdown is not None:
         parts.append(_LINES)
     if viewer_pdf is not None:

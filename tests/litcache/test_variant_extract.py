@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import io
 import re
 from collections.abc import Sequence
 
 import anthropic
+import pypdfium2
 import pytest
 
 from themis.litcache import ocr, variant_extract, variant_reference, variant_scan, variant_tools
@@ -128,6 +131,8 @@ def test_extract_holds_the_conversation_open_until_unwritten_mentions_are_comple
         'disposition': 'has_candidates',
         'reason': '',
         'candidates': [],
+        'partner': None,
+        'dismissed_accessions': [],
     }
     settled: dict[str, object] = {
         **unwritten,
@@ -198,22 +203,58 @@ def test_a_change_to_what_the_agent_is_given_is_a_new_harness_version() -> None:
 
 
 @pytest.mark.parametrize(
-    ('markdown', 'pdf_bytes', 'hits'),
+    ('rendering', 'reads_rendering', 'pdf_bytes', 'hits'),
     [
-        ('R337H', None, variant_scan.scan('R337H')),
-        ('R337H', None, None),
-        (None, b'%PDF', None),
-        ('R337H', b'%PDF', None),
-        ('R337H', b'%PDF', variant_scan.scan('R337H')),
+        ('R337H', True, None, variant_scan.scan('R337H')),
+        ('R337H', True, None, None),
+        (None, False, b'%PDF', None),
+        ('R337H', False, b'%PDF', None),
+        ('R337H', True, b'%PDF', None),
+        ('R337H', True, b'%PDF', variant_scan.scan('R337H')),
     ],
 )
 def test_every_offered_tool_definition_is_in_the_tool_surface(
     references: variant_reference.References,
-    markdown: str | None,
+    rendering: str | None,
+    reads_rendering: bool,
     pdf_bytes: bytes | None,
     hits: Sequence[variant_scan.Hit] | None,
 ) -> None:
     tool_surface = variant_tools.surface()
-    toolbox = variant_tools.Toolbox(references, markdown=markdown, pdf_bytes=pdf_bytes, hits=hits)
+    toolbox = variant_tools.Toolbox(
+        references, rendering=rendering, reads_rendering=reads_rendering, pdf_bytes=pdf_bytes, hits=hits
+    )
     for definition in toolbox.definitions:
         assert definition in tool_surface
+
+
+def _blank_page() -> bytes:
+    buffer = io.BytesIO()
+    with contextlib.closing(pypdfium2.PdfDocument.new()) as document:
+        document.new_page(612, 792)
+        document.save(buffer)
+    return buffer.getvalue()
+
+
+@pytest.mark.parametrize(('markdown', 'told'), [('VER1 on NM_000200.3.\n', True), (None, False)])
+def test_an_agent_reading_pages_is_told_the_printed_accessions_only_where_the_paper_has_a_rendering(
+    references: variant_reference.References, markdown: str | None, told: bool
+) -> None:
+    harness = anthropic_sse.Harness([_end_turn()])
+
+    async def run() -> None:
+        async with harness.client() as client:
+            await variant_extract.extract(
+                client=client,
+                references=references,
+                reading='pages',
+                markdown=markdown,
+                pdf_bytes=_blank_page(),
+                tokens=_Tokens(),
+            )
+
+    asyncio.run(run())
+
+    assert ('transcript_for gives it' in str(harness.requests[0].body['system'])) == told
+    assert ('accession printed whole' in str(harness.requests[0].body['system'])) == told
+    assert ('<printed_references>' in _opening_text(harness)) == told
