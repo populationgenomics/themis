@@ -45,6 +45,7 @@ class RewriteKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     REWRITE_KIND_VERSION_UPDATE: _ClassVar[RewriteKind]
     REWRITE_KIND_TRANSCRIPT_SPREAD: _ClassVar[RewriteKind]
     REWRITE_KIND_PRINTED_PARTNER: _ClassVar[RewriteKind]
+    REWRITE_KIND_STRAND: _ClassVar[RewriteKind]
 
 class Outcome(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
@@ -102,6 +103,7 @@ REWRITE_KIND_TRANSCRIPT_FIT: RewriteKind
 REWRITE_KIND_VERSION_UPDATE: RewriteKind
 REWRITE_KIND_TRANSCRIPT_SPREAD: RewriteKind
 REWRITE_KIND_PRINTED_PARTNER: RewriteKind
+REWRITE_KIND_STRAND: RewriteKind
 OUTCOME_UNSPECIFIED: Outcome
 OUTCOME_VALIDATED: Outcome
 OUTCOME_NOTHING_TO_CHECK: Outcome
@@ -212,19 +214,29 @@ class Box(_message.Message):
     def __init__(self, left: _Optional[float] = ..., top: _Optional[float] = ..., right: _Optional[float] = ..., bottom: _Optional[float] = ...) -> None: ...
 
 class Occurrence(_message.Message):
-    __slots__ = ("context", "line", "page", "box")
+    __slots__ = ("context", "line", "page", "box", "partner")
     CONTEXT_FIELD_NUMBER: _ClassVar[int]
     LINE_FIELD_NUMBER: _ClassVar[int]
     PAGE_FIELD_NUMBER: _ClassVar[int]
     BOX_FIELD_NUMBER: _ClassVar[int]
+    PARTNER_FIELD_NUMBER: _ClassVar[int]
     context: Context
     line: int
     page: int
     box: Box
-    def __init__(self, context: _Optional[_Union[Context, str]] = ..., line: _Optional[int] = ..., page: _Optional[int] = ..., box: _Optional[_Union[Box, _Mapping]] = ...) -> None: ...
+    partner: str
+    def __init__(self, context: _Optional[_Union[Context, str]] = ..., line: _Optional[int] = ..., page: _Optional[int] = ..., box: _Optional[_Union[Box, _Mapping]] = ..., partner: _Optional[str] = ...) -> None: ...
+
+class DismissedAccession(_message.Message):
+    __slots__ = ("accession", "reason")
+    ACCESSION_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    accession: str
+    reason: str
+    def __init__(self, accession: _Optional[str] = ..., reason: _Optional[str] = ...) -> None: ...
 
 class Mention(_message.Message):
-    __slots__ = ("verbatim", "gene", "disposition", "reason", "candidates", "occurrences", "known_species", "printed_species")
+    __slots__ = ("verbatim", "gene", "disposition", "reason", "candidates", "occurrences", "known_species", "printed_species", "dismissed_accessions")
     VERBATIM_FIELD_NUMBER: _ClassVar[int]
     GENE_FIELD_NUMBER: _ClassVar[int]
     DISPOSITION_FIELD_NUMBER: _ClassVar[int]
@@ -233,6 +245,7 @@ class Mention(_message.Message):
     OCCURRENCES_FIELD_NUMBER: _ClassVar[int]
     KNOWN_SPECIES_FIELD_NUMBER: _ClassVar[int]
     PRINTED_SPECIES_FIELD_NUMBER: _ClassVar[int]
+    DISMISSED_ACCESSIONS_FIELD_NUMBER: _ClassVar[int]
     verbatim: str
     gene: str
     disposition: Disposition
@@ -241,7 +254,8 @@ class Mention(_message.Message):
     occurrences: _containers.RepeatedCompositeFieldContainer[Occurrence]
     known_species: Species
     printed_species: str
-    def __init__(self, verbatim: _Optional[str] = ..., gene: _Optional[str] = ..., disposition: _Optional[_Union[Disposition, str]] = ..., reason: _Optional[str] = ..., candidates: _Optional[_Iterable[_Union[Candidate, _Mapping]]] = ..., occurrences: _Optional[_Iterable[_Union[Occurrence, _Mapping]]] = ..., known_species: _Optional[_Union[Species, str]] = ..., printed_species: _Optional[str] = ...) -> None: ...
+    dismissed_accessions: _containers.RepeatedCompositeFieldContainer[DismissedAccession]
+    def __init__(self, verbatim: _Optional[str] = ..., gene: _Optional[str] = ..., disposition: _Optional[_Union[Disposition, str]] = ..., reason: _Optional[str] = ..., candidates: _Optional[_Iterable[_Union[Candidate, _Mapping]]] = ..., occurrences: _Optional[_Iterable[_Union[Occurrence, _Mapping]]] = ..., known_species: _Optional[_Union[Species, str]] = ..., printed_species: _Optional[str] = ..., dismissed_accessions: _Optional[_Iterable[_Union[DismissedAccession, _Mapping]]] = ...) -> None: ...
 
 class Dismissal(_message.Message):
     __slots__ = ("text", "line", "reason")

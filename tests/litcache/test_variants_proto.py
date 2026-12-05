@@ -167,3 +167,26 @@ def test_a_candidate_has_an_anchor_exactly_when_it_parsed(
     else:
         with pytest.raises(protovalidate.ValidationError, match='anchor must be unspecified iff'):
             protovalidate.validate(verdict)
+
+
+def test_an_accession_dismissed_twice_for_one_mention_is_refused_whatever_its_versions() -> None:
+    mention = _mention(variants_pb2.DISPOSITION_HAS_CANDIDATES, candidates=1)
+    mention.dismissed_accessions.add(accession='NM_000002.1', reason='an expression construct')
+    protovalidate.validate(mention)
+    mention.dismissed_accessions.add(accession='NM_000002.2', reason='the construct again')
+    with pytest.raises(protovalidate.ValidationError, match='dismissed at most once'):
+        protovalidate.validate(mention)
+
+
+@pytest.mark.parametrize('accession', [' NM_000002.1', '.1', 'NM_000002.', 'NM 000002'])
+def test_a_dismissed_accession_that_is_no_accession_is_refused(accession: str) -> None:
+    dismissal = variants_pb2.DismissedAccession(accession=accession, reason='an expression construct')
+    with pytest.raises(protovalidate.ValidationError, match='accession'):
+        protovalidate.validate(dismissal)
+
+
+@pytest.mark.parametrize('partner', ['', '   '])
+def test_an_occurrence_naming_a_blank_partner_is_refused(partner: str) -> None:
+    occurrence = variants_pb2.Occurrence(line=1, context=variants_pb2.CONTEXT_OBSERVED, partner=partner)
+    with pytest.raises(protovalidate.ValidationError, match='partner'):
+        protovalidate.validate(occurrence)

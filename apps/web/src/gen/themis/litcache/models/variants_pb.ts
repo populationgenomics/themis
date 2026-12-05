@@ -23,6 +23,7 @@
 //         box          Box                             derived[]      Candidate
 //       candidates[j]  Candidate  ◄──── same j ─────── (j < n: the mention's own n candidates;
 //         rewrites[]   Rewrite                          j ≥ n: derived[j - n])
+//       dismissed_accessions[] DismissedAccession
 //                                                      chosen ─► an index j, when choice is CHOSEN
 //                                                      nucleotide_vrs_id, protein_vrs_id: the chosen allele
 //
@@ -44,7 +45,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file themis/litcache/models/variants.proto.
  */
 export const file_themis_litcache_models_variants: GenFile = /*@__PURE__*/
-  fileDesc("CiV0aGVtaXMvbGl0Y2FjaGUvbW9kZWxzL3ZhcmlhbnRzLnByb3RvEh90aGVtaXMubGl0Y2FjaGUubW9kZWxzLnZhcmlhbnRzIlkKHVZhcmlhbnRFeHRyYWN0aW9uQ29uc3RydWN0aW9uEhYKBW1vZGVsGAEgASgJQge6SARyAhABEiAKD2hhcm5lc3NfdmVyc2lvbhgCIAEoCUIHukgEcgIQASI/CgxTdG9yZVZlcnNpb24SFQoEbmFtZRgBIAEoCUIHukgEcgIQARIYCgdyZWxlYXNlGAIgASgJQge6SARyAhABIq0BCh1WYXJpYW50VmFsaWRhdGlvbkNvbnN0cnVjdGlvbhIfCg53ZWF2ZXJfdmVyc2lvbhgBIAEoCUIHukgEcgIQARJHCgZzdG9yZXMYAiADKAsyLS50aGVtaXMubGl0Y2FjaGUubW9kZWxzLnZhcmlhbnRzLlN0b3JlVmVyc2lvbkIIukgFkgECCAESIgoRdmFsaWRhdG9yX3ZlcnNpb24YAyABKAlCB7pIBHICEAEiZgoRRGVjbGFyZWRSZWZlcmVuY2USGgoJYWNjZXNzaW9uGAEgASgJQge6SARyAhABEhEKBGdlbmUYAiABKAlIAIgBARIZCghzZW50ZW5jZRgDIAEoCUIHukgEcgIQAUIHCgVfZ2VuZSJCCg1EZWNsYXJlZEJ1aWxkEhYKBWJ1aWxkGAEgASgJQge6SARyAhABEhkKCHNlbnRlbmNlGAIgASgJQge6SARyAhABIksKEkRlY2xhcmVkQ29udmVudGlvbhIRCgRnZW5lGAEgASgJSACIAQESGQoIc2VudGVuY2UYAiABKAlCB7pIBHICEAFCBwoFX2dlbmUi4wIKB1Jld3JpdGUSRgoEa2luZBgBIAEoDjIsLnRoZW1pcy5saXRjYWNoZS5tb2RlbHMudmFyaWFudHMuUmV3cml0ZUtpbmRCCrpIB4IBBBABIAASEAoIZGVjbGFyZWQYAiABKAgSDAoEbm90ZRgDIAEoCRITCgZzb3VyY2UYBCABKAlIAIgBATrPAbpIywEayAEKGnJld3JpdGUuZGVyaXZlZF9oYXNfc291cmNlEnhhIHJld3JpdGUgdGhlIHZhbGlkYXRpb24gc3RlcCBtYWRlIChUUkFOU0NSSVBUX0ZJVCwgVkVSU0lPTl9VUERBVEUsIFRSQU5TQ1JJUFRfU1BSRUFELCBQUklOVEVEX1BBUlRORVIpIG5hbWVzIGl0cyBzb3VyY2UaMCEodGhpcy5raW5kIGluIFs0LCA1LCA2LCA3XSkgfHwgaGFzKHRoaXMuc291cmNlKUIJCgdfc291cmNlIoIBCglDYW5kaWRhdGUSFQoEaGd2cxgBIAEoCUIHukgEcgIQARI6CghyZXdyaXRlcxgCIAMoCzIoLnRoZW1pcy5saXRjYWNoZS5tb2RlbHMudmFyaWFudHMuUmV3cml0ZRIVCghmbGFua2luZxgDIAEoCUgAiAEBQgsKCV9mbGFua2luZyL4AQoDQm94Eh0KBGxlZnQYASABKAJCD7pIDAoKHQAAgD8tAAAAABIcCgN0b3AYAiABKAJCD7pIDAoKHQAAgD8tAAAAABIeCgVyaWdodBgDIAEoAkIPukgMCgodAACAPy0AAAAAEh8KBmJvdHRvbRgEIAEoAkIPukgMCgodAACAPy0AAAAAOnO6SHAabgoLYm94Lm9yZGVyZWQSLWEgYm94IG11c3QgaGF2ZSBsZWZ0IDwgcmlnaHQgYW5kIHRvcCA8IGJvdHRvbRowdGhpcy5sZWZ0IDwgdGhpcy5yaWdodCAmJiB0aGlzLnRvcCA8IHRoaXMuYm90dG9tIrIDCgpPY2N1cnJlbmNlEkUKB2NvbnRleHQYASABKA4yKC50aGVtaXMubGl0Y2FjaGUubW9kZWxzLnZhcmlhbnRzLkNvbnRleHRCCrpIB4IBBBABIAASGgoEbGluZRgCIAEoBUIHukgEGgIgAEgAiAEBEhoKBHBhZ2UYAyABKAVCB7pIBBoCIABIAYgBARIxCgNib3gYBCABKAsyJC50aGVtaXMubGl0Y2FjaGUubW9kZWxzLnZhcmlhbnRzLkJveDrfAbpI2wEafAoSb2NjdXJyZW5jZS5sb2NhdGVkEkRhbiBvY2N1cnJlbmNlIG5hbWVzIGl0cyBsaW5lIG9yLCBmYWlsaW5nIHRoYXQsIGl0cyBwYWdlOiBleGFjdGx5IG9uZRogaGFzKHRoaXMubGluZSkgIT0gaGFzKHRoaXMucGFnZSkaWwoYb2NjdXJyZW5jZS5ib3hfb25fYV9wYWdlEh1hIGJveCBuZWVkcyB0aGUgcGFnZSBpdCBpcyBvbhogIWhhcyh0aGlzLmJveCkgfHwgaGFzKHRoaXMucGFnZSlCBwoFX2xpbmVCBwoFX3BhZ2UiigUKB01lbnRpb24SGQoIdmVyYmF0aW0YASABKAlCB7pIBHICEAESEQoEZ2VuZRgCIAEoCUgBiAEBEk0KC2Rpc3Bvc2l0aW9uGAMgASgOMiwudGhlbWlzLmxpdGNhY2hlLm1vZGVscy52YXJpYW50cy5EaXNwb3NpdGlvbkIKukgHggEEEAEgABIOCgZyZWFzb24YBCABKAkSPgoKY2FuZGlkYXRlcxgFIAMoCzIqLnRoZW1pcy5saXRjYWNoZS5tb2RlbHMudmFyaWFudHMuQ2FuZGlkYXRlEkoKC29jY3VycmVuY2VzGAcgAygLMisudGhlbWlzLmxpdGNhY2hlLm1vZGVscy52YXJpYW50cy5PY2N1cnJlbmNlQgi6SAWSAQIIARJNCg1rbm93bl9zcGVjaWVzGAggASgOMigudGhlbWlzLmxpdGNhY2hlLm1vZGVscy52YXJpYW50cy5TcGVjaWVzQgq6SAeCAQQQASAASAASIgoPcHJpbnRlZF9zcGVjaWVzGAkgASgJQge6SARyAhABSAA6xwG6SMMBGsABChttZW50aW9uLnVud3JpdGFibGVfc2F5c193aHkSVWEgZGlzcG9zaXRpb24gb3RoZXIgdGhhbiBIQVNfQ0FORElEQVRFUyAoPTEpIGdpdmVzIGEgcmVhc29uIGFuZCBjYXJyaWVzIG5vIGNhbmRpZGF0ZXMaSnRoaXMuZGlzcG9zaXRpb24gPT0gMSB8fCAodGhpcy5yZWFzb24gIT0gJycgJiYgc2l6ZSh0aGlzLmNhbmRpZGF0ZXMpID09IDApQhEKCG9yZ2FuaXNtEgW6SAIIAUIHCgVfZ2VuZUoECAYQB1IHc3BlY2llcyJSCglEaXNtaXNzYWwSFQoEdGV4dBgBIAEoCUIHukgEcgIQARIVCgRsaW5lGAIgASgFQge6SAQaAiAAEhcKBnJlYXNvbhgDIAEoCUIHukgEcgIQASLaAgoKTWVudGlvblNldBJGCgpyZWZlcmVuY2VzGAEgAygLMjIudGhlbWlzLmxpdGNhY2hlLm1vZGVscy52YXJpYW50cy5EZWNsYXJlZFJlZmVyZW5jZRI+CgZidWlsZHMYAiADKAsyLi50aGVtaXMubGl0Y2FjaGUubW9kZWxzLnZhcmlhbnRzLkRlY2xhcmVkQnVpbGQSSAoLY29udmVudGlvbnMYAyADKAsyMy50aGVtaXMubGl0Y2FjaGUubW9kZWxzLnZhcmlhbnRzLkRlY2xhcmVkQ29udmVudGlvbhI6CghtZW50aW9ucxgEIAMoCzIoLnRoZW1pcy5saXRjYWNoZS5tb2RlbHMudmFyaWFudHMuTWVudGlvbhI+CgpkaXNtaXNzYWxzGAUgAygLMioudGhlbWlzLmxpdGNhY2hlLm1vZGVscy52YXJpYW50cy5EaXNtaXNzYWwizAIKEENhbmRpZGF0ZVZlcmRpY3QSRQoHb3V0Y29tZRgBIAEoDjIoLnRoZW1pcy5saXRjYWNoZS5tb2RlbHMudmFyaWFudHMuT3V0Y29tZUIKukgHggEEEAEgABJBCgZhbmNob3IYAiABKA4yJy50aGVtaXMubGl0Y2FjaGUubW9kZWxzLnZhcmlhbnRzLkFuY2hvckIIukgFggECEAESDgoGZGV0YWlsGAMgASgJOp0BukiZARqWAQolY2FuZGlkYXRlX3ZlcmRpY3QuYW5jaG9yZWRfaWZmX3BhcnNlZBJCYW5jaG9yIG11c3QgYmUgdW5zcGVjaWZpZWQgaWZmIG91dGNvbWUgaXMgT1VUQ09NRV9VTlBBUlNFQUJMRSAoPTUpGikodGhpcy5vdXRjb21lID09IDUpID09ICh0aGlzLmFuY2hvciA9PSAwKSLKCQoOTWVudGlvblZlcmRpY3QSRQoKY2FuZGlkYXRlcxgBIAMoCzIxLnRoZW1pcy5saXRjYWNoZS5tb2RlbHMudmFyaWFudHMuQ2FuZGlkYXRlVmVyZGljdBJDCgZjaG9pY2UYAiABKA4yJy50aGVtaXMubGl0Y2FjaGUubW9kZWxzLnZhcmlhbnRzLkNob2ljZUIKukgHggEEEAEgABIcCgZjaG9zZW4YAyABKAVCB7pIBBoCKABIAIgBARItChFudWNsZW90aWRlX3Zyc19pZBgEIAEoCUINukgKcgg6BmdhNGdoOkgBiAEBEioKDnByb3RlaW5fdnJzX2lkGAUgASgJQg26SApyCDoGZ2E0Z2g6SAKIAQESOwoHZGVyaXZlZBgGIAMoCzIqLnRoZW1pcy5saXRjYWNoZS5tb2RlbHMudmFyaWFudHMuQ2FuZGlkYXRlOsEGuki9BhqAAQohbWVudGlvbl92ZXJkaWN0LmNob3Nlbl9pZmZfY2hvc2VuEjNjaG9zZW4gbXVzdCBiZSBzZXQgaWZmIGNob2ljZSBpcyBDSE9JQ0VfQ0hPU0VOICg9MSkaJih0aGlzLmNob2ljZSA9PSAxKSA9PSBoYXModGhpcy5jaG9zZW4pGn4KH21lbnRpb25fdmVyZGljdC5jaG9zZW5faW5fcmFuZ2USIWNob3NlbiBtdXN0IGluZGV4IGludG8gY2FuZGlkYXRlcxo4IWhhcyh0aGlzLmNob3NlbikgfHwgdGhpcy5jaG9zZW4gPCBzaXplKHRoaXMuY2FuZGlkYXRlcykadQofbWVudGlvbl92ZXJkaWN0LmRlcml2ZWRfY292ZXJlZBIlZXZlcnkgZGVyaXZlZCBjYW5kaWRhdGUgaGFzIGEgdmVyZGljdBorc2l6ZSh0aGlzLmNhbmRpZGF0ZXMpID49IHNpemUodGhpcy5kZXJpdmVkKRqvAQokbWVudGlvbl92ZXJkaWN0LnZyc19vbmx5X3doZW5fY2hvc2VuEjZWUlMgaWRzIGFyZSBzZXQgb25seSB3aGVuIGNob2ljZSBpcyBDSE9JQ0VfQ0hPU0VOICg9MSkaT3RoaXMuY2hvaWNlID09IDEgfHwgKCFoYXModGhpcy5udWNsZW90aWRlX3Zyc19pZCkgJiYgIWhhcyh0aGlzLnByb3RlaW5fdnJzX2lkKSkajgIKKm1lbnRpb25fdmVyZGljdC50aWVfYnJlYWtfb25seV93aGVuX2Nob3NlbhI9QU5DSE9SX1RJRV9CUkVBSyAoPTkpIGlzIG9uIHRoZSBjaG9zZW4gY2FuZGlkYXRlIGFuZCBubyBvdGhlchqgAXRoaXMuY2FuZGlkYXRlcy5maWx0ZXIoYywgYy5hbmNob3IgPT0gOSkuc2l6ZSgpID09IChoYXModGhpcy5jaG9zZW4pICYmIHRoaXMuY2hvc2VuIDwgc2l6ZSh0aGlzLmNhbmRpZGF0ZXMpICYmIHRoaXMuY2FuZGlkYXRlc1t0aGlzLmNob3Nlbl0uYW5jaG9yID09IDkgPyAxIDogMClCCQoHX2Nob3NlbkIUChJfbnVjbGVvdGlkZV92cnNfaWRCEQoPX3Byb3RlaW5fdnJzX2lkIk0KCFZlcmRpY3RzEkEKCG1lbnRpb25zGAEgAygLMi8udGhlbWlzLmxpdGNhY2hlLm1vZGVscy52YXJpYW50cy5NZW50aW9uVmVyZGljdCqnAQoLRGlzcG9zaXRpb24SGwoXRElTUE9TSVRJT05fVU5TUEVDSUZJRUQQABIeChpESVNQT1NJVElPTl9IQVNfQ0FORElEQVRFUxABEhwKGERJU1BPU0lUSU9OX05PVF9XUklUQUJMRRACEhgKFERJU1BPU0lUSU9OX1JFR0lTVFJZEAMSIwofRElTUE9TSVRJT05fTk9UX1NFUVVFTkNFX0NIQU5HRRAEKr8BCgdTcGVjaWVzEhcKE1NQRUNJRVNfVU5TUEVDSUZJRUQQABIaChVTUEVDSUVTX0JVRERJTkdfWUVBU1QQxCYSFQoQU1BFQ0lFU19ORU1BVE9ERRDfMBIWChFTUEVDSUVTX0ZSVUlUX0ZMWRC7OBIWChFTUEVDSUVTX1pFQlJBRklTSBCTPhISCg1TUEVDSUVTX0hVTUFOEIZLEhIKDVNQRUNJRVNfTU9VU0UQ6k4SEAoLU1BFQ0lFU19SQVQQhE8qeAoHQ29udGV4dBIXChNDT05URVhUX1VOU1BFQ0lGSUVEEAASFAoQQ09OVEVYVF9PQlNFUlZFRBABEhEKDUNPTlRFWFRfQ0lURUQQAhIWChJDT05URVhUX0VOR0lORUVSRUQQAxITCg9DT05URVhUX1VOQ0xFQVIQBCqGAgoLUmV3cml0ZUtpbmQSHAoYUkVXUklURV9LSU5EX1VOU1BFQ0lGSUVEEAASGQoVUkVXUklURV9LSU5EX05PVEFUSU9OEAESGgoWUkVXUklURV9LSU5EX05VTUJFUklORxACEhoKFlJFV1JJVEVfS0lORF9SRUZFUkVOQ0UQAxIfChtSRVdSSVRFX0tJTkRfVFJBTlNDUklQVF9GSVQQBBIfChtSRVdSSVRFX0tJTkRfVkVSU0lPTl9VUERBVEUQBRIiCh5SRVdSSVRFX0tJTkRfVFJBTlNDUklQVF9TUFJFQUQQBhIgChxSRVdSSVRFX0tJTkRfUFJJTlRFRF9QQVJUTkVSEAcq6AEKB091dGNvbWUSFwoTT1VUQ09NRV9VTlNQRUNJRklFRBAAEhUKEU9VVENPTUVfVkFMSURBVEVEEAESHAoYT1VUQ09NRV9OT1RISU5HX1RPX0NIRUNLEAISHwobT1VUQ09NRV9SRUZFUkVOQ0VfRElTQUdSRUVTEAMSFwoTT1VUQ09NRV9OT1RfQ0hFQ0tFRBAEEhcKE09VVENPTUVfVU5QQVJTRUFCTEUQBRIeChpPVVRDT01FX1JFRkVSRU5DRV9OT1RfSEVMRBAGEhwKGE9VVENPTUVfUkVWRVJTRVNfUFJJTlRFRBAHKpACCgZBbmNob3ISFgoSQU5DSE9SX1VOU1BFQ0lGSUVEEAASGwoXQU5DSE9SX1NUQVRFRF9BQ0NFU1NJT04QARIPCgtBTkNIT1JfTUFORRACEh8KG0FOQ0hPUl9HRU5PTUlDX1NUQVRFRF9CVUlMRBADEh8KG0FOQ0hPUl9TVEFURURfT1RIRVJfVkVSU0lPThAEEhMKD0FOQ0hPUl9GTEFOS0lORxAFEhsKF0FOQ0hPUl9PVEhFUl9UUkFOU0NSSVBUEAYSIQodQU5DSE9SX0dFTk9NSUNfVU5TVEFURURfQlVJTEQQBxITCg9BTkNIT1JfR0VORV9GSVQQCBIUChBBTkNIT1JfVElFX0JSRUFLEAkqWgoGQ2hvaWNlEhYKEkNIT0lDRV9VTlNQRUNJRklFRBAAEhEKDUNIT0lDRV9DSE9TRU4QARIUChBDSE9JQ0VfQU1CSUdVT1VTEAISDwoLQ0hPSUNFX05PTkUQA2IGcHJvdG8z", [file_buf_validate_validate]);
+  fileDesc("CiV0aGVtaXMvbGl0Y2FjaGUvbW9kZWxzL3ZhcmlhbnRzLnByb3RvEh90aGVtaXMubGl0Y2FjaGUubW9kZWxzLnZhcmlhbnRzIlkKHVZhcmlhbnRFeHRyYWN0aW9uQ29uc3RydWN0aW9uEhYKBW1vZGVsGAEgASgJQge6SARyAhABEiAKD2hhcm5lc3NfdmVyc2lvbhgCIAEoCUIHukgEcgIQASI/CgxTdG9yZVZlcnNpb24SFQoEbmFtZRgBIAEoCUIHukgEcgIQARIYCgdyZWxlYXNlGAIgASgJQge6SARyAhABIq0BCh1WYXJpYW50VmFsaWRhdGlvbkNvbnN0cnVjdGlvbhIfCg53ZWF2ZXJfdmVyc2lvbhgBIAEoCUIHukgEcgIQARJHCgZzdG9yZXMYAiADKAsyLS50aGVtaXMubGl0Y2FjaGUubW9kZWxzLnZhcmlhbnRzLlN0b3JlVmVyc2lvbkIIukgFkgECCAESIgoRdmFsaWRhdG9yX3ZlcnNpb24YAyABKAlCB7pIBHICEAEiZgoRRGVjbGFyZWRSZWZlcmVuY2USGgoJYWNjZXNzaW9uGAEgASgJQge6SARyAhABEhEKBGdlbmUYAiABKAlIAIgBARIZCghzZW50ZW5jZRgDIAEoCUIHukgEcgIQAUIHCgVfZ2VuZSJCCg1EZWNsYXJlZEJ1aWxkEhYKBWJ1aWxkGAEgASgJQge6SARyAhABEhkKCHNlbnRlbmNlGAIgASgJQge6SARyAhABIksKEkRlY2xhcmVkQ29udmVudGlvbhIRCgRnZW5lGAEgASgJSACIAQESGQoIc2VudGVuY2UYAiABKAlCB7pIBHICEAFCBwoFX2dlbmUi4wIKB1Jld3JpdGUSRgoEa2luZBgBIAEoDjIsLnRoZW1pcy5saXRjYWNoZS5tb2RlbHMudmFyaWFudHMuUmV3cml0ZUtpbmRCCrpIB4IBBBABIAASEAoIZGVjbGFyZWQYAiABKAgSDAoEbm90ZRgDIAEoCRITCgZzb3VyY2UYBCABKAlIAIgBATrPAbpIywEayAEKGnJld3JpdGUuZGVyaXZlZF9oYXNfc291cmNlEnhhIHJld3JpdGUgdGhlIHZhbGlkYXRpb24gc3RlcCBtYWRlIChUUkFOU0NSSVBUX0ZJVCwgVkVSU0lPTl9VUERBVEUsIFRSQU5TQ1JJUFRfU1BSRUFELCBQUklOVEVEX1BBUlRORVIpIG5hbWVzIGl0cyBzb3VyY2UaMCEodGhpcy5raW5kIGluIFs0LCA1LCA2LCA3XSkgfHwgaGFzKHRoaXMuc291cmNlKUIJCgdfc291cmNlIoIBCglDYW5kaWRhdGUSFQoEaGd2cxgBIAEoCUIHukgEcgIQARI6CghyZXdyaXRlcxgCIAMoCzIoLnRoZW1pcy5saXRjYWNoZS5tb2RlbHMudmFyaWFudHMuUmV3cml0ZRIVCghmbGFua2luZxgDIAEoCUgAiAEBQgsKCV9mbGFua2luZyL4AQoDQm94Eh0KBGxlZnQYASABKAJCD7pIDAoKHQAAgD8tAAAAABIcCgN0b3AYAiABKAJCD7pIDAoKHQAAgD8tAAAAABIeCgVyaWdodBgDIAEoAkIPukgMCgodAACAPy0AAAAAEh8KBmJvdHRvbRgEIAEoAkIPukgMCgodAACAPy0AAAAAOnO6SHAabgoLYm94Lm9yZGVyZWQSLWEgYm94IG11c3QgaGF2ZSBsZWZ0IDwgcmlnaHQgYW5kIHRvcCA8IGJvdHRvbRowdGhpcy5sZWZ0IDwgdGhpcy5yaWdodCAmJiB0aGlzLnRvcCA8IHRoaXMuYm90dG9tIt8DCgpPY2N1cnJlbmNlEkUKB2NvbnRleHQYASABKA4yKC50aGVtaXMubGl0Y2FjaGUubW9kZWxzLnZhcmlhbnRzLkNvbnRleHRCCrpIB4IBBBABIAASGgoEbGluZRgCIAEoBUIHukgEGgIgAEgAiAEBEhoKBHBhZ2UYAyABKAVCB7pIBBoCIABIAYgBARIxCgNib3gYBCABKAsyJC50aGVtaXMubGl0Y2FjaGUubW9kZWxzLnZhcmlhbnRzLkJveBIfCgdwYXJ0bmVyGAUgASgJQgm6SAZyBDICXFNIAogBATrfAbpI2wEafAoSb2NjdXJyZW5jZS5sb2NhdGVkEkRhbiBvY2N1cnJlbmNlIG5hbWVzIGl0cyBsaW5lIG9yLCBmYWlsaW5nIHRoYXQsIGl0cyBwYWdlOiBleGFjdGx5IG9uZRogaGFzKHRoaXMubGluZSkgIT0gaGFzKHRoaXMucGFnZSkaWwoYb2NjdXJyZW5jZS5ib3hfb25fYV9wYWdlEh1hIGJveCBuZWVkcyB0aGUgcGFnZSBpdCBpcyBvbhogIWhhcyh0aGlzLmJveCkgfHwgaGFzKHRoaXMucGFnZSlCBwoFX2xpbmVCBwoFX3BhZ2VCCgoIX3BhcnRuZXIiawoSRGlzbWlzc2VkQWNjZXNzaW9uEjwKCWFjY2Vzc2lvbhgBIAEoCUIpukgmciQyIl5bQS1aYS16XVtBLVphLXowLTlfXSooXC5bMC05XSspPyQSFwoGcmVhc29uGAIgASgJQge6SARyAhABIvsGCgdNZW50aW9uEhkKCHZlcmJhdGltGAEgASgJQge6SARyAhABEhEKBGdlbmUYAiABKAlIAYgBARJNCgtkaXNwb3NpdGlvbhgDIAEoDjIsLnRoZW1pcy5saXRjYWNoZS5tb2RlbHMudmFyaWFudHMuRGlzcG9zaXRpb25CCrpIB4IBBBABIAASDgoGcmVhc29uGAQgASgJEj4KCmNhbmRpZGF0ZXMYBSADKAsyKi50aGVtaXMubGl0Y2FjaGUubW9kZWxzLnZhcmlhbnRzLkNhbmRpZGF0ZRJKCgtvY2N1cnJlbmNlcxgHIAMoCzIrLnRoZW1pcy5saXRjYWNoZS5tb2RlbHMudmFyaWFudHMuT2NjdXJyZW5jZUIIukgFkgECCAESTQoNa25vd25fc3BlY2llcxgIIAEoDjIoLnRoZW1pcy5saXRjYWNoZS5tb2RlbHMudmFyaWFudHMuU3BlY2llc0IKukgHggEEEAEgAEgAEiIKD3ByaW50ZWRfc3BlY2llcxgJIAEoCUIHukgEcgIQAUgAEu4BChRkaXNtaXNzZWRfYWNjZXNzaW9ucxgKIAMoCzIzLnRoZW1pcy5saXRjYWNoZS5tb2RlbHMudmFyaWFudHMuRGlzbWlzc2VkQWNjZXNzaW9uQpoBukiWAboBkgEKFm1lbnRpb24uZGlzbWlzc2VkX29uY2USR2FuIGFjY2Vzc2lvbiBpcyBkaXNtaXNzZWQgYXQgbW9zdCBvbmNlLCB3aGF0ZXZlciB2ZXJzaW9uIGl0IGlzIGdpdmVuIGF0Gi90aGlzLm1hcChkLCBkLmFjY2Vzc2lvbi5zcGxpdCgnLicpWzBdKS51bmlxdWUoKTrHAbpIwwEawAEKG21lbnRpb24udW53cml0YWJsZV9zYXlzX3doeRJVYSBkaXNwb3NpdGlvbiBvdGhlciB0aGFuIEhBU19DQU5ESURBVEVTICg9MSkgZ2l2ZXMgYSByZWFzb24gYW5kIGNhcnJpZXMgbm8gY2FuZGlkYXRlcxpKdGhpcy5kaXNwb3NpdGlvbiA9PSAxIHx8ICh0aGlzLnJlYXNvbiAhPSAnJyAmJiBzaXplKHRoaXMuY2FuZGlkYXRlcykgPT0gMClCEQoIb3JnYW5pc20SBbpIAggBQgcKBV9nZW5lSgQIBhAHUgdzcGVjaWVzIlIKCURpc21pc3NhbBIVCgR0ZXh0GAEgASgJQge6SARyAhABEhUKBGxpbmUYAiABKAVCB7pIBBoCIAASFwoGcmVhc29uGAMgASgJQge6SARyAhABItoCCgpNZW50aW9uU2V0EkYKCnJlZmVyZW5jZXMYASADKAsyMi50aGVtaXMubGl0Y2FjaGUubW9kZWxzLnZhcmlhbnRzLkRlY2xhcmVkUmVmZXJlbmNlEj4KBmJ1aWxkcxgCIAMoCzIuLnRoZW1pcy5saXRjYWNoZS5tb2RlbHMudmFyaWFudHMuRGVjbGFyZWRCdWlsZBJICgtjb252ZW50aW9ucxgDIAMoCzIzLnRoZW1pcy5saXRjYWNoZS5tb2RlbHMudmFyaWFudHMuRGVjbGFyZWRDb252ZW50aW9uEjoKCG1lbnRpb25zGAQgAygLMigudGhlbWlzLmxpdGNhY2hlLm1vZGVscy52YXJpYW50cy5NZW50aW9uEj4KCmRpc21pc3NhbHMYBSADKAsyKi50aGVtaXMubGl0Y2FjaGUubW9kZWxzLnZhcmlhbnRzLkRpc21pc3NhbCLMAgoQQ2FuZGlkYXRlVmVyZGljdBJFCgdvdXRjb21lGAEgASgOMigudGhlbWlzLmxpdGNhY2hlLm1vZGVscy52YXJpYW50cy5PdXRjb21lQgq6SAeCAQQQASAAEkEKBmFuY2hvchgCIAEoDjInLnRoZW1pcy5saXRjYWNoZS5tb2RlbHMudmFyaWFudHMuQW5jaG9yQgi6SAWCAQIQARIOCgZkZXRhaWwYAyABKAk6nQG6SJkBGpYBCiVjYW5kaWRhdGVfdmVyZGljdC5hbmNob3JlZF9pZmZfcGFyc2VkEkJhbmNob3IgbXVzdCBiZSB1bnNwZWNpZmllZCBpZmYgb3V0Y29tZSBpcyBPVVRDT01FX1VOUEFSU0VBQkxFICg9NSkaKSh0aGlzLm91dGNvbWUgPT0gNSkgPT0gKHRoaXMuYW5jaG9yID09IDApIsoJCg5NZW50aW9uVmVyZGljdBJFCgpjYW5kaWRhdGVzGAEgAygLMjEudGhlbWlzLmxpdGNhY2hlLm1vZGVscy52YXJpYW50cy5DYW5kaWRhdGVWZXJkaWN0EkMKBmNob2ljZRgCIAEoDjInLnRoZW1pcy5saXRjYWNoZS5tb2RlbHMudmFyaWFudHMuQ2hvaWNlQgq6SAeCAQQQASAAEhwKBmNob3NlbhgDIAEoBUIHukgEGgIoAEgAiAEBEi0KEW51Y2xlb3RpZGVfdnJzX2lkGAQgASgJQg26SApyCDoGZ2E0Z2g6SAGIAQESKgoOcHJvdGVpbl92cnNfaWQYBSABKAlCDbpICnIIOgZnYTRnaDpIAogBARI7CgdkZXJpdmVkGAYgAygLMioudGhlbWlzLmxpdGNhY2hlLm1vZGVscy52YXJpYW50cy5DYW5kaWRhdGU6wQa6SL0GGoABCiFtZW50aW9uX3ZlcmRpY3QuY2hvc2VuX2lmZl9jaG9zZW4SM2Nob3NlbiBtdXN0IGJlIHNldCBpZmYgY2hvaWNlIGlzIENIT0lDRV9DSE9TRU4gKD0xKRomKHRoaXMuY2hvaWNlID09IDEpID09IGhhcyh0aGlzLmNob3NlbikafgofbWVudGlvbl92ZXJkaWN0LmNob3Nlbl9pbl9yYW5nZRIhY2hvc2VuIG11c3QgaW5kZXggaW50byBjYW5kaWRhdGVzGjghaGFzKHRoaXMuY2hvc2VuKSB8fCB0aGlzLmNob3NlbiA8IHNpemUodGhpcy5jYW5kaWRhdGVzKRp1Ch9tZW50aW9uX3ZlcmRpY3QuZGVyaXZlZF9jb3ZlcmVkEiVldmVyeSBkZXJpdmVkIGNhbmRpZGF0ZSBoYXMgYSB2ZXJkaWN0GitzaXplKHRoaXMuY2FuZGlkYXRlcykgPj0gc2l6ZSh0aGlzLmRlcml2ZWQpGq8BCiRtZW50aW9uX3ZlcmRpY3QudnJzX29ubHlfd2hlbl9jaG9zZW4SNlZSUyBpZHMgYXJlIHNldCBvbmx5IHdoZW4gY2hvaWNlIGlzIENIT0lDRV9DSE9TRU4gKD0xKRpPdGhpcy5jaG9pY2UgPT0gMSB8fCAoIWhhcyh0aGlzLm51Y2xlb3RpZGVfdnJzX2lkKSAmJiAhaGFzKHRoaXMucHJvdGVpbl92cnNfaWQpKRqOAgoqbWVudGlvbl92ZXJkaWN0LnRpZV9icmVha19vbmx5X3doZW5fY2hvc2VuEj1BTkNIT1JfVElFX0JSRUFLICg9OSkgaXMgb24gdGhlIGNob3NlbiBjYW5kaWRhdGUgYW5kIG5vIG90aGVyGqABdGhpcy5jYW5kaWRhdGVzLmZpbHRlcihjLCBjLmFuY2hvciA9PSA5KS5zaXplKCkgPT0gKGhhcyh0aGlzLmNob3NlbikgJiYgdGhpcy5jaG9zZW4gPCBzaXplKHRoaXMuY2FuZGlkYXRlcykgJiYgdGhpcy5jYW5kaWRhdGVzW3RoaXMuY2hvc2VuXS5hbmNob3IgPT0gOSA/IDEgOiAwKUIJCgdfY2hvc2VuQhQKEl9udWNsZW90aWRlX3Zyc19pZEIRCg9fcHJvdGVpbl92cnNfaWQiTQoIVmVyZGljdHMSQQoIbWVudGlvbnMYASADKAsyLy50aGVtaXMubGl0Y2FjaGUubW9kZWxzLnZhcmlhbnRzLk1lbnRpb25WZXJkaWN0KqcBCgtEaXNwb3NpdGlvbhIbChdESVNQT1NJVElPTl9VTlNQRUNJRklFRBAAEh4KGkRJU1BPU0lUSU9OX0hBU19DQU5ESURBVEVTEAESHAoYRElTUE9TSVRJT05fTk9UX1dSSVRBQkxFEAISGAoURElTUE9TSVRJT05fUkVHSVNUUlkQAxIjCh9ESVNQT1NJVElPTl9OT1RfU0VRVUVOQ0VfQ0hBTkdFEAQqvwEKB1NwZWNpZXMSFwoTU1BFQ0lFU19VTlNQRUNJRklFRBAAEhoKFVNQRUNJRVNfQlVERElOR19ZRUFTVBDEJhIVChBTUEVDSUVTX05FTUFUT0RFEN8wEhYKEVNQRUNJRVNfRlJVSVRfRkxZELs4EhYKEVNQRUNJRVNfWkVCUkFGSVNIEJM+EhIKDVNQRUNJRVNfSFVNQU4QhksSEgoNU1BFQ0lFU19NT1VTRRDqThIQCgtTUEVDSUVTX1JBVBCETyp4CgdDb250ZXh0EhcKE0NPTlRFWFRfVU5TUEVDSUZJRUQQABIUChBDT05URVhUX09CU0VSVkVEEAESEQoNQ09OVEVYVF9DSVRFRBACEhYKEkNPTlRFWFRfRU5HSU5FRVJFRBADEhMKD0NPTlRFWFRfVU5DTEVBUhAEKp8CCgtSZXdyaXRlS2luZBIcChhSRVdSSVRFX0tJTkRfVU5TUEVDSUZJRUQQABIZChVSRVdSSVRFX0tJTkRfTk9UQVRJT04QARIaChZSRVdSSVRFX0tJTkRfTlVNQkVSSU5HEAISGgoWUkVXUklURV9LSU5EX1JFRkVSRU5DRRADEh8KG1JFV1JJVEVfS0lORF9UUkFOU0NSSVBUX0ZJVBAEEh8KG1JFV1JJVEVfS0lORF9WRVJTSU9OX1VQREFURRAFEiIKHlJFV1JJVEVfS0lORF9UUkFOU0NSSVBUX1NQUkVBRBAGEiAKHFJFV1JJVEVfS0lORF9QUklOVEVEX1BBUlRORVIQBxIXChNSRVdSSVRFX0tJTkRfU1RSQU5EEAgq6AEKB091dGNvbWUSFwoTT1VUQ09NRV9VTlNQRUNJRklFRBAAEhUKEU9VVENPTUVfVkFMSURBVEVEEAESHAoYT1VUQ09NRV9OT1RISU5HX1RPX0NIRUNLEAISHwobT1VUQ09NRV9SRUZFUkVOQ0VfRElTQUdSRUVTEAMSFwoTT1VUQ09NRV9OT1RfQ0hFQ0tFRBAEEhcKE09VVENPTUVfVU5QQVJTRUFCTEUQBRIeChpPVVRDT01FX1JFRkVSRU5DRV9OT1RfSEVMRBAGEhwKGE9VVENPTUVfUkVWRVJTRVNfUFJJTlRFRBAHKpACCgZBbmNob3ISFgoSQU5DSE9SX1VOU1BFQ0lGSUVEEAASGwoXQU5DSE9SX1NUQVRFRF9BQ0NFU1NJT04QARIPCgtBTkNIT1JfTUFORRACEh8KG0FOQ0hPUl9HRU5PTUlDX1NUQVRFRF9CVUlMRBADEh8KG0FOQ0hPUl9TVEFURURfT1RIRVJfVkVSU0lPThAEEhMKD0FOQ0hPUl9GTEFOS0lORxAFEhsKF0FOQ0hPUl9PVEhFUl9UUkFOU0NSSVBUEAYSIQodQU5DSE9SX0dFTk9NSUNfVU5TVEFURURfQlVJTEQQBxITCg9BTkNIT1JfR0VORV9GSVQQCBIUChBBTkNIT1JfVElFX0JSRUFLEAkqWgoGQ2hvaWNlEhYKEkNIT0lDRV9VTlNQRUNJRklFRBAAEhEKDUNIT0lDRV9DSE9TRU4QARIUChBDSE9JQ0VfQU1CSUdVT1VTEAISDwoLQ0hPSUNFX05PTkUQA2IGcHJvdG8z", [file_buf_validate_validate]);
 
 /**
  * How the extraction step made a mention set: a Record.construction arm.
@@ -370,6 +371,15 @@ export type Occurrence = Message<"themis.litcache.models.variants.Occurrence"> &
    * @generated from field: themis.litcache.models.variants.Box box = 4;
    */
   box?: Box | undefined;
+
+  /**
+   * The verbatim of the mention printed here for the same variant at the other level: a table row's p. change for its
+   * c. change, and the reverse. The validation step pairs the two by it; a mention that no partner naming pairs is
+   * paired instead by the line it shares with another such mention.
+   *
+   * @generated from field: optional string partner = 5;
+   */
+  partner?: string | undefined;
 };
 
 /**
@@ -378,6 +388,35 @@ export type Occurrence = Message<"themis.litcache.models.variants.Occurrence"> &
  */
 export const OccurrenceSchema: GenMessage<Occurrence> = /*@__PURE__*/
   messageDesc(file_themis_litcache_models_variants, 9);
+
+/**
+ * A transcript or protein accession the paper prints for a mention's gene that the agent judged not to number the
+ * mention: a vector's, or an isoform the paper names for other variants. It is not stated for the mention.
+ *
+ * @generated from message themis.litcache.models.variants.DismissedAccession
+ */
+export type DismissedAccession = Message<"themis.litcache.models.variants.DismissedAccession"> & {
+  /**
+   * An accession, at a version or none, without whitespace; the dismissal covers every version of it.
+   *
+   * @generated from field: string accession = 1;
+   */
+  accession: string;
+
+  /**
+   * why it numbers none of the mention's changes
+   *
+   * @generated from field: string reason = 2;
+   */
+  reason: string;
+};
+
+/**
+ * Describes the message themis.litcache.models.variants.DismissedAccession.
+ * Use `create(DismissedAccessionSchema)` to create a new message.
+ */
+export const DismissedAccessionSchema: GenMessage<DismissedAccession> = /*@__PURE__*/
+  messageDesc(file_themis_litcache_models_variants, 10);
 
 /**
  * One printed string naming a variant in one gene, wherever the paper prints it. Two strings are never merged into
@@ -448,6 +487,13 @@ export type Mention = Message<"themis.litcache.models.variants.Mention"> & {
     value: string;
     case: "printedSpecies";
   } | { case: undefined; value?: undefined };
+
+  /**
+   * The printed accessions not stated for this mention, at most one per accession.
+   *
+   * @generated from field: repeated themis.litcache.models.variants.DismissedAccession dismissed_accessions = 10;
+   */
+  dismissedAccessions: DismissedAccession[];
 };
 
 /**
@@ -455,7 +501,7 @@ export type Mention = Message<"themis.litcache.models.variants.Mention"> & {
  * Use `create(MentionSchema)` to create a new message.
  */
 export const MentionSchema: GenMessage<Mention> = /*@__PURE__*/
-  messageDesc(file_themis_litcache_models_variants, 10);
+  messageDesc(file_themis_litcache_models_variants, 11);
 
 /**
  * A string the harness's pattern scan flagged in the rendering that the agent judged not to be a variant mention. A
@@ -491,7 +537,7 @@ export type Dismissal = Message<"themis.litcache.models.variants.Dismissal"> & {
  * Use `create(DismissalSchema)` to create a new message.
  */
 export const DismissalSchema: GenMessage<Dismissal> = /*@__PURE__*/
-  messageDesc(file_themis_litcache_models_variants, 11);
+  messageDesc(file_themis_litcache_models_variants, 12);
 
 /**
  * The variant mentions the extraction agent found in a paper: what it read and what it wrote.
@@ -530,7 +576,7 @@ export type MentionSet = Message<"themis.litcache.models.variants.MentionSet"> &
  * Use `create(MentionSetSchema)` to create a new message.
  */
 export const MentionSetSchema: GenMessage<MentionSet> = /*@__PURE__*/
-  messageDesc(file_themis_litcache_models_variants, 12);
+  messageDesc(file_themis_litcache_models_variants, 13);
 
 /**
  * @generated from message themis.litcache.models.variants.CandidateVerdict
@@ -561,7 +607,7 @@ export type CandidateVerdict = Message<"themis.litcache.models.variants.Candidat
  * Use `create(CandidateVerdictSchema)` to create a new message.
  */
 export const CandidateVerdictSchema: GenMessage<CandidateVerdict> = /*@__PURE__*/
-  messageDesc(file_themis_litcache_models_variants, 13);
+  messageDesc(file_themis_litcache_models_variants, 14);
 
 /**
  * @generated from message themis.litcache.models.variants.MentionVerdict
@@ -604,9 +650,9 @@ export type MentionVerdict = Message<"themis.litcache.models.variants.MentionVer
   proteinVrsId?: string | undefined;
 
   /**
-   * The candidates this step derived from the mention's, in order: a version update, a change moved to the transcript
-   * the fit singles out or to its printed partner's sequence, and of the changes placed on every transcript of the
-   * gene, the chosen one alone. They are made again on every validation, so they live here rather than in the mention
+   * The candidates this step derived from the mention's: version updates and changes moved to the printed partner's
+   * sequence; of the changes moved to a transcript the fit singles out or placed on another sequence of the gene, and
+   * of those moved on from them, the chosen one alone. They are made again on every validation, so they live here rather than in the mention
    * set the extraction step wrote.
    *
    * @generated from field: repeated themis.litcache.models.variants.Candidate derived = 6;
@@ -619,7 +665,7 @@ export type MentionVerdict = Message<"themis.litcache.models.variants.MentionVer
  * Use `create(MentionVerdictSchema)` to create a new message.
  */
 export const MentionVerdictSchema: GenMessage<MentionVerdict> = /*@__PURE__*/
-  messageDesc(file_themis_litcache_models_variants, 14);
+  messageDesc(file_themis_litcache_models_variants, 15);
 
 /**
  * weaver's verdicts on a mention set: one entry per mention, in the mention set's order.
@@ -638,7 +684,7 @@ export type Verdicts = Message<"themis.litcache.models.variants.Verdicts"> & {
  * Use `create(VerdictsSchema)` to create a new message.
  */
 export const VerdictsSchema: GenMessage<Verdicts> = /*@__PURE__*/
-  messageDesc(file_themis_litcache_models_variants, 15);
+  messageDesc(file_themis_litcache_models_variants, 16);
 
 /**
  * @generated from enum themis.litcache.models.variants.Disposition
@@ -832,24 +878,26 @@ export enum RewriteKind {
   REFERENCE = 3,
 
   /**
-   * The change of another candidate, moved to the transcript the paper's mentions of the gene fit; made by the
-   * validation step, never by the agent.
+   * The change of another candidate, moved to a transcript the paper's mentions of the gene single out, or its
+   * protein; made by the validation step, never by the agent.
    *
    * @generated from enum value: REWRITE_KIND_TRANSCRIPT_FIT = 4;
    */
   TRANSCRIPT_FIT = 4,
 
   /**
-   * The change of another candidate, moved from an older version of its accession to the newest, where the two
-   * project it to one genomic allele or are the same around it; made by the validation step, never by the agent.
+   * The change of another candidate, moved from an older version of its accession to a newer one (the newest held, or
+   * a newer one the paper prints), where the two project it to one genomic allele or are the same around it; made by
+   * the validation step, never by the agent.
    *
    * @generated from enum value: REWRITE_KIND_VERSION_UPDATE = 5;
    */
   VERSION_UPDATE = 5,
 
   /**
-   * The change of another candidate, placed on a current transcript of its gene where the paper's mentions of the gene
-   * single none out; made by the validation step, never by the agent.
+   * The change of another candidate, placed on another sequence of its gene: one the paper prints for the gene, or,
+   * where the paper's mentions of the gene single none out, any current transcript of it; made by the validation
+   * step, never by the agent.
    *
    * @generated from enum value: REWRITE_KIND_TRANSCRIPT_SPREAD = 6;
    */
@@ -863,6 +911,14 @@ export enum RewriteKind {
    * @generated from enum value: REWRITE_KIND_PRINTED_PARTNER = 7;
    */
   PRINTED_PARTNER = 7,
+
+  /**
+   * The printed bases complemented: the paper numbers the change on the transcript but prints the bases of the other
+   * strand, as one read off a cDNA clone or a genome strand opposite the gene does (c.1304T>C written c.1304A>G).
+   *
+   * @generated from enum value: REWRITE_KIND_STRAND = 8;
+   */
+  STRAND = 8,
 }
 
 /**
@@ -1007,8 +1063,9 @@ export enum Anchor {
   GENE_FIT = 8,
 
   /**
-   * Set only on a chosen candidate, in place of ANCHOR_OTHER_TRANSCRIPT: the change holds on several transcripts of its
-   * gene that the paper does not name, with different alleles, and nothing the paper prints tells them apart. The
+   * Set only on a chosen candidate, in place of ANCHOR_OTHER_TRANSCRIPT or ANCHOR_GENE_FIT: the change holds on several
+   * transcripts of its gene that the paper does not name, or that its mentions single out alike, with different
+   * alleles, and nothing the paper prints tells them apart. The
    * chosen one is a guess (curated RefSeq, then predicted RefSeq, then Ensembl; within those the longest coding
    * sequence, then the lowest accession), made so that every reading of the paper guesses alike.
    *

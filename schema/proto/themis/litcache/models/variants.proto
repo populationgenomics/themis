@@ -23,6 +23,7 @@
 //         box          Box                             derived[]      Candidate
 //       candidates[j]  Candidate  ◄──── same j ─────── (j < n: the mention's own n candidates;
 //         rewrites[]   Rewrite                          j ≥ n: derived[j - n])
+//       dismissed_accessions[] DismissedAccession
 //                                                      chosen ─► an index j, when choice is CHOSEN
 //                                                      nucleotide_vrs_id, protein_vrs_id: the chosen allele
 //
@@ -123,19 +124,24 @@ enum RewriteKind {
   REWRITE_KIND_NUMBERING = 2;
   // A reference the mention does not print, supplied: an accession, or a build for a genomic coordinate.
   REWRITE_KIND_REFERENCE = 3;
-  // The change of another candidate, moved to the transcript the paper's mentions of the gene fit; made by the
-  // validation step, never by the agent.
+  // The change of another candidate, moved to a transcript the paper's mentions of the gene single out, or its
+  // protein; made by the validation step, never by the agent.
   REWRITE_KIND_TRANSCRIPT_FIT = 4;
-  // The change of another candidate, moved from an older version of its accession to the newest, where the two
-  // project it to one genomic allele or are the same around it; made by the validation step, never by the agent.
+  // The change of another candidate, moved from an older version of its accession to a newer one (the newest held, or
+  // a newer one the paper prints), where the two project it to one genomic allele or are the same around it; made by
+  // the validation step, never by the agent.
   REWRITE_KIND_VERSION_UPDATE = 5;
-  // The change of another candidate, placed on a current transcript of its gene where the paper's mentions of the gene
-  // single none out; made by the validation step, never by the agent.
+  // The change of another candidate, placed on another sequence of its gene: one the paper prints for the gene, or,
+  // where the paper's mentions of the gene single none out, any current transcript of it; made by the validation
+  // step, never by the agent.
   REWRITE_KIND_TRANSCRIPT_SPREAD = 6;
   // The change of another candidate, moved to the sequence of the change printed beside it at the other level: a p.
   // change to the protein its c. partner's transcript encodes, a c. change to a transcript encoding its p. partner's
   // protein; made by the validation step, never by the agent.
   REWRITE_KIND_PRINTED_PARTNER = 7;
+  // The printed bases complemented: the paper numbers the change on the transcript but prints the bases of the other
+  // strand, as one read off a cDNA clone or a genome strand opposite the gene does (c.1304T>C written c.1304A>G).
+  REWRITE_KIND_STRAND = 8;
 }
 
 // One change the agent made in getting from the printed mention to a candidate.
@@ -218,6 +224,18 @@ message Occurrence {
   // not print.
   optional int32 page = 3 [(buf.validate.field).int32.gt = 0];
   Box box = 4;  // where on that page, for a string read from a figure's image
+  // The verbatim of the mention printed here for the same variant at the other level: a table row's p. change for its
+  // c. change, and the reverse. The validation step pairs the two by it; a mention that no partner naming pairs is
+  // paired instead by the line it shares with another such mention.
+  optional string partner = 5 [(buf.validate.field).string.pattern = "\\S"];
+}
+
+// A transcript or protein accession the paper prints for a mention's gene that the agent judged not to number the
+// mention: a vector's, or an isoform the paper names for other variants. It is not stated for the mention.
+message DismissedAccession {
+  // An accession, at a version or none, without whitespace; the dismissal covers every version of it.
+  string accession = 1 [(buf.validate.field).string.pattern = "^[A-Za-z][A-Za-z0-9_]*(\\.[0-9]+)?$"];
+  string reason = 2 [(buf.validate.field).string.min_len = 1];  // why it numbers none of the mention's changes
 }
 
 // One printed string naming a variant in one gene, wherever the paper prints it. Two strings are never merged into
@@ -253,6 +271,12 @@ message Mention {
     }];
     string printed_species = 9 [(buf.validate.field).string.min_len = 1];  // any other organism, as printed
   }
+  // The printed accessions not stated for this mention, at most one per accession.
+  repeated DismissedAccession dismissed_accessions = 10 [(buf.validate.field).cel = {
+    id: "mention.dismissed_once"
+    message: "an accession is dismissed at most once, whatever version it is given at"
+    expression: "this.map(d, d.accession.split('.')[0]).unique()"
+  }];
 }
 
 // A string the harness's pattern scan flagged in the rendering that the agent judged not to be a variant mention. A
@@ -299,8 +323,9 @@ enum Anchor {
   ANCHOR_OTHER_TRANSCRIPT = 6;  // a transcript of the gene the paper does not name
   ANCHOR_GENOMIC_UNSTATED_BUILD = 7;  // a chromosome on a build the paper does not declare
   ANCHOR_GENE_FIT = 8;  // a transcript the paper's mentions of the gene single out, or its protein
-  // Set only on a chosen candidate, in place of ANCHOR_OTHER_TRANSCRIPT: the change holds on several transcripts of its
-  // gene that the paper does not name, with different alleles, and nothing the paper prints tells them apart. The
+  // Set only on a chosen candidate, in place of ANCHOR_OTHER_TRANSCRIPT or ANCHOR_GENE_FIT: the change holds on several
+  // transcripts of its gene that the paper does not name, or that its mentions single out alike, with different
+  // alleles, and nothing the paper prints tells them apart. The
   // chosen one is a guess (curated RefSeq, then predicted RefSeq, then Ensembl; within those the longest coding
   // sequence, then the lowest accession), made so that every reading of the paper guesses alike.
   ANCHOR_TIE_BREAK = 9;
@@ -370,9 +395,9 @@ message MentionVerdict {
   // allele.
   optional string nucleotide_vrs_id = 4 [(buf.validate.field).string.prefix = "ga4gh:"];
   optional string protein_vrs_id = 5 [(buf.validate.field).string.prefix = "ga4gh:"];
-  // The candidates this step derived from the mention's, in order: a version update, a change moved to the transcript
-  // the fit singles out or to its printed partner's sequence, and of the changes placed on every transcript of the
-  // gene, the chosen one alone. They are made again on every validation, so they live here rather than in the mention
+  // The candidates this step derived from the mention's: version updates and changes moved to the printed partner's
+  // sequence; of the changes moved to a transcript the fit singles out or placed on another sequence of the gene, and
+  // of those moved on from them, the chosen one alone. They are made again on every validation, so they live here rather than in the mention
   // set the extraction step wrote.
   repeated Candidate derived = 6;
 }
