@@ -24,17 +24,26 @@ against the reference stores. Its verdicts change only when one of its bugs is f
 
 So one model-driven step reads the paper and does the judgement, calling weaver as a tool while it works. It records,
 for every variant mention it finds, the text exactly as printed and every HGVS candidate it wrote for it, failed ones
-included. A separate free step runs weaver over those stored candidates, records the verdicts, and picks the allele a
-reader sees. When weaver or a reference store changes, the free step runs again, and a candidate that failed on a weaver
-bug can become the chosen allele at no model cost. A mention that never validates is still kept, with the reason it
-stopped. Each validated form also records what it took to reach: which sequence it was checked against, because a check
-against a sequence the paper never names passes wrongly up to 28% of the time, and what rewrites the agent applied.
+included. A separate free step, *the validation step*, runs weaver over those stored candidates, records the verdicts,
+and picks the allele a reader sees. When weaver or a reference store changes, the validation step runs again, and a
+candidate that failed on a weaver bug can become the chosen allele at no model cost. A mention that never validates is
+still kept, with the reason it stopped. Each validated form also records what it took to reach: which sequence it was
+checked against, because a check against a sequence the paper never names passes wrongly up to 28% of the time, and what
+rewrites the agent applied.
 
 Running this over the whole store adds two more decisions. Many papers name no variant at all, so a free pattern scan
 reads each paper's text first, and a paper with nothing that looks like a variant never reaches the agent. And one
 allele is written many ways across the literature: on different transcripts, on superseded versions of one transcript,
 and on two genome builds. So a chosen allele is identified by its GA4GH VRS identifier on GRCh38, which is the same
 however the paper wrote it, and an index across papers can join on that.
+
+An allele also has a name, the expression a reader sees and other records quote, and two readings of one paper should
+give it the same one. Most papers name no transcript, and which one the agent picks varies between readings. So the
+transcript is chosen by the validation step's own rules, from the gene, the change, the protein change printed beside it
+and the accessions the paper prints. The agent asks for that choice through a tool while it reads, and writes its
+candidate on the answer; the validation step later applies the same rules with all of the paper's mentions in view and
+has the last word. Every accession the paper prints for a gene counts, unless the agent dismisses it for a mention with
+a reason, such as an expression construct: only a reader can tell that an accession numbers none of the variants.
 
 ## Background
 
@@ -244,10 +253,12 @@ proposes is validated only after the call has ended.
 Giving the rewrite call the whole paper, and a second turn with weaver's verdicts, fixes both faults, and that is
 already an agent with two turns. So extraction is an agent, and its number of turns is a cost to measure. It reads the
 whole paper and has weaver's functions as tools: parse an expression, validate it against a named sequence, project it
-between `c.`, `g.` and `p.`, and list a gene's transcripts with the MANE transcript marked. When a candidate fails it
-sees why, and it can try the convention the methods state before writing the mention down. It can also read the
-reference bases around a position, and search a gene for a short stretch of sequence. A printed stretch of the bases
-around a change then pins down where the change is, even when the paper's numbering cannot be trusted.
+between `c.`, `g.` and `p.`, and list a gene's transcripts with the MANE transcript marked. One more tool asks the
+validation step which transcript a change in a gene is named on
+([The agent asks for the transcript](#the-agent-asks-for-the-transcript)). When a candidate fails it sees why, and it
+can try the convention the methods state before writing the mention down. It can also read the reference bases around a
+position, and search a gene for a short stretch of sequence. A printed stretch of the bases around a change then pins
+down where the change is, even when the paper's numbering cannot be trusted.
 
 That costs more than the two-call pipeline. Every tool call is a model turn, and each turn sends the conversation so far
 again. Prompt caching bills the repeated part at a fraction of the input price, which is what keeps a long conversation
@@ -331,9 +342,9 @@ So the step's output is split along the line between judgement and checking:
 The verdicts record what was decided, not the working that led to it. Validation is deterministic, and the verdicts name
 the weaver version and store builds they were made with, so rerunning it reproduces the rest: how each of a gene's
 transcripts fared against the paper's mentions, say, or which transcripts each mention holds on. Storing those would
-save only a rerun, and they are the bulkiest part of a verdict. So of the candidates the step places on every transcript
-of a gene, the verdicts keep only a chosen one. The builds stay in the bucket after the worker moves on, which is what
-keeps the rerun possible.
+save only a rerun, and they are the bulkiest part of a verdict. So of the candidates the step moves onto a transcript
+the fit singles out or places on a gene's other sequences, the verdicts keep only a chosen one. The builds stay in the
+bucket after the worker moves on, which is what keeps the rerun possible.
 
 One record holding both, re-validated in place, would save the reader a lookup. It loses because a record is named by
 the hash of its bytes, and agents cite a mention by the hash of the record it sits in. Writing new verdicts into the
@@ -383,7 +394,8 @@ not in general. Nothing re-extracts the rest on its own, because a weaver releas
 
 The full order, from most trusted to least, adds the anchors that test has not measured:
 
-1. an accession the paper states;
+1. an accession the paper prints, unless the agent dismissed it for the mention
+   ([The validation step computes the anchor](#the-validation-step-computes-the-anchor));
 1. a transcript the paper's own mentions single out
    ([Candidates the validation step writes itself](#candidates-the-validation-step-writes-itself));
 1. the gene's MANE transcript;
@@ -401,15 +413,17 @@ unstated build ranks last of the anchors that rest on evidence, because GRCh37 a
 says which one the paper used. Only a guess ranks below it.
 
 A candidate that names no reference base, such as a deletion that gives no bases, passes on any transcript that has the
-position, so its pass says little. It is chosen only on a stated accession or the MANE transcript. Anywhere else the
-mention is recorded as ambiguous.
+position, so its pass says little. It is chosen only on a stated accession, a transcript the paper's mentions single
+out, or the MANE transcript. Anywhere else the mention gets no choice.
 
 Within an anchor, a candidate that follows a numbering convention the paper declares outranks one that does not. In the
 APOE example, `p.Lys146Gln` read literally fails, but at 6.1% of positions a literal reading validates by coincidence
 ([Appendix](#legacy-numbering-offsets)). Where it does, the candidate that applies the declared offset still wins,
-because the paper says how to read its own numbers. Where two candidates are left level and imply different alleles, the
-mention is recorded as *ambiguous* rather than as either allele. The one exception is a deterministic guess among
-transcripts the paper does not name
+because the paper says how to read its own numbers. After that, within an anchor, a candidate on the MANE transcript
+outranks one on another transcript: a paper that prints two transcripts of a gene, where the change holds on both, has
+it taken on MANE's. Where two candidates are left level and imply different alleles, the mention is recorded as
+*ambiguous* rather than as either allele. The one exception is a deterministic guess among transcripts the paper does
+not name
 ([When nothing the paper prints tells transcripts apart](#when-nothing-the-paper-prints-tells-transcripts-apart)).
 
 "Imply different alleles" is checked between every pair of level candidates, not against the first one. Sameness here is
@@ -417,14 +431,24 @@ not transitive. A protein change such as `p.Gly12Asp` agrees with both `c.35G>A`
 encode it, yet those two nucleotide changes are different alleles. Comparing each candidate only with the first would
 call that mention settled. Among level candidates that do all agree, the choice takes one that can be identified on
 GRCh38 ([An allele is identified on GRCh38](#an-allele-is-identified-on-grch38)), because it says the most about the
-allele.
+allele. Where several can, they name one allele on several transcripts, and the choice takes the first in a fixed order:
+a curated RefSeq record (`NM_`), then a predicted RefSeq model (`XM_`), then an Ensembl transcript; then the longest
+coding sequence; then the lowest accession, at its newest version; then one in weaver's spelling
+([Derived candidates are written in weaver's spelling](#derived-candidates-are-written-in-weavers-spelling)). The guess
+orders transcripts the same way
+([When nothing the paper prints tells transcripts apart](#when-nothing-the-paper-prints-tells-transcripts-apart)). The
+order matters even though the allele is the same, because the name is what a reader sees and what a record that cites
+the allele carries. Taking the first candidate in the order the agent wrote them would make the name depend on the
+reading: in the duplicate pairs ([Appendix](#naming-agreement-between-two-readings)), two readings of one paper named
+the same allele on different transcripts for 399 printed strings.
 
 ### Candidates the validation step writes itself
 
-The agent writes every candidate in the mention set. Three kinds of candidate need no judgement, though, and the
-validation step derives them from the agent's. It stores them in the verdicts rather than the mention set, so the
-mention set's hash, which citations carry, never changes. All are re-derived on every validation, so a store or weaver
-change can add or remove them.
+The agent writes every candidate in the mention set. Some candidates need no judgement, though, and the validation step
+derives them from the agent's: a version update, a move to a transcript the fit singles out, a placement on the gene's
+other sequences, and a move to the sequence of a printed partner, each taken up below. It stores them in the verdicts
+rather than the mention set, so the mention set's hash, which citations carry, never changes. All are re-derived on
+every validation, so a store or weaver change can add or remove them.
 
 The first moves a change from a superseded version of its accession to the current one. A paper written in 2005 cites
 `NP_001805.1`; `NP_001805.4` replaced it. Two runs over that paper can choose the same change on different versions, and
@@ -444,8 +468,13 @@ residue that holds on a transcript or not. One mention fitting a transcript prov
 exonic change passed on some unnamed transcript 28% of the time. But the chance that a wrong transcript fits falls with
 every further mention it holds. So the validation step checks every mention of the gene against every version of every
 transcript the stores hold. A transcript is *singled out* when it holds every mention that holds anywhere, there are at
-least three such mentions, and some other transcript fails one of them. A mention the agent wrote only on other
-transcripts then gains its change moved onto the singled-out one, and that candidate is anchored on the fit.
+least three such mentions, and some other transcript fails one of them. Every mention of the gene then gains its change
+moved onto each singled-out transcript, and those candidates are anchored on the fit, below any accession the paper
+prints. Where several transcripts are singled out, they usually number the gene alike over the stretch the paper's
+mentions cover, so the change names one allele on all of them: MANE's candidate names it where MANE is among them, and
+the fixed order chooses otherwise. A transcript singled out at several versions counts at one of them, its MANE version
+where that is singled out and else the newest, and only that version is anchored on the fit. Were every version
+anchored, a reading that wrote `.1` and one that wrote `.3` would each hold a fit-anchored candidate the other lacks.
 
 | transcript of a gene | mention 1 | mention 2 | mention 3 | mention 4 | singled out |
 | -------------------- | --------- | --------- | --------- | --------- | ----------- |
@@ -453,17 +482,25 @@ transcripts then gains its change moved onto the singled-out one, and that candi
 | older isoform, `.1`  | holds     | holds     | holds     | holds     | yes         |
 | another isoform      | holds     | fails     | silent    | fails     | no          |
 
-"Silent" means the check could not run on that transcript. Here the paper numbered against the older isoform, and
-mention 3, written by the agent on the MANE transcript, where it fails, gains a candidate on `.1` that validates. Only
-the agent's candidates in the paper's own numbering take part in the fit. A candidate the agent renumbered by a declared
-offset has already answered the question the fit asks.
+"Silent" means the check could not run on that transcript. Here the paper numbered against the older isoform. Every
+mention gains a candidate on `.1`, and mention 3, which fails on the MANE transcript, validates there. Only the agent's
+candidates in the paper's own numbering take part in the fit. A candidate the agent renumbered by a declared offset has
+already answered the question the fit asks.
 
-The third covers a gene whose mentions single out no transcript. That is common, because a fit needs at least three
-mentions of the gene that hold somewhere. The agent still has to write the change on some transcript, and which one it
-picks varies from one reading of the paper to the next. Suppose a paper prints `c.250C>T` in a gene with a MANE
-transcript and an older isoform, and the change holds on both. One reading writes it on the MANE transcript, another on
-the older isoform. Where the two transcripts number the gene differently, the two readings record different alleles for
-one printed string, and nothing in the paper chose between them.
+Moving a mention only where the agent wrote it on none of the singled-out transcripts would look sufficient, since a
+candidate already on one of them is anchored on the fit. It leaves the choice with the agent whenever more than one
+transcript is singled out. Suppose the fit singles out the MANE transcript and an older isoform that numbers the gene
+alike. One reading writes `c.292C>T` on the MANE transcript, the other on the isoform, and each finds its own candidate
+already on a singled-out transcript, so neither gains the other. The two readings then name one allele two ways. Placing
+every mention on every singled-out transcript removes that choice: both readings hold both candidates, and the MANE one,
+which outranks the other within the anchor, is taken in each.
+
+The third covers a mention in a gene whose mentions single out no transcript. That is common, because a fit needs at
+least three mentions of the gene that hold somewhere. The agent still has to write the change on some transcript, and
+which one it picks can vary from one reading of the paper to the next. Suppose a paper prints `c.250C>T` in a gene with
+a MANE transcript and an older isoform, and the change holds on both. One reading writes it on the MANE transcript,
+another on the older isoform. Where the two transcripts number the gene differently, the two readings record different
+alleles for one printed string, and nothing in the paper chose between them.
 
 The store can measure how often this happens. About four thousand papers are stored twice, once under a DOI and once
 under a PMID, and each copy was read separately. A variant found in one copy and not the other is a reading that did not
@@ -472,20 +509,61 @@ reproduce. Across the hundred pairs with the most variants, 1,006 variants were 
 So the validation step places each change of such a mention on every current transcript of its gene, marked as a
 placement, and the anchor order decides as it does for any candidate. Where the change holds on the MANE transcript,
 that candidate outranks every unnamed transcript, whichever one the agent wrote. A placed candidate on a transcript the
-paper names, at the printed version or another, ranks as any candidate there does. But a placed candidate on a
-transcript the paper does not name is never chosen on its own. A change holds on an arbitrary transcript by chance often
-enough (28% in the wrong-base test) that a pass on a transcript no reading named is no evidence for it. What a placed
-candidate can do is make the agent's choice among unnamed transcripts ambiguous, by holding there with a different
-allele. With placement, the variants found in one copy only fell from 1,006 to 665, and those found in both rose from
-4,409 to 4,542. The cost is that mentions recorded as ambiguous rose from 15 to 253, which the next two sections take
-up.
+paper names, at the printed version or another, ranks as any candidate there does. With placement, the variants found in
+one copy only fell from 1,006 to 665, and those found in both rose from 4,409 to 4,542. The cost was that mentions
+recorded as ambiguous rose from 15 to 253, mostly changes that hold on several unnamed transcripts with a different
+allele on each. The veto, next, takes the choice from those; a printed protein change, and among what it leaves the
+guess, restore some
+([A change and its protein change printed together](#a-change-and-its-protein-change-printed-together)).
+
+That leaves the transcripts the paper does not name. A change holds on an arbitrary transcript by chance often enough
+(28% in the wrong-base test) that a pass there is weak evidence. So a candidate on such a transcript is never chosen on
+its own, whether the agent wrote it or the step placed it; this doc calls that rule *the veto*. Such a candidate is
+chosen only where it predicts the protein change printed beside it
+([A change and its protein change printed together](#a-change-and-its-protein-change-printed-together)). Suppose the
+agent wrote `c.250C>T` on T2, and the step placed it on T3, neither of which the paper names. With no protein change
+printed, the mention gets no choice. With one that both predict, the fixed order names the allele where the two put the
+change at one place on the genome, and the guess picks one where they put it at two. Either way the answer does not
+depend on which of the two the agent wrote.
+
+Take `c.1304T>C` with `p.Tyr435Cys` printed beside it, in a gene whose MANE transcript has an `A` at `c.1304`. The
+coding change holds on twelve other transcripts of the gene, which put it at ten different places on the genome, and on
+none of them does it predict `p.Tyr435Cys`. Twelve chance matches scattered across the gene are what a wrong reading
+looks like, and choosing any of them would name an allele the paper never reported. Here the printed bases are the
+complement of the transcript's, as when a change is read off the opposite strand: `c.1304A>G` on the MANE transcript
+validates and predicts `p.Tyr435Cys`. That candidate is a rewrite of what the paper prints, which only the agent can
+make, and it records it as one.
+
+The veto could instead cover only the candidates the step placed, and trust a transcript the agent wrote. But the agent
+finds an unnamed transcript the way the step does, by trying the gene's transcripts until the change holds. Nothing it
+reads says which accession an isoform the paper names, "isoform 2" say, refers to. So its pick is no firmer than a
+placement, and trusting it would make the outcome depend on the reading: one that tries transcripts gets a choice, and
+one that follows the tool gets none. In the duplicate pairs, covering the agent's candidates too takes the choice from
+890 of 152,561 mentions; it removes 77 disagreements between a paper's two copies, and leaves 364 strings that both
+copies had named alike with no allele ([Appendix](#reading-again-with-the-tool)). That agreement was weak evidence: two
+readings that tried the transcripts in the same order agree by doing the same search, which says nothing about the
+transcript the paper numbered against. Those readings predate the tool, so these are the most the rule costs. Readings
+with the tool still write such candidates: in the 50 pairs read again, ten strings both readings named alike rested on
+one.
+
+A chosen candidate on an unnamed transcript carries the unnamed-transcript anchor, which ranks below every anchor that
+rests on something the paper prints, so a reader still sees how weak the choice is, and a consumer that wants only
+evidenced alleles can filter on it.
+
+The paper's own accessions are placed on too. Every change is also written on each version the paper prints of each
+accession it prints for the gene, less those the agent dismissed. A paper that prints `NM_000200.1` then has every
+reading hold the change there, whether it wrote the MANE transcript, another transcript, or another version, and the
+stated-accession anchor outranks the rest. A paper that prints two versions of one accession has the change on both.
+Where the two are the same around the change, the newer names the allele, whichever of them the agent wrote. Where they
+put the change at different places on the genome, nothing says which numbers it, and the mention is ambiguous.
 
 Some changes are not placed. A mention the agent renumbered prints a number that is no transcript's, so its printed
-change would be wrong on all of them. A change the agent wrote on a version of an accession that the stores hold is not
-placed on the accession's other versions: whether it names the same allele there is the version update's question, and
-the update has already answered it. A change written on an accession without its version is placed, since the update
-never compares one. And a placed candidate that states no reference base is never chosen, since its pass would show only
-that the transcript is long enough.
+change would be wrong on every other sequence; it moves only between versions of its own accession. Apart from the
+printed versions above, a change the agent wrote on a version of an accession that the stores hold is not placed on the
+accession's other versions: whether it names the same allele there is the version update's question, and the update has
+already answered it. A change written on an accession without its version is placed, since the update never compares
+one. And a placed candidate that states no reference base is chosen only on an accession the paper prints, since
+anywhere else its pass would show only that the transcript is long enough.
 
 ### A change and its protein change printed together
 
@@ -497,11 +575,18 @@ of the gene. On the MANE transcript codon 84 reads `CGC`, so the change predicts
 reads `CGG`, so the change predicts `p.Arg84Trp`. Only the older isoform agrees with what the paper prints, so the paper
 has said which transcript it numbered against, though the MANE candidate would otherwise be taken.
 
-The validation step pairs a coding change with a protein change when both are of the same gene, both are printed on the
-same line of the rendering, and the coding change predicts the printed protein change. A rendering puts each paragraph
-and each table row on one line, so a line is the unit within which a paper sets the two side by side. A start loss is
-predicted as `p.Met1?`, but papers print the residue the new codon reads, `p.Met1Val` for `c.1A>G`. So a predicted start
-loss pairs with a printed one only where that residue is the new codon's.
+The validation step pairs a coding change with a protein change when both are of the same gene, the agent recorded one
+as the other's partner, and the coding change predicts the printed protein change. The agent records the pair because a
+line, the obvious unit, gets it wrong both ways. A rendering puts each paragraph and each table row on one line, and a
+row that lists two variants of one gene pairs each coding change with both protein changes; meanwhile a coding change in
+a table and its protein change in the text never share a line. The agent sees which printing goes with which, and it
+already passes the two together when it asks for a transcript. A mention with no recorded partner, because the agent
+named none, or named a string it never recorded, pairs instead with the mentions of its gene on its line that have no
+recorded partner either. A mention set made before the agent recorded partners is paired that way throughout, as it
+always was.
+
+A start loss is predicted as `p.Met1?`, but papers print the residue the new codon reads, `p.Met1Val` for `c.1A>G`. So a
+predicted start loss pairs with a printed one only where that residue is the new codon's.
 
 The printed protein change first narrows the coding change's own choice. Where the coding change would be taken on a
 default, the MANE transcript or an unnamed one, or on nothing at all, but predicts there a protein change other than the
@@ -518,22 +603,28 @@ version the stores hold, and this also settles a coding change that was left amb
 chosen only where it validates. A protein change chosen on a default can be the firmer half by accident: the MANE
 protein can hold the printed residue through another codon. Where such a half cannot take the coding change, the coding
 change settles it instead. Where a pairing does not check out, because the prediction matches on no transcript or the
-placed half fails, it is ignored, and each half keeps the choice it made alone.
+placed half fails, it is ignored, and each half keeps the choice it made alone. Where one printed protein change has two
+coding partners, as when two rows print different coding changes with the same protein change, the pairs are settled in
+the order of the printed strings, not the order the agent recorded them, so the protein change ends alike in every
+reading.
 
-In the hundred pairs, pairing resolves 76 of the 253 mentions that placement left ambiguous, and 170 more mentions are
-chosen in all: it also settles coding changes that placement left with no choice.
+In the hundred pairs, pairing by line resolves 76 of the 253 mentions that placement left ambiguous, and 170 more
+mentions are chosen in all: it also settles coding changes that placement left with no choice.
 
-The agent could instead report which of its mentions name the same variant, wherever they are printed. That would reach
-pairs on different lines, such as a coding change in a table and its protein change in the text. Measured on the same
-papers, such pairs would add 5 to some 5,000 chosen coding changes, so the step pairs by line alone and the agent's
-output stays as it is. If the report is added later, each group it names is a hypothesis checked like a pairing, and
-ignored as a whole where no allele satisfies every member.
+Some readings record a row's two changes as one string, `c.1774C>T, p.Arg592Trp`, which has no partner to pair with. The
+string still prints the protein change, so it lifts the veto as a partner would: a coding candidate of the string that
+predicts the printed protein change may be chosen on an unnamed transcript. It does not overrule MANE as a partner does.
+The protein change is known only from the agent's own candidate, which may be one the agent projected rather than read,
+so the step counts it only where the string prints the same substitution, residues and position alike. A frameshift or
+deletion printed in the same string is not compared that way and does not lift the veto. Lifting the veto only makes a
+choice where there was none; overruling MANE on a misread protein change would move one.
 
 ### When nothing the paper prints tells transcripts apart
 
-That leaves a mention whose change holds on several transcripts the paper does not name, with a different allele on
-each, and no paired protein change to choose among them. The ambiguity is real: every such coding mention in the hundred
-pairs projects to at least two genomic alleles. But a mention recorded as ambiguous joins nothing in other papers.
+That leaves a mention whose change holds, with a different allele on each, on several transcripts the paper's mentions
+single out alike, or on several unnamed transcripts that each predict the protein change printed with it. Nothing the
+paper prints chooses among them. The ambiguity is real: every such coding mention in the hundred pairs projects to at
+least two genomic alleles. But a mention recorded as ambiguous joins nothing in other papers.
 
 One answer is to store no transcript at all: record the genomic allele, and derive the transcripts consistent with it
 when someone asks. That loses nothing for a coding change whose genomic allele is known. But here the change has several
@@ -545,14 +636,16 @@ records by convention: HGVS recommends them and ClinVar reports on them. Length 
 sequence is the canonical transcript several databases used before MANE, so it is the one an older paper most plausibly
 numbered against. Whatever the order, every reading of a paper makes the same guess.
 
-The guess is made only among level candidates on unnamed transcripts, each on a different transcript, at least one of
-them written by the agent. Where a printed protein change rules some of them out, the guess is made among the rest.
+The guess is made only among level candidates on transcripts the paper's mentions single out alike, or on unnamed
+transcripts where each predicts a printed protein change, each on a different transcript, whether the agent wrote them
+or the step placed them. Where a printed protein change rules some of them out, the guess is made among the rest.
 Disagreeing candidates on a stated accession, candidates that write different changes, or two different changes on one
 transcript are a disagreement in what the paper prints, and a guess about transcripts would hide it. Those mentions stay
 ambiguous.
 
 A guess must not look like evidence, so the chosen candidate carries an anchor of its own, ranked after every other, in
-place of the unnamed-transcript anchor. A protein change that follows a guessed coding change onto an unnamed protein is
+place of the unnamed-transcript or fit anchor. Ranked that low, a guessed coding change follows a protein change printed
+beside it wherever one can be followed. A protein change that follows a guessed coding change onto an unnamed protein is
 a guess too and carries the same anchor; one that a firmer partner settles, or that lands on a sequence the paper names,
 does not. A reader weighing a choice by its anchor sees which alleles were guessed. The alternative was a third kind of
 choice beside *chosen* and *ambiguous*. That would hide the guess from any consumer that reads only chosen alleles, but
@@ -573,26 +666,146 @@ settle at all. Taken together, the three changes move the hundred pairs as follo
 | and guessed where nothing else holds | 684                  | 4,654   | 11,296          | 26        |
 
 An allele the guess reaches in one copy alone counts against agreement in this table, though that copy then has one
-allele more than it had.
+allele more than it had. These hundred-pair figures, here and in the two sections before, were measured as each rule was
+added, before the veto covered the agent's own candidates; that takes the guess away from a change holding on unnamed
+transcripts with no printed protein change. The Appendix measures the rules as they stand
+([Reading again with the tool](#reading-again-with-the-tool)).
+
+### The agent asks for the transcript
+
+Most papers print a change against a gene and name no transcript. The agent's tools check a candidate only on a named
+sequence, so it has to pick one, and the obvious design tells it how in the prompt: an accession the paper prints for
+the gene, else the gene's MANE transcript, else another RefSeq transcript. In the duplicate pairs, readings that picked
+differently named one allele on different accessions for 399 printed strings
+([Appendix](#naming-agreement-between-two-readings)). The validation step places every change on the paper's accessions,
+the transcripts the fit singles out and the gene's other transcripts, and names the allele by fixed rules whichever
+sequence the agent wrote; re-validating the same readings that way leaves 41 such strings
+([Appendix](#reading-again-with-the-tool)).
+
+What the validation step cannot do is see that the pick was wrong. Take `c.1304T>C` again. An agent following the prompt
+writes it on MANE, where it fails, then tries the gene's other transcripts and stops at the first of the twelve where it
+holds. That candidate passes, the veto refuses it, and the mention ends with no allele, although `c.1304A>G` on MANE, a
+strand rewrite only the agent can make, names the change the paper printed. The agent needed to know, while it read,
+that the validation step would make nothing of the pass, and what the stores held instead.
+
+So the agent asks the validation step. The tool takes the gene, the coding change, the protein change printed with it,
+and the printed accessions the agent dismisses for this mention. It builds a one-mention record: the change written on
+each accession the paper prints for the gene, less those dismissed, and on the MANE transcript (or protein), with the
+coding and protein changes as each other's partners. It then validates that record with the step's own code, so the
+answer cannot drift from the rules. That includes placement on the gene's other transcripts, the veto, pairing with the
+printed protein change, and the guess. Some cases, with a gene whose MANE transcript is T1:
+
+| printed for the gene | change holds on                                  | tool returns                        |
+| -------------------- | ------------------------------------------------ | ----------------------------------- |
+| nothing              | T1                                               | T1, on MANE                         |
+| T2                   | T1 and T2                                        | T2, on a stated accession           |
+| T2, dismissed        | T1 and T2                                        | T1, on MANE                         |
+| nothing              | T3 alone, where it predicts the printed `p.` too | T3, on another transcript           |
+| nothing              | T2 and T3, predicting other protein changes      | no choice, and what the stores hold |
+| nothing              | nowhere; its complement holds on T1              | no choice, and the complement on T1 |
+
+A coding change is also written on the transcripts encoding a protein the paper prints, at any version the stores hold,
+since the validation step would move it there to follow its protein partner. For a gene with neither a printed accession
+nor a MANE transcript, the change is written on each of the gene's transcripts, and the veto keeps one it merely holds
+on from being chosen, as it does in the validation step.
+
+Where it makes no choice, the tool reports what the stores hold rather than a verdict: where the change holds, where on
+the genome each transcript puts it, what each predicts, and whether its complement holds on MANE; the tool's definition
+in [`variant_tools.py`](../../themis/litcache/variant_tools.py) lists the facts. That is the `c.1304T>C` case: twelve
+transcripts, ten positions, no `p.Tyr435Cys`, and a complement on MANE that predicts it. The prompt states what those
+facts mean, that chance matches fall at scattered positions and predict other protein changes, and that a change read
+off the opposite strand prints complemented bases, which the agent records as a strand rewrite. Which conclusion to draw
+is left to the agent.
+
+```mermaid
+sequenceDiagram
+    participant M as model
+    participant T as transcript tool
+    participant V as validation step
+    M->>T: GENE1, c.292C>T, p.Arg98Trp, dismissed: none
+    T-->>M: c.: T1:c.292C>T on MANE; p.: P1:p.Arg98Trp on MANE
+    M->>M: record "c.292C>T" and "p.Arg98Trp" as partners,<br/>candidates as given
+    Note over V: after extraction, with every mention of GENE1
+    V->>V: same rules, plus the fit: the paper's mentions single out T1 and T2,<br/>one allele, MANE's: T1
+```
+
+The tool's answer can be provisional, because the fit needs the paper's other mentions of the gene, which the agent
+records as it goes, and the tool does not consult them. Suppose a paper numbers a gene on an older isoform T2 without
+saying so. Its first mention, `c.292C>T`, holds on both T1 and T2, so the tool answers T1. Its later mentions hold only
+on T2, so after extraction the fit singles out T2 and the validation step names the first mention on T2. The agent's
+candidate on T1 stays in the mention set as one candidate among several, and the choice moves. The tool still earns its
+place. In most papers its answer is the final one, so the candidate the agent records is the name the reader sees, and
+two readings that ask the same question get the same answer.
+
+For the tool and the validation step to agree, they must run on the same inputs, so the mention set records the two
+judgements the agent adds: for each occurrence, the printed string that is its partner, and for each mention, the
+accessions dismissed for it, each with the reason
+([`variants.proto`](../../schema/proto/themis/litcache/models/variants.proto)). A mention set without them reads as one
+with no dismissal, where every printed accession counts, and no partner, where mentions pair by line, so a mention set
+recorded without them is validated by the same rules and need not be read again.
+
+The cost is one more tool, a tool call per change the agent asks about, and two fields in the mention set. The tool
+widens what the agent can reach only to another reading of the reference stores
+([What the agent can reach](#what-the-agent-can-reach)). A reading cost about $0.20. On fifty duplicate pairs whose
+existing readings disagreed, reading both copies again with the tool cut the strings named on different accessions from
+11 to 1 and those validated to different alleles from 39 to 15, though part of that drop is what any second reading of
+pairs chosen for disagreeing would show ([Appendix](#reading-again-with-the-tool)).
+
+### Derived candidates are written in weaver's spelling
+
+Two readings that choose the same allele on the same transcript can still write it differently: `c.132delG` and
+`c.132del`, `p.(Glu155Lys)` and `p.Glu155Lys`, `p.Glu750*` and `p.Glu750Ter`. Each is valid HGVS, and the allele
+identifier is the same for all of them where one exists, so the index across papers is unaffected. But the name is what
+a reader sees and what other records quote. A pedigree record names a person's allele by it, for example, and two
+readings of one figure that quote the two forms appear to disagree although they name the same allele. In the duplicate
+pairs, 3,977 printed strings validated to the same allele in both readings under names that differ only like this
+([Appendix](#naming-agreement-between-two-readings)).
+
+Equality could be left to whoever compares names: once a coding change is placed on the genome, the alleles a gene's
+mentions name are few enough to compare pairwise however each is written. But every consumer would then repeat that
+comparison, and a frameshift, which has no allele identifier, would need it done on the transcript. Normalising once, as
+early as possible, saves all of them the work. Every candidate the validation step or the tool writes is in weaver's
+spelling, which writes residues in three letters and a stop as `Ter`, so `p.K2R` placed by two readings is `p.Lys2Arg`
+in both. It keeps a deletion's deleted bases and a prediction's brackets as written, so `c.132delG` moved to another
+transcript stays `delG`. Where a candidate in weaver's spelling and one the agent wrote name one allele on one sequence,
+the fixed order takes weaver's. Re-validation leaves 3,235 of the duplicate pairs' 3,977 strings named in different
+notation ([Appendix](#reading-again-with-the-tool)). A candidate the agent wrote stays as written, so the mention set
+still shows what the agent did. Which normal form names a chosen candidate the agent wrote, brackets included, is an
+open question. A frameshift has no allele identifier, so for frameshifts the normal form is the only way to see that two
+readings chose the same change.
 
 ### The validation step computes the anchor
 
 The agent could report each candidate's anchor alongside the expression, as it reports its rewrites. But the anchor
 decides the ranking, so a self-reported anchor would let a misreading by the agent promote a weak candidate.
 
-The validation step can work it out instead, from the text and the stores. A candidate is anchored on a stated accession
-when the paper prints its accession, which the step finds by pattern over the whole text, or when its accession is in a
-declaring sentence the mention set holds. The second route covers what a pattern misses, such as an accession broken
-across two lines. For it, the step checks that the sentence occurs in the rendering the mention set was read from, so
-the agent cannot state an accession the paper does not. A transcript the paper states also states the protein it
-encodes, so a `p.` candidate on that protein counts as stated. The same checks cover a stated accession at another
-version, and a build the paper declares for a genomic coordinate. A candidate is anchored on the MANE transcript when
-the store marks its accession so, and on an unnamed transcript otherwise.
+The validation step can work it out instead, from the text, the stores and the accessions the agent dismissed for the
+mention. A candidate is anchored on a stated accession when the paper prints its accession and the agent did not dismiss
+it for the mention. The step finds printed accessions by pattern over the whole text, or in a declaring sentence the
+mention set holds. The second route covers what a pattern misses, such as an accession broken across two lines. For it,
+the step checks that the sentence occurs in the rendering the mention set was read from, so the agent cannot declare an
+accession the paper does not print. A transcript the paper states also states the protein it encodes, so a `p.`
+candidate on that protein counts as stated. The same checks cover a stated accession at another version, and a build the
+paper declares for a genomic coordinate. A candidate is anchored on the MANE transcript when the store marks its
+accession so, and on an unnamed transcript otherwise.
+
+Counting every accession the paper prints for the gene, wherever it is printed, fails on a sentence such as "NM_000123
+was not detected in fibroblasts", which prints an accession of the gene that no variant is numbered on: any mention
+whose change happens to hold there would be anchored on it, above the MANE transcript. Only a reader can see that. The
+obvious remedy has the agent link each mention to the accessions that number it, and counts only those. But a link is
+needed for every mention of every paper that prints an accession, and missing one changes the name. A paper whose
+methods say "variants are numbered on NM_000123", far from the results that print `c.292C>T`, lets one reading link the
+accession and another miss the link, and the two readings name different transcripts. A dismissal is needed only where a
+printed accession numbers nothing, which is rare: twenty readings of ten pairs drawn without regard to agreement
+([Appendix](#reading-again-with-the-tool)) dismissed none. So every printed accession counts, and the agent dismisses
+one for a mention with its reason, which the record keeps where a reviewer can see it. The tool refuses to dismiss an
+accession the paper does not print.
 
 A flanking-sequence anchor carries the stretch of bases it was located by. The step accepts it only when the stretch
 occurs in the mention's sentence and matches the gene exactly once. A stretch read from a figure, such as a sequencing
-trace, cannot be checked against the text, so it ranks with an unnamed transcript. The rewrites stay the agent's account
-of what it did, because they are judgements that no deterministic check can reconstruct.
+trace, cannot be checked against the text, so it ranks with an unnamed transcript and, like one, is not chosen on its
+own. The rewrites stay the agent's account of what it did, because they are judgements that no deterministic check can
+reconstruct.
 
 ### A tool result says whether the reference disagreed
 
@@ -717,6 +930,11 @@ the mention set's hash, the mention's position in it, and the hash of the verdic
 hash is part of the citation because re-validation can change the chosen allele, and the citation has to say which
 choice it repeats.
 
+The two records are defined in [`variants.proto`](../../schema/proto/themis/litcache/models/variants.proto); the agent's
+harness and tools are in [`variant_extract.py`](../../themis/litcache/variant_extract.py) and
+[`variant_tools.py`](../../themis/litcache/variant_tools.py), and the validation step in
+[`variant_validate.py`](../../themis/litcache/variant_validate.py).
+
 ### What the agent can reach
 
 The agent reads untrusted text, a paper that may carry an injected instruction, and it calls tools. Its tools only read:
@@ -746,6 +964,13 @@ agents through the same delimited channel as a rendering
   recall was 83% for 1990–94 and 98% for 2020–25. It is weakest on the old literature, which is where its gaps cost a
   curator most. Its normalisation targets rsIDs, which name an observed variant rather than a position on a sequence. It
   remains useful as a cross-check on recall.
+- **Record a change against its gene, with no accession, where the paper prints none.** The agent would record
+  `GENE1:c.292C>T` and the validation step alone would choose the transcript, so no reading could write a transcript of
+  its own and no tool answer could be provisional. It is the cleaner contract: one step owns the choice. It lost because
+  the agent's tools check a candidate only on a named sequence. The agent would lose the immediate signal that a change
+  holds nowhere the choice trusts, which is what sends it back to the methods for a numbering convention, unless the
+  check tool learned to run the choice itself. That is the tool of the chosen design under another name, with the
+  candidate contract changed as well.
 - **Rely on ClinVar's citations.** ClinVar normalises alleles and links them to papers. It carries the allele but not
   the paper's evidence, and not the papers it never cites, so it cannot replace reading the paper.
 
@@ -788,6 +1013,26 @@ agents through the same delimited channel as a rendering
   rebuilt from the verdicts, or a store of its own is not yet decided. Alleles that papers give only on GRCh37 join it
   only by their protein change until liftover is added, and how much of the literature that leaves out is not yet
   measured.
+- **How often the tool's answer is not the final one.** Where the validation step's fit moves a mention off the
+  transcript the tool returned, the candidate the agent wrote is not the name the reader sees. If that is rare, the
+  agent can be left as it is. If it is common, the agent could pass the gene's other changes it has read so far, so that
+  the tool can attempt the fit itself. It has not been measured yet.
+- **A row's two changes recorded as one string.** Some readings record `c.1774C>T, p.Arg592Trp` as one mention, which
+  names no partner and so pairs nothing, although the prompt says a row's c. and p. forms are separate mentions. The
+  string's own protein change lifts the veto but does not overrule MANE. How often readings join the two is measured on
+  the next re-read.
+- **Naming a chosen candidate the agent wrote.** Candidates the validation step writes are in weaver's spelling, but one
+  the agent wrote keeps the agent's, so `p.(Lys2Arg)` and `p.Lys2Arg` can still name one allele two ways. Whether the
+  verdicts should name the chosen allele in weaver's spelling, and what that form is for an allele weaver gives no
+  identifier, is not decided.
+- **MANE Plus Clinical transcripts.** Only the MANE Select transcript is anchored as MANE. In genes whose clinical
+  variants are reported on a MANE Plus Clinical transcript, a change in an exon only that transcript has fails on MANE
+  Select and, without a printed accession or protein partner, gets no choice. Whether the second MANE set should share
+  the anchor is not decided.
+- **Changes of several bases read off the other strand.** A strand rewrite complements a substitution's bases at the
+  same position. A deletion, duplication or insertion read off the other strand is printed reverse complemented, and
+  shifts the other way under the 3' rule, so its position changes too. Whether the agent needs that stated, and how
+  often papers print one, is not measured.
 - **Legacy numbering that no paper declares.** Some genes are conventionally reported in mature-peptide numbering, and
   some papers declare the convention only by citing a 1980s paper. A table of known offsets per gene, for example from
   UniProt's signal-peptide boundaries, would give the agent a candidate the paper does not. Whether to build one depends
@@ -850,6 +1095,82 @@ store. The outcomes below are shares of all mentions, and the rows do not overla
 
 A model rewrite of the leftovers raised the first row to 78.5%. A hand check of 50 mentions rescued by renumbering found
 46 correct, 3 plausible and 1 wrong.
+
+### Naming agreement between two readings
+
+About four thousand papers are stored twice, under a DOI and under a PMID, with the same rendering under both, and each
+copy was extracted and validated on its own. Comparing the two copies' verdicts therefore measures how far two readings
+of one text agree. This comparison covers the 3,988 pairs in which both copies have verdicts with a mention set behind
+them, made in November 2026, almost all by validation rules that already placed changes, paired printed protein changes
+and guessed. It counts human mentions by printed string, over the strings both copies validated.
+
+| both copies validated the printed string to             | strings | share |
+| ------------------------------------------------------- | ------: | ----: |
+| the same allele, under the same name                    |  66,705 | 93.2% |
+| the same allele, under names differing in notation only |   3,977 |  5.6% |
+| the same allele, under names differing otherwise        |     494 |  0.7% |
+| different alleles                                       |     426 |  0.6% |
+
+Notation-only differences are those that vanish when brackets are removed, `*` and a final `X` read as `Ter`, the bases
+after `del` or `dup` dropped, and a frameshift's length dropped. Of the strings named otherwise, 399 are coding or
+protein changes with an allele identifier, named on different accessions. In 396 of those, the two copies wrote
+different candidates, and neither copy's chosen candidate was among the other's. In 252 of the 399, at least one copy
+anchored its choice on a transcript the paper's mentions single out. In 153, at least one anchored it on an accession
+the paper prints, and 90 strings are in both groups.
+
+### Reading again with the tool
+
+Before any paper was read again, both copies of the 3,988 pairs were validated again from their existing mention sets
+under the rules this doc sets out: the veto, one allele named by the fixed order whoever wrote it, every change placed
+on the paper's printed versions, and moved candidates written in weaver's spelling. Over the strings both copies
+validated:
+
+| both copies validated the printed string to             | before | re-validated |
+| ------------------------------------------------------- | -----: | -----------: |
+| the same allele, under the same name                    | 66,705 |       67,660 |
+| the same allele, under names differing in notation only |  3,977 |        3,235 |
+| the same allele, on different accessions                |    402 |           41 |
+| the same allele, under names differing otherwise        |     92 |           93 |
+| different alleles                                       |    426 |          223 |
+
+The rows differ from the table above only in splitting its 494 strings named otherwise into the 402 on different
+accessions and 92 more. The totals differ, 71,602 before and 71,252 after, because re-validation also changes which
+strings both copies validate. Mention sets made before partners and dismissals carry neither, and the rules read that as
+no dismissal and pairing by line.
+
+The veto's reach was measured on the same mention sets, with every other rule held fixed
+([Candidates the validation step writes itself](#candidates-the-validation-step-writes-itself)):
+
+| both copies of the 3,988 pairs              | veto on placements only | veto on every candidate |
+| ------------------------------------------- | ----------------------: | ----------------------: |
+| mentions chosen                             |                 148,164 |                 147,274 |
+| mentions given no choice                    |                   4,187 |                   5,087 |
+| strings: the same allele, under one name    |                  68,016 |                  67,652 |
+| strings: the same allele, on two accessions |                      58 |                      41 |
+| strings: different alleles                  |                     245 |                     223 |
+| strings: an allele in one copy only         |                     564 |                     526 |
+| strings: no allele in either copy           |                   1,622 |                   2,074 |
+
+Then both copies of 50 pairs were read again with the tool, drawn at random from the 131 pairs (among the 2,420 with
+5–60 mentions per copy) whose existing readings still disagreed on a shared string after an earlier re-validation. Both
+readings are validated by the same rules here, so the difference is the reading alone:
+
+| the printed string, in both copies                 | existing readings | read again |
+| -------------------------------------------------- | ----------------: | ---------: |
+| the same allele, under the same name               |             1,190 |      1,215 |
+| the same allele, under names differing in notation |                97 |         99 |
+| the same allele, on different accessions           |                11 |          1 |
+| the same allele, under names differing otherwise   |                 5 |          1 |
+| different alleles                                  |                39 |         15 |
+| an allele in one copy only                         |                34 |         10 |
+| no allele in either copy                           |                48 |         55 |
+
+Part of the drop is strings that no longer reach an allele in either copy: seven more than before.
+
+The pairs were chosen for disagreeing, so some of the drop is what any second reading would show; reading the same pairs
+again with the old harness would measure that share, and has not been done. Sixty-seven of the hundred readings called
+the tool, 293 times in all. A reading cost $0.21 on these papers and $0.17 on ten pairs drawn without regard to
+agreement, whose two copies already agreed on every shared string and still did when read again.
 
 [hgvs-weaver-data]: https://github.com/populationgenomics/weaver-data-provider
 [weaver]: https://github.com/populationgenomics/hgvs-weaver
