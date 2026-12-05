@@ -21,9 +21,9 @@ from themis.litcache import variant_fit, variant_reference, variant_scan, varian
 from themis.litcache.models import variants_pb2
 
 # The anchor and choice rules; a change gives every paper validation work.
-VALIDATOR_VERSION = '12'
+VALIDATOR_VERSION = '17'
 
-_ACCESSION = re.compile(r'\b((?:NM|NR|NP|XM|XR|XP|NC|NG|NT|NW)_\d+|ENS[TPG]\d{11}|LRG_\d+)(?:\.(\d+))?')
+ACCESSION = re.compile(r'\b((?:NM|NR|NP|XM|XR|XP|NC|NG|NT|NW)_\d+|ENS[TPG]\d{11}|LRG_\d+(?:[tp]\d+)?)(?:\.(\d+))?')
 _BUILDS = {
     'GRCh38': ('grch38', 'hg38'),
     'GRCh37': ('grch37', 'hg19'),
@@ -40,6 +40,10 @@ _ANCHOR_ORDER = (
     variants_pb2.ANCHOR_GENOMIC_UNSTATED_BUILD,
     variants_pb2.ANCHOR_TIE_BREAK,
 )
+# The derived candidates kept only where chosen: a rerun makes the rest again.
+_PLACEMENTS = frozenset({variants_pb2.REWRITE_KIND_TRANSCRIPT_FIT, variants_pb2.REWRITE_KIND_TRANSCRIPT_SPREAD})
+# Anchors on transcripts the paper does not name, among which a guess may choose.
+_GUESSED_AMONG = frozenset({variants_pb2.ANCHOR_OTHER_TRANSCRIPT, variants_pb2.ANCHOR_GENE_FIT})
 # The defaults a printed protein change overrules; every other anchor rests on something the paper states.
 _OVERRULED_BY_PAIRING = frozenset({variants_pb2.ANCHOR_MANE, variants_pb2.ANCHOR_OTHER_TRANSCRIPT})
 # A description that names no change, an unknown one, or a splicing effect of unknown outcome names no allele:
@@ -74,6 +78,16 @@ class _Stated:
 
     versions: dict[str, set[str | None]]  # accession base -> the versions printed (None: printed unversioned)
     builds: set[str]
+    dismissed: frozenset[str]  # accession bases the agent dismissed for the mention, stated by no transcript either
+
+
+def _base(accession: str) -> str:
+    return accession.partition('.')[0]
+
+
+def _dismissed_bases(mention: variants_pb2.Mention) -> frozenset[str]:
+    """The accessions the agent dismissed for a mention, by base: a pairing moves no change onto them."""
+    return frozenset(m[1] for d in mention.dismissed_accessions for m in ACCESSION.finditer(d.accession))
 
 
 def _stated(
@@ -84,8 +98,8 @@ def _stated(
 ) -> _Stated:
     """What the paper states for a mention, and the builds it declares.
 
-    The accessions stated are every one the text prints, the mention's own, and those the agent declared from a
-    sentence the text holds.
+    The accessions stated are every one the text prints and those the agent declared from a sentence the text holds,
+    less the ones it dismissed for the mention, and the mention's own.
     """
     versions: dict[str, set[str | None]] = {}
     for accession in printed:
@@ -95,20 +109,23 @@ def _stated(
             stated.add(None)
 
     def add(found: str) -> None:
-        for match in _ACCESSION.finditer(found):
+        for match in ACCESSION.finditer(found):
             versions.setdefault(match[1], set()).add(match[2])
 
-    add(mention.verbatim)
     for reference in mention_set.references:
         if _occurs(reference.sentence, text) and reference.accession in reference.sentence:
             add(reference.accession)
+    dismissed = _dismissed_bases(mention)
+    for base in dismissed:
+        versions.pop(base, None)
+    add(mention.verbatim)
     builds = set()
     for declared in mention_set.builds:
         if not _occurs(declared.sentence, text):
             continue
         lowered = declared.build.lower()
         builds.update(build for build, names in _BUILDS.items() if any(n in lowered for n in names))
-    return _Stated(versions, builds)
+    return _Stated(versions, builds, dismissed)
 
 
 def _anchor(
@@ -129,13 +146,15 @@ def _anchor(
             versions = references.held_versions(transcript_base) if v is None else [f'{transcript_base}.{v}']
             for transcript in versions:
                 protein = references.protein_of(transcript)
-                if protein is not None:
+                if protein is not None and _base(protein) not in stated.dismissed:
                     p_base, _, p_version = protein.partition('.')
                     stated_versions.setdefault(p_base, set()).add(None if v is None else p_version)
     versions_stated = stated_versions.get(base, set())
     if version in versions_stated or None in versions_stated:
         return variants_pb2.ANCHOR_STATED_ACCESSION
-    if accession in fitted:
+    # A dismissed transcript's protein is no more the fit's for the mention than the transcript is.
+    encoded_by_dismissed = any(_base(t) in stated.dismissed and references.protein_of(t) == accession for t in fitted)
+    if accession in fitted and base not in stated.dismissed and not encoded_by_dismissed:
         return variants_pb2.ANCHOR_GENE_FIT
     if versions_stated:
         # A version the paper does not print that is MANE keeps MANE's rank, the better of the two.
@@ -235,21 +254,26 @@ def _one_letter(residue: str) -> str:
     return ONE_LETTER.get(residue, residue)
 
 
-def _reverses_printed(hgvs: str, verbatim: str) -> str | None:
+def _reverses_printed(candidate: variants_pb2.Candidate, verbatim: str) -> str | None:
     """Why a candidate states its mention's printed substitution backwards, or None where it does not.
 
     The reverse change validates wherever the sequence holds the printed new residue (another version of the
     protein, say), but it is not the change the paper prints. Only an exact reversal at the printed position is
     caught: other differences have readings the text alone cannot rule out, such as C677T, a base change printed in
-    the shape of a residue change.
+    the shape of a residue change. A candidate with a strand rewrite is compared with the printed change complemented,
+    since the paper prints the other strand's bases.
     """
-    change = hgvs.partition(':')[2]
+    strand = any(r.kind == variants_pb2.REWRITE_KIND_STRAND for r in candidate.rewrites)
+    change = candidate.hgvs.partition(':')[2]
     if stated_residues := _STATED_RESIDUES.match(change):
         position, ref, alt = stated_residues[2], _one_letter(stated_residues[1]), _one_letter(stated_residues[3])
         printed = {(m[2], _one_letter(m[1]), _one_letter(m[3])) for m in _PRINTED_RESIDUES.finditer(verbatim)}
     elif stated_bases := _STATED_BASES.match(change):
         position, ref, alt = stated_bases[1], stated_bases[2], stated_bases[3]
-        printed = {(m[1], m[2], m[3]) for m in _PRINTED_BASES.finditer(verbatim)}
+        complement = str.maketrans('ACGT', 'TGCA') if strand else str.maketrans('', '')
+        printed = {
+            (m[1], m[2].translate(complement), m[3].translate(complement)) for m in _PRINTED_BASES.finditer(verbatim)
+        }
     else:
         return None
     if ref == alt or (position, alt, ref) not in printed or (position, ref, alt) in printed:
@@ -262,6 +286,14 @@ def _protein_change(variant: weaver.Variant) -> str:
     change = variant.format().partition(':')[2].replace('(', '').replace(')', '')
     change = re.sub(r'[A-Z*](?![a-z])', lambda m: _THREE_LETTER.get(m[0], m[0]), change)
     return re.sub(r'fs(Ter)?(\d+|\?)?$', 'fs', change)
+
+
+def _spelled(hgvs: str) -> str:
+    """A candidate's change in one spelling: `_protein_change`'s for a p. change, weaver's for any other."""
+    variant = weaver.parse(hgvs)
+    if variant.coordinate_type == 'p':
+        return _protein_change(variant)
+    return variant.format().partition(':')[2]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -380,6 +412,19 @@ class _Pick(NamedTuple):
     guessed: bool = False
 
 
+def _yields_to(old: str, new: str, references: variant_reference.References) -> bool:
+    """Whether `new` writes `old`'s change on a newer version of its accession that is the same around it."""
+    old_variant, new_variant = weaver.parse(old), weaver.parse(new)
+    old_base, _, old_version = old_variant.ac.partition('.')
+    new_base, _, new_version = new_variant.ac.partition('.')
+    if old_base != new_base or not old_version or not new_version or int(new_version) <= int(old_version):
+        return False
+    change = old.partition(':')[2]
+    return _spelled(old) == _spelled(new) and variant_versions.equivalent(
+        old_variant.ac, new_variant.ac, change, references
+    )
+
+
 def _choose_among(
     among: Sequence[int],
     candidates: Sequence[variants_pb2.Candidate],
@@ -387,11 +432,15 @@ def _choose_among(
     declares_numbering: bool,
     references: variant_reference.References,
     *,
+    printed_with: frozenset[str],
     paired: bool = False,
 ) -> _Pick:
-    """The choice among the candidates at `among`.
+    """The choice among the candidates at `among`; of level ones naming one allele, the first in `_naming_order`.
 
-    `paired` when each predicts the protein change printed beside it, which lifts the veto on placed candidates.
+    A change on a transcript nothing singles out is never chosen alone, whoever wrote it, since a single base holds on
+    an arbitrary transcript by chance and the paper names nothing there for the reading to have found. A c. change
+    predicting the protein change printed with it is not alone: `paired` when each candidate predicts the one printed
+    beside it, and `printed_with` holds those the mention's own string prints (`c.4T>G (p.F2V)`).
     """
 
     def key(index: int) -> tuple[int, int, int]:
@@ -411,42 +460,39 @@ def _choose_among(
         if verdicts[i].outcome == variants_pb2.OUTCOME_VALIDATED
         and not _NO_ALLELE.match(candidates[i].hgvs.partition(':')[2])
     ]
-    vetoes = [
+    eligible = [
         i
         for i in validated
-        if not paired
-        and variant_fit.placed(candidates[i])
-        and verdicts[i].anchor == variants_pb2.ANCHOR_OTHER_TRANSCRIPT
+        if paired
+        or verdicts[i].anchor != variants_pb2.ANCHOR_OTHER_TRANSCRIPT
+        or _projects_to(candidates[i].hgvs, printed_with, references)
     ]
-    eligible = [i for i in validated if i not in vetoes]
     if not eligible:
         eligible = [
             i
             for i in among
             if verdicts[i].outcome == variants_pb2.OUTCOME_NOTHING_TO_CHECK
             and verdicts[i].anchor in _TRUSTED_FOR_UNCHECKED
-            and not variant_fit.placed(candidates[i])
+            # A placement on a sequence the paper prints is the paper's own; one elsewhere may hold by chance.
+            and (not variant_fit.placed(candidates[i]) or verdicts[i].anchor == variants_pb2.ANCHOR_STATED_ACCESSION)
             and not _NO_ALLELE.match(candidates[i].hgvs.partition(':')[2])
         ]
     if not eligible:
         return _Pick(variants_pb2.CHOICE_NONE, None)
     best = min(key(i) for i in eligible)
     level = [i for i in eligible if key(i) == best]
-    if verdicts[level[0]].anchor == variants_pb2.ANCHOR_OTHER_TRANSCRIPT:
-        level += vetoes
-    # A change moved to a newer version names what its source names there: tied with it, the source yields to it.
-    updated = {
-        r.source for i in level for r in candidates[i].rewrites if r.kind == variants_pb2.REWRITE_KIND_VERSION_UPDATE
-    }
-    level = [i for i in level if candidates[i].hgvs not in updated]
-    alleles = [identity(candidates[i].hgvs, references) for i in level]
+    # Two versions the same around a change name one thing there, so tied, the older yields to the newer, whoever
+    # wrote either.
+    older = {i for i in level for j in level if _yields_to(candidates[i].hgvs, candidates[j].hgvs, references)}
+    level = [i for i in level if i not in older]
+    named = {i: identity(candidates[i].hgvs, references) for i in level}
+    alleles = list(named.values())
     # Every pair, since `same` is not transitive: a p. agrees with two c. changes that differ from each other.
     if not all(a.same(b) for a, b in itertools.combinations(alleles, 2)):
         return _Pick(variants_pb2.CHOICE_AMBIGUOUS, None, tuple(level))
-    # Of candidates naming one allele, one that reaches the nucleotide identity says the most about it.
     return _Pick(
         variants_pb2.CHOICE_CHOSEN,
-        next((i for i, allele in zip(level, alleles, strict=True) if allele.nucleotide is not None), level[0]),
+        min(level, key=lambda i: _naming_order(candidates[i].hgvs, named[i], references)),
     )
 
 
@@ -488,23 +534,66 @@ def _projects_to(hgvs: str, printed: frozenset[str], references: variant_referen
     return bool(_predicted_changes(hgvs, references) & printed)
 
 
-def _line_partners(
-    mention_set: variants_pb2.MentionSet, references: variant_reference.References
-) -> list[frozenset[int]]:
-    """Per mention, the other mentions of its gene (by current symbol) printed on a line it is printed on.
+def _same_place(a: variants_pb2.Occurrence, b: variants_pb2.Occurrence) -> bool:
+    """Whether two occurrences are printed at one place: on one line, or for strings located by page, on one page."""
+    if a.HasField('line') or b.HasField('line'):
+        return a.HasField('line') and b.HasField('line') and a.line == b.line
+    return a.HasField('page') and b.HasField('page') and a.page == b.page
+
+
+def _partners(mention_set: variants_pb2.MentionSet, references: variant_reference.References) -> list[frozenset[int]]:
+    """Per mention, the other mentions of its gene (by current symbol) printed beside it for the same variant.
 
     A table row or a sentence that prints a change at both levels (c.409C>T, p.Arg137Trp) is recorded as two
-    mentions; the line they share is what pairs them. A mention without a known gene pairs with none.
+    mentions, an occurrence of each naming the other's verbatim as its partner; one naming suffices. Where several
+    mentions print the named string, as a string with no position printed in several rows is, the naming pairs with
+    the one printed at the same place. A mention that no
+    partner naming pairs, because none names it or what it names was not recorded, pairs instead with the mentions of
+    its gene printed on a line it is printed on that no naming pairs either. That also pairs two variants a row prints,
+    and is how a mention set recorded without partners is paired. A mention without a known gene pairs with none.
     """
+    mentions = mention_set.mentions
+    symbols = [references.current_symbol(m.gene) if m.HasField('gene') else None for m in mentions]
+    by_verbatim: dict[tuple[str, str], list[int]] = collections.defaultdict(list)
+    for j, (mention, symbol) in enumerate(zip(mentions, symbols, strict=True)):
+        if symbol is not None:
+            by_verbatim[symbol, _spaceless(mention.verbatim)].append(j)
+    found: list[set[int]] = [set() for _ in mentions]
+    for i, mention in enumerate(mentions):
+        symbol = symbols[i]
+        if symbol is None:
+            continue
+        for o in mention.occurrences:
+            if not o.HasField('partner'):
+                continue
+            named = [j for j in by_verbatim.get((symbol, _spaceless(o.partner)), []) if j != i]
+            if len(named) > 1:
+                # A string printed with no position is a mention per row: the partner is the one printed here.
+                named = [j for j in named if any(_same_place(o, p) for p in mentions[j].occurrences)]
+            for j in named:
+                found[i].add(j)
+                found[j].add(i)
+    unnamed = {i for i, f in enumerate(found) if not f}
+    for i, on_line in enumerate(_line_partners(mention_set, symbols)):
+        if i in unnamed:
+            found[i].update(j for j in on_line if j in unnamed)
+    return [frozenset(f) for f in found]
+
+
+def _line_partners(mention_set: variants_pb2.MentionSet, symbols: Sequence[str | None]) -> list[frozenset[int]]:
+    """Per mention, the other mentions of its gene printed on a line it is printed on."""
     keys: list[set[tuple[str, int]]] = []
     by_key: dict[tuple[str, int], list[int]] = {}
-    for i, mention in enumerate(mention_set.mentions):
-        symbol = references.current_symbol(mention.gene) if mention.HasField('gene') else None
-        found = set() if symbol is None else {(symbol, o.line) for o in mention.occurrences if o.HasField('line')}
-        keys.append(found)
-        for key in found:
+    for i, (mention, symbol) in enumerate(zip(mention_set.mentions, symbols, strict=True)):
+        lines = set() if symbol is None else {(symbol, o.line) for o in mention.occurrences if o.HasField('line')}
+        keys.append(lines)
+        for key in lines:
             by_key.setdefault(key, []).append(i)
-    return [frozenset(j for key in found for j in by_key[key] if j != i) for i, found in enumerate(keys)]
+    return [frozenset(j for key in lines for j in by_key[key] if j != i) for i, lines in enumerate(keys)]
+
+
+def _spaceless(text: str) -> str:
+    return ''.join(text.split())
 
 
 def _protein_sources(mention: variants_pb2.Mention) -> list[tuple[variants_pb2.Candidate, str]]:
@@ -515,7 +604,7 @@ def _protein_sources(mention: variants_pb2.Mention) -> list[tuple[variants_pb2.C
             variant = weaver.parse(candidate.hgvs)
         except weaver.HGVSError:
             continue
-        if variant.coordinate_type == 'p' and _reverses_printed(candidate.hgvs, mention.verbatim) is None:
+        if variant.coordinate_type == 'p' and _reverses_printed(candidate, mention.verbatim) is None:
             found.append((candidate, _protein_change(variant)))
     return found
 
@@ -523,6 +612,21 @@ def _protein_sources(mention: variants_pb2.Mention) -> list[tuple[variants_pb2.C
 def _printed_proteins(mention: variants_pb2.Mention) -> frozenset[str]:
     """The protein changes a mention's candidates write, in `_protein_change`'s spelling."""
     return frozenset(change for _, change in _protein_sources(mention))
+
+
+def _printed_with(mention: variants_pb2.Mention) -> frozenset[str]:
+    """Of the protein changes a mention's candidates write, the substitutions its own string prints.
+
+    The string `c.4T>G (p.F2V)` prints p.Phe2Val with its coding change. A p. candidate whose residues and position the
+    string does not print is the agent's own projection, which is no evidence for the coding change it came from.
+    """
+    printed = {(m[2], _one_letter(m[1]), _one_letter(m[3])) for m in _PRINTED_RESIDUES.finditer(mention.verbatim)}
+    found = set()
+    for candidate, change in _protein_sources(mention):
+        stated = _STATED_RESIDUES.match(candidate.hgvs.partition(':')[2])
+        if stated and (stated[2], _one_letter(stated[1]), _one_letter(stated[3])) in printed:
+            found.add(change)
+    return frozenset(found)
 
 
 def _only_protein(mention: variants_pb2.Mention) -> bool:
@@ -543,15 +647,17 @@ def _record_choice(
     references: variant_reference.References,
     *,
     guessed: bool,
+    anchor_of: Callable[[str], variants_pb2.Anchor],
 ) -> None:
     """Choose a candidate, replacing any earlier choice.
 
-    A guess is marked on the chosen candidate alone, and only where it sits on a transcript the paper does not name:
-    a candidate on a sequence the paper names keeps its own anchor.
+    A guess is marked on the chosen candidate alone, and only where it sits on a transcript the paper does not name
+    or that its mentions single out alike: a candidate on a sequence the paper names keeps its own anchor. A guess
+    replaced gets back the anchor `anchor_of` gives it.
     """
     if verdict.HasField('chosen') and verdict.candidates[verdict.chosen].anchor == variants_pb2.ANCHOR_TIE_BREAK:
-        verdict.candidates[verdict.chosen].anchor = variants_pb2.ANCHOR_OTHER_TRANSCRIPT
-    if guessed and verdict.candidates[chosen].anchor == variants_pb2.ANCHOR_OTHER_TRANSCRIPT:
+        verdict.candidates[verdict.chosen].anchor = anchor_of(mention.candidates[verdict.chosen].hgvs)
+    if guessed and verdict.candidates[chosen].anchor in _GUESSED_AMONG:
         verdict.candidates[chosen].anchor = variants_pb2.ANCHOR_TIE_BREAK
     verdict.choice = variants_pb2.CHOICE_CHOSEN
     verdict.chosen = chosen
@@ -598,7 +704,7 @@ def _move_to(
     for k, candidate in enumerate(half.mention.candidates):
         if candidate.hgvs == hgvs:
             return k if half.verdict.candidates[k].outcome == variants_pb2.OUTCOME_VALIDATED else None
-    if _reverses_printed(hgvs, half.mention.verbatim) is not None:
+    if _reverses_printed(variants_pb2.Candidate(hgvs=hgvs, rewrites=source.rewrites), half.mention.verbatim):
         return None
     check = references.check(hgvs)
     if check.outcome != variants_pb2.OUTCOME_VALIDATED:
@@ -618,16 +724,20 @@ def _p_follows_c(c: _Half, p: _Half, references: variant_reference.References) -
     protein = references.protein_of(transcript)
     predicted = _predicted_changes(chosen, references)
     sources = [candidate for candidate, change in _protein_sources(p.mention) if change in predicted]
-    if protein is None or not sources:
+    dismissed = _dismissed_bases(p.mention)
+    if protein is None or not sources or _base(protein) in dismissed or _base(transcript) in dismissed:
         return False
     current = p.chosen()
     if current is not None and current.startswith(f'{protein}:'):
         k: int | None = p.verdict.chosen
     else:
         source = sources[0]
+        target = variant_fit.moved(protein, source.hgvs.partition(':')[2])
+        if target is None:
+            return False
         k = _move_to(
             p,
-            f'{protein}:{source.hgvs.partition(":")[2]}',
+            target,
             source,
             f'moved from {source.hgvs.partition(":")[0]} to {protein}, the protein of {transcript}, which the c. '
             'change printed beside it is on',
@@ -635,7 +745,7 @@ def _p_follows_c(c: _Half, p: _Half, references: variant_reference.References) -
         )
     if k is None:
         return False
-    _record_choice(p.verdict, p.mention, k, references, guessed=_guessed(c.verdict))
+    _record_choice(p.verdict, p.mention, k, references, guessed=_guessed(c.verdict), anchor_of=p.anchor_of)
     return True
 
 
@@ -664,11 +774,18 @@ def _c_follows_p(c: _Half, p: _Half, references: variant_reference.References) -
     change = source.hgvs.partition(':')[2]
     current = c.chosen()
     if current is not None and references.protein_of(current.partition(':')[0]) == protein:
-        _record_choice(c.verdict, c.mention, c.verdict.chosen, references, guessed=_guessed(p.verdict))
+        _record_choice(
+            c.verdict, c.mention, c.verdict.chosen, references, guessed=_guessed(p.verdict), anchor_of=c.anchor_of
+        )
         return True
     versions = (v for t in references.transcripts(gene) for v in references.held_versions(t.accession) or [t.accession])
+    dismissed = _dismissed_bases(c.mention)
+    if _base(protein) in dismissed:
+        return False
     for transcript in dict.fromkeys(versions):
-        hgvs = f'{transcript}:{change}'
+        hgvs = variant_fit.moved(transcript, change)
+        if hgvs is None or _base(transcript) in dismissed:
+            continue
         if references.protein_of(transcript) != protein or not _projects_to(hgvs, printed, references):
             continue
         k = _move_to(
@@ -680,7 +797,7 @@ def _c_follows_p(c: _Half, p: _Half, references: variant_reference.References) -
             references,
         )
         if k is not None:
-            _record_choice(c.verdict, c.mention, k, references, guessed=_guessed(p.verdict))
+            _record_choice(c.verdict, c.mention, k, references, guessed=_guessed(p.verdict), anchor_of=c.anchor_of)
             return True
     return False
 
@@ -688,8 +805,9 @@ def _c_follows_p(c: _Half, p: _Half, references: variant_reference.References) -
 def _settle_pair(c: _Half, p: _Half, references: variant_reference.References) -> None:
     """Place both halves of a printed c./p. pair on one transcript and its protein, as the firmer half has it.
 
-    A p. half chosen on a default sequence (MANE's protein, an unnamed one) that cannot take the c. change follows the
-    c. half instead: the default protein can hold the printed residue through another codon.
+    A p. half chosen on a default sequence (MANE's protein, or an unnamed one an earlier pairing settled it on) that
+    cannot take the c. change follows the c. half instead: the default protein can hold the printed residue through
+    another codon.
     """
     if _rank(c.verdict) <= _rank(p.verdict):
         _p_follows_c(c, p, references)
@@ -709,21 +827,30 @@ def _settle_pairs(
 ) -> None:
     """Place each change printed at both levels on one transcript and its protein.
 
-    A table row or a sentence printing a change at both levels (c.409C>T, p.Arg137Trp) is two mentions, paired by the
-    line they share and by the c. change predicting the p. one. Each half is chosen alone first; then the half on
+    A table row or a sentence printing a change at both levels (c.409C>T, p.Arg137Trp) is two mentions, paired as
+    `partners` gives them and by the c. change predicting the p. one. Each half is chosen alone first; then the half on
     firmer ground settles the other, whose change is moved onto the matching sequence where it has no candidate there,
     and chosen there only if it holds. A firmer p. half also settles a c. half left unchosen. A pair the halves do not
     support is left as each half chose, and a partner holding a nucleotide candidate is never re-chosen as a p. half.
+    Pairs are settled in the order of what the paper prints, not of the recording, so a p. half that two c. halves
+    settle ends alike in every reading.
     """
     mentions, out = mention_set.mentions, verdicts.mentions
-    for i, c_mention in enumerate(mentions):
+
+    def printed(index: int) -> tuple[str, str, tuple[str, ...]]:
+        mention = mentions[index]
+        symbol = (references.current_symbol(mention.gene) if mention.HasField('gene') else None) or mention.gene
+        return symbol, _spaceless(mention.verbatim), tuple(sorted(c.hgvs for c in mention.candidates))
+
+    for i in sorted(range(len(mentions)), key=printed):
+        c_mention = mentions[i]
         if _only_protein(c_mention):
             continue
         chosen = c_mention.candidates[out[i].chosen].hgvs if out[i].HasField('chosen') else None
         if chosen is not None and weaver.parse(chosen).coordinate_type != 'c':
             continue
         predicted = _predicted_changes(chosen, references) if chosen is not None else frozenset()
-        for j in sorted(partners[i]):
+        for j in sorted(partners[i], key=printed):
             if not _only_protein(mentions[j]):
                 continue
             if chosen is None and not out[j].HasField('chosen'):
@@ -743,9 +870,10 @@ def _choose_evidenced(
     declares_numbering: bool,
     references: variant_reference.References,
     printed_proteins: frozenset[str],
+    printed_with: frozenset[str],
 ) -> _Pick:
     everything = range(len(candidates))
-    choice = _choose_among(everything, candidates, verdicts, declares_numbering, references)
+    choice = _choose_among(everything, candidates, verdicts, declares_numbering, references, printed_with=printed_with)
     overrulable = choice.choice != variants_pb2.CHOICE_CHOSEN or (
         choice.chosen is not None
         and verdicts[choice.chosen].anchor in _OVERRULED_BY_PAIRING
@@ -754,23 +882,13 @@ def _choose_evidenced(
     if printed_proteins and overrulable:
         paired = [i for i in everything if _projects_to(candidates[i].hgvs, printed_proteins, references)]
         if paired:
-            narrowed = _choose_among(paired, candidates, verdicts, declares_numbering, references, paired=True)
+            narrowed = _choose_among(
+                paired, candidates, verdicts, declares_numbering, references, printed_with=printed_with, paired=True
+            )
             # An ambiguous narrowing is kept: the guess is made among what the printed protein change leaves.
             if narrowed.choice != variants_pb2.CHOICE_NONE:
                 return narrowed
-    if choice.choice == variants_pb2.CHOICE_CHOSEN:
-        return choice
-    # A version update only settles a choice: one it leaves unsettled (a c. change moved where its protein change
-    # could not be, say) is made as though there were none.
-    written = [
-        i
-        for i in everything
-        if not any(r.kind == variants_pb2.REWRITE_KIND_VERSION_UPDATE for r in candidates[i].rewrites)
-    ]
-    without_updates = _choose_among(written, candidates, verdicts, declares_numbering, references)
-    if choice.choice == variants_pb2.CHOICE_AMBIGUOUS and without_updates.choice == variants_pb2.CHOICE_AMBIGUOUS:
-        return choice
-    return without_updates
+    return choice
 
 
 def _coding_length(hgvs: str, references: variant_reference.References) -> int:
@@ -799,6 +917,25 @@ def _accession_order(hgvs: str) -> tuple[str, int]:
     return base, int(version or 0)
 
 
+def _naming_order(
+    hgvs: str, named: Identity, references: variant_reference.References
+) -> tuple[bool, int, int, str, int, bool, str]:
+    """Which of several candidates naming one allele names it, whoever wrote them.
+
+    One reaching the GRCh38 identity first; then curated RefSeq, predicted RefSeq, Ensembl; then the longest coding
+    sequence; then the lowest accession at its newest version; then one in weaver's spelling; then the expression.
+    """
+    variant = weaver.parse(hgvs)
+    length = (
+        _coding_length(hgvs, references)
+        if variant.coordinate_type == 'p'
+        or (variant.coordinate_type == 'c' and references.cds_length(variant.ac) is not None)
+        else 0
+    )
+    base, version = _accession_order(hgvs)
+    return (named.nucleotide is None, _source_rank(hgvs), -length, base, -version, variant.format() != hgvs, hgvs)
+
+
 def _agreeing_coding_changes(
     level: Sequence[int], candidates: Sequence[variants_pb2.Candidate], references: variant_reference.References
 ) -> list[int] | None:
@@ -811,7 +948,7 @@ def _agreeing_coding_changes(
         by_kind[weaver.parse(candidates[i].hgvs).coordinate_type].append(i)
     if set(by_kind) in ({'c'}, {'p'}):
         return list(level)
-    if set(by_kind) != {'c', 'p'} or len({candidates[i].hgvs.partition(':')[2] for i in by_kind['p']}) != 1:
+    if set(by_kind) != {'c', 'p'} or len({_spelled(candidates[i].hgvs) for i in by_kind['p']}) != 1:
         return None
     printed = _protein_change(weaver.parse(candidates[by_kind['p'][0]].hgvs))
     proteins = {candidates[i].hgvs.partition(':')[0] for i in by_kind['p']}
@@ -832,21 +969,22 @@ def _tie_break(
     """The level candidate a guess takes: RefSeq first, then the longest coding sequence, then the lowest accession.
 
     A guess is made only among candidates writing one c. change, or one p. change, each on a different transcript (or
-    protein) of the gene that the paper does not name, versions of one counting as one, and at least one of them the
-    agent's own; otherwise None. Disagreeing candidates on a sequence the paper names, on one sequence, or writing
-    different changes are a disagreement in what the paper prints, not in which transcript it numbered against.
+    protein) of the gene that the paper does not name, or that its mentions single out alike, versions of one counting
+    as one, whoever wrote them; otherwise None. Disagreeing candidates on a sequence the paper names, on one sequence,
+    or writing different changes are a disagreement in what the paper prints, not in which transcript it numbered
+    against.
 
     Where the level holds both, the mention prints a c. change with its protein change: the guess is among the c.
     candidates whose transcript's protein carries the p. change and which predict it there.
     """
-    if len(level) < 2 or any(verdicts[i].anchor != variants_pb2.ANCHOR_OTHER_TRANSCRIPT for i in level):
+    if len(level) < 2 or any(verdicts[i].anchor not in _GUESSED_AMONG for i in level):
         return None
     group = _agreeing_coding_changes(level, candidates, references)
-    if group is None or all(variant_fit.placed(candidates[i]) for i in group):
+    if group is None:
         return None
-    parsed = [weaver.parse(candidates[i].hgvs) for i in group]
-    changes = {candidates[i].hgvs.partition(':')[2] for i in group}
-    if len(changes) != 1 or len({v.ac.partition('.')[0] for v in parsed}) != len(group):
+    # One change written two ways on one sequence is one candidate.
+    written = {(weaver.parse(candidates[i].hgvs).ac, _spelled(candidates[i].hgvs)) for i in group}
+    if len({change for _, change in written}) != 1 or len({ac.partition('.')[0] for ac, _ in written}) != len(written):
         return None
     return min(
         group,
@@ -854,6 +992,7 @@ def _tie_break(
             _source_rank(candidates[i].hgvs),
             -_coding_length(candidates[i].hgvs, references),
             _accession_order(candidates[i].hgvs),
+            weaver.parse(candidates[i].hgvs).format() != candidates[i].hgvs,
         ),
     )
 
@@ -864,9 +1003,10 @@ def _choose(
     declares_numbering: bool,
     references: variant_reference.References,
     printed_proteins: frozenset[str],
+    printed_with: frozenset[str],
 ) -> _Pick:
     """The choice the evidence makes, or failing it a guess among unnamed transcripts."""
-    pick = _choose_evidenced(candidates, verdicts, declares_numbering, references, printed_proteins)
+    pick = _choose_evidenced(candidates, verdicts, declares_numbering, references, printed_proteins, printed_with)
     if pick.choice != variants_pb2.CHOICE_AMBIGUOUS:
         return pick
     guess = _tie_break(pick.level, candidates, verdicts, references)
@@ -876,9 +1016,13 @@ def _choose(
 
 
 def _drop_unchosen_placements(mention: variants_pb2.Mention, verdict: variants_pb2.MentionVerdict) -> None:
-    """Keep, of the candidates `spread` placed, only a chosen one: the rest a rerun reproduces."""
+    """Keep, of the candidates a fit moved or a placement made, only a chosen one: a rerun makes the rest again."""
     chosen = verdict.chosen if verdict.HasField('chosen') else None
-    keep = [k for k, candidate in enumerate(mention.candidates) if not variant_fit.placed(candidate) or k == chosen]
+    keep = [
+        k
+        for k, candidate in enumerate(mention.candidates)
+        if k == chosen or not any(r.kind in _PLACEMENTS for r in candidate.rewrites)
+    ]
     if len(keep) == len(mention.candidates):
         return
     candidates = [mention.candidates[k] for k in keep]
@@ -889,6 +1033,82 @@ def _drop_unchosen_placements(mention: variants_pb2.Mention, verdict: variants_p
     verdict.candidates.extend(verdicts)
     if chosen is not None:
         verdict.chosen = keep.index(chosen)
+
+
+def _place_on_stated(
+    mention_set: variants_pb2.MentionSet, stateds: Sequence[_Stated], references: variant_reference.References
+) -> variants_pb2.MentionSet:
+    """The mention set with each change the agent wrote placed on the sequences the paper states for its gene.
+
+    Each c. change goes to every printed version of each transcript the paper states for the mention's gene, and each
+    p. change to every printed version of each protein, so a reading that wrote another sequence, or another version,
+    holds the stated ones too. A move to a newer version of the source's own accession where the two are the same
+    around the change is a version update; any other is a placement. A change the agent renumbered is moved only
+    between versions of its own accession, since its numbering is no other sequence's.
+    """
+    out = variants_pb2.MentionSet()
+    out.CopyFrom(mention_set)
+    for mention, stated in zip(out.mentions, stateds, strict=True):
+        symbol = references.current_symbol(mention.gene) if mention.HasField('gene') else None
+        if symbol is None:
+            continue
+        transcripts, proteins = _stated_of_gene(stated, symbol, references)
+        held = {c.hgvs for c in mention.candidates}
+        for source in list(mention.candidates):
+            if any(r.kind in variant_fit.DERIVED_REWRITES for r in source.rewrites):
+                continue
+            try:
+                kind = weaver.parse(source.hgvs).coordinate_type
+            except weaver.HGVSError:
+                continue
+            renumbered = any(r.kind in variant_fit.NUMBERING_REWRITES for r in source.rewrites)
+            accession, _, change = source.hgvs.partition(':')
+            _, _, version = accession.partition('.')
+            for stated_accession in transcripts if kind == 'c' else proteins if kind == 'p' else []:
+                own = _base(stated_accession) == _base(accession)
+                target = variant_fit.moved(stated_accession, change)
+                if target is None or stated_accession == accession or (renumbered and not own) or target in held:
+                    continue
+                held.add(target)
+                newer = (
+                    own
+                    and version.isdigit()
+                    and int(stated_accession.partition('.')[2]) > int(version)
+                    and variant_versions.equivalent(accession, stated_accession, change, references)
+                )
+                moved = mention.candidates.add(hgvs=target, rewrites=source.rewrites)
+                moved.rewrites.add(
+                    kind=variants_pb2.REWRITE_KIND_VERSION_UPDATE
+                    if newer
+                    else variants_pb2.REWRITE_KIND_TRANSCRIPT_SPREAD,
+                    note=f'moved from {accession} to {stated_accession}, which the paper prints for {symbol}',
+                    source=source.hgvs,
+                )
+    return out
+
+
+def _stated_of_gene(
+    stated: _Stated, symbol: str, references: variant_reference.References
+) -> tuple[list[str], list[str]]:
+    """The held transcripts and proteins of a gene the paper states, at each version printed.
+
+    An accession printed without a version is stated at its newest held version. A stated transcript's protein is
+    stated too, unless dismissed.
+    """
+    transcripts: list[str] = []
+    proteins: list[str] = []
+    for base, versions in sorted(stated.versions.items()):
+        held = references.held_versions(base)
+        forms = {form for v in versions for form in (held[-1:] if v is None else [f'{base}.{v}'])}
+        for form in sorted(f for f in forms if f in held and references.gene_symbol(f) == symbol):
+            if base.startswith(('NP_', 'XP_', 'ENSP')):
+                proteins.append(form)
+                continue
+            transcripts.append(form)
+            protein = references.protein_of(form)
+            if protein is not None and _base(protein) not in stated.dismissed:
+                proteins.append(protein)
+    return transcripts, list(dict.fromkeys(proteins))
 
 
 def construction(references: variant_reference.References) -> variants_pb2.VariantValidationConstruction:
@@ -910,9 +1130,10 @@ def validate(
         references: The reference stores.
 
     Returns:
-        The mention set completed with the candidates derived from the agent's (version updates, changes moved to a
-        transcript the fit singles out or to the printed partner's sequence, and a chosen change placed on every
-        transcript of its gene); one verdict per mention, in its order; and how they were made.
+        The mention set completed with the candidates derived from the agent's (version updates and changes moved to
+        the printed partner's sequence; of the changes moved to a transcript the fit singles out or placed on another
+        sequence of the gene, the paper's or any current one, and of those moved on from them, the chosen one alone);
+        one verdict per mention, in its order; and how they were made.
 
     Raises:
         MisplacedOccurrenceError: An occurrence the validation reads is on a line past the end of the text.
@@ -924,10 +1145,16 @@ def validate(
     fit = variant_fit.fit(mention_set, references)
     mention_set = variant_fit.complete(variant_versions.update(mention_set, references), fit, references)
     mention_set = variant_fit.spread(mention_set, fit, references)
-    out = variants_pb2.Verdicts()
-    partners = _line_partners(mention_set, references)
-    proteins = [_printed_proteins(m) for m in mention_set.mentions]
     stateds = [_stated(mention_set, mention, text, printed) for mention in mention_set.mentions]
+    mention_set = _place_on_stated(mention_set, stateds, references)
+    out = variants_pb2.Verdicts()
+    partners = _partners(mention_set, references)
+    proteins = [_printed_proteins(m) for m in mention_set.mentions]
+
+    def anchor_of(index: int, hgvs: str) -> variants_pb2.Anchor:
+        mention, candidate = mention_set.mentions[index], variants_pb2.Candidate(hgvs=hgvs)
+        return _anchor(candidate, weaver.parse(hgvs).ac, mention, stateds[index], fit.fitted[index], lines, references)
+
     for index, (mention, fitted) in enumerate(zip(mention_set.mentions, fit.fitted, strict=True)):
         stated = stateds[index]
         verdict = out.mentions.add()
@@ -938,7 +1165,7 @@ def validate(
                 accession = weaver.parse(candidate.hgvs).ac
                 anchor = _anchor(candidate, accession, mention, stated, fitted, lines, references)
             outcome, detail = check.outcome, check.detail
-            reversal = _reverses_printed(candidate.hgvs, mention.verbatim)
+            reversal = _reverses_printed(candidate, mention.verbatim)
             if reversal is not None:
                 outcome, detail = variants_pb2.OUTCOME_REVERSES_PRINTED, reversal
             verdict.candidates.add(outcome=outcome, anchor=anchor, detail=detail)
@@ -953,14 +1180,18 @@ def validate(
             declares_numbering,
             references,
             frozenset(c for j in partners[index] for c in proteins[j]),
+            _printed_with(mention),
         )
         verdict.choice = pick.choice
         if pick.chosen is not None:
-            _record_choice(verdict, mention, pick.chosen, references, guessed=pick.guessed)
-
-    def anchor_of(index: int, hgvs: str) -> variants_pb2.Anchor:
-        mention, candidate = mention_set.mentions[index], variants_pb2.Candidate(hgvs=hgvs)
-        return _anchor(candidate, weaver.parse(hgvs).ac, mention, stateds[index], fit.fitted[index], lines, references)
+            _record_choice(
+                verdict,
+                mention,
+                pick.chosen,
+                references,
+                guessed=pick.guessed,
+                anchor_of=functools.partial(anchor_of, index),
+            )
 
     _settle_pairs(mention_set, out, partners, anchor_of, references)
     for mention, verdict in zip(mention_set.mentions, out.mentions, strict=True):

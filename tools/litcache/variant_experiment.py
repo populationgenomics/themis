@@ -378,6 +378,9 @@ def _reference_printed(candidate: variants_pb2.Candidate, mention: variants_pb2.
     reference = (posedit.get('edit') or {}).get('ref_')
     if not reference:
         return None
+    if any(r.kind == variants_pb2.REWRITE_KIND_STRAND for r in candidate.rewrites):
+        # The paper prints the other strand's bases.
+        reference = reference.upper().translate(str.maketrans('ACGT', 'TGCA'))
     return reference.upper() in ''.join(printed.upper().split())
 
 

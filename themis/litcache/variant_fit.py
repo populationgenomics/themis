@@ -6,8 +6,8 @@ transcript proves little (an exonic substitution passes on an arbitrary transcri
 the chance that a wrong transcript fits falls with every further mention it holds, so every version the stores hold
 is tried.
 
-Where the mentions single transcripts out, a mention the agent wrote on none of them gains its change moved onto the
-preferred one, so the choice can take the transcript the paper numbered against, not only those the agent named.
+Where the mentions single transcripts out, every mention of the gene gains its change moved onto each of them, so
+which of them the choice takes does not depend on which the agent happened to write.
 
 Only candidates without a numbering rewrite are tried: an offset or a legacy-numbering rewrite is the agent's
 answer to the question this asks of the printed numbering.
@@ -54,14 +54,16 @@ class Fit:
     """Which transcripts a mention set's genes fit.
 
     Attributes:
-        fitted: Parallel to the mention set's mentions, the transcripts its gene's mentions single out, and their
-            proteins.
-        preferred: Parallel to the mention set's mentions, the transcript singled out that is preferred (MANE, then
-            RefSeq, then the newest version), or None where none is.
+        fitted: Parallel to the mention set's mentions, the transcripts in `transcripts`, and their proteins: a
+            transcript singled out at several versions counts at the one named there, so which version the agent
+            wrote does not decide the choice.
+        transcripts: Parallel to the mention set's mentions, the transcripts singled out, one version of each: its
+            MANE version where that is singled out, else its newest singled out; MANE first, then RefSeq, then by
+            accession.
     """
 
     fitted: list[frozenset[str]]
-    preferred: list[str | None]
+    transcripts: list[tuple[str, ...]]
 
 
 def _accession(candidate: variants_pb2.Candidate) -> str:
@@ -81,6 +83,16 @@ def _sources(candidates: Iterable[variants_pb2.Candidate]) -> list[tuple[variant
         if kind in ('c', 'p'):
             found.append((candidate, kind, candidate.hgvs.partition(':')[2]))
     return found
+
+
+def moved(target: str | None, change: str) -> str | None:
+    """A change moved onto `target`, in weaver's spelling so two readings' spellings name it alike; None if none."""
+    if target is None:
+        return None
+    try:
+        return weaver.parse(f'{target}:{change}').format()
+    except weaver.HGVSError:
+        return None
 
 
 def _changes(mention: variants_pb2.Mention) -> list[tuple[str, str]]:
@@ -144,7 +156,7 @@ def fit(mention_set: variants_pb2.MentionSet, references: variant_reference.Refe
         references: The reference stores.
 
     Returns:
-        Per mention, the transcripts its gene's mentions single out, and the preferred one.
+        Per mention, the transcripts and proteins its gene's mentions single out, and one version of each transcript.
     """
     checked: dict[str, variants_pb2.Outcome.ValueType] = {}
 
@@ -161,28 +173,33 @@ def fit(mention_set: variants_pb2.MentionSet, references: variant_reference.Refe
         if gene is not None:
             by_gene[gene].append(index)
     fitted: list[frozenset[str]] = [frozenset() for _ in mention_set.mentions]
-    preferred: list[str | None] = [None for _ in mention_set.mentions]
+    transcripts: list[tuple[str, ...]] = [() for _ in mention_set.mentions]
     for gene, indices in by_gene.items():
         changes = {i: _changes(mention_set.mentions[i]) for i in indices}
         sequences = _sequences(gene, references)
         outcomes = {(i, s.transcript): _outcome(changes[i], s, check) for s in sequences for i in indices}
         singled = sorted(_single_out(sequences, outcomes, indices), key=lambda s: _preference(s, references))
-        accessions = frozenset(a for s in singled for a in (s.transcript, s.protein) if a is not None)
+        # `singled` is sorted MANE first, then newest version first within an accession: per base, the MANE version
+        # where one is singled out, else the newest.
+        newest = tuple(dict.fromkeys(s.transcript.partition('.')[0] for s in singled))
+        chosen = tuple(next(s.transcript for s in singled if s.transcript.startswith(f'{b}.')) for b in newest)
+        accessions = frozenset(
+            a for s in singled if s.transcript in chosen for a in (s.transcript, s.protein) if a is not None
+        )
         for i in indices:
             fitted[i] = accessions
-            preferred[i] = singled[0].transcript if singled else None
-    return Fit(fitted, preferred)
+            transcripts[i] = chosen
+    return Fit(fitted, transcripts)
 
 
 def complete(
     mention_set: variants_pb2.MentionSet, result: Fit, references: variant_reference.References
 ) -> variants_pb2.MentionSet:
-    """The mention set with each mention's changes moved onto the transcript its gene's mentions single out.
+    """The mention set with each mention's changes moved onto every transcript its gene's mentions single out.
 
-    A mention gains candidates only where the agent wrote none on a transcript singled out or its protein: one per
-    change in the paper's own numbering, on the preferred transcript (a c. change) or its protein (a p. change), each
-    marked with a transcript-fit rewrite. A candidate derived otherwise (a version update) that is on one counts
-    as one the agent wrote there.
+    One candidate per change in the paper's own numbering and transcript singled out: on the transcript (a c. change)
+    or its protein (a p. change), each marked with a transcript-fit rewrite, unless the mention already holds it. A
+    mention gains none on a transcript it dismissed, nor on its protein, nor on a protein it dismissed.
 
     Args:
         mention_set: The agent's candidates, perhaps with others derived from them, but none moved by a fit.
@@ -194,20 +211,28 @@ def complete(
     """
     out = variants_pb2.MentionSet()
     out.CopyFrom(mention_set)
-    for mention, fitted, transcript in zip(out.mentions, result.fitted, result.preferred, strict=True):
-        if transcript is None or any(_accession(c) in fitted for c in mention.candidates):
-            continue
-        protein = references.protein_of(transcript)
-        for source, kind, change in _sources(list(mention.candidates)):
-            target = transcript if kind == 'c' else protein
-            if target is None or any(c.hgvs == f'{target}:{change}' for c in mention.candidates):
+    for mention, transcripts in zip(out.mentions, result.transcripts, strict=True):
+        sources = _sources(list(mention.candidates))
+        held = {c.hgvs for c in mention.candidates}
+        dismissed = {d.accession.strip().partition('.')[0] for d in mention.dismissed_accessions}
+        for transcript in transcripts:
+            if transcript.partition('.')[0] in dismissed:
                 continue
-            moved = mention.candidates.add(hgvs=f'{target}:{change}', rewrites=source.rewrites)
-            moved.rewrites.add(
-                kind=variants_pb2.REWRITE_KIND_TRANSCRIPT_FIT,
-                note=f"moved from {_accession(source)} to {target}, which the paper's mentions of {mention.gene} fit",
-                source=source.hgvs,
-            )
+            protein = references.protein_of(transcript)
+            for source, kind, change in sources:
+                target = transcript if kind == 'c' else protein
+                hgvs = moved(target, change)
+                if hgvs is None or hgvs in held or (target or '').partition('.')[0] in dismissed:
+                    continue
+                held.add(hgvs)
+                added = mention.candidates.add(hgvs=hgvs, rewrites=source.rewrites)
+                added.rewrites.add(
+                    kind=variants_pb2.REWRITE_KIND_TRANSCRIPT_FIT,
+                    note=(
+                        f"moved from {_accession(source)} to {target}, which the paper's mentions of {mention.gene} fit"
+                    ),
+                    source=source.hgvs,
+                )
     return out
 
 
@@ -217,8 +242,8 @@ def spread(
     """The mention set with each change moved onto every current transcript of its gene, where no fit singles one out.
 
     Which transcripts the agent wrote a bare change on varies from one reading to the next; placing it on all of them
-    leaves the choice to the anchor rank alone, so MANE's is taken where the change holds there, and a change holding
-    on several other transcripts is ambiguous rather than whichever the agent named.
+    leaves the choice to the anchor rank alone, so MANE's is taken where the change holds there; a change holding only
+    on other transcripts is not chosen on one alone, since a single base holds on some transcript by chance.
 
     A mention the agent renumbered is not placed: it prints a numbering that is no transcript's. Nor is a change placed
     on another version of an accession the agent wrote at a held version: `variant_versions.update` compared the two
@@ -253,11 +278,14 @@ def spread(
         for transcript in references.transcripts(gene):
             for source, kind, change in sources:
                 target = transcript.accession if kind == 'c' else transcript.protein
-                if target is None or target.partition('.')[0] in written or f'{target}:{change}' in held:
+                if target is None or target.partition('.')[0] in written:
                     continue
-                held.add(f'{target}:{change}')
-                moved = mention.candidates.add(hgvs=f'{target}:{change}', rewrites=source.rewrites)
-                moved.rewrites.add(
+                hgvs = moved(target, change)
+                if hgvs is None or hgvs in held:
+                    continue
+                held.add(hgvs)
+                added = mention.candidates.add(hgvs=hgvs, rewrites=source.rewrites)
+                added.rewrites.add(
                     kind=variants_pb2.REWRITE_KIND_TRANSCRIPT_SPREAD,
                     note=f'moved from {_accession(source)} to {target}, a current transcript of {gene}',
                     source=source.hgvs,
@@ -266,7 +294,7 @@ def spread(
 
 
 def placed(candidate: variants_pb2.Candidate) -> bool:
-    """Whether `spread` placed this candidate on a transcript no fit singled out."""
+    """Whether the validation step placed this candidate on another sequence of its gene than the agent wrote."""
     return any(r.kind == variants_pb2.REWRITE_KIND_TRANSCRIPT_SPREAD for r in candidate.rewrites)
 
 
