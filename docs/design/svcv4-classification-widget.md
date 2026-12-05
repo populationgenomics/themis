@@ -135,6 +135,8 @@ and the agent embeds it in the working document with `::embed[assets/svcv4.binpb
 │ Variant  NM_000138.5:c.7003C>T  NP_000129.3:p.(Arg2335Trp)                             │
 │ Entity   Marfan syndrome MONDO:0007947 · autosomal dominant · loss of function         │
 │          ClinGen Gene Validity: Definitive, gate Definitive                            │
+│          Curated as Marfan syndrome MONDO:0007947 · AD                                 │
+│          Why this curation  ClinGen curates FBN1 for Marfan syndrome itself, …         │
 │ Paths    amino-acid (MIS_) +1 counted · splice blue (SPL_) 0 not counted               │
 ├ Population ────────────────────────────────────────────────────────────────────────────┤
 │ ▸ POP_FRQ  Population frequency                    │     0   settled       ☑ saved  ✎  │
@@ -209,8 +211,8 @@ A record that the agent assembled by hand, without the builder, is outside what 
 the rules on each field, to the two rules on what the agent states and to the ownership rule, and to nothing that ties
 its numbers to one another. Rules of that kind never made such a record true, because a hand-built record can carry
 invented numbers that agree with each other. The widget does not draw a default for a state the builder never writes: a
-code or a line on a path the record does not list, a path without a route, or any number of counted paths but one makes
-it fail to draw with that reason.
+code or a line on a path the record does not list, a path without a route, any number of counted paths but one, or an
+entity that states neither a curation nor a reason for its gate level makes it fail to draw with that reason.
 
 A revision draws only if its payload passes its schema rules, and a pushed revision must keep drawing later, so
 tightening a rule after release would hide every earlier revision that violates it. Validation rules can loosen later
@@ -222,6 +224,68 @@ it no longer draws, and reading it back rejects it. We took that break in a sing
 [`proto.md`](proto.md#schema-evolution) allows where version skew costs nothing real, because the only stored records at
 the time were disposable classification runs on dev. The break lasts for good, since nothing rewrites those old dev
 records; the run's next build of the widget writes a payload that states its mode of inheritance and loads cleanly.
+
+### The gate level and what it rests on
+
+The gate level caps the class, so a reader of the record has to see where it came from. In the obvious design the agent
+reads a gate level off the service's answer, passes it to `classify_variant`, and types it into the payload beside the
+classification of the curation it picked. That needs no new types. It also lets a record hold `Limited` beside a gate of
+Definitive, with nothing to show whether the agent departed from the curation on purpose or copied the level from
+another row of the answer.
+
+Most of that pair is a lookup. A classification on ClinGen's scale reads as exactly one gate level, the same on every
+run, so the library looks the level up and the agent never states it. What the agent states is the judgement that comes
+before the lookup: which of the gene's curations it relies on for this entity, and why that curation bears on the
+entity's disease and mode
+([`evidence-interfaces.md`](evidence-interfaces.md#goal-is-the-gene-disease-relationship-valid-and-by-what-mechanism)).
+It hands the library the record and the assertion from `GeneDisease.DescribeGene`'s answer as one typed value.
+`classify_variant` and the widget's builder take that same value, so the agent carries no bare level from one call to
+the other, and the service's answer states none: the level is read off the table in one place, the library. The builder
+copies the curation's source, submitter, disease term, mode term and classification into the payload from those two
+messages, so the agent retypes none of them. The library holds the assertion to being one of the record's assertions.
+That the record came from the service is the agent's word, as every input of the builder is.
+
+Wherever the level is not the one that the lookup gives, the agent states it together with its reason:
+
+| What the agent relies on                                                          | Gate level                        | The record shows                               |
+| --------------------------------------------------------------------------------- | --------------------------------- | ---------------------------------------------- |
+| A curation classified on ClinGen's scale                                          | Looked up from its classification | The curation, and why it bears on the entity   |
+| A GenCC submission classified `Supportive`, which the gate's table has no row for | Stated by the agent               | The curation, why it bears, and why this level |
+| A curation whose row the agent departs from                                       | Stated by the agent               | The curation, why it bears, and why this level |
+| No curation, because none bears on the entity                                     | Stated by the agent               | Why this level                                 |
+
+A departure is rare. One instance is a reference evaluation that infers `Moderate` from a curator's mechanism score
+([`svcv4-interpretations.md`](svcv4-interpretations.md#sm18-substitutes-a-floor-for-the-gencc-frameworks-cap)).
+
+The payload marks a stated level by the presence of its reason. One field holds both, so a record cannot mark a level as
+the agent's without saying why. The library refuses a stated level equal to the one the lookup gives, so the mark always
+means that the lookup did not decide. The widget draws the mark and the reason beside the level:
+
+```
+│ Entity   synthetic disorder, type 2 MONDO:9999902 · autosomal dominant · loss of function             │
+│          GenCC, Submitter Z: Supportive, gate Limited stated by the agent · the gate capped the class │
+│          Curated as synthetic disorder MONDO:9999900 · Autosomal dominant                             │
+│          Why this curation  The submission is on the broader term. Type 2 is the only subtype …       │
+│          Why this level     The submission rests on two families without segregation data …           │
+```
+
+No rule of the record ties a gate level to a curation or to a reason. The value the builder takes is either a curation,
+whose level it looks up, or a stated level, and the builder refuses an annotation that lacks the reason that value calls
+for. A record of the builder whose level has neither could therefore come only from a defect in the builder, which a
+rule would report to an agent that cannot correct it, so the builder's tests hold each of those refusals
+([`general.md`](../style/general.md#make-the-invalid-state-unrepresentable)). A record assembled by hand can still hold
+that state, and the widget does not draw it.
+
+A record written before the payload had these fields states the source and the classification of the curation and
+nothing else about it. Such a record still passes its rules, and the widget draws those two beside the gate level. The
+next build of the widget in that Analysis writes the curation in full. The two earlier fields may be empty, as they are
+on every record the builder writes, and that is a loosening of the rules they had at first. A browser tab that loaded
+its bundle under the stricter rules does not draw a record written after them until the tab is reloaded
+([`evidence-interfaces.md`](evidence-interfaces.md#goal-is-the-gene-disease-relationship-valid-and-by-what-mechanism)
+lists what else a deploy of that change breaks).
+
+The cost falls on the common case. For a ClinGen curation on the entity's own term and mode, the agent still writes why
+the curation bears on the entity, which is then one sentence.
 
 ### A revision carries its reasoning forward
 
@@ -248,7 +312,8 @@ about. In the FBN1 example, after the curator's note:
 
 Points can also stay put while their meaning changes. A splice predictor code whose path moved from the yellow arm to
 the orange arm keeps its +3 and is still refused, because the two arms award +3 for different reasons (§Background). The
-routing's annotation carries across while the consequence, the paths taken, and the gate level remain unchanged.
+routing's annotation carries across while the consequence, the paths taken, the gate level, and the curation relied on
+remain unchanged.
 
 The cost of carrying annotations forward is that stale prose can survive when the agent revises a code's evidence
 without changing its points and forgets to restate the code. The skill instructions require the agent to restate every

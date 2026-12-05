@@ -1,6 +1,9 @@
 "use client";
 
-import type { Svcv4Classification } from "@/models/widgets";
+import type {
+  Svcv4Classification,
+  Svcv4Classification_Entity,
+} from "@/models/widgets";
 import {
   JudgementFailure,
   NoteControl,
@@ -11,6 +14,7 @@ import {
   classLabel,
   consequenceLabel,
   entityModeLabel,
+  gateBasis,
   gateLevelLabel,
   lettered,
   routedPaths,
@@ -36,6 +40,56 @@ export function SectionHeading({
         {children}
       </h4>
       {aside}
+    </div>
+  );
+}
+
+/** What the gate level rests on, as the record states it: the curation the agent relies on with
+ * its reason, and the level's own reason where the agent stated the level. A record written before
+ * `curation` states the source and the classification alone. */
+export function EntityValidity({
+  entity,
+  gateCapped,
+}: {
+  entity: Svcv4Classification_Entity;
+  gateCapped: boolean;
+}): React.ReactElement {
+  const { curation } = entity;
+  const stated = entity.gateLevelRationale !== "";
+  const basis = gateBasis(entity);
+  return (
+    <div className="text-ink-muted" data-validity>
+      <div>
+        {basis}, gate {gateLevelLabel(entity.gateLevel)}
+        {stated && " stated by the agent"}
+        {gateCapped && (
+          <span className="text-amber-uncertainty-heading">
+            {" "}
+            · the gate capped the class
+          </span>
+        )}
+      </div>
+      {curation !== undefined && (
+        <>
+          <div>
+            Curated as {curation.diseaseLabel}{" "}
+            <span className="font-mono text-[12.5px]">{curation.mondoId}</span>{" "}
+            · {curation.inheritanceTerm}
+          </div>
+          <div>
+            <span className="text-[12px] text-ink-faint">
+              Why this curation
+            </span>{" "}
+            {curation.rationale}
+          </div>
+        </>
+      )}
+      {stated && (
+        <div>
+          <span className="text-[12px] text-ink-faint">Why this level</span>{" "}
+          {entity.gateLevelRationale}
+        </div>
+      )}
     </div>
   );
 }
@@ -98,16 +152,10 @@ export function RoutingSection({
             {entity && [entityModeLabel(entity), entity.mechanism].join(" · ")}
           </div>
           {entity && (
-            <div className="text-ink-muted">
-              {entity.validitySource}: {entity.validityClassification}, gate{" "}
-              {gateLevelLabel(entity.gateLevel)}
-              {payload.tally?.gateCapped && (
-                <span className="text-amber-uncertainty-heading">
-                  {" "}
-                  · the gate capped the class
-                </span>
-              )}
-            </div>
+            <EntityValidity
+              entity={entity}
+              gateCapped={payload.tally?.gateCapped ?? false}
+            />
           )}
         </dd>
         <dt className="text-[12px] text-ink-faint">Paths</dt>

@@ -371,12 +371,18 @@ def test_apply_gate(
     assert (outcome.final_class, outcome.capped) == (final, capped)
 
 
-@pytest.mark.parametrize('rejected', [gene_disease_pb2.GATE_LEVEL_UNSPECIFIED, 'Supportive'])
-def test_apply_gate_takes_a_curated_gate_level_and_nothing_else(ref: reference.Reference, rejected: object) -> None:
-    # Two things a code-mode caller can pass: an entity carrying no level, and `Supportive` — a real
-    # GenCC classification the gate is not keyed by. Both are refused rather than ranked, and the
-    # refusal names the map that turns a classification into a level.
-    with pytest.raises(ValueError, match=r'gene_disease_validity\.gate_level'):
+@pytest.mark.parametrize(
+    ('rejected', 'said'),
+    [
+        (gene_disease_pb2.GATE_LEVEL_UNSPECIFIED, 'unknown gene-disease-validity gate level GATE_LEVEL_UNSPECIFIED'),
+        ('Supportive', 'must be a GateLevel value, got a str'),
+        (None, 'must be a GateLevel value, got a NoneType'),
+    ],
+)
+def test_apply_gate_takes_a_gate_level_and_nothing_else(ref: reference.Reference, rejected: object, said: str) -> None:
+    # What a code-mode caller can pass in a level's place: the enum's zero, which names no level, a
+    # classification word, and the lookup's None for a word the gate's table has no row for.
+    with pytest.raises(ValueError, match=said):
         scoring.apply_gate(ref, 'P', typing.cast('gene_disease_pb2.GateLevel', rejected))
 
 
@@ -386,5 +392,5 @@ def test_apply_gate_refuses_a_value_that_merely_equals_a_gate_level(
 ) -> None:
     # Each equals GATE_LEVEL_DEFINITIVE, the most permissive level, and this library's own points
     # are Decimals, so one of them is a keystroke away.
-    with pytest.raises(ValueError, match=r'gene_disease_validity\.gate_level'):
+    with pytest.raises(ValueError, match='must be a GateLevel value'):
         scoring.apply_gate(ref, 'P', typing.cast('gene_disease_pb2.GateLevel', lookalike))

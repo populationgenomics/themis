@@ -67,7 +67,7 @@ def test_every_url_an_adapter_holds_names_an_accounted_host() -> None:
     """An early warning, not the enforcement: a URL inside a function body would escape this.
 
     The client is what actually denies an unaccounted host; this fails at test time instead of on the
-    first live call, and it forces the identifier-shaped constants to be named rather than assumed.
+    first live call.
     """
     constants = _url_constants()
     assert constants, 'no adapter URL constants found — the walk is looking in the wrong place'

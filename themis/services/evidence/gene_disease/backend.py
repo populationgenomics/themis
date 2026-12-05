@@ -2,7 +2,8 @@
 
 The live adapter is the only one in the image whose build is not a constructor call: it loads the
 four gene-disease reference dumps and the HGNC complete set from the shared resources bucket once,
-at startup, so every request is an in-memory join. A missing object fails the build, which fails the
+at startup, so every request is an in-memory join and reaches no upstream. A missing object fails the
+build, which fails the
 startup probe; the alternative is a revision that serves "this gene is not curated" for every gene.
 """
 
@@ -16,13 +17,11 @@ import datetime
 from collections.abc import Mapping, Sequence
 from typing import override
 
-import httpx2
-
 from themis.evidence.models import evidence_pb2
 from themis.rpc import gene_disease_pb2
 from themis.services.evidence import errors, fixtures, provenance
 from themis.services.evidence.gene_disease import entities as gene_disease
-from themis.services.evidence.upstreams import clingen_dosage, clingen_validity, gencc, hgnc, mondo, panelapp
+from themis.services.evidence.upstreams import clingen_dosage, clingen_validity, gencc, hgnc, panelapp
 
 _SECTION = 'describe_gene'
 SECTIONS = frozenset({_SECTION})
@@ -54,20 +53,8 @@ class GeneDiseaseBackend(abc.ABC):
     ) -> gene_disease_pb2.DescribeGeneResponse: ...
 
 
-def gene_key(request: gene_disease_pb2.DescribeGeneRequest) -> str:
-    """The fixture key for one gene-disease query: the gene's HGNC id, plus the disease term named.
-
-    The gene's curated records are the same for every request, but the response's `resolution` is
-    not — keying on the HGNC id alone would answer a request that named a term from a seed built for
-    no term, which is the gene-scoped answer this rpc exists to stop giving.
-    """
-    if not request.mondo_id:
-        return request.hgnc_id
-    return f'{request.hgnc_id}:{request.mondo_id}'
-
-
 class FixtureBackend(GeneDiseaseBackend):
-    """In-memory backend answering from a seeded `{gene key: curations}` table."""
+    """In-memory backend answering from a seeded `{HGNC id: curations}` table."""
 
     def __init__(self, describe_gene: Mapping[str, gene_disease_pb2.DescribeGeneResponse]) -> None:
         self._describe_gene = describe_gene
@@ -76,7 +63,7 @@ class FixtureBackend(GeneDiseaseBackend):
     async def describe_gene(
         self, request: gene_disease_pb2.DescribeGeneRequest
     ) -> gene_disease_pb2.DescribeGeneResponse:
-        return fixtures.lookup(self._describe_gene, gene_key(request), kind='gene_disease')
+        return fixtures.lookup(self._describe_gene, request.hgnc_id, kind='gene_disease')
 
 
 def fixture_backend_from_json(raw: str | None, *, var_name: str) -> FixtureBackend:
@@ -113,18 +100,16 @@ class ReferenceTables:
 
 
 class LiveBackend(GeneDiseaseBackend):
-    """The deployed backend: an in-memory join over the reference tables, MONDO reached only on demand."""
+    """The deployed backend: an in-memory join over the reference tables."""
 
-    def __init__(self, http_client: httpx2.AsyncClient, tables: ReferenceTables) -> None:
-        self._http_client = http_client
+    def __init__(self, tables: ReferenceTables) -> None:
         self._tables = tables
 
     @classmethod
-    async def create(cls, *, http_client: httpx2.AsyncClient, resources_bucket: str) -> LiveBackend:
-        """Load the reference tables from the bucket once and wire the backend to the shared client.
+    async def create(cls, *, resources_bucket: str) -> LiveBackend:
+        """Load the reference tables from the bucket once.
 
         Args:
-            http_client: The image's shared client, which the MONDO closure call is issued on.
             resources_bucket: The shared resources bucket holding the gene-disease dataset and the
                 reference mirror.
 
@@ -135,7 +120,6 @@ class LiveBackend(GeneDiseaseBackend):
         """
         blobs = await asyncio.to_thread(_download_reference_blobs, resources_bucket)
         return cls(
-            http_client,
             ReferenceTables(
                 validity=clingen_validity.ClinGenValidity.from_bytes(blobs[_VALIDITY_OBJECT]),
                 dosage=clingen_dosage.ClinGenDosage.from_bytes(blobs[_DOSAGE_OBJECT]),
@@ -163,20 +147,8 @@ class LiveBackend(GeneDiseaseBackend):
         if approved is not None:
             stamped.insert(0, provenance.provenance(approved, at))
 
-        # A gene with no curated record has nothing to resolve against and nothing to be wrong about:
-        # `coverage` is the answer, and the gene-scoped signals still stand.
-        resolution = None
-        if request.mondo_id and curated:
-            closure = await self._mondo_closure(curated, request)
-            if closure is not None:
-                raw['mondo_ancestors'] = closure.raw
-                stamped.append(provenance.provenance(closure, at))
-            ancestors = closure.ancestors if closure is not None else {}
-            resolution = gene_disease.resolve(curated, request.mondo_id, ancestors)
-
         return gene_disease_pb2.DescribeGeneResponse(
             entities=curated,
-            resolution=resolution,
             gene_scoped=sources.gene_scoped_signals(),
             coverage=sources.coverage(curated),
             gene_symbol=gene_symbol,
@@ -205,19 +177,6 @@ class LiveBackend(GeneDiseaseBackend):
                 'release answers this way until a table carries the gene'
             )
         return recorded
-
-    async def _mondo_closure(
-        self, curated: Sequence[gene_disease_pb2.CuratedEntity], request: gene_disease_pb2.DescribeGeneRequest
-    ) -> mondo.MondoClosureResult | None:
-        """The MONDO closure the request's resolution needs, or None where it needs none.
-
-        The ontology is reached only where the requested term is not itself curated, so an
-        exact-term request stays the in-memory join the four reference tables are.
-        """
-        terms = gene_disease.terms_needing_closure(curated, request.mondo_id)
-        if not terms:
-            return None
-        return await mondo.fetch_subclass_closure(terms, http_client=self._http_client)
 
 
 type _Lookup = (

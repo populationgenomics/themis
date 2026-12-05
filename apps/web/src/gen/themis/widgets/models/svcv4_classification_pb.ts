@@ -35,7 +35,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file themis/widgets/models/svcv4_classification.proto.
  */
 export const file_themis_widgets_models_svcv4_classification: GenFile = /*@__PURE__*/
-  fileDesc("CjB0aGVtaXMvd2lkZ2V0cy9tb2RlbHMvc3ZjdjRfY2xhc3NpZmljYXRpb24ucHJvdG8SFXRoZW1pcy53aWRnZXRzLm1vZGVscyLALAoTU3ZjdjRDbGFzc2lmaWNhdGlvbhIWCghyZXZpZXdlZBgBIAEoCEIEqrYYABIaCgRub3RlGAIgASgJQgy6SAVyAxigH6q2GAASTwoJZnJhbWV3b3JrGAMgASgLMjQudGhlbWlzLndpZGdldHMubW9kZWxzLlN2Y3Y0Q2xhc3NpZmljYXRpb24uRnJhbWV3b3JrQga6SAPIAQESSwoHcm91dGluZxgEIAEoCzIyLnRoZW1pcy53aWRnZXRzLm1vZGVscy5TdmN2NENsYXNzaWZpY2F0aW9uLlJvdXRpbmdCBrpIA8gBARJKCgVjb2RlcxgFIAMoCzIvLnRoZW1pcy53aWRnZXRzLm1vZGVscy5TdmN2NENsYXNzaWZpY2F0aW9uLkNvZGVCCrpIB5IBBAgBEEASSgoFcGF0aHMYBiADKAsyLy50aGVtaXMud2lkZ2V0cy5tb2RlbHMuU3ZjdjRDbGFzc2lmaWNhdGlvbi5QYXRoQgq6SAeSAQQIARACEkgKBWxpbmVzGAcgAygLMi8udGhlbWlzLndpZGdldHMubW9kZWxzLlN2Y3Y0Q2xhc3NpZmljYXRpb24uTGluZUIIukgFkgECEEASRwoFdGFsbHkYCCABKAsyMC50aGVtaXMud2lkZ2V0cy5tb2RlbHMuU3ZjdjRDbGFzc2lmaWNhdGlvbi5UYWxseUIGukgDyAEBElUKC29wZW5fdmFsdWVzGAkgAygLMjYudGhlbWlzLndpZGdldHMubW9kZWxzLlN2Y3Y0Q2xhc3NpZmljYXRpb24uQWx0ZXJuYXRpdmVCCLpIBZIBAhAQElUKC3NlbnNpdGl2aXR5GAogAygLMjYudGhlbWlzLndpZGdldHMubW9kZWxzLlN2Y3Y0Q2xhc3NpZmljYXRpb24uQWx0ZXJuYXRpdmVCCLpIBZIBAhAgEkcKDmNsYXNzaWZpY2F0aW9uGAsgASgOMiMudGhlbWlzLnN2Y3Y0Lm1vZGVscy5DbGFzc2lmaWNhdGlvbkIKukgHggEEEAEgABJKCgViYW5kcxgMIAMoCzIvLnRoZW1pcy53aWRnZXRzLm1vZGVscy5TdmN2NENsYXNzaWZpY2F0aW9uLkJhbmRCCrpIB5IBBAgBEBAarQEKCUZyYW1ld29yaxIXCgRuYW1lGAEgASgJQgm6SAZyBBABGEASGgoGc3RhdHVzGAIgASgJQgq6SAdyBRABGIABEigKFGNpdGF0aW9uc19yZXBvc2l0b3J5GAMgASgJQgq6SAdyBRABGIACEiYKEmNpdGF0aW9uc19yZXZpc2lvbhgEIAEoCUIKukgHcgUQARiAARIZCgV1c2FnZRgFIAEoCUIKukgHcgUQARjQDxrZAQoHVmFyaWFudBIjCg90cmFuc2NyaXB0X2hndnMYASABKAlCCrpIB3IFEAEYgAQSHgoMcHJvdGVpbl9oZ3ZzGAIgASgJQgi6SAVyAxiABBIeCgxnZW5vbWljX2hndnMYAyABKAlCCLpIBXIDGIAEEh4KC2dlbmVfc3ltYm9sGAQgASgJQgm6SAZyBBABGEASJQoHaGduY19pZBgFIAEoCUIUukgRcg8yDV5IR05DOlswLTldKyQSIgoEY2FpZBgGIAEoCUIUukgRcg8yDV4oQ0FbMC05XSspPyQa6QIKBkVudGl0eRIbCgdkaXNlYXNlGAEgASgJQgq6SAdyBRABGIAEEikKCG1vbmRvX2lkGAIgASgJQhe6SBRyEjIQXk1PTkRPOlswLTldezd9JBIdCgltZWNoYW5pc20YBCABKAlCCrpIB3IFEAEYgAISIwoPdmFsaWRpdHlfc291cmNlGAUgASgJQgq6SAdyBRABGIACEisKF3ZhbGlkaXR5X2NsYXNzaWZpY2F0aW9uGAYgASgJQgq6SAdyBRABGIACEkIKCmdhdGVfbGV2ZWwYByABKA4yIi50aGVtaXMucnBjLmdlbmVfZGlzZWFzZS5HYXRlTGV2ZWxCCrpIB4IBBBABIAASTwoTbW9kZV9vZl9pbmhlcml0YW5jZRgIIAEoDjImLnRoZW1pcy5zdmN2NC5tb2RlbHMuTW9kZU9mSW5oZXJpdGFuY2VCCrpIB4IBBBABIABKBAgDEARSC2luaGVyaXRhbmNlGkUKBVJvdXRlEiEKBmZhbWlseRgBIAEoCUIRukgOcgwyCl5bQS1aXXszfSQSGQoFbGFiZWwYAiABKAlCCrpIB3IFEAEYgAIaiQMKB1JvdXRpbmcSFgoIcmV2aWV3ZWQYASABKAhCBKq2GAASGgoEbm90ZRgCIAEoCUIMukgFcgMYoB+qthgAEksKB3ZhcmlhbnQYAyABKAsyMi50aGVtaXMud2lkZ2V0cy5tb2RlbHMuU3ZjdjRDbGFzc2lmaWNhdGlvbi5WYXJpYW50Qga6SAPIAQESRAoLY29uc2VxdWVuY2UYBCABKA4yIy50aGVtaXMuZXZpZGVuY2UubW9kZWxzLkNvbnNlcXVlbmNlQgq6SAeCAQQQASAAEkkKBmVudGl0eRgFIAEoCzIxLnRoZW1pcy53aWRnZXRzLm1vZGVscy5TdmN2NENsYXNzaWZpY2F0aW9uLkVudGl0eUIGukgDyAEBEkwKBnJvdXRlcxgGIAMoCzIwLnRoZW1pcy53aWRnZXRzLm1vZGVscy5TdmN2NENsYXNzaWZpY2F0aW9uLlJvdXRlQgq6SAeSAQQIARACEh4KCXJhdGlvbmFsZRgHIAEoCUILukgIcgYQARignAEaSgoHUmVsZWFzZRIaCgZzb3VyY2UYASABKAlCCrpIB3IFEAEYgAISIwoPZGF0YXNldF92ZXJzaW9uGAIgASgJQgq6SAdyBRABGIACGpABCglSZXRyaWV2YWwSGgoGc291cmNlGAEgASgJQgq6SAdyBRABGIACEi0KEGRhdGFzZXRfdmVyc2lvbnMYAiADKAlCE7pIEJIBDQgBEBAiB3IFEAEYgAISOAoMcmV0cmlldmVkX2F0GAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEIGukgDyAEBGj0KCENpdGF0aW9uEhgKBmRvY19pZBgBIAEoCUIIukgFcgOwAQESFwoFcXVvdGUYAiABKAlCCLpIBXIDGNAPGj4KCVdlYlJlc3VsdBIYCgN1cmwYASABKAlCC7pICHIGGIAQiAEBEhcKBXRpdGxlGAIgASgJQgi6SAVyAxiABBolCghDYXNlVGV4dBIZCgVxdW90ZRgBIAEoCUIKukgHcgUQARjQDxrkAgoIRXZpZGVuY2USHQoJc3RhdGVtZW50GAEgASgJQgq6SAdyBRABGNAPEkkKCXJldHJpZXZhbBgCIAEoCzI0LnRoZW1pcy53aWRnZXRzLm1vZGVscy5TdmN2NENsYXNzaWZpY2F0aW9uLlJldHJpZXZhbEgAEkcKCGNpdGF0aW9uGAMgASgLMjMudGhlbWlzLndpZGdldHMubW9kZWxzLlN2Y3Y0Q2xhc3NpZmljYXRpb24uQ2l0YXRpb25IABJICgljYXNlX3RleHQYBCABKAsyMy50aGVtaXMud2lkZ2V0cy5tb2RlbHMuU3ZjdjRDbGFzc2lmaWNhdGlvbi5DYXNlVGV4dEgAEkoKCndlYl9yZXN1bHQYBSABKAsyNC50aGVtaXMud2lkZ2V0cy5tb2RlbHMuU3ZjdjRDbGFzc2lmaWNhdGlvbi5XZWJSZXN1bHRIAEIPCgZzb3VyY2USBbpIAggBGpIBCgRDZWxsEhsKB2NlbGxfaWQYASABKAlCCrpIB3IFEAEYgAESHwoLZGVzY3JpcHRpb24YAiABKAlCCrpIB3IFEAEYgAQSFgoFY291bnQYAyABKA1CB7pIBCoCKAESNAoLcG9pbnRzX2VhY2gYBCABKAlCH7pIHHIaMhheKC0/WzAtOV0rKFwuWzAtOV0rKT8pPyQabQoSTmVhcmVzdEFsdGVybmF0aXZlEhkKB2NlbGxfaWQYASABKAlCCLpIBXIDGIABEh8KC2Rlc2NyaXB0aW9uGAIgASgJQgq6SAdyBRABGNAPEhsKBnJlYXNvbhgDIAEoCUILukgIcgYQARignAEa/gkKBENvZGUSFgoIcmV2aWV3ZWQYASABKAhCBKq2GAASGgoEbm90ZRgCIAEoCUIMukgFcgMYoB+qthgAEiwKBGNvZGUYAyABKAlCHrpIF3IVMhNeW0EtWl17M31fW0EtWl17M30ksLYYARIhCgZmYW1pbHkYBCABKAlCEbpIDnIMMgpeW0EtWl17M30kEhkKBXRpdGxlGAUgASgJQgq6SAdyBRABGIACEkEKBnN0YXR1cxgGIAEoDjIlLnRoZW1pcy5zdmN2NC5tb2RlbHMuQXNzZXNzbWVudFN0YXR1c0IKukgHggEEEAEgABIgCg1zdGF0dXNfcmVhc29uGAcgASgJQgm6SAZyBBignAESLwoGcG9pbnRzGAggASgJQh+6SBxyGjIYXigtP1swLTldKyhcLlswLTldKyk/KT8kEjMKCnJhd19wb2ludHMYCSABKAlCH7pIHHIaMhheKC0/WzAtOV0rKFwuWzAtOV0rKT8pPyQSHQoKYWRqdXN0bWVudBgKIAEoCUIJukgGcgQYoJwBEhcKBWJhc2lzGAsgASgJQgi6SAVyAxjQDxIpCgtwYXRoX2ZhbWlseRgMIAEoCUIUukgRcg8yDV4oW0EtWl17M30pPyQSGgoIZGVjaXNpb24YDSABKAlCCLpIBXIDGNAPEkgKBWNlbGxzGA4gAygLMi8udGhlbWlzLndpZGdldHMubW9kZWxzLlN2Y3Y0Q2xhc3NpZmljYXRpb24uQ2VsbEIIukgFkgECEEASTgoIcmVsZWFzZXMYDyADKAsyMi50aGVtaXMud2lkZ2V0cy5tb2RlbHMuU3ZjdjRDbGFzc2lmaWNhdGlvbi5SZWxlYXNlQgi6SAWSAQIQIBJPCghldmlkZW5jZRgQIAMoCzIzLnRoZW1pcy53aWRnZXRzLm1vZGVscy5TdmN2NENsYXNzaWZpY2F0aW9uLkV2aWRlbmNlQgi6SAWSAQIQQBIcCglyYXRpb25hbGUYESABKAlCCbpIBnIEGKCcARJaChNuZWFyZXN0X2FsdGVybmF0aXZlGBIgASgLMj0udGhlbWlzLndpZGdldHMubW9kZWxzLlN2Y3Y0Q2xhc3NpZmljYXRpb24uTmVhcmVzdEFsdGVybmF0aXZlEj0KCmNvbmZpZGVuY2UYEyABKA4yHy50aGVtaXMuc3ZjdjQubW9kZWxzLkNvbmZpZGVuY2VCCLpIBYIBAhABEiIKD2NvbmZpZGVuY2Vfbm90ZRgUIAEoCUIJukgGcgQYoJwBOsMCuki/AhqUAQobY29kZS5yZWFzb25fd2hlbl9ub3Rfc2NvcmVkEkNhIGNvZGUgbm90IHNjb3JlZCBzYXlzIHdoeSwgYW5kIGEgc2NvcmVkIG9uZSBjYXJyaWVzIG5vIHN1Y2ggcmVhc29uGjAodGhpcy5zdGF0dXMgPT0gMSkgPT0gKHRoaXMuc3RhdHVzX3JlYXNvbiA9PSAnJykapQEKGWNvZGUucmVhc29uZWRfd2hlbl9zY29yZWQSRGEgc2NvcmVkIGNvZGUgY2FycmllcyBpdHMgcmF0aW9uYWxlIGFuZCB0aGUgYWdlbnQncyBjb25maWRlbmNlIGluIGl0GkJ0aGlzLnN0YXR1cyAhPSAxIHx8ICh0aGlzLnJhdGlvbmFsZSAhPSAnJyAmJiB0aGlzLmNvbmZpZGVuY2UgIT0gMCkaqQIKBFBhdGgSIQoGZmFtaWx5GAEgASgJQhG6SA5yDDIKXltBLVpdezN9JBIQCghzZWxlY3RlZBgCIAEoCBIrCgV0b3RhbBgDIAEoCUIcukgZchcyFV4tP1swLTldKyhcLlswLTldKyk/JBIwCgptdWx0aXBsaWVyGAQgASgJQhy6SBlyFzIVXi0/WzAtOV0rKFwuWzAtOV0rKT8kEhoKCW1lY2hhbmlzbRgFIAEoCUIHukgEcgIYQBIhCg5leG9uX3JlbGV2YW5jZRgGIAEoCUIJukgGcgQYoJwBEk4KCHJlbGVhc2VzGAcgAygLMjIudGhlbWlzLndpZGdldHMubW9kZWxzLlN2Y3Y0Q2xhc3NpZmljYXRpb24uUmVsZWFzZUIIukgFkgECECAa0QIKBExpbmUSTgoEa2luZBgGIAEoDjI0LnRoZW1pcy53aWRnZXRzLm1vZGVscy5TdmN2NENsYXNzaWZpY2F0aW9uLkxpbmUuS2luZEIKukgHggEEEAEgABIZCgVsYWJlbBgBIAEoCUIKukgHcgUQARiAAhIsCgZwb2ludHMYAiABKAlCHLpIGXIXMhVeLT9bMC05XSsoXC5bMC05XSspPyQSMAoKcmF3X3BvaW50cxgDIAEoCUIcukgZchcyFV4tP1swLTldKyhcLlswLTldKyk/JBIXCgRub3RlGAQgASgJQgm6SAZyBBignAESKQoLcGF0aF9mYW1pbHkYBSABKAlCFLpIEXIPMg1eKFtBLVpdezN9KT8kIjoKBEtpbmQSFAoQS0lORF9VTlNQRUNJRklFRBAAEgwKCEtJTkRfQ0FQEAESDgoKS0lORF9BV0FSRBACGvYBCgVUYWxseRIrCgV0b3RhbBgBIAEoCUIcukgZchcyFV4tP1swLTldKyhcLlswLTldKyk/JBJFCgRiYW5kGAIgASgOMiMudGhlbWlzLnN2Y3Y0Lm1vZGVscy5DbGFzc2lmaWNhdGlvbkISukgPggEMEAEYARgCGAMYBBgFEhwKC3Z1c19zdWJiYW5kGAMgASgJQge6SARyAhhAEkYKC2ZpbmFsX2NsYXNzGAQgASgOMiMudGhlbWlzLnN2Y3Y0Lm1vZGVscy5DbGFzc2lmaWNhdGlvbkIMukgJggEGEAEgACAGEhMKC2dhdGVfY2FwcGVkGAUgASgIGqgBCgtBbHRlcm5hdGl2ZRIeCgphc3N1bXB0aW9uGAEgASgJQgq6SAdyBRABGOgHEjAKBWNvZGVzGAIgAygJQiG6SB6SARsQQCIXchUyE15bQS1aXXszfV9bQS1aXXszfSQSRwoFdGFsbHkYAyABKAsyMC50aGVtaXMud2lkZ2V0cy5tb2RlbHMuU3ZjdjRDbGFzc2lmaWNhdGlvbi5UYWxseUIGukgDyAEBGoICCgRCYW5kEhcKBG5hbWUYASABKAlCCbpIBnIEEAEYQBJPCg5jbGFzc2lmaWNhdGlvbhgCIAEoDjIjLnRoZW1pcy5zdmN2NC5tb2RlbHMuQ2xhc3NpZmljYXRpb25CErpID4IBDBABGAEYAhgDGAQYBRIuCgVsb3dlchgDIAEoCUIfukgcchoyGF4oLT9bMC05XSsoXC5bMC05XSspPyk/JBIXCg9sb3dlcl9pbmNsdXNpdmUYBCABKAgSLgoFdXBwZXIYBSABKAlCH7pIHHIaMhheKC0/WzAtOV0rKFwuWzAtOV0rKT8pPyQSFwoPdXBwZXJfaW5jbHVzaXZlGAYgASgIOgSgthgBYgZwcm90bzM", [file_buf_validate_validate, file_google_protobuf_timestamp, file_themis_evidence_models_evidence, file_themis_rpc_gene_disease, file_themis_svcv4_models_svcv4, file_themis_widgets_models_widget]);
+  fileDesc("CjB0aGVtaXMvd2lkZ2V0cy9tb2RlbHMvc3ZjdjRfY2xhc3NpZmljYXRpb24ucHJvdG8SFXRoZW1pcy53aWRnZXRzLm1vZGVscyKjLwoTU3ZjdjRDbGFzc2lmaWNhdGlvbhIWCghyZXZpZXdlZBgBIAEoCEIEqrYYABIaCgRub3RlGAIgASgJQgy6SAVyAxigH6q2GAASTwoJZnJhbWV3b3JrGAMgASgLMjQudGhlbWlzLndpZGdldHMubW9kZWxzLlN2Y3Y0Q2xhc3NpZmljYXRpb24uRnJhbWV3b3JrQga6SAPIAQESSwoHcm91dGluZxgEIAEoCzIyLnRoZW1pcy53aWRnZXRzLm1vZGVscy5TdmN2NENsYXNzaWZpY2F0aW9uLlJvdXRpbmdCBrpIA8gBARJKCgVjb2RlcxgFIAMoCzIvLnRoZW1pcy53aWRnZXRzLm1vZGVscy5TdmN2NENsYXNzaWZpY2F0aW9uLkNvZGVCCrpIB5IBBAgBEEASSgoFcGF0aHMYBiADKAsyLy50aGVtaXMud2lkZ2V0cy5tb2RlbHMuU3ZjdjRDbGFzc2lmaWNhdGlvbi5QYXRoQgq6SAeSAQQIARACEkgKBWxpbmVzGAcgAygLMi8udGhlbWlzLndpZGdldHMubW9kZWxzLlN2Y3Y0Q2xhc3NpZmljYXRpb24uTGluZUIIukgFkgECEEASRwoFdGFsbHkYCCABKAsyMC50aGVtaXMud2lkZ2V0cy5tb2RlbHMuU3ZjdjRDbGFzc2lmaWNhdGlvbi5UYWxseUIGukgDyAEBElUKC29wZW5fdmFsdWVzGAkgAygLMjYudGhlbWlzLndpZGdldHMubW9kZWxzLlN2Y3Y0Q2xhc3NpZmljYXRpb24uQWx0ZXJuYXRpdmVCCLpIBZIBAhAQElUKC3NlbnNpdGl2aXR5GAogAygLMjYudGhlbWlzLndpZGdldHMubW9kZWxzLlN2Y3Y0Q2xhc3NpZmljYXRpb24uQWx0ZXJuYXRpdmVCCLpIBZIBAhAgEkcKDmNsYXNzaWZpY2F0aW9uGAsgASgOMiMudGhlbWlzLnN2Y3Y0Lm1vZGVscy5DbGFzc2lmaWNhdGlvbkIKukgHggEEEAEgABJKCgViYW5kcxgMIAMoCzIvLnRoZW1pcy53aWRnZXRzLm1vZGVscy5TdmN2NENsYXNzaWZpY2F0aW9uLkJhbmRCCrpIB5IBBAgBEBAarQEKCUZyYW1ld29yaxIXCgRuYW1lGAEgASgJQgm6SAZyBBABGEASGgoGc3RhdHVzGAIgASgJQgq6SAdyBRABGIABEigKFGNpdGF0aW9uc19yZXBvc2l0b3J5GAMgASgJQgq6SAdyBRABGIACEiYKEmNpdGF0aW9uc19yZXZpc2lvbhgEIAEoCUIKukgHcgUQARiAARIZCgV1c2FnZRgFIAEoCUIKukgHcgUQARjQDxrZAQoHVmFyaWFudBIjCg90cmFuc2NyaXB0X2hndnMYASABKAlCCrpIB3IFEAEYgAQSHgoMcHJvdGVpbl9oZ3ZzGAIgASgJQgi6SAVyAxiABBIeCgxnZW5vbWljX2hndnMYAyABKAlCCLpIBXIDGIAEEh4KC2dlbmVfc3ltYm9sGAQgASgJQgm6SAZyBBABGEASJQoHaGduY19pZBgFIAEoCUIUukgRcg8yDV5IR05DOlswLTldKyQSIgoEY2FpZBgGIAEoCUIUukgRcg8yDV4oQ0FbMC05XSspPyQa9AEKCEN1cmF0aW9uEhoKBnNvdXJjZRgBIAEoCUIKukgHcgUQARiAAhIbCglzdWJtaXR0ZXIYAiABKAlCCLpIBXIDGIACEhsKCG1vbmRvX2lkGAMgASgJQgm6SAZyBBABGEASHwoNZGlzZWFzZV9sYWJlbBgEIAEoCUIIukgFcgMYgAQSJAoQaW5oZXJpdGFuY2VfdGVybRgFIAEoCUIKukgHcgUQARiAAhIrChd2YWxpZGl0eV9jbGFzc2lmaWNhdGlvbhgGIAEoCUIKukgHcgUQARiAAhIeCglyYXRpb25hbGUYByABKAlCC7pICHIGEAEYoJwBGtUDCgZFbnRpdHkSGwoHZGlzZWFzZRgBIAEoCUIKukgHcgUQARiABBIpCghtb25kb19pZBgCIAEoCUIXukgUchIyEF5NT05ETzpbMC05XXs3fSQSHQoJbWVjaGFuaXNtGAQgASgJQgq6SAdyBRABGIACEiEKD3ZhbGlkaXR5X3NvdXJjZRgFIAEoCUIIukgFcgMYgAISKQoXdmFsaWRpdHlfY2xhc3NpZmljYXRpb24YBiABKAlCCLpIBXIDGIACEkIKCmdhdGVfbGV2ZWwYByABKA4yIi50aGVtaXMucnBjLmdlbmVfZGlzZWFzZS5HYXRlTGV2ZWxCCrpIB4IBBBABIAASTwoTbW9kZV9vZl9pbmhlcml0YW5jZRgIIAEoDjImLnRoZW1pcy5zdmN2NC5tb2RlbHMuTW9kZU9mSW5oZXJpdGFuY2VCCrpIB4IBBBABIAASRQoIY3VyYXRpb24YCSABKAsyMy50aGVtaXMud2lkZ2V0cy5tb2RlbHMuU3ZjdjRDbGFzc2lmaWNhdGlvbi5DdXJhdGlvbhInChRnYXRlX2xldmVsX3JhdGlvbmFsZRgKIAEoCUIJukgGcgQYoJwBSgQIAxAEUgtpbmhlcml0YW5jZRpFCgVSb3V0ZRIhCgZmYW1pbHkYASABKAlCEbpIDnIMMgpeW0EtWl17M30kEhkKBWxhYmVsGAIgASgJQgq6SAdyBRABGIACGokDCgdSb3V0aW5nEhYKCHJldmlld2VkGAEgASgIQgSqthgAEhoKBG5vdGUYAiABKAlCDLpIBXIDGKAfqrYYABJLCgd2YXJpYW50GAMgASgLMjIudGhlbWlzLndpZGdldHMubW9kZWxzLlN2Y3Y0Q2xhc3NpZmljYXRpb24uVmFyaWFudEIGukgDyAEBEkQKC2NvbnNlcXVlbmNlGAQgASgOMiMudGhlbWlzLmV2aWRlbmNlLm1vZGVscy5Db25zZXF1ZW5jZUIKukgHggEEEAEgABJJCgZlbnRpdHkYBSABKAsyMS50aGVtaXMud2lkZ2V0cy5tb2RlbHMuU3ZjdjRDbGFzc2lmaWNhdGlvbi5FbnRpdHlCBrpIA8gBARJMCgZyb3V0ZXMYBiADKAsyMC50aGVtaXMud2lkZ2V0cy5tb2RlbHMuU3ZjdjRDbGFzc2lmaWNhdGlvbi5Sb3V0ZUIKukgHkgEECAEQAhIeCglyYXRpb25hbGUYByABKAlCC7pICHIGEAEYoJwBGkoKB1JlbGVhc2USGgoGc291cmNlGAEgASgJQgq6SAdyBRABGIACEiMKD2RhdGFzZXRfdmVyc2lvbhgCIAEoCUIKukgHcgUQARiAAhqQAQoJUmV0cmlldmFsEhoKBnNvdXJjZRgBIAEoCUIKukgHcgUQARiAAhItChBkYXRhc2V0X3ZlcnNpb25zGAIgAygJQhO6SBCSAQ0IARAQIgdyBRABGIACEjgKDHJldHJpZXZlZF9hdBgDIAEoCzIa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", [file_buf_validate_validate, file_google_protobuf_timestamp, file_themis_evidence_models_evidence, file_themis_rpc_gene_disease, file_themis_svcv4_models_svcv4, file_themis_widgets_models_widget]);
 
 /**
  * @generated from message themis.widgets.models.Svcv4Classification
@@ -240,6 +240,72 @@ export const Svcv4Classification_VariantSchema: GenMessage<Svcv4Classification_V
   messageDesc(file_themis_widgets_models_svcv4_classification, 0, 1);
 
 /**
+ * One assertion of gene-disease validity the agent relies on for the entity, and why it bears on
+ * the entity. The builder copies every field but `rationale` from the two messages of
+ * `GeneDisease.DescribeGene` it is handed: a `CuratedEntity` and one of its `ValidityAssertion`s.
+ *
+ * @generated from message themis.widgets.models.Svcv4Classification.Curation
+ */
+export type Svcv4Classification_Curation = Message<"themis.widgets.models.Svcv4Classification.Curation"> & {
+  /**
+   * The record's source, e.g. "ClinGen Gene Validity".
+   *
+   * @generated from field: string source = 1;
+   */
+  source: string;
+
+  /**
+   * GenCC: the submitter whose assertion it is. Empty on a ClinGen curation.
+   *
+   * @generated from field: string submitter = 2;
+   */
+  submitter: string;
+
+  /**
+   * The disease term the source curates under, as the source writes it. It can differ from the
+   * entity's `mondo_id`.
+   *
+   * @generated from field: string mondo_id = 3;
+   */
+  mondoId: string;
+
+  /**
+   * The source's label for that term.
+   *
+   * @generated from field: string disease_label = 4;
+   */
+  diseaseLabel: string;
+
+  /**
+   * The source's own mode term, verbatim, e.g. "AD" or "Autosomal dominant".
+   *
+   * @generated from field: string inheritance_term = 5;
+   */
+  inheritanceTerm: string;
+
+  /**
+   * The assertion's classification, verbatim, e.g. "Definitive".
+   *
+   * @generated from field: string validity_classification = 6;
+   */
+  validityClassification: string;
+
+  /**
+   * Why this assertion bears on the entity, its disease and its mode, in the agent's words.
+   *
+   * @generated from field: string rationale = 7;
+   */
+  rationale: string;
+};
+
+/**
+ * Describes the message themis.widgets.models.Svcv4Classification.Curation.
+ * Use `create(Svcv4Classification_CurationSchema)` to create a new message.
+ */
+export const Svcv4Classification_CurationSchema: GenMessage<Svcv4Classification_Curation> = /*@__PURE__*/
+  messageDesc(file_themis_widgets_models_svcv4_classification, 0, 2);
+
+/**
  * The Monogenic disease entity the variant is classified against.
  *
  * @generated from message themis.widgets.models.Svcv4Classification.Entity
@@ -266,22 +332,23 @@ export type Svcv4Classification_Entity = Message<"themis.widgets.models.Svcv4Cla
   mechanism: string;
 
   /**
-   * The curated record the gate was read from, as `GeneDisease.DescribeGene` names its source, e.g.
-   * "ClinGen Gene Validity": the record the agent judged to describe this entity, mode included.
+   * Set only on a record written before `curation`, which states the curation the gate was read
+   * from in these two fields: its source, e.g. "ClinGen Gene Validity", and its classification,
+   * verbatim, e.g. "Definitive". The builder writes neither.
    *
    * @generated from field: string validity_source = 5;
    */
   validitySource: string;
 
   /**
-   * That curation's classification, verbatim, e.g. "Definitive".
-   *
    * @generated from field: string validity_classification = 6;
    */
   validityClassification: string;
 
   /**
-   * The gate level the classification reads as: the gate that caps the class.
+   * The gate level that caps the class. The builder looks it up from
+   * `curation.validity_classification` in the table `themis.svcv4.gene_disease_validity` holds; where
+   * `gate_level_rationale` is set, it is the level the agent stated.
    *
    * @generated from field: themis.rpc.gene_disease.GateLevel gate_level = 7;
    */
@@ -294,6 +361,24 @@ export type Svcv4Classification_Entity = Message<"themis.widgets.models.Svcv4Cla
    * @generated from field: themis.svcv4.models.ModeOfInheritance mode_of_inheritance = 8;
    */
   modeOfInheritance: ModeOfInheritance;
+
+  /**
+   * The assertion the agent relies on for the entity's gene-disease validity. Unset where it relies
+   * on none.
+   *
+   * @generated from field: themis.widgets.models.Svcv4Classification.Curation curation = 9;
+   */
+  curation?: Svcv4Classification_Curation | undefined;
+
+  /**
+   * Why this gate level, in the agent's words: set exactly where the agent stated `gate_level`, and
+   * empty where the builder looked it up. The agent states the level where it relies on no
+   * curation, where the gate's table has no row for the curation's classification (GenCC's
+   * `Supportive`), and where it departs from the row.
+   *
+   * @generated from field: string gate_level_rationale = 10;
+   */
+  gateLevelRationale: string;
 };
 
 /**
@@ -301,7 +386,7 @@ export type Svcv4Classification_Entity = Message<"themis.widgets.models.Svcv4Cla
  * Use `create(Svcv4Classification_EntitySchema)` to create a new message.
  */
 export const Svcv4Classification_EntitySchema: GenMessage<Svcv4Classification_Entity> = /*@__PURE__*/
-  messageDesc(file_themis_widgets_models_svcv4_classification, 0, 2);
+  messageDesc(file_themis_widgets_models_svcv4_classification, 0, 3);
 
 /**
  * One path through a decision tree the variant was routed onto.
@@ -330,7 +415,7 @@ export type Svcv4Classification_Route = Message<"themis.widgets.models.Svcv4Clas
  * Use `create(Svcv4Classification_RouteSchema)` to create a new message.
  */
 export const Svcv4Classification_RouteSchema: GenMessage<Svcv4Classification_Route> = /*@__PURE__*/
-  messageDesc(file_themis_widgets_models_svcv4_classification, 0, 3);
+  messageDesc(file_themis_widgets_models_svcv4_classification, 0, 4);
 
 /**
  * Which workflow the variant was routed onto, against which entity, and why.
@@ -391,7 +476,7 @@ export type Svcv4Classification_Routing = Message<"themis.widgets.models.Svcv4Cl
  * Use `create(Svcv4Classification_RoutingSchema)` to create a new message.
  */
 export const Svcv4Classification_RoutingSchema: GenMessage<Svcv4Classification_Routing> = /*@__PURE__*/
-  messageDesc(file_themis_widgets_models_svcv4_classification, 0, 4);
+  messageDesc(file_themis_widgets_models_svcv4_classification, 0, 5);
 
 /**
  * One upstream release a fact rests on, as the evidence rpc's provenance record named it.
@@ -419,7 +504,7 @@ export type Svcv4Classification_Release = Message<"themis.widgets.models.Svcv4Cl
  * Use `create(Svcv4Classification_ReleaseSchema)` to create a new message.
  */
 export const Svcv4Classification_ReleaseSchema: GenMessage<Svcv4Classification_Release> = /*@__PURE__*/
-  messageDesc(file_themis_widgets_models_svcv4_classification, 0, 5);
+  messageDesc(file_themis_widgets_models_svcv4_classification, 0, 6);
 
 /**
  * What an evidence rpc's provenance record said about the answer a fact was read from.
@@ -454,7 +539,7 @@ export type Svcv4Classification_Retrieval = Message<"themis.widgets.models.Svcv4
  * Use `create(Svcv4Classification_RetrievalSchema)` to create a new message.
  */
 export const Svcv4Classification_RetrievalSchema: GenMessage<Svcv4Classification_Retrieval> = /*@__PURE__*/
-  messageDesc(file_themis_widgets_models_svcv4_classification, 0, 6);
+  messageDesc(file_themis_widgets_models_svcv4_classification, 0, 7);
 
 /**
  * A passage or paper a statement rests on, as `:quote[doc_id, quote]` or `:paper[doc_id]` carries it
@@ -483,7 +568,7 @@ export type Svcv4Classification_Citation = Message<"themis.widgets.models.Svcv4C
  * Use `create(Svcv4Classification_CitationSchema)` to create a new message.
  */
 export const Svcv4Classification_CitationSchema: GenMessage<Svcv4Classification_Citation> = /*@__PURE__*/
-  messageDesc(file_themis_widgets_models_svcv4_classification, 0, 7);
+  messageDesc(file_themis_widgets_models_svcv4_classification, 0, 8);
 
 /**
  * A web search result the agent read only as a title and an excerpt. Nothing retrieved it, so a
@@ -508,7 +593,7 @@ export type Svcv4Classification_WebResult = Message<"themis.widgets.models.Svcv4
  * Use `create(Svcv4Classification_WebResultSchema)` to create a new message.
  */
 export const Svcv4Classification_WebResultSchema: GenMessage<Svcv4Classification_WebResult> = /*@__PURE__*/
-  messageDesc(file_themis_widgets_models_svcv4_classification, 0, 8);
+  messageDesc(file_themis_widgets_models_svcv4_classification, 0, 9);
 
 /**
  * A passage of the clinical context the Analysis was started with, verbatim.
@@ -527,7 +612,7 @@ export type Svcv4Classification_CaseText = Message<"themis.widgets.models.Svcv4C
  * Use `create(Svcv4Classification_CaseTextSchema)` to create a new message.
  */
 export const Svcv4Classification_CaseTextSchema: GenMessage<Svcv4Classification_CaseText> = /*@__PURE__*/
-  messageDesc(file_themis_widgets_models_svcv4_classification, 0, 9);
+  messageDesc(file_themis_widgets_models_svcv4_classification, 0, 10);
 
 /**
  * One fact a code rests on, and where it came from.
@@ -585,7 +670,7 @@ export type Svcv4Classification_Evidence = Message<"themis.widgets.models.Svcv4C
  * Use `create(Svcv4Classification_EvidenceSchema)` to create a new message.
  */
 export const Svcv4Classification_EvidenceSchema: GenMessage<Svcv4Classification_Evidence> = /*@__PURE__*/
-  messageDesc(file_themis_widgets_models_svcv4_classification, 0, 10);
+  messageDesc(file_themis_widgets_models_svcv4_classification, 0, 11);
 
 /**
  * One row of a per-observation table a code was priced from, and how many observations fell in it.
@@ -629,7 +714,7 @@ export type Svcv4Classification_Cell = Message<"themis.widgets.models.Svcv4Class
  * Use `create(Svcv4Classification_CellSchema)` to create a new message.
  */
 export const Svcv4Classification_CellSchema: GenMessage<Svcv4Classification_Cell> = /*@__PURE__*/
-  messageDesc(file_themis_widgets_models_svcv4_classification, 0, 11);
+  messageDesc(file_themis_widgets_models_svcv4_classification, 0, 12);
 
 /**
  * The decision the agent weighed against the one it made, and what ruled it out.
@@ -664,7 +749,7 @@ export type Svcv4Classification_NearestAlternative = Message<"themis.widgets.mod
  * Use `create(Svcv4Classification_NearestAlternativeSchema)` to create a new message.
  */
 export const Svcv4Classification_NearestAlternativeSchema: GenMessage<Svcv4Classification_NearestAlternative> = /*@__PURE__*/
-  messageDesc(file_themis_widgets_models_svcv4_classification, 0, 12);
+  messageDesc(file_themis_widgets_models_svcv4_classification, 0, 13);
 
 /**
  * One evidence code a path taken admits: whether it was scored, the points the tally counts for
@@ -829,7 +914,7 @@ export type Svcv4Classification_Code = Message<"themis.widgets.models.Svcv4Class
  * Use `create(Svcv4Classification_CodeSchema)` to create a new message.
  */
 export const Svcv4Classification_CodeSchema: GenMessage<Svcv4Classification_Code> = /*@__PURE__*/
-  messageDesc(file_themis_widgets_models_svcv4_classification, 0, 13);
+  messageDesc(file_themis_widgets_models_svcv4_classification, 0, 14);
 
 /**
  * The scores of a path taken, with its matrix-adjusted predictive points retained.
@@ -894,7 +979,7 @@ export type Svcv4Classification_Path = Message<"themis.widgets.models.Svcv4Class
  * Use `create(Svcv4Classification_PathSchema)` to create a new message.
  */
 export const Svcv4Classification_PathSchema: GenMessage<Svcv4Classification_Path> = /*@__PURE__*/
-  messageDesc(file_themis_widgets_models_svcv4_classification, 0, 14);
+  messageDesc(file_themis_widgets_models_svcv4_classification, 0, 15);
 
 /**
  * A line of the audit trail no code carries: a cap that bounded a subtotal, or an award such as
@@ -949,7 +1034,7 @@ export type Svcv4Classification_Line = Message<"themis.widgets.models.Svcv4Class
  * Use `create(Svcv4Classification_LineSchema)` to create a new message.
  */
 export const Svcv4Classification_LineSchema: GenMessage<Svcv4Classification_Line> = /*@__PURE__*/
-  messageDesc(file_themis_widgets_models_svcv4_classification, 0, 15);
+  messageDesc(file_themis_widgets_models_svcv4_classification, 0, 16);
 
 /**
  * What a line does to the tally.
@@ -983,7 +1068,7 @@ export enum Svcv4Classification_Line_Kind {
  * Describes the enum themis.widgets.models.Svcv4Classification.Line.Kind.
  */
 export const Svcv4Classification_Line_KindSchema: GenEnum<Svcv4Classification_Line_Kind> = /*@__PURE__*/
-  enumDesc(file_themis_widgets_models_svcv4_classification, 0, 15, 0);
+  enumDesc(file_themis_widgets_models_svcv4_classification, 0, 16, 0);
 
 /**
  * A total, and the class the library mapped it to.
@@ -1031,7 +1116,7 @@ export type Svcv4Classification_Tally = Message<"themis.widgets.models.Svcv4Clas
  * Use `create(Svcv4Classification_TallySchema)` to create a new message.
  */
 export const Svcv4Classification_TallySchema: GenMessage<Svcv4Classification_Tally> = /*@__PURE__*/
-  messageDesc(file_themis_widgets_models_svcv4_classification, 0, 16);
+  messageDesc(file_themis_widgets_models_svcv4_classification, 0, 17);
 
 /**
  * The tally the library computed under another value of one or more judgement inputs.
@@ -1065,7 +1150,7 @@ export type Svcv4Classification_Alternative = Message<"themis.widgets.models.Svc
  * Use `create(Svcv4Classification_AlternativeSchema)` to create a new message.
  */
 export const Svcv4Classification_AlternativeSchema: GenMessage<Svcv4Classification_Alternative> = /*@__PURE__*/
-  messageDesc(file_themis_widgets_models_svcv4_classification, 0, 17);
+  messageDesc(file_themis_widgets_models_svcv4_classification, 0, 18);
 
 /**
  * A class band the totals were mapped against, as the reference states it. A VUS total's band is
@@ -1114,5 +1199,5 @@ export type Svcv4Classification_Band = Message<"themis.widgets.models.Svcv4Class
  * Use `create(Svcv4Classification_BandSchema)` to create a new message.
  */
 export const Svcv4Classification_BandSchema: GenMessage<Svcv4Classification_Band> = /*@__PURE__*/
-  messageDesc(file_themis_widgets_models_svcv4_classification, 0, 18);
+  messageDesc(file_themis_widgets_models_svcv4_classification, 0, 19);
 

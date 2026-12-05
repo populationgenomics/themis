@@ -1,0 +1,9 @@
+syntax = "proto3";
+
+package themis.sample.models;
+
+message Foo {
+  reserved 2;
+  reserved "kind";
+  string a = 1;
+}

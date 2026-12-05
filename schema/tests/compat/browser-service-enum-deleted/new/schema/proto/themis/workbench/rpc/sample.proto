@@ -1,0 +1,17 @@
+syntax = "proto3";
+
+package themis.workbench.rpc.sample;
+
+message FooRequest {
+  string a = 1;
+}
+
+message FooResponse {
+  reserved 2;
+  reserved "relation";
+  string b = 1;
+}
+
+service Sample {
+  rpc Foo(FooRequest) returns (FooResponse);
+}

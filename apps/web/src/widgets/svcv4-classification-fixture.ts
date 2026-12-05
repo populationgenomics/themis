@@ -302,9 +302,16 @@ export function fbn1Classification(
         mondoId: "MONDO:0007947",
         modeOfInheritance: ModeOfInheritance.AUTOSOMAL_DOMINANT,
         mechanism: "loss of function",
-        validitySource: "ClinGen Gene Validity",
-        validityClassification: "Definitive",
         gateLevel: GateLevel.DEFINITIVE,
+        curation: {
+          source: "ClinGen Gene Validity",
+          mondoId: "MONDO:0007947",
+          diseaseLabel: "Marfan syndrome",
+          inheritanceTerm: "AD",
+          validityClassification: "Definitive",
+          rationale:
+            "ClinGen curates FBN1 for Marfan syndrome itself, under the autosomal dominant mode the variant is classified under.",
+        },
       },
       routes: [
         { family: "MIS", label: "amino-acid (MIS_)" },

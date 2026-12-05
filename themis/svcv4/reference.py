@@ -712,8 +712,7 @@ def assemble_gate(rows: Sequence[GateRow], class_order: Sequence[str]) -> dict[g
     A permitted class the bands do not define caps nothing — `apply_gate` ranks the allow-set against
     `class_order` — so it would silently widen or narrow the gate at score time instead of here. A
     level named twice would likewise resolve to whichever row was read last, and
-    `GATE_LEVEL_UNSPECIFIED` is the absence of a curated level, so it gates nothing and no row may
-    claim it.
+    `GATE_LEVEL_UNSPECIFIED` is the absence of a level, so it gates nothing and no row may claim it.
 
     Args:
         rows: The authored gate rows.

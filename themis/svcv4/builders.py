@@ -38,8 +38,15 @@ import decimal
 from collections.abc import Mapping, Sequence
 
 from themis.evidence.models import evidence_pb2
-from themis.rpc import gene_disease_pb2
-from themis.svcv4 import classify, duplication_tree, provenance, reference, scoring, splice_tree
+from themis.svcv4 import (
+    classify,
+    duplication_tree,
+    gene_disease_validity,
+    provenance,
+    reference,
+    scoring,
+    splice_tree,
+)
 
 _ZERO = decimal.Decimal(0)
 
@@ -579,7 +586,7 @@ def build_missense(
     amino_acid: AminoAcidEvidence,
     splice: SpliceEvidence | None = None,
     independent_codes: IndependentCodes | None = None,
-    gate_level: gene_disease_pb2.GateLevel,
+    validity: gene_disease_validity.Validity,
 ) -> classify.ClassificationInput:
     """Build a missense classification: the amino-acid path and (optionally) the splice path (SM6).
 
@@ -591,8 +598,8 @@ def build_missense(
         amino_acid: The amino-acid (green) path judgement inputs.
         splice: The splice-path inputs, when the nucleotide change may affect splicing.
         independent_codes: POP/CLN/LOC codes already reduced to points, keyed by code.
-        gate_level: The gene-disease-validity gate level (for the gate and the mechanism
-            precondition); `gene_disease_validity.gate_level` maps a curator's classification onto one.
+        validity: Where the gene-disease-validity gate level comes from, for the gate and the mechanism
+            precondition: a `gene_disease_validity.CuratedLevel` or `StatedLevel`.
 
     Returns:
         The `ClassificationInput` to pass to `classify.classify`.
@@ -608,7 +615,9 @@ def build_missense(
     if splice is not None:
         paths.append(_splice_path(ref, splice, flow=splice_tree.SpliceFlow.PREDICTED))
         releases = provenance.union(releases, splice.releases)
-    return classify.ClassificationInput(paths, _independent(independent_codes), gate_level, releases)
+    return classify.ClassificationInput(
+        paths, _independent(independent_codes), gene_disease_validity.gate_level_of(validity), releases
+    )
 
 
 def build_nonsense(
@@ -616,11 +625,14 @@ def build_nonsense(
     *,
     null: NullEvidence,
     independent_codes: IndependentCodes | None = None,
-    gate_level: gene_disease_pb2.GateLevel,
+    validity: gene_disease_validity.Validity,
 ) -> classify.ClassificationInput:
     """Build a nonsense classification: the NUL PFD path (SM8)."""
     return classify.ClassificationInput(
-        [_null_path(ref, null, whole_gene=False)], _independent(independent_codes), gate_level, null.releases
+        [_null_path(ref, null, whole_gene=False)],
+        _independent(independent_codes),
+        gene_disease_validity.gate_level_of(validity),
+        null.releases,
     )
 
 
@@ -629,11 +641,14 @@ def build_frameshift(
     *,
     null: NullEvidence,
     independent_codes: IndependentCodes | None = None,
-    gate_level: gene_disease_pb2.GateLevel,
+    validity: gene_disease_validity.Validity,
 ) -> classify.ClassificationInput:
     """Build a frameshift classification: the NUL PFD path (SM9), evaluated at the PTC position."""
     return classify.ClassificationInput(
-        [_null_path(ref, null, whole_gene=False)], _independent(independent_codes), gate_level, null.releases
+        [_null_path(ref, null, whole_gene=False)],
+        _independent(independent_codes),
+        gene_disease_validity.gate_level_of(validity),
+        null.releases,
     )
 
 
@@ -643,7 +658,7 @@ def build_exon_deletion(
     null: NullEvidence,
     whole_gene: bool = False,
     independent_codes: IndependentCodes | None = None,
-    gate_level: gene_disease_pb2.GateLevel,
+    validity: gene_disease_validity.Validity,
 ) -> classify.ClassificationInput:
     """Build a single-/multi-exon deletion classification: the NUL PFD path (SM13).
 
@@ -651,7 +666,10 @@ def build_exon_deletion(
     initial tier is +10). Subgenic deletions scale by the full mechanism x exon matrix.
     """
     return classify.ClassificationInput(
-        [_null_path(ref, null, whole_gene=whole_gene)], _independent(independent_codes), gate_level, null.releases
+        [_null_path(ref, null, whole_gene=whole_gene)],
+        _independent(independent_codes),
+        gene_disease_validity.gate_level_of(validity),
+        null.releases,
     )
 
 
@@ -660,7 +678,7 @@ def build_canonical_splice(
     *,
     splice: SpliceEvidence,
     independent_codes: IndependentCodes | None = None,
-    gate_level: gene_disease_pb2.GateLevel,
+    validity: gene_disease_validity.Validity,
 ) -> classify.ClassificationInput:
     """Build a canonical-splice classification: the SPL PFD path (SM11).
 
@@ -676,7 +694,7 @@ def build_canonical_splice(
     return classify.ClassificationInput(
         [_splice_path(ref, splice, flow=splice_tree.SpliceFlow.CANONICAL)],
         _independent(independent_codes),
-        gate_level,
+        gene_disease_validity.gate_level_of(validity),
         splice.releases,
     )
 
@@ -686,7 +704,7 @@ def build_intronic_synonymous(
     *,
     splice: SpliceEvidence,
     independent_codes: IndependentCodes | None = None,
-    gate_level: gene_disease_pb2.GateLevel,
+    validity: gene_disease_validity.Validity,
 ) -> classify.ClassificationInput:
     """Build an intronic/synonymous classification: the SPL PFD path (SM12).
 
@@ -701,7 +719,7 @@ def build_intronic_synonymous(
     return classify.ClassificationInput(
         [_splice_path(ref, splice, flow=splice_tree.SpliceFlow.PREDICTED)],
         _independent(independent_codes),
-        gate_level,
+        gene_disease_validity.gate_level_of(validity),
         splice.releases,
     )
 
@@ -711,11 +729,14 @@ def build_inframe_indel(
     *,
     coding: CodingEvidence,
     independent_codes: IndependentCodes | None = None,
-    gate_level: gene_disease_pb2.GateLevel,
+    validity: gene_disease_validity.Validity,
 ) -> classify.ClassificationInput:
     """Build an in-frame indel classification: the CDS PFD path (SM10)."""
     return classify.ClassificationInput(
-        [_coding_path(ref, coding)], _independent(independent_codes), gate_level, coding.releases
+        [_coding_path(ref, coding)],
+        _independent(independent_codes),
+        gene_disease_validity.gate_level_of(validity),
+        coding.releases,
     )
 
 
@@ -724,7 +745,7 @@ def build_start_lost(
     *,
     coding: CodingEvidence,
     independent_codes: IndependentCodes | None = None,
-    gate_level: gene_disease_pb2.GateLevel,
+    validity: gene_disease_validity.Validity,
 ) -> classify.ClassificationInput:
     """Build a start-lost classification: the CDS PFD path (SM15).
 
@@ -732,7 +753,10 @@ def build_start_lost(
     the CDS_INF points it passes; it is not a cap this builder bakes.
     """
     return classify.ClassificationInput(
-        [_coding_path(ref, coding)], _independent(independent_codes), gate_level, coding.releases
+        [_coding_path(ref, coding)],
+        _independent(independent_codes),
+        gene_disease_validity.gate_level_of(validity),
+        coding.releases,
     )
 
 
@@ -741,7 +765,7 @@ def build_stop_lost(
     *,
     coding: CodingEvidence,
     independent_codes: IndependentCodes | None = None,
-    gate_level: gene_disease_pb2.GateLevel,
+    validity: gene_disease_validity.Validity,
 ) -> classify.ClassificationInput:
     """Build a stop-lost classification: the CDS PFD path (SM16), for the extension (non-NSD) branch.
 
@@ -749,7 +773,10 @@ def build_stop_lost(
     evidence instead. This builder covers the orange extension branch, which is coding (CDS).
     """
     return classify.ClassificationInput(
-        [_coding_path(ref, coding)], _independent(independent_codes), gate_level, coding.releases
+        [_coding_path(ref, coding)],
+        _independent(independent_codes),
+        gene_disease_validity.gate_level_of(validity),
+        coding.releases,
     )
 
 
@@ -758,7 +785,7 @@ def build_exon_duplication(
     *,
     duplication: DuplicationEvidence,
     independent_codes: IndependentCodes | None = None,
-    gate_level: gene_disease_pb2.GateLevel,
+    validity: gene_disease_validity.Validity,
 ) -> classify.ClassificationInput:
     """Build a single-/multi-exon duplication/gain classification (SM14).
 
@@ -772,7 +799,10 @@ def build_exon_duplication(
             path that scores `FXN_NA`, or a pathogenic informative variant on a benign-only module.
     """
     return classify.ClassificationInput(
-        [_duplication_path(ref, duplication)], _independent(independent_codes), gate_level, duplication.releases
+        [_duplication_path(ref, duplication)],
+        _independent(independent_codes),
+        gene_disease_validity.gate_level_of(validity),
+        duplication.releases,
     )
 
 
@@ -826,7 +856,7 @@ def for_consequence(
     evidence: VariantEvidence,
     *,
     independent_codes: IndependentCodes | None = None,
-    gate_level: gene_disease_pb2.GateLevel,
+    validity: gene_disease_validity.Validity,
 ) -> classify.ClassificationInput:
     """Route a variant onto its workflow by the consequence, and build that workflow's path(s).
 
@@ -845,7 +875,8 @@ def for_consequence(
         consequence: The routing consequence, as `Variant.Normalize` and `Vep.Annotate` state it.
         evidence: The workflow's judgement inputs, in the family its arm takes.
         independent_codes: The POP/CLN/LOC codes, as a mapping of points or as scored codes.
-        gate_level: The gene-disease-validity gate level.
+        validity: Where the gene-disease-validity gate level comes from: a
+            `gene_disease_validity.CuratedLevel` or `StatedLevel`.
 
     Returns:
         The `ClassificationInput` to pass to `classify.classify`.
@@ -862,21 +893,21 @@ def for_consequence(
             amino_acid=evidence.amino_acid,
             splice=evidence.splice,
             independent_codes=independent_codes,
-            gate_level=gate_level,
+            validity=validity,
         )
     if isinstance(evidence, NullEvidence) and NullEvidence in admitted:
-        return _built([_null_path(ref, evidence, whole_gene=False)], evidence, independent_codes, gate_level)
+        return _built([_null_path(ref, evidence, whole_gene=False)], evidence, independent_codes, validity)
     if isinstance(evidence, CodingEvidence) and CodingEvidence in admitted:
-        return _built([_coding_path(ref, evidence)], evidence, independent_codes, gate_level)
+        return _built([_coding_path(ref, evidence)], evidence, independent_codes, validity)
     if isinstance(evidence, SpliceEvidence) and SpliceEvidence in admitted:
         flow = (
             splice_tree.SpliceFlow.CANONICAL
             if consequence == evidence_pb2.CONSEQUENCE_CANONICAL_SPLICE
             else splice_tree.SpliceFlow.PREDICTED
         )
-        return _built([_splice_path(ref, evidence, flow=flow)], evidence, independent_codes, gate_level)
+        return _built([_splice_path(ref, evidence, flow=flow)], evidence, independent_codes, validity)
     if isinstance(evidence, DuplicationEvidence) and DuplicationEvidence in admitted:
-        return _built([_duplication_path(ref, evidence)], evidence, independent_codes, gate_level)
+        return _built([_duplication_path(ref, evidence)], evidence, independent_codes, validity)
     raise ValueError(
         f'a {type(evidence).__name__} does not score a {_consequence_name(consequence)} variant; that '
         f'workflow takes {sorted(family.__name__ for family in admitted)}'
@@ -887,9 +918,11 @@ def _built(
     paths: list[scoring.PathInput],
     evidence: VariantEvidence,
     independent_codes: IndependentCodes | None,
-    gate_level: gene_disease_pb2.GateLevel,
+    validity: gene_disease_validity.Validity,
 ) -> classify.ClassificationInput:
-    return classify.ClassificationInput(paths, _independent(independent_codes), gate_level, evidence.releases)
+    return classify.ClassificationInput(
+        paths, _independent(independent_codes), gene_disease_validity.gate_level_of(validity), evidence.releases
+    )
 
 
 def classify_variant(
@@ -898,7 +931,7 @@ def classify_variant(
     consequence: evidence_pb2.Consequence,
     evidence: VariantEvidence,
     independent_codes: IndependentCodes | None = None,
-    gate_level: gene_disease_pb2.GateLevel,
+    validity: gene_disease_validity.Validity,
 ) -> classify.Classification:
     """Route a variant onto its workflow and score it, in one call.
 
@@ -915,8 +948,9 @@ def classify_variant(
         consequence: The routing consequence, as `Variant.Normalize` and `Vep.Annotate` state it.
         evidence: The workflow's judgement inputs, in the family its arm of the tree takes.
         independent_codes: The POP/CLN/LOC codes, as a mapping of points or as scored codes.
-        gate_level: The gene-disease-validity gate level; `gene_disease_validity.gate_level` maps a
-            curator's classification onto one.
+        validity: Where the gene-disease-validity gate level comes from: the `DescribeGene` assertion
+            relied on, whose level is looked up from its classification
+            (`gene_disease_validity.CuratedLevel`), or a level stated (`gene_disease_validity.StatedLevel`).
 
     Returns:
         The `classify.Classification`.
@@ -928,5 +962,5 @@ def classify_variant(
     """
     return classify.classify(
         ref,
-        for_consequence(ref, consequence, evidence, independent_codes=independent_codes, gate_level=gate_level),
+        for_consequence(ref, consequence, evidence, independent_codes=independent_codes, validity=validity),
     )

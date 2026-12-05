@@ -1,6 +1,6 @@
 """The gene-disease-validity gate: which classes each validity level lets a total reach.
 
-A level is named by the contract enum a curated entity carries (`DescribeGene`), not by the
+A level is named by the contract enum (`themis.rpc.gene_disease_pb2.GateLevel`), not by the
 standard's display spelling, so a level the gate does not carry is a gene nothing can be scored
 against — which is what `assemble_gate` and `gene_disease_validity.check_gate_levels` hold the rows
 to from the two sides.

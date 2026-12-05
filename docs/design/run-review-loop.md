@@ -413,11 +413,13 @@ silence.
 Everything a worksheet holds is withheld from the run: the gene, the consequence class, the codes, the evidence, and the
 class. When the reference relies on a fact the run never received, the finding is that the agent had no route to the
 fact. The response is to build the route, because putting the fact in the prompt would teach to the test. Knowing the
-entity still leaves the run fact recovery to do around it. The gene-disease service returns every curated record on the
-disease term, under every mode and from every source, each with its source's own mode term
+entity still leaves the run a judgement to make around it. The gene-disease service returns every curated record of the
+gene, on every disease term, under every mode and from every source, each with its source's own mode term and each
+assertion's own classification and date
 ([`evidence-interfaces.md`](evidence-interfaces.md#goal-is-the-gene-disease-relationship-valid-and-by-what-mechanism)).
-The run has to pick the record that describes the given entity, and that record's validity level gates the class. Which
-record it picked is part of what the reader judges.
+The run has to judge which assertion bears on the given entity, and the level the library looks up from that assertion's
+classification gates the class. The classification record states the curation it relied on and its reason, and both are
+part of what the reader judges.
 
 ### The date a run may see up to
 
@@ -493,8 +495,12 @@ prompt.
   which is a finding, and its cells are not graded against the curators' because they answer a different question. A run
   whose consequence class differs from a curator's has taken a different path, and the cells that class selects are not
   graded against that curator's.
-- The curated record the run took its validity level from is read as fact recovery. A run that gated the class on a
-  record curated under another mode has applied a level that does not belong to the entity.
+- The curation the run took its validity level from is read as a judgement, against the reason the run gave for it and
+  the records the service returned. The classification record states the curation's source, disease term, mode term and
+  classification beside that reason. A curation under another mode term or on another disease term is not a finding by
+  its kind: ClinGen's one X-linked mode covers both X-linked kinds, and a source can curate a broader term than the
+  entity's. The finding is a choice that the run's reason does not support. A level the run stated itself is read the
+  same way, against the reason it gave.
 - A difference inside the openness the curator recorded is not a defect. A call marked `leaning` or `open` admits its
   neighbouring cells, whereas a `settled` call admits only its own cell.
 - Where the curators disagree with each other on a cell, the consequence class, or the class, the reader records a

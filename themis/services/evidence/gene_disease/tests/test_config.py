@@ -7,7 +7,6 @@ import contextlib
 import functools
 import json
 import pathlib
-import re
 from collections.abc import AsyncIterator
 
 import grpc
@@ -138,12 +137,12 @@ def test_live_backend_requires_the_resources_bucket(monkeypatch: pytest.MonkeyPa
         _start_server()
 
 
-def test_live_selector_serves_over_the_named_bucket_and_shared_client(
+def test_live_selector_serves_over_the_named_bucket(
     monkeypatch: pytest.MonkeyPatch,
     gcs_bucket: storage.Bucket,
     gcs_endpoint: str,
 ) -> None:
-    """Registering loads the reference objects from the GCS bucket and resolves MONDO terms over http_client."""
+    """Registering loads the reference objects from the GCS bucket, and a request reaches no upstream."""
     assert gcs_bucket.name is not None
     monkeypatch.setenv('THEMIS_GENE_DISEASE_BACKEND', 'live')
     monkeypatch.setenv('THEMIS_RESOURCES_BUCKET', gcs_bucket.name)
@@ -159,32 +158,11 @@ def test_live_selector_serves_over_the_named_bucket_and_shared_client(
     for name, content in objects.items():
         gcs_bucket.blob(name).upload_from_string(content)
 
-    def ols4_handler(request: httpx2.Request) -> httpx2.Response:
-        if request.url.path == '/ols4/api/ontologies/mondo':
-            return httpx2.Response(200, json={'config': {'version': '2026-07-01'}})
-        match = re.search(r'MONDO_\d+', str(request.url))
-        assert match is not None, f'unexpected OLS4 request: {request.url}'
-        ancestor = 'MONDO:0000100' if match.group(0) == 'MONDO_0054748' else 'MONDO:0000001'
-        return httpx2.Response(
-            200,
-            json={
-                '_embedded': {'terms': [{'obo_id': ancestor, 'label': f'label of {ancestor}'}]},
-                'page': {'totalPages': 1, 'totalElements': 1},
-            },
-        )
-
     async def run() -> gene_disease_pb2.DescribeGeneResponse:
-        async with (
-            httpx2.AsyncClient(transport=httpx2.MockTransport(ols4_handler)) as http_client,
-            _serving(http_client) as stub,
-        ):
-            return await stub.DescribeGene(
-                gene_disease_pb2.DescribeGeneRequest(hgnc_id='HGNC:1100', mondo_id='MONDO:0000100')
-            )
+        async with _serving() as stub:
+            return await stub.DescribeGene(gene_disease_pb2.DescribeGeneRequest(hgnc_id='HGNC:1100'))
 
     reply = asyncio.run(run())
     assert reply.gene_symbol == 'BRCA1'
     assert {entity.source for entity in reply.entities} == {'ClinGen Gene Validity', 'GenCC'}
-    assert reply.resolution.relation == gene_disease_pb2.TERM_RELATION_DESCENDANT
-    assert reply.resolution.mondo_id == 'MONDO:0054748'
-    assert 'EBI OLS4 (MONDO)' in {p.source for p in reply.provenance}
+    assert {p.source for p in reply.provenance} >= {'HGNC', 'ClinGen Gene Validity', 'GenCC'}

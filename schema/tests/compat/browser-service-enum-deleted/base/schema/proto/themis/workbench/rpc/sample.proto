@@ -1,0 +1,21 @@
+syntax = "proto3";
+
+package themis.workbench.rpc.sample;
+
+enum Relation {
+  RELATION_UNSPECIFIED = 0;
+  RELATION_SAME = 1;
+}
+
+message FooRequest {
+  string a = 1;
+}
+
+message FooResponse {
+  string b = 1;
+  Relation relation = 2;
+}
+
+service Sample {
+  rpc Foo(FooRequest) returns (FooResponse);
+}

@@ -3,12 +3,11 @@
 The GenCC submissions export (one row per submitter assertion, columns already harmonised to the
 ClinGen classification vocabulary) is parsed once from the reference-bucket dump and indexed by HGNC id
 (``gene_curie``). ``lookup`` groups a gene's submissions into the entities they assert about — one
-per (``disease_curie``, ``moi_curie``) — and returns each entity's strongest classification on the
-harmonised rank alongside every submitter's own assertion and mechanism note.
+per (``disease_curie``, ``moi_curie``) — and returns every submitter's own assertion and mechanism
+note under each.
 
-Reducing across submitters *within* an entity has a defined answer under a published vocabulary, so
-it is made here; reducing across entities does not, and is not. A third of GenCC's entities carry
-submitters that disagree, and a gene's entities routinely differ in classification and in mode.
+Nothing is reduced, across submitters or across entities. A third of GenCC's entities carry
+submitters that disagree, and which of them to rely on is the reader's judgement.
 """
 
 from __future__ import annotations
@@ -31,6 +30,7 @@ _MOI_COL = 'moi_title'
 _CLASSIFICATION_COL = 'classification_title'
 _SUBMITTER_COL = 'submitter_title'
 _NOTES_COL = 'submitted_as_notes'
+_DATE_COL = 'submitted_as_date'
 _RUN_DATE_COL = 'submitted_run_date'
 
 _REQUIRED_COLS = (
@@ -43,6 +43,7 @@ _REQUIRED_COLS = (
     _CLASSIFICATION_COL,
     _SUBMITTER_COL,
     _NOTES_COL,
+    _DATE_COL,
     _RUN_DATE_COL,
 )
 
@@ -54,11 +55,14 @@ class Submission:
     Attributes:
         submitter: The submitting curator (``submitter_title``).
         classification: That submitter's own harmonised classification.
+        submitted_as_date: The date the submitter states for the assertion, verbatim. Submitters write
+            it in several forms.
         mechanism_note: Its ``submitted_as_notes`` free text, empty where it carries none.
     """
 
     submitter: str
     classification: str
+    submitted_as_date: str
     mechanism_note: str
 
 
@@ -72,7 +76,6 @@ class Entity:
         disease_curie: The MONDO term the submissions were harmonised onto.
         moi_curie: The HPO mode-of-inheritance term (``HP:0000006`` …), the mode's identity.
         moi_title: The mode as its first submission spells it.
-        classification: The strongest classification across ``submissions`` on the harmonised rank.
         submissions: Every submitter assertion behind the entity, in export order.
     """
 
@@ -80,7 +83,6 @@ class Entity:
     disease_curie: str
     moi_curie: str
     moi_title: str
-    classification: str
     submissions: list[Submission]
 
 
@@ -108,22 +110,23 @@ class GenCCResult:
 
 def _entity(rows: list[dict[str, str]]) -> Entity:
     """Group one (disease term, mode) key's submissions into the entity they assert about."""
-    submissions = [
-        Submission(
-            submitter=row[_SUBMITTER_COL],
-            classification=row[_CLASSIFICATION_COL],
-            mechanism_note=row[_NOTES_COL],
+    submissions = []
+    for row in rows:
+        gene_disease_validity.validate(row[_CLASSIFICATION_COL])
+        submissions.append(
+            Submission(
+                submitter=row[_SUBMITTER_COL],
+                classification=row[_CLASSIFICATION_COL],
+                submitted_as_date=row[_DATE_COL],
+                mechanism_note=row[_NOTES_COL],
+            )
         )
-        for row in rows
-    ]
-    strongest = max(submissions, key=lambda s: gene_disease_validity.rank(s.classification))
     first = rows[0]
     return Entity(
         disease_title=first[_DISEASE_COL],
         disease_curie=first[_DISEASE_CURIE_COL],
         moi_curie=first[_MOI_CURIE_COL],
         moi_title=first[_MOI_COL],
-        classification=strongest.classification,
         submissions=submissions,
     )
 

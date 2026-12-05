@@ -12,10 +12,21 @@ import pytest
 
 from themis.evidence.models import evidence_pb2
 from themis.rpc import gene_disease_pb2
-from themis.svcv4 import builders, classify, duplication_tree, frequency, provenance, reference, scoring, splice_tree
+from themis.svcv4 import (
+    builders,
+    classify,
+    duplication_tree,
+    frequency,
+    gene_disease_validity,
+    provenance,
+    reference,
+    scoring,
+    splice_tree,
+)
 
 D = decimal.Decimal
 _ZERO = D('0')
+_DEFINITIVE = gene_disease_validity.StatedLevel(gene_disease_pb2.GATE_LEVEL_DEFINITIVE)
 ME = scoring.MechanismLevel.ESTABLISHED
 ALL = scoring.ExonRelevance.ALL
 
@@ -68,7 +79,7 @@ def _splice_path_of(
     ref: reference.Reference, flow: splice_tree.SpliceFlow, evidence: builders.SpliceEvidence
 ) -> scoring.PathInput:
     """Build one splice path through the builder that owns `flow`."""
-    return _only_path(_FLOW_BUILDER[flow](ref, splice=evidence, gate_level=gene_disease_pb2.GATE_LEVEL_DEFINITIVE))
+    return _only_path(_FLOW_BUILDER[flow](ref, splice=evidence, validity=_DEFINITIVE))
 
 
 # --- missense ------------------------------------------------------------------------------------
@@ -78,7 +89,7 @@ def test_missense_amino_acid_bakes_mis_caps(ref: reference.Reference) -> None:
     request = builders.build_missense(
         ref,
         amino_acid=builders.AminoAcidEvidence(mis_prd=D('2'), exon=ALL, mis_fxn=D('4'), mis_inf=D('2')),
-        gate_level=gene_disease_pb2.GATE_LEVEL_DEFINITIVE,
+        validity=_DEFINITIVE,
     )
     path = _only_path(request)
     assert path.parent_code == 'MIS_'
@@ -92,7 +103,7 @@ def test_missense_adds_splice_path_for_max_path(ref: reference.Reference) -> Non
         ref,
         amino_acid=builders.AminoAcidEvidence(mis_prd=D('0'), exon=ALL),
         splice=builders.SpliceEvidence(colour=splice_tree.SpliceColour.YELLOW, spl_prd=D('3'), mechanism=ME, exon=ALL),
-        gate_level=gene_disease_pb2.GATE_LEVEL_DEFINITIVE,
+        validity=_DEFINITIVE,
     )
     assert [p.parent_code for p in request.variant_type_paths] == ['MIS_', 'SPL_']
     assert request.variant_type_paths[1].parent_cap == _cap(ref.category_cap('SPL_PFD'))
@@ -103,7 +114,7 @@ def test_missense_inf_above_its_cap_reaches_the_trail_as_the_raw(ref: reference.
     request = builders.build_missense(
         ref,
         amino_acid=builders.AminoAcidEvidence(mis_prd=D('0'), exon=ALL, mis_inf=D('20')),
-        gate_level=gene_disease_pb2.GATE_LEVEL_DEFINITIVE,
+        validity=_DEFINITIVE,
     )
     result = classify.classify(ref, request)
     assert result.selected_path is not None
@@ -117,14 +128,12 @@ def test_missense_out_of_range_prd_fails_loud(ref: reference.Reference) -> None:
         builders.build_missense(
             ref,
             amino_acid=builders.AminoAcidEvidence(mis_prd=D('7'), exon=ALL),
-            gate_level=gene_disease_pb2.GATE_LEVEL_DEFINITIVE,
+            validity=_DEFINITIVE,
         )
 
 
 def _missense(ref: reference.Reference, amino_acid: builders.AminoAcidEvidence) -> classify.Classification:
-    return classify.classify(
-        ref, builders.build_missense(ref, amino_acid=amino_acid, gate_level=gene_disease_pb2.GATE_LEVEL_DEFINITIVE)
-    )
+    return classify.classify(ref, builders.build_missense(ref, amino_acid=amino_acid, validity=_DEFINITIVE))
 
 
 def _award_line(result: classify.Classification) -> scoring.Contribution:
@@ -247,7 +256,7 @@ def test_null_builders_bake_nul_caps(ref: reference.Reference, build: _Builder) 
     request = build(
         ref,
         null=builders.NullEvidence(nul_prd=D('6'), mechanism=ME, exon=ALL, nul_fxn=D('2')),
-        gate_level=gene_disease_pb2.GATE_LEVEL_DEFINITIVE,
+        validity=_DEFINITIVE,
     )
     path = _only_path(request)
     assert path.parent_code == 'NUL_'
@@ -261,7 +270,7 @@ def test_null_subgenic_requires_exon(ref: reference.Reference) -> None:
         builders.build_nonsense(
             ref,
             null=builders.NullEvidence(nul_prd=D('6'), mechanism=ME, exon=None),
-            gate_level=gene_disease_pb2.GATE_LEVEL_DEFINITIVE,
+            validity=_DEFINITIVE,
         )
 
 
@@ -270,7 +279,7 @@ def test_exon_deletion_whole_gene_is_mechanism_only(ref: reference.Reference) ->
         ref,
         null=builders.NullEvidence(nul_prd=D('10'), mechanism=ME, exon=None),
         whole_gene=True,
-        gate_level=gene_disease_pb2.GATE_LEVEL_DEFINITIVE,
+        validity=_DEFINITIVE,
     )
     path = _only_path(request)
     assert path.scaling is scoring.Scaling.MECHANISM_ONLY
@@ -284,7 +293,7 @@ def test_exon_deletion_whole_gene_rejects_exon(ref: reference.Reference) -> None
             ref,
             null=builders.NullEvidence(nul_prd=D('10'), mechanism=ME, exon=ALL),
             whole_gene=True,
-            gate_level=gene_disease_pb2.GATE_LEVEL_DEFINITIVE,
+            validity=_DEFINITIVE,
         )
 
 
@@ -329,7 +338,7 @@ def test_the_canonical_nmd_tier_is_refused_on_a_predicted_path(ref: reference.Re
             ref,
             amino_acid=builders.AminoAcidEvidence(mis_prd=D('0'), exon=ALL),
             splice=nmd,
-            gate_level=gene_disease_pb2.GATE_LEVEL_DEFINITIVE,
+            validity=_DEFINITIVE,
         )
 
 
@@ -388,7 +397,7 @@ def test_spa_is_a_proportion_of_the_adjusted_prd_not_the_initial_tier(ref: refer
             exon=ALL,
             spl_spa=splice_tree.Proportion.NEAR_TO_COMPLETE,  # 100% of the adjusted value
         ),
-        gate_level=gene_disease_pb2.GATE_LEVEL_DEFINITIVE,
+        validity=_DEFINITIVE,
     )
     path = _only_path(request)
     spa = next(i for stage in path.combine_stages for i in stage.items if i.name == 'SPL_SPA')
@@ -420,7 +429,7 @@ def test_a_splice_unlikely_path_cannot_reach_a_pathogenic_band(
     request = _FLOW_BUILDER[flow](
         ref,
         splice=_evidence(flow, splice_tree.SpliceColour.VIOLET, spl_inf=cell.inf.high),
-        gate_level=gene_disease_pb2.GATE_LEVEL_DEFINITIVE,
+        validity=_DEFINITIVE,
     )
     assert classify.classify(ref, request).total <= 0
 
@@ -496,7 +505,7 @@ def test_the_two_spa_forms_are_mutually_exclusive(ref: reference.Reference) -> N
                 spl_spa=splice_tree.Proportion.INCOMPLETE,
                 spl_spa_points=D('-1'),
             ),
-            gate_level=gene_disease_pb2.GATE_LEVEL_DEFINITIVE,
+            validity=_DEFINITIVE,
         )
 
 
@@ -509,7 +518,7 @@ def test_a_contradicted_violet_path_is_not_scored(ref: reference.Reference) -> N
                 spl_prd=D('-1'),
                 spl_spa=splice_tree.Proportion.NEAR_TO_COMPLETE,
             ),
-            gate_level=gene_disease_pb2.GATE_LEVEL_DEFINITIVE,
+            validity=_DEFINITIVE,
         )
 
 
@@ -524,7 +533,7 @@ def test_coding_builders_bake_cds_caps(ref: reference.Reference, build: _Builder
     request = build(
         ref,
         coding=builders.CodingEvidence(cds_prd=D('6'), mechanism=ME, exon=ALL, cds_fxn=D('2')),
-        gate_level=gene_disease_pb2.GATE_LEVEL_DEFINITIVE,
+        validity=_DEFINITIVE,
     )
     path = _only_path(request)
     assert path.parent_code == 'CDS_'
@@ -538,7 +547,7 @@ def test_coding_fxn_out_of_range_fails_loud(ref: reference.Reference) -> None:
         builders.build_inframe_indel(
             ref,
             coding=builders.CodingEvidence(cds_prd=D('4'), mechanism=ME, exon=ALL, cds_fxn=D('20')),
-            gate_level=gene_disease_pb2.GATE_LEVEL_DEFINITIVE,
+            validity=_DEFINITIVE,
         )
 
 
@@ -571,9 +580,7 @@ def _duplication_evidence(
 
 
 def _duplication_path_of(ref: reference.Reference, evidence: builders.DuplicationEvidence) -> scoring.PathInput:
-    return _only_path(
-        builders.build_exon_duplication(ref, duplication=evidence, gate_level=gene_disease_pb2.GATE_LEVEL_DEFINITIVE)
-    )
+    return _only_path(builders.build_exon_duplication(ref, duplication=evidence, validity=_DEFINITIVE))
 
 
 @pytest.mark.parametrize('path', _DUPLICATION_PATHS, ids=lambda p: p.name)
@@ -675,7 +682,7 @@ def test_the_mapping_form_cannot_file_a_code_the_framework_did_not_determine(ref
             ref,
             null=builders.NullEvidence(nul_prd=D('6'), mechanism=ME, exon=ALL),
             independent_codes={'POP_FRQ': undetermined.points},  # type: ignore[dict-item] — the code-mode case
-            gate_level=gene_disease_pb2.GATE_LEVEL_DEFINITIVE,
+            validity=_DEFINITIVE,
         )
 
 
@@ -693,17 +700,17 @@ def test_the_builders_place_a_path_on_every_family_the_reference_does_not_call_i
             ref,
             amino_acid=builders.AminoAcidEvidence(mis_prd=D('0'), exon=ALL),
             splice=_evidence(splice_tree.SpliceFlow.PREDICTED, splice_tree.SpliceColour.YELLOW),
-            gate_level=gene_disease_pb2.GATE_LEVEL_DEFINITIVE,
+            validity=_DEFINITIVE,
         ),
         builders.build_nonsense(
             ref,
             null=builders.NullEvidence(nul_prd=D('6'), mechanism=ME, exon=ALL),
-            gate_level=gene_disease_pb2.GATE_LEVEL_DEFINITIVE,
+            validity=_DEFINITIVE,
         ),
         builders.build_inframe_indel(
             ref,
             coding=builders.CodingEvidence(cds_prd=D('2'), mechanism=ME, exon=ALL),
-            gate_level=gene_disease_pb2.GATE_LEVEL_DEFINITIVE,
+            validity=_DEFINITIVE,
         ),
     ]
     placed = {path.parent_code.removesuffix('_') for request in requests for path in request.variant_type_paths}
@@ -746,7 +753,7 @@ def _routed(
         consequence,
         evidence,
         independent_codes=independent_codes,
-        gate_level=gene_disease_pb2.GATE_LEVEL_DEFINITIVE,
+        validity=_DEFINITIVE,
     )
 
 
@@ -767,7 +774,7 @@ def test_the_consequence_selects_the_workflow_its_supplement_states(ref: referen
         amino_acid=amino_acid,
         splice=_SPLICE_ORANGE,
         independent_codes=codes,
-        gate_level=gene_disease_pb2.GATE_LEVEL_DEFINITIVE,
+        validity=_DEFINITIVE,
     )
     assert routed == built
     assert set(routed.releases) == {aa_release, _RELEASE}
@@ -889,10 +896,52 @@ def test_the_routed_call_scores_the_variant_and_carries_its_releases(ref: refere
             amino_acid=builders.AminoAcidEvidence(mis_prd=D('3'), exon=ALL, releases=(release,))
         ),
         independent_codes={'POP_FRQ': _ZERO},
-        gate_level=gene_disease_pb2.GATE_LEVEL_DEFINITIVE,
+        validity=_DEFINITIVE,
     )
     assert result.total == D('3')
     assert result.releases == (release,)
+
+
+def _pathogenic_under(ref: reference.Reference, validity: gene_disease_validity.Validity) -> classify.Classification:
+    """A missense variant whose points reach the pathogenic band, classified under `validity`."""
+    return builders.classify_variant(
+        ref,
+        consequence=evidence_pb2.CONSEQUENCE_MISSENSE,
+        evidence=builders.MissensePaths(amino_acid=builders.AminoAcidEvidence(mis_prd=D('3'), exon=ALL)),
+        independent_codes={'CLN_DNV': D('4'), 'LOC_PHE': D('4')},
+        validity=validity,
+    )
+
+
+def _relied_on(classification: str) -> gene_disease_validity.Curation:
+    assertion = gene_disease_pb2.ValidityAssertion(validity_classification=classification)
+    record = gene_disease_pb2.CuratedEntity(
+        source='ClinGen Gene Validity', mondo_id='MONDO:0000001', inheritance_term='AD', assertions=[assertion]
+    )
+    return gene_disease_validity.Curation(record, assertion)
+
+
+@pytest.mark.parametrize(
+    ('classification', 'final_class', 'capped'),
+    [('Definitive', 'P', False), ('Moderate', 'LP', True), ('Limited', 'VUS', True)],
+)
+def test_the_gate_caps_by_the_level_the_curation_relied_on_reads_as(
+    ref: reference.Reference, classification: str, final_class: str, capped: bool
+) -> None:
+    result = _pathogenic_under(ref, gene_disease_validity.CuratedLevel(_relied_on(classification)))
+    assert (result.band, result.final_class, result.gate_capped) == ('P', final_class, capped)
+
+
+def test_the_gate_caps_by_a_stated_level_whatever_its_curation_reads_as(ref: reference.Reference) -> None:
+    stated = gene_disease_validity.StatedLevel(gene_disease_pb2.GATE_LEVEL_MODERATE, _relied_on('Limited'))
+    result = _pathogenic_under(ref, stated)
+    assert (result.band, result.final_class, result.gate_capped) == ('P', 'LP', True)
+
+
+@pytest.mark.parametrize('bare', [gene_disease_pb2.GATE_LEVEL_DEFINITIVE, 'Definitive', None])
+def test_a_builder_takes_the_validity_and_no_bare_level(ref: reference.Reference, bare: object) -> None:
+    with pytest.raises(ValueError, match=r'`gene_disease_validity\.CuratedLevel` or a'):
+        _pathogenic_under(ref, typing.cast('gene_disease_validity.Validity', bare))
 
 
 @pytest.mark.parametrize(
@@ -919,7 +968,5 @@ def test_a_routed_path_is_the_one_its_named_builder_assembles(
 ) -> None:
     """The routing and the named builders are one assembly, so neither can drift from the other."""
     codes = {'POP_FRQ': D('-1')}
-    named = build(
-        ref, independent_codes=codes, gate_level=gene_disease_pb2.GATE_LEVEL_DEFINITIVE, **{keyword: evidence}
-    )
+    named = build(ref, independent_codes=codes, validity=_DEFINITIVE, **{keyword: evidence})
     assert _routed(ref, consequence, evidence, independent_codes=codes) == named

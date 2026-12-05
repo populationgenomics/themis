@@ -83,7 +83,7 @@ display.show(resp)
 Read a module's docstring before using it (`python3 -c 'import themis.svcv4.frequency as m; print(m.__doc__)'`), and
 `help()` a function for its contract. What each door is for:
 
-- `builders.classify_variant(ref, consequence=…, evidence=…, independent_codes=…, gate_level=…)` routes and scores.
+- `builders.classify_variant(ref, consequence=…, evidence=…, independent_codes=…, validity=…)` routes and scores.
   `consequence` is `Normalize`'s. `evidence` is the family for the variant's arm (`MissensePaths`, `NullEvidence`,
   `CodingEvidence`, `SpliceEvidence`, `DuplicationEvidence`), and the initial PRD tier inside it is your decision-tree
   call. A whole-gene deletion goes through `builders.build_exon_deletion(…, whole_gene=True)` instead.
@@ -97,8 +97,9 @@ Read a module's docstring before using it (`python3 -c 'import themis.svcv4.freq
 - `nmd`: NMD from a `GetStructure` exon table, or from a `PredictSkipOutcome` skip.
 - `predictor_policy`: the gene's one MIS_PRD predictor, the `Vep.Annotate` request for it, and its bin.
 - `placement`: a ClinVar pool placed against a codon or an exon, for the `*_INF` rules and the SM18 §17 waiver.
-- `gate_level`: pass the `gate_level` of the `DescribeGene` record you picked for the entity.
-  `gene_disease_validity.gate_level` maps a classification you hold from elsewhere.
+- `gene_disease_validity`: the `validity` every builder takes. `CuratedLevel` names the `DescribeGene` record and
+  assertion relied on, and the library looks the gate level up from the assertion's classification; `StatedLevel` is a
+  level you state. `DescribeGene` states no gate level.
 - `observations`: prices the `CLN_*`/`LOC_*` cells. `affected_tables(mode)` names the `CLN_AFF` tables an MDE's
   probands are counted from. Under an X-linked mode, `x_linked_affected_table(mode, karyotype)` gives one proband's
   (SM4 ¶75): an affected XX proband in an X-linked recessive MDE counts from the biallelic table, every other X-linked
@@ -109,7 +110,7 @@ A nonsense variant with NMD predicted, on the null arm:
 
 ```python
 import decimal
-from themis.svcv4 import builders, data, frequency, scoring
+from themis.svcv4 import builders, data, frequency, gene_disease_validity, scoring
 
 ref = data.load_reference()
 result = builders.classify_variant(
@@ -122,7 +123,8 @@ result = builders.classify_variant(
         nul_inf=scoring.informative_points(('P', 'LP')),   # distinct, same-MDE informative variants you judged eligible
     ),
     independent_codes=[frequency.pop_frq(ref, frequency.faf_from_gnomad(gnomad_resp), daft)],
-    gate_level=record.gate_level,                          # the DescribeGene record describing the entity
+    validity=gene_disease_validity.CuratedLevel(           # the DescribeGene record and assertion relied on
+        gene_disease_validity.Curation(record, assertion)),
 )
 # result.total, result.band, result.vus_subband, result.final_class, result.gate_capped, result.contributions
 ```
@@ -139,16 +141,19 @@ trimming a value to fit.
   a named condition to a MONDO term yourself, and choose the entity, mode included, that the presentation calls for.
   Where several MDEs are candidates, name them, say why you chose (SM21), and say which calls differ; a presentation too
   thin to choose between them is a finding. Never aggregate across mutually exclusive mechanisms.
-- **The curated record.** Call `DescribeGene` with `Normalize`'s `hgnc_id` and the entity's `mondo_id`. It returns
-  every curated record on that term, under every mode and from every source, each with its source's own mode term in
-  `inheritance_term`, mapped onto nothing. Pick the record whose mode is the entity's: ClinGen's `XL` and GenCC's
-  "X-linked" cover both X-linked kinds, while GenCC's "X-linked dominant" and "X-linked recessive" name
-  one. Where ClinGen and GenCC both carry the mode, take ClinGen's: SM18's gate names the ClinGen framework, and GenCC
-  fills in where ClinGen has not curated. That record's `gate_level` feeds the gate. A record whose mode is stated as
-  undetermined (ClinGen `UD`, GenCC "Unknown") names none of the five. Where no record is curated under the entity's
-  mode, the entity has no curated validity level, and the library and the classification record both need one: never
-  pass another mode's level in its place. Stop before scoring, write the document with the records on the term and
-  their modes, and put the entity's validity to the curator as an open item.
+- **The curation the gate rests on.** `DescribeGene` takes `Normalize`'s `hgnc_id` and no disease. It returns every
+  record the sources curate for the gene, on every disease term and under every mode, each with its source's own mode
+  term in `inheritance_term`, mapped onto nothing, and with every assertion its source states, each under its own
+  classification and date. It matches nothing to the entity, and no service states how two disease terms are related:
+  a record's term can be the entity's or any other term the gene is curated under, and GenCC's submitters can disagree
+  within one record. Which assertion bears on the entity, its disease and its mode, is your judgement, and the
+  classification record states the one you rely on and why. ClinGen's `XL` and GenCC's "X-linked" cover both X-linked
+  kinds, while GenCC's "X-linked dominant" and "X-linked recessive" name one; a mode stated as undetermined (ClinGen
+  `UD`, GenCC "Unknown") names none of the five. SM18's gate names the ClinGen framework, and its table is keyed by
+  that framework's levels: the library looks the level up from the classification of the assertion you rely on, and
+  the table has no row for GenCC's `Supportive`. Where the level is not that lookup's (a `Supportive` assertion, no
+  curation that bears on the entity, a departure from the level it gives), the library and the record need the level
+  from you, and the record marks it as yours and carries your reason.
 - **The mechanism level** is a point sum over the GenCC LoF rubric in `data/gencc-lof-mechanism-framework.md`, beside
   `themis.svcv4.__file__`. Read the criteria there, never from web text, and cite the version the file names. Show the
   criteria met and the sum. Uncertain (×0) is the floor when the evidence cannot support a call, not a default for a
@@ -213,7 +218,6 @@ yourself, per MDE, or say it cannot be decided.
    §"Questions for the curator" treats an answer.
 1. **Normalize.** `Variant.Normalize` gives the canonical ids, `gene_symbol`, `hgnc_id`, `consequence`, the transcript
    projections (use the MANE Select RefSeq `NM_`), and the ClinVar crosswalk `clinvar_variations[]`. Establish the MDE.
-   On `FAILED_PRECONDITION` from `DescribeGene`, restate the entity rather than broadening the term.
 1. **ClinVar.** `ClinVar.DescribeVariant` once per crosswalk entry, with its `vcv`, or with `vcv` unset where the crosswalk is empty. An empty crosswalk supports novelty only up to the last
    ClinVar ingest. Read `review_status`, `submissions[]` (`assertion_method`, `comment`, `observations[]`,
    `pubmed_ids[]`) and the pool census. Whether two agreeing labs are independent depends on what each applied and
@@ -264,8 +268,9 @@ outline and add no sections. What the outline does not say:
   citation. Database facts and CSpec text: prose naming the source and its `provenance.retrieved_at`. An abstract:
   prose naming its PMID. None of these take a directive.
 - **The SVCv4 classification is a widget, and the record of every code.** Build it with `themis.svcv4.widget`: read
-  its docstring first. `widget.Inputs` takes what `classify_variant` takes, and `widget.build` runs the classification
-  itself, so every point, total and class in the record is the library's. `widget.admitted(ref, inputs)` lists the
+  its docstring first. `widget.Inputs` takes what `classify_variant` takes. `widget.build` runs the classification
+  itself, so every point, total and class in the record is the library's, and so is a gate level it looked up.
+  `widget.admitted(ref, inputs)` lists the
   codes it needs an annotation for, and every one gets a status: scored, not applicable (the framework bars it) or no
   data (it applies and nothing determines it), with the reason for either of the last two. A scored code carries its
   evidence (each item a retrieval, a validated citation, a case-text quote or a web result), its rationale, how open
@@ -274,8 +279,8 @@ outline and add no sections. What the outline does not say:
   observations `observations.total` priced. Pass the other surviving values of an open input as `open_values`, and the
   sensitivity rows as `sensitivity`, each as the inputs with the varied ones replaced: the builder scores them. Write it
   with `widgets.update('assets/svcv4.binpb', lambda committed: widget.build(..., committed=committed))`. The routing's
-  entity states its mode in `mode_of_inheritance` (`svcv4_pb2.ModeOfInheritance`), and its
-  `validity_source` and `validity_classification` are the record you picked. Put
+  entity states its mode in `mode_of_inheritance` (`svcv4_pb2.ModeOfInheritance`), why the curation bears on the
+  entity in `curation.rationale`, and the reason for a level you stated in `gate_level_rationale`. Put
   `::embed[assets/svcv4.binpb]` on a line of its own in "Evidence assessment". The document does not restate what the
   record carries: a code's cell, points, evidence and reasoning live in the record alone. Nor does a code's text state
   what the builder scores, such as an alternative's total or class or whether a sensitivity row changes the class: the
@@ -283,8 +288,8 @@ outline and add no sections. What the outline does not say:
 - **Revising the classification**: restate a code in `codes` only when its status, evidence or reasoning changed. A
   code you leave out keeps the annotation the committed record holds, and with it the curator's tick; the builder
   refuses to carry one the new tally moved (its points, its path, the releases behind it), so restate that code. The
-  first write needs `routing=`; later writes carry it until the consequence, the paths taken or the gate level change,
-  when the builder refuses and you restate it. Each curator's note clears when you change what it is on, so a note you
+  first write needs `routing=`; later writes carry it until the consequence, the paths taken, the gate level or the
+  curation relied on change, when the builder refuses and you restate it. Each curator's note clears when you change what it is on, so a note you
   answered without changing its code stays: act on a note only when the answers recorded under the open items do not
   already cover it. `update` prints the text of each note it clears, for example when a rebase meets a note written
   mid-turn: read it as a note found at the start of a turn. After any rebase, run `widgets.judgements` again.

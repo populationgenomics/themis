@@ -2,7 +2,8 @@
 # proto-message: themis.widgets.models.Svcv4Classification
 #
 # A crowded ruler: eleven alternatives, one at the tally's own total and two in Pathogenic.
-# Synthetic text; every number is the SVCv4 library's.
+# Synthetic text; every number is the SVCv4 library's. Its entity is in the shape of a record
+# written before `curation`: it states the source and the classification of the curation alone.
 
 framework {
   name: "SVCv4"

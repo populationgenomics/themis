@@ -8,18 +8,28 @@ their annotation fields set: the routing's identifiers and reasoning, and each c
 reasoning. A code the agent does not restate keeps the annotation the committed payload holds for it, while its
 computed fields are unchanged, so a curator's tick on it survives the rebuild.
 
+The gate level is the library's as well, where it is looked up. `Inputs.validity` is what
+`builders.classify_variant` takes as `validity` (`themis.svcv4.gene_disease_validity`): a `CuratedLevel` names the
+assertion of `GeneDisease.DescribeGene` the agent relies on, and the level is the one the gate's table gives that
+assertion's classification. Otherwise the agent states the level in a `StatedLevel`: it relies on no curation, the
+classification is GenCC's `Supportive`, which the table has no row for, or the level departs from the row. The
+record then says that the level is the agent's, with the reason.
+
 Write the payload through the widgets helper, which carries the curator's ticks and notes across::
 
     from themis.agent import widgets
-    from themis.svcv4 import widget
+    from themis.svcv4 import gene_disease_validity, widget
     from themis.svcv4.models import svcv4_pb2
     from themis.widgets.models import svcv4_classification_pb2 as svcv4_widget
 
     Record = svcv4_widget.Svcv4Classification
-    inputs = widget.Inputs(consequence=..., evidence=..., independent_codes=[...], gate_level=...)
+    relied_on = gene_disease_validity.Curation(record, assertion)
+    inputs = widget.Inputs(consequence=..., evidence=..., independent_codes=[...],
+                           validity=gene_disease_validity.CuratedLevel(relied_on))
     widgets.update('assets/svcv4.binpb', lambda committed: widget.build(
         ref, inputs,
-        routing=Record.Routing(variant=Record.Variant(...), entity=Record.Entity(...), rationale='...'),
+        routing=Record.Routing(variant=Record.Variant(...), rationale='...',
+                               entity=Record.Entity(..., curation=Record.Curation(rationale='...'))),
         codes={'CLN_DNV': Record.Code(status=svcv4_pb2.ASSESSMENT_STATUS_SCORED, cells=[...], evidence=[...],
                                       rationale='...', confidence=svcv4_pb2.CONFIDENCE_LEANING), ...},
         sensitivity=[widget.Alternative('parentage confirmed', dataclasses.replace(inputs, independent_codes=[...]))],
@@ -39,7 +49,7 @@ import protovalidate
 
 from themis.evidence.models import evidence_pb2
 from themis.rpc import gene_disease_pb2
-from themis.svcv4 import builders, classify, observations, provenance, reference, scoring
+from themis.svcv4 import builders, classify, gene_disease_validity, observations, provenance, reference, scoring
 from themis.svcv4.data import meta
 from themis.svcv4.models import svcv4_pb2
 from themis.widgets.models import svcv4_classification_pb2
@@ -91,7 +101,9 @@ class Inputs:
     Attributes:
         consequence: The routing consequence, as `Variant.Normalize` states it.
         evidence: The workflow's judgement inputs, in the family its arm takes.
-        gate_level: The gene-disease-validity gate level of the curated record judged to describe the entity.
+        validity: Where the gene-disease-validity gate level comes from: the curation relied on, whose level is
+            looked up (`gene_disease_validity.CuratedLevel`), or a level stated
+            (`gene_disease_validity.StatedLevel`).
         independent_codes: The POP/CLN/LOC codes, as the doors return them or as `classify.IndependentCode`s.
         whole_gene: A whole-gene deletion: SM13's own tier table, which `classify_variant` cannot reach and
             `builders.build_exon_deletion(whole_gene=True)` does. Only with `NullEvidence`.
@@ -99,9 +111,18 @@ class Inputs:
 
     consequence: evidence_pb2.Consequence
     evidence: builders.VariantEvidence
-    gate_level: gene_disease_pb2.GateLevel
+    validity: gene_disease_validity.Validity
     independent_codes: builders.IndependentCodes | None = None
     whole_gene: bool = False
+
+    @property
+    def gate_level(self) -> gene_disease_pb2.GateLevel:
+        """The gate level that caps the class.
+
+        Raises:
+            ValueError: If `validity` is neither a `CuratedLevel` nor a `StatedLevel`.
+        """
+        return gene_disease_validity.gate_level_of(self.validity)
 
     def classify(self, ref: reference.Reference) -> classify.Classification:
         """The tally these inputs yield.
@@ -116,7 +137,7 @@ class Inputs:
                 consequence=self.consequence,
                 evidence=self.evidence,
                 independent_codes=self.independent_codes,
-                gate_level=self.gate_level,
+                validity=self.validity,
             )
         if self.consequence != evidence_pb2.CONSEQUENCE_EXON_DELETION or not isinstance(
             self.evidence, builders.NullEvidence
@@ -129,7 +150,7 @@ class Inputs:
                 null=self.evidence,
                 whole_gene=True,
                 independent_codes=self.independent_codes,
-                gate_level=self.gate_level,
+                validity=self.validity,
             ),
         )
 
@@ -162,8 +183,11 @@ def build(
     Args:
         ref: The loaded reference.
         inputs: The inputs of the tally the document proceeds on.
-        routing: The routing's annotation: the variant, the entity (its mode in `mode_of_inheritance`, with no
-            gate level, which `inputs` states), and the rationale. None keeps the committed payload's.
+        routing: The routing's annotation: the variant, the entity and the rationale. The entity states its mode
+            in `mode_of_inheritance`; where `inputs.validity` names a curation, why that curation bears on the
+            entity in `curation.rationale`; and where it is a `StatedLevel`, why that level in
+            `gate_level_rationale`. The curation's other fields and the gate level come from `inputs`. None keeps
+            the committed payload's.
         codes: Each code's annotation, by code name: its status, and for a scored code its rationale and
             confidence, with the evidence, the decision-tree cell (`decision`) for a code on a path, and for an
             independent code the cells it was priced from, as `cell_id` and `count`. A code left out keeps the
@@ -181,9 +205,10 @@ def build(
         AnnotationError: If a code the paths taken admit has no annotation, an annotation names a code they do not
             admit, sets a field the library computes or a curator's judgement, states a status the tally
             contradicts, prices cells that do not sum to the code's points, or prices a cell from a table the
-            entity's mode does not route to; if the entity states no `mode_of_inheritance`; or a carried annotation
-            was written against other points, another path or other releases, or a carried routing against another
-            route, consequence or gate level.
+            entity's mode does not route to; if the entity states no `mode_of_inheritance`, gives no rationale
+            for the curation relied on or no reason for a stated gate level, or gives either where `inputs` has no
+            use for it; or a carried annotation was written against other points, another path or other releases,
+            or a carried routing against another route, consequence, gate level or curation.
         ValueError: As `builders.classify_variant` does, or if the payload fails its rules.
     """
     result = inputs.classify(ref)
@@ -376,6 +401,99 @@ def _framework(ref: reference.Reference) -> svcv4_classification_pb2.Svcv4Classi
     )
 
 
+# The fields of the entity that state the validity the gate was read from. The inputs give all of them but the
+# two reasons, which are the annotation's.
+_CURATION_FACTS = ('source', 'submitter', 'mondo_id', 'disease_label', 'inheritance_term', 'validity_classification')
+
+
+def _curation_facts(
+    curation: gene_disease_validity.Curation | None,
+) -> svcv4_classification_pb2.Svcv4Classification.Curation | None:
+    """The curation relied on as the record holds it, without the agent's rationale; None where there is none."""
+    if curation is None:
+        return None
+    return Record.Curation(
+        source=curation.record.source,
+        submitter=curation.assertion.submitter,
+        mondo_id=curation.record.mondo_id,
+        disease_label=curation.record.disease_label,
+        inheritance_term=curation.record.inheritance_term,
+        validity_classification=curation.assertion.validity_classification,
+    )
+
+
+def _validity_moved(entity: svcv4_classification_pb2.Svcv4Classification.Entity, inputs: Inputs) -> list[str]:
+    """What of the validity a carried entity was written for differs from what the inputs state."""
+    moved = []
+    if entity.gate_level != inputs.gate_level:
+        moved.append('gate level')
+    facts = _curation_facts(inputs.validity.curation)
+    carried = None
+    if entity.HasField('curation'):
+        carried = Record.Curation()
+        carried.CopyFrom(entity.curation)
+        carried.ClearField('rationale')
+    if carried != facts:
+        moved.append('curation relied on')
+    elif bool(entity.gate_level_rationale) != isinstance(inputs.validity, gene_disease_validity.StatedLevel):
+        moved.append('basis of the gate level')
+    return moved
+
+
+def _entity(
+    annotation: svcv4_classification_pb2.Svcv4Classification.Entity, inputs: Inputs
+) -> svcv4_classification_pb2.Svcv4Classification.Entity:
+    """A restated entity: the annotation's identifiers and reasons, with the validity the inputs state."""
+    if annotation.gate_level and annotation.gate_level != inputs.gate_level:
+        raise AnnotationError(
+            f"the routing's entity states gate level {reference.gate_level_name(annotation.gate_level)}, "
+            f'and the inputs {reference.gate_level_name(inputs.gate_level)}; the inputs state it, so leave it unset'
+        )
+    if annotation.mode_of_inheritance == svcv4_pb2.MODE_OF_INHERITANCE_UNSPECIFIED:
+        raise AnnotationError(
+            "the routing's entity states no mode of inheritance; set `mode_of_inheritance` to the mode the entity "
+            'is classified under'
+        )
+    if annotation.validity_source or annotation.validity_classification:
+        raise AnnotationError(
+            "the routing's entity sets `validity_source` or `validity_classification`, which a record states "
+            "through `curation`; the inputs' `validity` names the curation, so leave both unset"
+        )
+    typed = [name for name in _CURATION_FACTS if getattr(annotation.curation, name)]
+    if typed:
+        raise AnnotationError(
+            f"the routing's entity sets `curation.{typed[0]}`; the inputs' `validity` states the curation, and the "
+            'annotation gives only `curation.rationale`'
+        )
+    facts = _curation_facts(inputs.validity.curation)
+    stated = isinstance(inputs.validity, gene_disease_validity.StatedLevel)
+    if facts is None and annotation.HasField('curation'):
+        raise AnnotationError(
+            "the routing's entity sets `curation`, and the inputs' `validity` relies on no curation; leave it unset"
+        )
+    if facts is not None and not annotation.curation.rationale:
+        raise AnnotationError(
+            "the routing's entity does not say why the curation relied on bears on the entity; set `curation.rationale`"
+        )
+    if stated and not annotation.gate_level_rationale:
+        raise AnnotationError(
+            "the inputs' `validity` states the gate level, and the routing's entity gives no reason for it; set "
+            '`gate_level_rationale`'
+        )
+    if not stated and annotation.gate_level_rationale:
+        raise AnnotationError(
+            "the routing's entity gives a reason for a stated gate level, and the inputs' `validity` has the level "
+            "looked up from the curation's classification; leave `gate_level_rationale` unset"
+        )
+    entity = Record.Entity()
+    entity.CopyFrom(annotation)
+    if facts is not None:
+        facts.rationale = annotation.curation.rationale
+        entity.curation.CopyFrom(facts)
+    entity.gate_level = inputs.gate_level
+    return entity
+
+
 def _routing(
     annotation: svcv4_classification_pb2.Svcv4Classification.Routing | None,
     committed: svcv4_classification_pb2.Svcv4Classification | None,
@@ -392,36 +510,26 @@ def _routing(
             moved.append('consequence')
         if [route.label for route in annotation.routes] != labels:
             moved.append('paths taken')
-        if annotation.entity.gate_level != inputs.gate_level:
-            moved.append('gate level')
+        moved.extend(_validity_moved(annotation.entity, inputs))
         if moved:
             raise AnnotationError(
                 f'the routing is not restated, and its {" and ".join(moved)} changed; restate the routing, whose '
                 'rationale and entity were written for the old one'
             )
+        entity = annotation.entity
     elif annotation.reviewed or annotation.note:
         raise AnnotationError("the routing's annotation sets a curator's judgement; leave `reviewed` and `note` unset")
     elif annotation.routes or annotation.consequence:
         raise AnnotationError('the routing states its routes and consequence from the inputs; leave both unset')
-    elif annotation.entity.gate_level and annotation.entity.gate_level != inputs.gate_level:
-        raise AnnotationError(
-            f"the routing's entity states gate level {reference.gate_level_name(annotation.entity.gate_level)}, "
-            f'and the inputs {reference.gate_level_name(inputs.gate_level)}; the inputs state it, so leave it unset'
-        )
-    elif annotation.entity.mode_of_inheritance == svcv4_pb2.MODE_OF_INHERITANCE_UNSPECIFIED:
-        raise AnnotationError(
-            "the routing's entity states no mode of inheritance; set `mode_of_inheritance` to the mode the entity "
-            'is classified under'
-        )
-    routing = Record.Routing(
+    else:
+        entity = _entity(annotation.entity, inputs)
+    return Record.Routing(
         variant=annotation.variant,
         consequence=inputs.consequence,
-        entity=annotation.entity,
+        entity=entity,
         routes=[Record.Route(family=_family(path), label=path.label) for path in routes],
         rationale=annotation.rationale,
     )
-    routing.entity.gate_level = inputs.gate_level
-    return routing
 
 
 def _code(

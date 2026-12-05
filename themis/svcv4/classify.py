@@ -13,10 +13,12 @@ one reproducible classification:
   - the gene-disease-validity gate cap on the resulting class.
 
 Inputs the MODEL must supply (judgement): the decision-tree path(s) with their initial predictive
-tiers, the mechanism level and exon-relevance call per path, the FXN/SPA/INF points, and the
-independent-code points (POP/CLN/LOC). Inputs that are RETRIEVED: the gene-disease-validity gate level of
-the chosen MDE, which `GeneDisease.DescribeGene` states per curated entity. This module supplies neither —
-it only combines, deterministically, what it is handed.
+tiers, the mechanism level and exon-relevance call per path, the FXN/SPA/INF points, the
+independent-code points (POP/CLN/LOC), and which curation the chosen MDE's gene-disease validity rests on.
+The gate level is LOOKED UP from that curation's classification, or stated by the model where it relies on
+no curation or on another level than the gate's table gives: `builders` takes either as a
+`gene_disease_validity.CuratedLevel` or `StatedLevel` and hands this module the level. This module supplies
+none of them — it only combines, deterministically, what it is handed.
 
 Each of those inputs arrives already scored: the doors in `frequency`, `predictor_policy`,
 `functional`, `splice_tree` and `nmd` turn a service's own answer into a `ScoredCode` or a value a
@@ -111,8 +113,7 @@ class ClassificationInput:
         independent_codes: The POP/CLN/LOC codes already reduced to points, one entry per code —
             a code covering several observations carries their summed points.
         gate_level: The gene-disease-validity gate level, for the gate cap and the mechanism
-            precondition. A curator's classification is not one — `gene_disease_validity.gate_level`
-            maps it.
+            precondition: the level `builders` reads off the `validity` it is handed.
         releases: The releases behind the values on the path(s). The independent codes carry their
             own, so this is what the path builders collect off the evidence they were handed —
             a path reduces its doors' answers to points before `classify` sees them.

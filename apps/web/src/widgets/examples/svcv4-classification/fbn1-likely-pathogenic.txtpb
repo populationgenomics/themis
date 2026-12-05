@@ -25,9 +25,15 @@ routing {
     mondo_id: "MONDO:0007947"
     mode_of_inheritance: MODE_OF_INHERITANCE_AUTOSOMAL_DOMINANT
     mechanism: "loss of function"
-    validity_source: "ClinGen Gene Validity"
-    validity_classification: "Definitive"
     gate_level: GATE_LEVEL_DEFINITIVE
+    curation {
+      source: "ClinGen Gene Validity"
+      mondo_id: "MONDO:0007947"
+      disease_label: "Marfan syndrome"
+      inheritance_term: "AD"
+      validity_classification: "Definitive"
+      rationale: "ClinGen curates FBN1 for Marfan syndrome itself, under the autosomal dominant mode the variant is classified under."
+    }
   }
   routes {
     family: "MIS"

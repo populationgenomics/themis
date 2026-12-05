@@ -7,7 +7,7 @@ from collections.abc import Mapping, Sequence
 
 from themis.evidence.models import evidence_pb2
 from themis.rpc import gene_disease_pb2
-from themis.svcv4 import builders, classify, reference, scoring, splice_tree, widget
+from themis.svcv4 import builders, classify, gene_disease_validity, reference, scoring, splice_tree, widget
 from themis.svcv4.models import svcv4_pb2
 from themis.widgets.models import svcv4_classification_pb2
 
@@ -22,10 +22,28 @@ CELLS: Mapping[str, Sequence[tuple[str, int]]] = {
 }
 
 
+def curation(
+    classification: str, *, source: str = 'ClinGen Gene Validity', submitter: str = ''
+) -> gene_disease_validity.Curation:
+    """One assertion of a `DescribeGene` record on Marfan syndrome, as the rpc returns the two messages."""
+    assertion = gene_disease_pb2.ValidityAssertion(submitter=submitter, validity_classification=classification)
+    record = gene_disease_pb2.CuratedEntity(
+        source=source,
+        disease_label='Marfan syndrome',
+        mondo_id='MONDO:0007947',
+        inheritance_term='AD',
+        assertions=[assertion],
+    )
+    return gene_disease_validity.Curation(record=record, assertion=record.assertions[0])
+
+
 def missense(
-    dnv: str = '2.0', *, splice: bool = True, gate: gene_disease_pb2.GateLevel = gene_disease_pb2.GATE_LEVEL_DEFINITIVE
+    dnv: str = '2.0', *, splice: bool = True, validity: gene_disease_validity.Validity | None = None
 ) -> widget.Inputs:
-    """The inputs: +1 on the amino-acid path, a blue splice path at 0, POP_FRQ 0, CLN_DNV `dnv`, LOC_PHE +4."""
+    """The inputs: +1 on the amino-acid path, a blue splice path at 0, POP_FRQ 0, CLN_DNV `dnv`, LOC_PHE +4.
+
+    The gate level is the one ClinGen's `Definitive` reads as, unless `validity` states another basis.
+    """
     return widget.Inputs(
         consequence=evidence_pb2.CONSEQUENCE_MISSENSE,
         evidence=builders.MissensePaths(
@@ -37,12 +55,12 @@ def missense(
             classify.IndependentCode('CLN_DNV', D(dnv)),
             classify.IndependentCode('LOC_PHE', D('4.0')),
         ],
-        gate_level=gate,
+        validity=validity if validity is not None else gene_disease_validity.CuratedLevel(curation('Definitive')),
     )
 
 
 def routing() -> svcv4_classification_pb2.Svcv4Classification.Routing:
-    """The routing's annotation."""
+    """The routing's annotation, for inputs that rely on a curation and have its level looked up."""
     return Record.Routing(
         variant=Record.Variant(transcript_hgvs='NM_000138.5:c.7003C>T', gene_symbol='FBN1', hgnc_id='HGNC:3603'),
         entity=Record.Entity(
@@ -50,8 +68,7 @@ def routing() -> svcv4_classification_pb2.Svcv4Classification.Routing:
             mondo_id='MONDO:0007947',
             mode_of_inheritance=svcv4_pb2.MODE_OF_INHERITANCE_AUTOSOMAL_DOMINANT,
             mechanism='loss of function',
-            validity_source='ClinGen Gene Validity',
-            validity_classification='Definitive',
+            curation=Record.Curation(rationale='The curation is on Marfan syndrome itself, under the mode classified.'),
         ),
         rationale='The presentation fits the Marfan syndrome entity.',
     )

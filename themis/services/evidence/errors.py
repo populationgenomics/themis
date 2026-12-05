@@ -54,20 +54,6 @@ class InvalidRequestError(_TrailerSafeError):
     """
 
 
-class UnresolvedEntityError(_TrailerSafeError):
-    """A well-formed request names a disease entity the sources' curations do not settle.
-
-    Raised where `GeneDisease` would otherwise have to choose: several curated entities sit under the
-    requested MONDO term, or the gene is curated and neither that term nor a descendant of it is
-    (under the requested inheritance). Both are the analyst's question to answer, and answering it
-    with the nearest or the strongest curation is what makes a wrong gate level look like a fact.
-
-    The servicer maps it to gRPC ``FAILED_PRECONDITION``: the request is well-formed
-    (not ``INVALID_ARGUMENT``) and the sources hold the gene (not ``NOT_FOUND``) — what is missing is
-    an entity the caller must restate. The message names every curated entity so the caller can.
-    """
-
-
 class InconsistentSourcesError(_TrailerSafeError):
     """Two sources a lookup composes disagree about whether a record exists.
 

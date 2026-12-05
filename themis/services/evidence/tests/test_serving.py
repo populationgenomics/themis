@@ -85,13 +85,10 @@ def _refused(backend: gnomad_backend.GnomadBackend) -> grpc.aio.AioRpcError:
 # The request an upstream failure below was raised for. Its query is what a message must never carry.
 _UPSTREAM_REQUEST = httpx2.Request('GET', 'https://gnomad.broadinstitute.org/api?variant=1-100-A-T&secret=q')
 
-# Each taxonomy error, with the status it has to reach a caller under. Two share
-# FAILED_PRECONDITION: a request the sources cannot settle and one they settle inconsistently are
-# both well-formed questions whose answer no reissue changes.
+# Each taxonomy error, with the status it has to reach a caller under.
 _TAXONOMY: list[tuple[Exception, grpc.StatusCode]] = [
     (errors.UnknownVariantError('gnomAD holds no record of 1-100-A-T'), grpc.StatusCode.NOT_FOUND),
     (errors.InvalidRequestError('gnomAD rejected 1-100-A-T (400)'), grpc.StatusCode.INVALID_ARGUMENT),
-    (errors.UnresolvedEntityError('two curated entities sit under MONDO:0007254'), grpc.StatusCode.FAILED_PRECONDITION),
     (
         errors.InconsistentSourcesError("ClinVar holds no record under accession 'VCV000704508'"),
         grpc.StatusCode.FAILED_PRECONDITION,

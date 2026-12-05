@@ -4,7 +4,7 @@ Unit tests on the validators rather than wire tests per rpc: one function serves
 so what is under test here is the rule each holds a caller to. That an rpc runs one at all is a
 separate property, and a separate suite: `test_request_wiring` drives every rpc taking a shared
 check, and the validators that serve a single rpc (`require_cds_range`, `require_hgnc_id`,
-`require_mondo_id`, `require_vcv_accession`) are driven by that interface's own suite.
+`require_vcv_accession`) are driven by that interface's own suite.
 """
 
 from __future__ import annotations

@@ -527,13 +527,12 @@ def gate_row(ref: reference.Reference, gate_level: gene_disease_pb2.GateLevel) -
     """The gate the reference states for a level.
 
     The model composes this untyped in code mode, so both slips are checked here: a value that is
-    not a `GateLevel` at all, and one the reference states no gate for — `GATE_LEVEL_UNSPECIFIED`,
-    the absence of a curated level, being the one that arrives from a missed entity lookup.
+    not a `GateLevel` at all, and one the reference states no gate for, which `GATE_LEVEL_UNSPECIFIED`,
+    the absence of a level, is.
 
     Args:
         ref: The loaded reference.
-        gate_level: The gene-disease-validity gate level; `gene_disease_validity.gate_level` maps a
-            curator's classification onto one.
+        gate_level: The gene-disease-validity gate level.
 
     Returns:
         That level's row of the gate table.
@@ -543,14 +542,13 @@ def gate_row(ref: reference.Reference, gate_level: gene_disease_pb2.GateLevel) -
     """
     if type(gate_level) is not int:  # bool, float and Decimal hash equal to a level; membership alone admits them
         raise ValueError(
-            f'gene-disease-validity gate level must be a GateLevel value, got a {type(gate_level).__name__}; '
-            f"a curator's classification maps onto one through gene_disease_validity.gate_level"
+            f'gene-disease-validity gate level must be a GateLevel value, got a {type(gate_level).__name__}'
         )
     if gate_level not in ref.gate:
         carried = [reference.gate_level_name(level) for level in sorted(ref.gate)]
         raise ValueError(
             f'unknown gene-disease-validity gate level {reference.gate_level_name(gate_level)}; the levels are '
-            f"{carried} and a curator's classification maps onto one through gene_disease_validity.gate_level"
+            f'{carried}'
         )
     return ref.gate[gate_level]
 
@@ -565,8 +563,7 @@ def apply_gate(ref: reference.Reference, class_code: str, gate_level: gene_disea
     Args:
         ref: The loaded reference.
         class_code: The computed class (one of the ordered classes).
-        gate_level: The gene-disease-validity gate level; `gene_disease_validity.gate_level` maps a
-            curator's classification onto one.
+        gate_level: The gene-disease-validity gate level.
 
     Returns:
         The gated outcome.

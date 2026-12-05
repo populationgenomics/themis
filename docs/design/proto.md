@@ -505,7 +505,11 @@ While protobuf provides `reserved` for field numbers and names, it has no syntax
 deleted `message` name. Enabling `buf breaking`'s RPC, message, and file deletion rules on service protos would
 therefore block every RPC retirement unconditionally. Instead, [`buf.yaml`](../../buf.yaml) ignores those deletion rules
 under the service directories (`schema/proto/themis/rpc/` and `schema/proto/themis/workbench/rpc/`), where request and
-reply messages belong to a single RPC and are deleted with it (or when an entire service file is removed).
+reply messages belong to a single RPC and are deleted with it (or when an entire service file is removed). The enum
+deletion rule is ignored there as well: an enum name cannot be reserved either, and an enum that only an RPC's messages
+use is deleted with them. An enum of a service tree that a stored model uses, such as `GateLevel` in the SVCv4
+classification record, stays protected without the rule, because the model's `.proto` imports it and no longer builds
+once it is gone.
 
 Under the service trees, static type checkers enforce safety by catching any implementation or caller that outlives a
 deleted RPC declaration:

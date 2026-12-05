@@ -71,8 +71,7 @@ export const ListSpecificationsRequestSchema: GenMessage<ListSpecificationsReque
 /**
  * One gene x disease x inheritance a specification's rule set is written for: the panel's own scope
  * statement, to be checked against the MDE being classified rather than joined to it. The terms are
- * the panel's, not resolved against anything: `GeneDisease` is where a curated entity is resolved
- * under MONDO's subclass closure, and nothing here repeats that.
+ * the panel's, resolved against nothing: no service states how one disease term relates to another.
  *
  * @generated from message themis.rpc.cspec.SpecifiedEntity
  */

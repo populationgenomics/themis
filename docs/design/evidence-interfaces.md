@@ -225,20 +225,20 @@ A source moves to its own deployment only when it brings dedicated model weights
 
 The nine interfaces expose twelve RPCs ([`themis/services/evidence/`](../../themis/services/evidence/)):
 
-| RPC                              | Upstream(s)                                             | Feeds                                                                 |
-| -------------------------------- | ------------------------------------------------------- | --------------------------------------------------------------------- |
-| `Variant.Normalize`              | ClinGen Allele Registry + VariantValidator + VEP        | routing consequence; the canonical join key                           |
-| `Vep.Annotate`                   | Ensembl VEP REST                                        | consequence; `MIS_PRD`; `SPL_PRD`; a ClinVar/gnomAD snapshot          |
-| `Gnomad.DescribeVariant`         | gnomAD GraphQL                                          | `POP_FRQ` / `POP_HMZ` inputs; exon-relevance signals                  |
-| `ClinVar.DescribeVariant`        | NCBI ClinVar                                            | the `*_INF` pathogenic arm; P/LP density; expert-panel consensus      |
-| `ClinVar.SearchCodingSpan`       | VariantValidator + NCBI ClinVar                         | the `*_INF` candidate set at a codon or exon, every classification    |
-| `GeneDisease.DescribeGene`       | ClinGen validity + dosage + GenCC + PanelApp AU + MONDO | the GDV gate and mechanism signals, per MDE                           |
-| `Transcript.GetStructure`        | VariantValidator                                        | exon membership; splice-site distances; per-exon skip frame           |
-| `Transcript.AssessExonRelevance` | GTEx + gnomAD + ClinVar + VariantValidator              | the exon axis of the matrix                                           |
-| `Splice.PredictDeltas`           | Broad SpliceAI + Pangolin                               | the `SPL_PRD` trichotomy                                              |
-| `Splice.PredictSkipOutcome`      | VariantValidator + NCBI Nucleotide                      | the aberrant transcript: frame, PTC and NMD — the null vs coding fork |
-| `MaveDb.DescribeVariant`         | MaveDB (keyed via ClinGen Allele Registry)              | `*_FXN` from public MAVE assays                                       |
-| `Cspec.ListSpecifications`       | ClinGen CSpec Registry                                  | a VCEP's own criterion wording and thresholds                         |
+| RPC                              | Upstream(s)                                      | Feeds                                                                 |
+| -------------------------------- | ------------------------------------------------ | --------------------------------------------------------------------- |
+| `Variant.Normalize`              | ClinGen Allele Registry + VariantValidator + VEP | routing consequence; the canonical join key                           |
+| `Vep.Annotate`                   | Ensembl VEP REST                                 | consequence; `MIS_PRD`; `SPL_PRD`; a ClinVar/gnomAD snapshot          |
+| `Gnomad.DescribeVariant`         | gnomAD GraphQL                                   | `POP_FRQ` / `POP_HMZ` inputs; exon-relevance signals                  |
+| `ClinVar.DescribeVariant`        | NCBI ClinVar                                     | the `*_INF` pathogenic arm; P/LP density; expert-panel consensus      |
+| `ClinVar.SearchCodingSpan`       | VariantValidator + NCBI ClinVar                  | the `*_INF` candidate set at a codon or exon, every classification    |
+| `GeneDisease.DescribeGene`       | ClinGen validity + dosage + GenCC + PanelApp AU  | a gene's validity curations and mechanism signals                     |
+| `Transcript.GetStructure`        | VariantValidator                                 | exon membership; splice-site distances; per-exon skip frame           |
+| `Transcript.AssessExonRelevance` | GTEx + gnomAD + ClinVar + VariantValidator       | the exon axis of the matrix                                           |
+| `Splice.PredictDeltas`           | Broad SpliceAI + Pangolin                        | the `SPL_PRD` trichotomy                                              |
+| `Splice.PredictSkipOutcome`      | VariantValidator + NCBI Nucleotide               | the aberrant transcript: frame, PTC and NMD — the null vs coding fork |
+| `MaveDb.DescribeVariant`         | MaveDB (keyed via ClinGen Allele Registry)       | `*_FXN` from public MAVE assays                                       |
+| `Cspec.ListSpecifications`       | ClinGen CSpec Registry                           | a VCEP's own criterion wording and thresholds                         |
 
 Protos: [`variant`](../../schema/proto/themis/rpc/variant.proto), [`vep`](../../schema/proto/themis/rpc/vep.proto),
 [`gnomad`](../../schema/proto/themis/rpc/gnomad.proto), [`clinvar`](../../schema/proto/themis/rpc/clinvar.proto),
@@ -631,31 +631,160 @@ diagnostic long tail) are aggregated per HGNC ID into the maximum confidence acr
 inheritance of the highest-confidence entry, the gain-of-function veto flag, and the deduplicated per-gene evaluation
 comments. Because PanelApp publishes no entity tag, its summary object is rebuilt on each weekly run.
 
-The RPC's one live network dependency is the MONDO subclass closure at EBI OLS4, reached only when a request names a
-disease term that the gene is not directly curated for. Curators routinely curate a numbered subtype of the broader
-disease term named in a referral, so exact identifier equality under-matches, and the ontology's subclass relation
-settles whether one term is a subtype of another without fragile label comparisons.
+A request reaches no upstream. The answer is a join over the five objects in memory, so the RPC has no network
+dependency of its own. It refuses a malformed identifier and one that names no gene. It also fails a request for a gene
+whose rows it cannot state as records, which are a row with no mode term and a classification outside the vocabulary the
+library knows, because dropping such a row would hide a curation.
 
-**The response shape follows from "per MDE":**
+**The service matches no disease. The agent states which curation it relies on.** The obvious design lets the caller
+name the disease and has the service return the curations on it. A MONDO identifier is exact, the ontology states which
+term is a subtype of which, and a match in code comes out the same on every run. The rule that follows is short:
+curations on exactly the requested term win, otherwise the curations on the one curated term beneath it, and otherwise
+the request fails so that nothing is picked silently.
+
+That rule decides correctly where the diagnosis and the curation sit on the same term. It is wrong, or fails a request
+that has a good answer, in each of these cases:
+
+| The gene's curations                                                          | The requested term             | What the rule does                                                     |
+| ----------------------------------------------------------------------------- | ------------------------------ | ---------------------------------------------------------------------- |
+| One, on a broad term, as ClinGen curates a lumped entity                      | A subtype of it, the diagnosis | Fails: it looks only beneath the requested term                        |
+| `Limited` from one source on the term, `Definitive` from another on a subtype | The term                       | Gives the `Limited` record as the match, and the subtype's as no match |
+| One beneath a broad term, on an allelic disorder by another mechanism         | The broad term                 | Marks the other disorder's record as the match                         |
+| Two subtypes, one of which plainly fits the case                              | Their parent                   | Fails, although a reader of the case would pick at once                |
+| One on a term that MONDO has since retired, beside others                     | Any term not itself curated    | Fails: an ontology lookup cannot place a retired term                  |
+
+The rows follow from reading the rule, and their frequency in the tables is not measured. The last row has no fix inside
+the rule. The tables are refreshed weekly and checked against no MONDO release, so they can hold a curation on a term
+that MONDO has since retired, and an ontology lookup cannot say what such a term lies beneath. A request for a gene that
+holds one such curation then fails for every term that is not itself curated.
+
+What the rows share is that the ontology relation is a fact and its bearing on a case is a judgement. MONDO can state
+that one term is a subtype of another. Whether a curation on the broader term, the narrower term or a neighbouring one
+supports the entity that a presentation belongs to depends on the phenotype, the mechanism and what the curation itself
+covers, and SM21 leaves that to the analyst. A rule over term identifiers cannot read any of it.
+
+A match in the service would also have no reader in code. `themis.svcv4` never calls this service. It takes the curation
+relied on from its caller, so the only consumer of a match is the agent, which still has to choose among the returned
+records by their mode.
+
+`GeneDisease.DescribeGene` therefore takes the gene alone and returns every record on every term the gene is curated
+under. The agent reads them with the case in front of it and states, in the classification record, which assertion it
+relies on and why that assertion bears on the entity
+([`svcv4-classification-widget.md`](svcv4-classification-widget.md#the-gate-level-and-what-it-rests-on)). Code keeps
+what it decides correctly every time: in the library, the gate level that a classification on ClinGen's scale reads as,
+and in the service, the coverage value, the list of sources holding the gene, and the symbols.
+
+The cost is that no code refuses a wrong pick. The pick shows in the record, which carries the curation's source,
+disease term, mode term and classification beside the agent's reason, so a curator and the reviewer of an evaluation run
+can check it against the entity.
+
+A second cost is a fact that the agent has no source for. Whether MONDO places one term beneath another is an exact
+lookup, which code would get right every time, and no service states it: the agent reads two terms' identifiers and
+labels and says how they relate from what it knows of the ontology. A reason such as "the curated term is the broader
+one" in a record is therefore the agent's statement and not a lookup's. Stating each curated term's place in MONDO on
+its record would close this, and is deferred ([Alternatives considered](#clinvar-and-gene-disease-scoping)).
+
+**The response shape follows from "per MDE" and from "as the source states it":**
 
 - **Records are never reduced across entities, and no entity is pre-selected.** Deciding which MDE a clinical
   presentation belongs to is an analytical judgement over the full clinical picture (SM21); a gene-wide maximum would
   always take the strongest curation on the gene and discard the class cap imposed by the chosen entity.
-- **Within one source's record for one entity, the service does reduce.** Several submitters file assertions in GenCC
-  about the same entity, and aggregating those assertions under a published vocabulary is deterministic bookkeeping
-  rather than clinical judgement.
+- **Within one record, each assertion keeps its own classification.** A record is one source's statement about one
+  disease term under one of the source's mode terms. GenCC files one row per submitter for it, so a record can hold
+  several assertions, and they disagree on a third of GenCC's entities. Reducing them to the strongest looks like
+  bookkeeping under a published vocabulary, and it turns a record with one submitter at `Definitive` and one at
+  `Disputed Evidence` into a `Definitive` record. Which submitter to rely on is the same kind of judgement as which
+  record, so the answer lists every assertion with its submitter and its own classification.
+- **Each assertion carries the date its source states for it, verbatim.** ClinGen's table can hold one term and mode
+  twice where the panel curated it again, and the later curation can be the weaker one. The table's order is not an
+  order in time, so without the date two such assertions could be told apart only in the untyped rows. ClinGen states a
+  classification date and GenCC a submission date, and GenCC's submitters write theirs in several forms
+  (`2018-03-30 13:31:56`, `2021-09-14`), so the field is the source's text and no parsed timestamp.
 - **Each source's mode of inheritance is returned verbatim in the source's own words.** See below for why the service
   does not harmonise inheritance modes across sources.
-- **A named disease term that the curations do not settle raises an error rather than resolving to the nearest match.**
-  The RPC returns every curated record on the requested MONDO term across all modes and sources, or — when the gene is
-  not curated directly on that term — every record on the *single* curated term that is a MONDO subclass of it. Where
-  several distinct curated subtype terms sit under the requested term, or none does, choosing among them belongs to the
-  caller, and the RPC fails with `FAILED_PRECONDITION` rather than picking.
-- **The classification-to-gate-level translation lives in the library and response contract, not in caller prose.**
-  Curators publish *classifications* (`Definitive`, `Strong`, `Moderate`, `Limited`, `Disputed`, `Refuted`,
-  `Supportive`, `No Known Disease Relationship`), whereas the GDV gate is keyed by *levels*, and several published
-  classifications name no level directly. One canonical map holds the vocabulary, strength rank, and `GateLevel`
-  together across both `GeneDisease.DescribeGene` and `themis.svcv4`.
+- **The answer states no gate level: the library looks it up from the assertion the agent relies on.** Curators publish
+  *classifications* (`Definitive`, `Strong`, `Moderate`, `Limited`, `Disputed`, `Refuted`, `Supportive`,
+  `No Known Disease Relationship`), whereas the GDV gate is keyed by the *levels* of ClinGen's framework. The obvious
+  place for the lookup is the answer: each assertion carries its level, and the agent passes it on to the library. The
+  level is then read off the table twice, once in the service's image for the answer and once in the sandbox's library
+  for the record, and the two images deploy apart. It also hands the agent a bare level to carry from one call to the
+  next, where it can come apart from the curation it was read off. So an assertion holds only what its source states,
+  and the service uses the library's table only to refuse a classification outside its vocabulary. The library's
+  builders take the record and the assertion that the agent relies on and look the level up themselves
+  ([`svcv4-classification-widget.md`](svcv4-classification-widget.md#the-gate-level-and-what-it-rests-on)). ClinGen's
+  own classifications each have a row, including the three that no level is named after. GenCC's `Supportive` has none:
+  it is GenCC's term, the gate's table as the library transcribes it has no row for it, and reading it as `Limited`
+  would cap every such pair at uncertain significance on a guess. An agent that relies on a `Supportive` assertion
+  states the level itself, with its reason.
+
+A gene with one ClinGen curation and three GenCC submissions that disagree is answered like this:
+
+```
+entities
+├─ source: "ClinGen Gene Validity"   mondo_id: MONDO:0000101   inheritance_term: "AD"
+│    assertions
+│    └─ "Definitive"                        2024-04-26T18:00:00.000Z
+└─ source: "GenCC"                   mondo_id: MONDO:0000101   inheritance_term: "Autosomal dominant"
+     assertions
+     ├─ Submitter X   "Definitive"          2018-03-30 13:31:56
+     ├─ Submitter Y   "Supportive"          2021-09-14
+     └─ Submitter Z   "Disputed Evidence"   2024-08-29T00:00:00.000000Z
+```
+
+**What a deploy of this contract breaks, and until when.** The request's disease parameter, the match, and each record's
+single classification and gate level are retired in one change, together with the service, the library and the skill
+that used them. [`proto.md`](proto.md#schema-evolution) asks a retirement to wait until nothing in flight still uses the
+field. That takes two changes: the assertions are added first, and the earlier fields go once every sandbox and session
+that reads them has ended. This retirement does not wait, and the skew has a cost, which the table below states. The
+cost is the same in every environment, production included, because one workflow deploys each of them and `prod` is
+deployed on every merge to `main` ([`deployment.md`](deployment.md)). A run that is in flight when this change deploys
+and a browser tab that is open across the deploy both meet a mixture of old and new. Retiring the fields in one step is
+a decision of the project's owner, taken with that cost.
+
+The deploy workflow ([`deploy.yml`](../../.github/workflows/deploy.yml)) puts the new service and the new sandbox image
+live in one step and applies the agent's skill in a later one, which does not run if a step before it fails. A running
+sandbox keeps the image it started with until it exits, about a minute after its turn ends
+([`sandbox-worker.md`](sandbox-worker.md)). A session keeps the agent version that it was created with, and with it the
+skill, until the session ends ([runbook](../runbooks/self-hosted-sandbox.md)). A browser tab keeps the bundle it loaded.
+Four mixtures follow:
+
+| What is old                                                  | What it sees                                        | Does anything fail?                        | Until                                            |
+| ------------------------------------------------------------ | --------------------------------------------------- | ------------------------------------------ | ------------------------------------------------ |
+| A running sandbox, with its library and its skill            | Records with no match, classification or gate level | No, and the run can write a false sentence | The sandbox exits                                |
+| The skill alone, in an earlier session                       | A contract and a library that its calls do not fit  | Yes, each such call raises in the sandbox  | The session ends                                 |
+| The service alone, during a stack update or after a rollback | Records without an assertion                        | No, and the agent states the level itself  | The stack update ends, or the rollback is undone |
+| A browser tab loaded before the deploy                       | A record without two fields that its rules require  | Yes, the tab draws a placeholder           | The tab is reloaded                              |
+
+The sandbox of the first row was running when the deploy began. Nothing fails in it, and the run can still write "no
+curated validity level" into the working document for a gene that has a curation. The sentence comes about like this:
+
+1. The service ignores the disease term that the sandbox sends, and it answers without the match.
+1. The sandbox's stubs read no matched record, and they read no classification and no gate level on any record.
+1. The assertions arrive as fields that those stubs have no names for, and the sandbox's display helper prints them by
+   number.
+1. The earlier library refuses an unset level, so no class is computed from one.
+1. The earlier skill tells the agent that an entity without a matched record under its mode has no curated validity
+   level, and that the agent puts this to the curator.
+
+The sentence stays in the document after the sandbox exits, until a later turn rewrites it.
+
+The session of the second row was created before the skill was applied, and its turn starts in a new sandbox. The
+contract and the library's documentation in that sandbox are current, while the earlier skill's calls use a request
+field, a record field and a builder argument that are gone. Each of those calls raises in the sandbox before anything is
+sent or scored.
+
+In the third row every record arrives without an assertion, which the contract says cannot happen, and a run has no
+assertion to hand to the library. A run that goes on can only state the level itself, and the record then reads "No
+curation relied on" with the agent's reason.
+
+In the fourth row a new sandbox writes a classification record that leaves the two earlier fields empty, and the rules
+in the tab's bundle require both. The tab draws a placeholder with that reason in the record's place.
+
+A deploy on its own produces the first, second and fourth rows, and of these the first can put a false statement in
+front of a curator: "no curated validity level" for a gene that has one. The third can mislead a curator as well. It
+needs a new sandbox to reach an older service, which a deploy allows only while the stack updates, and a rollback of the
+service's image allows until it is undone. Adding the assertions in a first change and removing the earlier fields in a
+second would avoid the first row.
 
 **Why the sources' inheritance modes stay verbatim.** An obvious design maps each source's mode term onto one shared
 enum so a caller can ask for "the autosomal dominant entity" and let service code select the matching record. That
@@ -666,21 +795,19 @@ enum must either drop GenCC's distinction or invent one for ClinGen. Moreover, a
 go: GenCC files a digenic assertion (`HP:0010984`) against `CLCNKB`, and a strict mapping that rejects unknown terms
 would fail every lookup of that gene.
 
-Downstream consumers do not need a shared mode enum on the RPC response. The GDV gate reads a `GateLevel` from the
-record the analyst matched to the MDE, while `themis.svcv4`'s frequency and clinical observation functions route on the
-framework's own five modes stated in the library's vocabulary
+Downstream consumers do not need a shared mode enum on the RPC response. The GDV gate reads the level that the library
+looks up from the assertion the analyst relies on for the MDE, while `themis.svcv4`'s frequency and clinical observation
+functions route on the framework's own five modes stated in the library's vocabulary
 ([`curation-surface.md`](curation-surface.md#one-vocabulary-per-concept)). Each curated record therefore carries its
-source's mode term verbatim, keyed by `(source, disease_term, source_mode_term)`, and a request filters by disease term
-alone. For a disease curated by ClinGen as autosomal dominant and by GenCC as autosomal recessive, a request naming its
-MONDO term receives both `(ClinGen, MONDO:…, "AD")` and `(GenCC, MONDO:…, "HP:0000007")`, and the model matches the
-appropriate record against the MDE's mode (SM21).
+source's mode term verbatim, keyed by `(source, disease_term, source_mode_term)`. For a disease curated by ClinGen as
+autosomal dominant and by GenCC as autosomal recessive, the answer holds both `(ClinGen, MONDO:…, "AD")` and
+`(GenCC, MONDO:…, "HP:0000007")`, and the model judges which of them bears on the MDE's mode (SM21).
 
-The cost of leaving mode unharmonised is that service code no longer verifies that the record chosen by the analyst
-matches the MDE's mode of inheritance: a run classifying an autosomal recessive entity off the gate level of the same
-disease's autosomal dominant record receives a valid `GateLevel`. To keep that choice auditable, the record's verbatim
-mode term sits beside its `GateLevel` in the response and the run states the mode it classified under, so a reviewer can
-check the two against each other. (PanelApp asserts panel membership rather than MDE validity, so it contributes no
-entity record.)
+The cost of leaving mode unharmonised is that service code does not verify that the record chosen by the analyst matches
+the MDE's mode of inheritance: a run classifying an autosomal recessive entity off the same disease's autosomal dominant
+record gets a valid gate level from the library. To keep that choice auditable, the classification record states the
+curation's verbatim mode term beside the mode the run classified under, so a reviewer can check the two against each
+other. (PanelApp asserts panel membership rather than MDE validity, so it contributes no entity record.)
 
 **Mechanism signals sit in a gene-scoped block**, separate from the per-entity records, because they are curated per
 gene: ClinGen's dosage-sensitivity haploinsufficiency score and PanelApp's flags describe the gene as a whole rather
@@ -693,12 +820,8 @@ path. How an analyst scores the mechanism rubric from those signals — and why 
 **Worked example.** In the July 2026 ClinGen snapshot, 492 of 3,017 genes carry more than one curated entity (315 of
 them at more than one validity classification), GenCC's submitters disagree on 5,319 of 15,464 entities, and 1,185
 `(gene, disease_term)` pairs are curated under more than one inheritance mode. A gene-wide maximum would collapse every
-one of those to the strongest classification on file, whereas a lookup by disease term returns each pair's records under
-every mode so the analyst can select the record matching the MDE.
-
-**Moving off the upstreams.** The live MONDO closure call to EBI OLS4 could be replaced by a precomputed closure shipped
-with the GCS reference tables, at the cost of one more required startup object
-([Alternatives considered](#clinvar-and-gene-disease-scoping)).
+one of those to the strongest classification on file, whereas the answer returns each pair's records under every mode,
+with every assertion, so the analyst can judge which one bears on the MDE.
 
 ### Goal: how relevant is the exon the variant lands in?
 
@@ -865,9 +988,6 @@ them is never a verdict on the caller's input field:
 - **Broad splice hosts**: both hosts report every variant-level problem inside HTTP 200 with an `"error"` string, so an
   HTTP 4xx indicates a malformed request line or moved endpoint rather than a bad variant input (except when the request
   line exceeds the length bound checked at the boundary).
-- **EBI OLS4**: the MONDO term reaching OLS4's URL is read from a curated reference table rather than supplied by the
-  caller, so an HTTP 4xx there reflects a stale reference table or retired MONDO term (`UNKNOWN`) rather than an
-  `INVALID_ARGUMENT` from the caller.
 
 (The weekly reference-table refresh job sits outside the gRPC status taxonomy altogether because it runs offline, where
 any 4xx fails the job run.)
@@ -1270,22 +1390,39 @@ and guest stubs are generated ([`sandbox-rpc-exposure.md`](sandbox-rpc-exposure.
   matching records. Rejected because substring matching fails silently in three ways: a natural clinical phrasing that
   is not a substring of the curator's label drops the ClinGen curation; a short substring matches multiple distinct
   disease entities and the maximum erases the class cap required by SM21's multiple-disorder rule; and in proto3 an
-  empty string is indistinguishable from an unset filter, silently returning the gene-wide maximum by default. Passing a
-  MONDO ID and checking OLS4's ontology subclass closure separates the two questions cleanly: whether one disease term
-  is a subtype of another is answered by the ontology in code, while choosing which entity fits a patient's presentation
-  is answered by the analyst from the full returned record list.
-- **Removing the disease-term parameter from `GeneDisease.DescribeGene` altogether** and always returning every record
-  on the gene. Rejected because keeping the optional MONDO term parameter preserves a code-side check when the caller
-  names a specific disease: an unmatched or ambiguous disease term raises `FAILED_PRECONDITION`, whereas picking the
-  wrong entity off an unfiltered list produces a valid `GateLevel` without raising.
+  empty string is indistinguishable from an unset filter, silently returning the gene-wide maximum by default.
+- **Taking the disease as a MONDO ID and matching it in the service**, under the ontology's subclass closure read from
+  EBI's OLS: the requested term's own curations, else those of the single curated subtype, else `FAILED_PRECONDITION`.
+  Its appeal is a code-side check: an unmatched or ambiguous term raises, whereas a wrong pick from an unfiltered list
+  yields a valid gate level without raising. Rejected because the check holds only where the diagnosis and the curation
+  sit on the same term. The rule fails or misleads for a curation on a broader term, a stronger curation on a subtype, a
+  single subtype that is another disorder, several subtypes and a retired term
+  ([above](#goal-is-the-gene-disease-relationship-valid-and-by-what-mechanism)), and a failed request returns none of
+  the gene's curations. The match also has no reader in code, and it puts a network call to an ontology service on the
+  request path. The audit that the check stands for rests on the classification record instead, which states the
+  curation relied on and the reason.
+- **Reducing one source's assertions on a record to the strongest classification.** Rejected because GenCC's submitters
+  disagree on 5,319 of 15,464 entities, and the strongest of a `Definitive` and a `Disputed Evidence` submission is not
+  a statement any submitter made. The same holds for two ClinGen rows on one term and mode, where the later curation can
+  be the weaker one, which is why each assertion carries its source's date.
+- **Reading GenCC's `Supportive` as the `Limited` gate level.** Rejected because the gate's table is keyed by the levels
+  of ClinGen's framework and has no row for it, so the mapping is a guess that caps every such pair at uncertain
+  significance. The assertion keeps its classification, and the agent states the level with its reason.
+- **Stating each assertion's gate level in the answer.** Its appeal is that the agent reads the level where it reads the
+  classification. Rejected because the level is then read off the table in two images that deploy apart, and because the
+  agent carries a bare level from the answer to the library, where nothing ties it to the curation it came from
+  ([above](#goal-is-the-gene-disease-relationship-valid-and-by-what-mechanism)).
 - **Defining a finer harmonised inheritance-mode enum** that splits X-linked dominant from X-linked recessive across
   ClinGen and GenCC. Rejected because ClinGen's undifferentiated `XL` code still cannot map to either split member
   without inventing a subtype, any GenCC mode outside the enum (such as digenic `HP:0010984` on `CLCNKB`) still fails
   the lookup for the entire gene, and nothing downstream requires the service to filter records by mode
   ([above](#goal-is-the-gene-disease-relationship-valid-and-by-what-mechanism)).
-- **Shipping a precomputed MONDO subclass closure in the GCS reference bucket.** Deferred: precomputing the closure in
-  the weekly refresh job would remove `GeneDisease.DescribeGene`'s one live call to EBI OLS4, at the cost of one more
-  mandatory startup object in GCS.
+- **Stating each curated term's place in MONDO as a fact on its record**: its ancestors, its current label and whether
+  MONDO has retired it, written by the weekly refresh job into the reference tables. That passes the test the match
+  failed, because it states the ontology's relation and leaves its bearing to the reader, and it needs no network at
+  request time. Until it exists the agent states the relation between two terms from its own knowledge, and nothing
+  checks that statement. Deferred until a run shows that the agent lacks the relation, at the cost of one more mandatory
+  startup object in GCS.
 - **Querying PanelApp Australia live on the request path.** Rejected because live calls tie `GeneDisease.DescribeGene`'s
   availability to PanelApp's API and re-fetch large panel payloads on cold starts; pre-aggregating the Mendeliome and
   Incidentalome panels in the weekly refresh job removes PanelApp from the hot path and keys records by stable HGNC ID.

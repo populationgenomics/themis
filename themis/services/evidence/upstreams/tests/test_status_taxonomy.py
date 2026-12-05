@@ -51,7 +51,6 @@ from themis.services.evidence.upstreams import (
     gtex,
     litvar,
     mavedb,
-    mondo,
     pubmed,
     spliceai,
     transcript_sequence,
@@ -96,8 +95,6 @@ _ENTRY_POINTS: dict[str, Callable[[httpx2.AsyncClient], Awaitable[object]]] = {
     'litvar.search_pmids': lambda c: litvar.search_pmids('litvar@rs2229707##', 10, http_client=c),
     'litvar.gene_entities': lambda c: litvar.gene_entities('NF1', http_client=c),
     'mavedb.fetch_mavedb': lambda c: mavedb.fetch_mavedb(['CA398989536'], http_client=c),
-    'mondo.fetch_mondo_version': lambda c: mondo.fetch_mondo_version(http_client=c),
-    'mondo.fetch_subclass_closure': lambda c: mondo.fetch_subclass_closure(['MONDO:0007947'], http_client=c),
     'spliceai.fetch_splice': lambda c: spliceai.fetch_splice(_GNOMAD_ID, 'GRCh38', http_client=c),
     'transcript_sequence.fetch_transcript_sequence': lambda c: transcript_sequence.fetch_transcript_sequence(
         _TRANSCRIPT, http_client=c
@@ -143,12 +140,8 @@ _REFUSES_ANY_4XX = (
 # that same spelling off the refusal's own ERROR envelope as well as off the status, so a 400 alone
 # does not classify it: `clinvar.fetch_variant_archive` stays in `_REFUSES_ANY_4XX` because the body
 # every call here carries is not one it recognises, and the branch that reads it — where the accession
-# the crosswalk named resolves to nothing — is asserted in test_clinvar.py. EBI OLS4 (`mondo`) is
-# asked about curated reference-table terms rather than caller input, so a 4xx is a stale reference
-# table or retired MONDO term (`ValueError`), never a caller refusal.
+# the crosswalk named resolves to nothing — is asserted in test_clinvar.py.
 _STATUS_SPECIFIC: dict[str, dict[int, type[Exception]]] = {
-    'mondo.fetch_mondo_version': dict.fromkeys(_CLIENT_ERRORS, ValueError),
-    'mondo.fetch_subclass_closure': dict.fromkeys(_CLIENT_ERRORS, ValueError),
     'transcript_sequence.fetch_transcript_sequence': {400: errors.UnknownVariantError},
 }
 

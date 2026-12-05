@@ -5,11 +5,11 @@ under ``schema/proto`` against its baseline with ``buf breaking``, under the rul
 ``buf.yaml`` declares (renumbers, unreserved removals, type/label changes, renames),
 failing on any incompatible delta, with no override. Evolution is additive, plus
 retiring a field whose number *and* name are reserved (``docs/design/proto.md``
-"Schema evolution"). Retiring an RPC, or a message in a service tree — or a whole
-service contract, both at once — is outside the gate: proto reserves neither name, so
-there is nothing in the schema to check it against, and the type-checkers carry it
-instead. At-rest contracts keep
-``MESSAGE_NO_DELETE``: no type-checker sees their last reader go. The entry message protoc
+"Schema evolution"). Retiring an RPC, or a message or an enum in a service tree — or a
+whole service contract, all of them at once — is outside the gate: proto reserves none of
+those names, so there is nothing in the schema to check it against, and the type-checkers
+carry it instead. At-rest contracts keep ``MESSAGE_NO_DELETE`` and ``ENUM_NO_DELETE``: no
+type-checker sees their last reader go. The entry message protoc
 synthesises for a map field is not one of theirs: the field rules judge it, so a map field
 retired with its number and name reserved takes its entry with it.
 Gates every committed proto, RPC and at-rest alike, from the change that first

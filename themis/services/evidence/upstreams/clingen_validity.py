@@ -21,6 +21,7 @@ _DISEASE_LABEL_COL = 'DISEASE LABEL'
 _DISEASE_ID_COL = 'DISEASE ID (MONDO)'
 _MOI_COL = 'MOI'
 _CLASSIFICATION_COL = 'CLASSIFICATION'
+_CLASSIFICATION_DATE_COL = 'CLASSIFICATION DATE'
 
 
 @dataclasses.dataclass(frozen=True)
@@ -32,12 +33,14 @@ class Curation:
         mondo_id: The MONDO term curated — the entity's identity, which the label is not.
         moi: ClinGen's mode-of-inheritance code (``AD``, ``AR``, ``XL``, ``SD``, ``MT``, ``UD``).
         classification: The validity classification, in ClinGen's own vocabulary.
+        classification_date: ClinGen's ``CLASSIFICATION DATE`` for the curation, verbatim.
     """
 
     disease_label: str
     mondo_id: str
     moi: str
     classification: str
+    classification_date: str
 
 
 @dataclasses.dataclass(frozen=True)
@@ -107,6 +110,7 @@ class ClinGenValidity:
                     mondo_id=row[_DISEASE_ID_COL],
                     moi=row[_MOI_COL],
                     classification=row[_CLASSIFICATION_COL],
+                    classification_date=row[_CLASSIFICATION_DATE_COL],
                 )
             )
         return ClinGenValidityResult(

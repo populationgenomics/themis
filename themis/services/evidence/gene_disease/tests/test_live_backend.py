@@ -1,4 +1,4 @@
-"""Live `GeneDisease.DescribeGene` over in-process gRPC, `fake-gcs-server`, and `httpx2.MockTransport`."""
+"""Live `GeneDisease.DescribeGene` over in-process gRPC and `fake-gcs-server`."""
 
 from __future__ import annotations
 
@@ -40,33 +40,13 @@ _HGNC_VERSION = '2026-01-01'
 _APPROVED = {'HGNC:1100': 'BRCA1', 'HGNC:2': 'GENE2', 'HGNC:3': 'GENE3', 'HGNC:9': 'GENE9'}
 # A set holding none of those ids: the state of a gene the tables carry before the pinned set does.
 _ANOTHER_GENE = {'HGNC:5': 'A1BG'}
-# A curated term and a MONDO parent of it, for the entity resolution the rpc runs on request.
+# Two disease terms a gene is curated under. MONDO places the second above the first, which the rpc never reads.
 _CURATED_TERM = 'MONDO:0000101'
 _PARENT_TERM = 'MONDO:0000100'
 
 
 def _no_network(request: httpx2.Request) -> httpx2.Response:
     raise AssertionError(f'unexpected network call: {request.url}')
-
-
-def _ols4_transport(ancestors_by_term: Mapping[str, Sequence[str]]) -> httpx2.MockTransport:
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        if request.url.path == '/ols4/api/ontologies/mondo':
-            return httpx2.Response(200, json={'config': {'version': '2026-07-01'}})
-        match = re.search(r'MONDO_\d+', str(request.url))
-        assert match is not None, f'unexpected OLS4 request: {request.url}'
-        term = match.group(0).replace('_', ':')
-        assert term in ancestors_by_term, f'unexpected curated term queried: {term}'
-        terms = [{'obo_id': ancestor, 'label': f'label of {ancestor}'} for ancestor in ancestors_by_term[term]]
-        return httpx2.Response(
-            200,
-            json={
-                '_embedded': {'terms': terms},
-                'page': {'totalPages': 1, 'totalElements': len(terms)},
-            },
-        )
-
-    return httpx2.MockTransport(handler)
 
 
 def _tables(
@@ -94,25 +74,22 @@ def _hgnc_set(approved: Mapping[str, str]) -> hgnc.HgncCompleteSet:
 
 
 def _describe(
-    tables: gene_disease_backend.ReferenceTables,
-    request: gene_disease_pb2.DescribeGeneRequest,
-    *,
-    transport: httpx2.MockTransport | None = None,
+    tables: gene_disease_backend.ReferenceTables, request: gene_disease_pb2.DescribeGeneRequest
 ) -> gene_disease_pb2.DescribeGeneResponse:
     async def run() -> gene_disease_pb2.DescribeGeneResponse:
-        active_transport = transport if transport is not None else httpx2.MockTransport(_no_network)
-        async with destinations.admitting_client(
-            timeout=httpx2.Timeout(10.0), transport=active_transport
-        ) as http_client:
-            backend = gene_disease_backend.LiveBackend(http_client, tables)
+        backend = gene_disease_backend.LiveBackend(tables)
 
-            def register(server: grpc.aio.Server) -> None:
-                gene_disease_pb2_grpc.add_GeneDiseaseServicer_to_server(servicer_mod.Servicer(backend), server)
+        def register(server: grpc.aio.Server) -> None:
+            gene_disease_pb2_grpc.add_GeneDiseaseServicer_to_server(servicer_mod.Servicer(backend), server)
 
-            async with authz.gated(register) as channel:
-                return await gene_disease_pb2_grpc.GeneDiseaseStub(channel).DescribeGene(request)
+        async with authz.gated(register) as channel:
+            return await gene_disease_pb2_grpc.GeneDiseaseStub(channel).DescribeGene(request)
 
     return asyncio.run(run())
+
+
+def _assertions(entity: gene_disease_pb2.CuratedEntity) -> list[tuple[str, str]]:
+    return [(a.submitter, a.validity_classification) for a in entity.assertions]
 
 
 def _validity_table(
@@ -125,6 +102,7 @@ def _validity_table(
         'DISEASE ID (MONDO)': mondo_id,
         'MOI': moi,
         'CLASSIFICATION': classification,
+        'CLASSIFICATION DATE': '2020-01-01T00:00:00.000Z',
     }
     return clingen_validity.ClinGenValidity({hgnc_id.upper(): [row]}, ('2026-01-01',))
 
@@ -148,6 +126,7 @@ def _gencc_table(
         'moi_curie': moi_curie,
         'moi_title': moi_title,
         'submitter_title': 'ClinGen',
+        'submitted_as_date': '2020-01-01 00:00:00',
         'submitted_as_notes': notes,
         'submitted_run_date': '2026-01-01',
     }
@@ -218,12 +197,11 @@ def test_gene_disease_returns_every_curated_entity_unreduced() -> None:
         ),
         gene_disease_pb2.DescribeGeneRequest(hgnc_id='HGNC:1100'),
     )
-    assert [(e.source, e.validity_classification, e.gate_level) for e in resp.entities] == [
-        ('ClinGen Gene Validity', 'Moderate', gene_disease_pb2.GATE_LEVEL_MODERATE),
-        ('GenCC', 'Strong', gene_disease_pb2.GATE_LEVEL_STRONG),
+    assert [(e.source, _assertions(e)) for e in resp.entities] == [
+        ('ClinGen Gene Validity', [('', 'Moderate')]),
+        ('GenCC', [('ClinGen', 'Strong')]),
     ]
     assert resp.coverage == gene_disease_pb2.GENE_COVERAGE_CURATED
-    assert not resp.HasField('resolution')
     assert resp.gene_scoped.haploinsufficiency_score == 3
     assert resp.gene_scoped.mode_of_inheritance == 'BIALLELIC'
     assert resp.raw['panelapp_max_confidence'] == 3
@@ -238,8 +216,13 @@ def test_gene_disease_returns_every_curated_entity_unreduced() -> None:
 
 
 def _validity_rows(
-    hgnc_id: str, *curations: tuple[str, str, str], gene_symbol: str = 'GENE'
+    hgnc_id: str,
+    *curations: tuple[str, str, str],
+    gene_symbol: str = 'GENE',
+    dates: Sequence[str] | None = None,
 ) -> clingen_validity.ClinGenValidity:
+    """ClinGen's table for one gene: a row per (term, mode, classification), each with its date from `dates`."""
+    stated = dates if dates is not None else ['2020-01-01T00:00:00.000Z'] * len(curations)
     rows = [
         {
             'GENE SYMBOL': gene_symbol,
@@ -248,15 +231,21 @@ def _validity_rows(
             'DISEASE ID (MONDO)': mondo_id,
             'MOI': moi,
             'CLASSIFICATION': classification,
+            'CLASSIFICATION DATE': date,
         }
-        for mondo_id, moi, classification in curations
+        for (mondo_id, moi, classification), date in zip(curations, stated, strict=True)
     ]
     return clingen_validity.ClinGenValidity({hgnc_id.upper(): rows}, ('2026-01-01',))
 
 
 def _gencc_rows(
-    hgnc_id: str, *rows_spec: tuple[str, str, str, str, str, str], gene_symbol: str = 'GENE'
+    hgnc_id: str,
+    *rows_spec: tuple[str, str, str, str, str, str],
+    gene_symbol: str = 'GENE',
+    dates: Sequence[str] | None = None,
 ) -> gencc.GenCC:
+    """GenCC's table for one gene: a row per submission, each with its `submitted_as_date` from `dates`."""
+    stated = dates if dates is not None else ['2020-01-01 00:00:00'] * len(rows_spec)
     rows = [
         {
             'gene_curie': hgnc_id,
@@ -267,15 +256,39 @@ def _gencc_rows(
             'moi_curie': moi_curie,
             'moi_title': moi_title,
             'submitter_title': submitter,
+            'submitted_as_date': date,
             'submitted_as_notes': notes,
             'submitted_run_date': '2026-01-01',
         }
-        for mondo_id, moi_curie, moi_title, submitter, classification, notes in rows_spec
+        for (mondo_id, moi_curie, moi_title, submitter, classification, notes), date in zip(
+            rows_spec, stated, strict=True
+        )
     ]
     return gencc.GenCC({hgnc_id.upper(): rows}, ('2026-01-01',))
 
 
-def test_gene_disease_non_gate_named_tiers_keep_their_own_vocabulary_and_gate_level() -> None:
+def test_gene_disease_returns_the_records_on_every_term_the_gene_is_curated_under() -> None:
+    resp = _describe(
+        _tables(
+            validity=_validity_rows(
+                'HGNC:1100',
+                (_PARENT_TERM, 'AD', 'Limited'),
+                (_CURATED_TERM, 'AD', 'Definitive'),
+            ),
+            gencc_table=_gencc_table('HGNC:1100', 'Strong', mondo_id='OMIM:123456'),
+        ),
+        gene_disease_pb2.DescribeGeneRequest(hgnc_id='HGNC:1100'),
+    )
+    # The weaker curation on the broader term stays beside the stronger one on the narrower term, and a
+    # term outside MONDO is returned as its source writes it.
+    assert [(e.source, e.mondo_id, e.assertions[0].validity_classification) for e in resp.entities] == [
+        ('ClinGen Gene Validity', _PARENT_TERM, 'Limited'),
+        ('ClinGen Gene Validity', _CURATED_TERM, 'Definitive'),
+        ('GenCC', 'OMIM:123456', 'Strong'),
+    ]
+
+
+def test_a_classification_off_the_clingen_levels_keeps_its_word() -> None:
     resp = _describe(
         _tables(
             validity=_validity_rows(
@@ -287,10 +300,10 @@ def test_gene_disease_non_gate_named_tiers_keep_their_own_vocabulary_and_gate_le
         ),
         gene_disease_pb2.DescribeGeneRequest(hgnc_id='HGNC:2'),
     )
-    assert [(e.validity_classification, e.gate_level) for e in resp.entities] == [
-        ('Refuted', gene_disease_pb2.GATE_LEVEL_DISPUTED_OR_REFUTED),
-        ('No Known Disease Relationship', gene_disease_pb2.GATE_LEVEL_LESS_THAN_LIMITED),
-        ('Supportive', gene_disease_pb2.GATE_LEVEL_LIMITED),
+    assert [_assertions(e) for e in resp.entities] == [
+        [('', 'Refuted')],
+        [('', 'No Known Disease Relationship')],
+        [('ClinGen', 'Supportive')],
     ]
 
 
@@ -319,7 +332,7 @@ def test_x_linked_dominant_and_recessive_assertions_stay_two_records() -> None:
         ),
         gene_disease_pb2.DescribeGeneRequest(hgnc_id='HGNC:1100'),
     )
-    assert [(e.inheritance_term, e.validity_classification) for e in resp.entities] == [
+    assert [(e.inheritance_term, e.assertions[0].validity_classification) for e in resp.entities] == [
         ('X-linked recessive', 'Limited'),
         ('X-linked dominant', 'Definitive'),
     ]
@@ -335,38 +348,52 @@ def test_an_assertion_stating_no_mode_fails_loud() -> None:
     assert 'states no mode of inheritance' in (caught.value.details() or '')
 
 
-def test_one_source_stating_one_record_twice_reduces_to_its_strongest() -> None:
+def test_a_clingen_record_stated_twice_keeps_both_assertions_in_table_order_each_with_its_date() -> None:
     resp = _describe(
         _tables(
             validity=_validity_rows(
                 'HGNC:1100',
                 (_CURATED_TERM, 'AD', 'Limited'),
                 (_CURATED_TERM, 'AD', 'Definitive'),
-            )
-        ),
-        gene_disease_pb2.DescribeGeneRequest(hgnc_id='HGNC:1100'),
-    )
-    assert [(e.inheritance_term, e.validity_classification, e.gate_level) for e in resp.entities] == [
-        ('AD', 'Definitive', gene_disease_pb2.GATE_LEVEL_DEFINITIVE)
-    ]
-
-
-def test_a_gencc_entity_keeps_every_submitter_assertion_and_non_blank_note() -> None:
-    resp = _describe(
-        _tables(
-            gencc_table=_gencc_rows(
-                'HGNC:1100',
-                (_CURATED_TERM, 'HP:0000006', 'Autosomal dominant', 'Submitter X', 'Definitive', 'a mechanism note'),
-                (_CURATED_TERM, 'HP:0000006', 'Autosomal dominant', 'Submitter Y', 'Limited', ''),
+                dates=['2023-05-02T16:00:00.000Z', '2019-11-20T17:00:00.000Z'],
             )
         ),
         gene_disease_pb2.DescribeGeneRequest(hgnc_id='HGNC:1100'),
     )
     [entity] = resp.entities
-    assert [(s.submitter, s.validity_classification) for s in entity.submissions] == [
-        ('Submitter X', 'Definitive'),
-        ('Submitter Y', 'Limited'),
+    assert entity.inheritance_term == 'AD'
+    # The later curation is the weaker one, and the table's order is not an order in time.
+    assert [(a.validity_classification, a.assertion_date) for a in entity.assertions] == [
+        ('Limited', '2023-05-02T16:00:00.000Z'),
+        ('Definitive', '2019-11-20T17:00:00.000Z'),
     ]
+
+
+def test_gencc_submitters_who_disagree_each_keep_their_own_classification_and_note() -> None:
+    resp = _describe(
+        _tables(
+            gencc_table=_gencc_rows(
+                'HGNC:1100',
+                (_CURATED_TERM, 'HP:0000006', 'Autosomal dominant', 'Submitter X', 'Disputed Evidence', ''),
+                (_CURATED_TERM, 'HP:0000006', 'Autosomal dominant', 'Submitter Y', 'Definitive', 'a mechanism note'),
+                (_CURATED_TERM, 'HP:0000006', 'Autosomal dominant', 'Submitter Z', 'Supportive', ''),
+                dates=['2018-03-30 13:31:56', '2024-08-29T00:00:00.000000Z', '2021-09-14'],
+            )
+        ),
+        gene_disease_pb2.DescribeGeneRequest(hgnc_id='HGNC:1100'),
+    )
+    [entity] = resp.entities
+    assert _assertions(entity) == [
+        ('Submitter X', 'Disputed Evidence'),
+        ('Submitter Y', 'Definitive'),
+        ('Submitter Z', 'Supportive'),
+    ]
+    assert [a.assertion_date for a in entity.assertions] == [
+        '2018-03-30 13:31:56',
+        '2024-08-29T00:00:00.000000Z',
+        '2021-09-14',
+    ]
+    assert [a.mechanism_note for a in entity.assertions] == ['', 'a mechanism note', '']
     assert [s.text for s in entity.mechanism_statements] == ['a mechanism note']
 
 
@@ -550,17 +577,6 @@ def test_gene_disease_scopes_mechanism_statements_to_what_they_are_about() -> No
     assert publications == ['111', '222']
 
 
-def test_gene_disease_resolving_the_curated_term_reads_no_ontology() -> None:
-    resp = _describe(
-        _tables(validity=_validity_table('HGNC:1100', 'Limited', 'AD')),
-        gene_disease_pb2.DescribeGeneRequest(hgnc_id='HGNC:1100', mondo_id=_CURATED_TERM),
-    )
-    assert resp.resolution.relation == gene_disease_pb2.TERM_RELATION_SAME
-    assert [e.gate_level for e in resp.resolution.entities] == [gene_disease_pb2.GATE_LEVEL_LIMITED]
-    assert [p.source for p in resp.provenance] == ['HGNC', 'ClinGen Gene Validity']
-    assert 'mondo_ancestors' not in resp.raw
-
-
 def test_gene_disease_answers_a_gene_carrying_a_mode_outside_the_framework() -> None:
     resp = _describe(
         _tables(
@@ -569,119 +585,15 @@ def test_gene_disease_answers_a_gene_carrying_a_mode_outside_the_framework() -> 
                 'HGNC:1100', 'Supportive', moi_curie='HP:0010984', moi_title='Digenic inheritance'
             ),
         ),
-        gene_disease_pb2.DescribeGeneRequest(hgnc_id='HGNC:1100', mondo_id=_CURATED_TERM),
+        gene_disease_pb2.DescribeGeneRequest(hgnc_id='HGNC:1100'),
     )
-    assert [(e.source, e.inheritance_term) for e in resp.resolution.entities] == [
+    assert [(e.source, e.inheritance_term) for e in resp.entities] == [
         ('ClinGen Gene Validity', 'AR'),
         ('GenCC', 'Digenic inheritance'),
     ]
 
 
-def test_gene_disease_resolving_a_parent_term_reads_the_subclass_closure() -> None:
-    resp = _describe(
-        _tables(
-            validity=_validity_rows(
-                'HGNC:1100',
-                (_CURATED_TERM, 'AD', 'Definitive'),
-                (_CURATED_TERM, 'AR', 'Limited'),
-            ),
-            gencc_table=_gencc_table('HGNC:1100', 'Definitive', mondo_id='OMIM:123456'),
-        ),
-        gene_disease_pb2.DescribeGeneRequest(hgnc_id='HGNC:1100', mondo_id=_PARENT_TERM),
-        transport=_ols4_transport({_CURATED_TERM: (_PARENT_TERM,)}),
-    )
-    assert resp.resolution.relation == gene_disease_pb2.TERM_RELATION_DESCENDANT
-    assert resp.resolution.mondo_id == _CURATED_TERM
-    assert resp.resolution.requested_mondo_id == _PARENT_TERM
-    assert [e.inheritance_term for e in resp.resolution.entities] == ['AD', 'AR']
-    assert 'EBI OLS4 (MONDO)' in [p.source for p in resp.provenance]
-    assert resp.raw['mondo_ancestors'] == {_CURATED_TERM: [_PARENT_TERM]}
-
-
-def test_gene_disease_resolves_the_requested_term_to_every_record_on_it_even_when_a_descendant_is_curated() -> None:
-    tables = _tables(
-        validity=_validity_rows(
-            'HGNC:1100',
-            (_PARENT_TERM, 'AD', 'Definitive'),
-            (_PARENT_TERM, 'AR', 'Limited'),
-            (_CURATED_TERM, 'AD', 'Definitive'),
-        ),
-        gencc_table=_gencc_rows(
-            'HGNC:1100',
-            (_PARENT_TERM, 'HP:0000007', 'Autosomal recessive', 'Submitter X', 'Strong', ''),
-            ('MONDO:0000102', 'HP:0000006', 'Autosomal dominant', 'Submitter Y', 'Definitive', ''),
-        ),
-    )
-    resp = _describe(
-        tables,
-        gene_disease_pb2.DescribeGeneRequest(hgnc_id='HGNC:1100', mondo_id=_PARENT_TERM),
-    )
-    assert resp.resolution.relation == gene_disease_pb2.TERM_RELATION_SAME
-    assert resp.resolution.mondo_id == _PARENT_TERM
-    assert [(e.source, e.inheritance_term, e.validity_classification) for e in resp.resolution.entities] == [
-        ('ClinGen Gene Validity', 'AD', 'Definitive'),
-        ('ClinGen Gene Validity', 'AR', 'Limited'),
-        ('GenCC', 'Autosomal recessive', 'Strong'),
-    ]
-
-
-def test_gene_disease_refuses_when_two_curated_terms_sit_under_the_requested_one() -> None:
-    sibling = 'MONDO:0000102'
-    with pytest.raises(grpc.aio.AioRpcError) as caught:
-        _describe(
-            _tables(
-                validity=_validity_rows(
-                    'HGNC:1100',
-                    (_CURATED_TERM, 'AD', 'Definitive'),
-                    (sibling, 'AD', 'Limited'),
-                )
-            ),
-            gene_disease_pb2.DescribeGeneRequest(hgnc_id='HGNC:1100', mondo_id=_PARENT_TERM),
-            transport=_ols4_transport({_CURATED_TERM: (_PARENT_TERM,), sibling: (_PARENT_TERM,)}),
-        )
-    assert caught.value.code() is grpc.StatusCode.FAILED_PRECONDITION
-    assert authored_status.authored(caught.value)
-    details = caught.value.details() or ''
-    assert 'names no one of them' in details
-    assert _CURATED_TERM in details
-    assert sibling in details
-
-
-def test_gene_disease_never_asks_mondo_about_a_curated_term_outside_mondo() -> None:
-    tables = _tables(gencc_table=_gencc_table('HGNC:1100', 'Definitive', mondo_id='OMIM:123456'))
-    with pytest.raises(grpc.aio.AioRpcError) as caught:
-        _describe(
-            tables,
-            gene_disease_pb2.DescribeGeneRequest(hgnc_id='HGNC:1100', mondo_id=_PARENT_TERM),
-        )
-    assert caught.value.code() is grpc.StatusCode.FAILED_PRECONDITION
-    assert authored_status.authored(caught.value)
-    assert 'not the nearest level' in (caught.value.details() or '')
-
-
-def test_gene_disease_answers_an_uncurated_gene_with_its_coverage_not_a_refusal() -> None:
-    resp = _describe(
-        _tables(dosage=_dosage_table('HGNC:3', 'Sufficient Evidence for Haploinsufficiency')),
-        gene_disease_pb2.DescribeGeneRequest(hgnc_id='HGNC:3', mondo_id=_PARENT_TERM),
-    )
-    assert resp.coverage == gene_disease_pb2.GENE_COVERAGE_NO_VALIDITY_ASSERTION
-    assert not resp.HasField('resolution')
-    assert resp.gene_scoped.haploinsufficiency_score == 3
-
-
-def test_gene_disease_refuses_an_entity_the_gene_is_not_curated_for() -> None:
-    with pytest.raises(grpc.aio.AioRpcError) as caught:
-        _describe(
-            _tables(validity=_validity_table('HGNC:1100', 'Definitive', 'AD')),
-            gene_disease_pb2.DescribeGeneRequest(hgnc_id='HGNC:1100', mondo_id=_PARENT_TERM),
-            transport=_ols4_transport({_CURATED_TERM: ('MONDO:0000001',)}),
-        )
-    assert caught.value.code() is grpc.StatusCode.FAILED_PRECONDITION
-    assert authored_status.authored(caught.value)
-    assert 'not the nearest level' in (caught.value.details() or '')
-
-
-def test_gene_disease_from_reference_dumps_makes_no_network_call(
+def test_gene_disease_is_served_from_the_reference_dumps(
     monkeypatch: pytest.MonkeyPatch,
     gcs_bucket: storage.Bucket,
     gcs_endpoint: str,
@@ -707,7 +619,7 @@ def test_gene_disease_from_reference_dumps_makes_no_network_call(
     assert [list(p.dataset_versions) for p in hgnc_stamps] == [[gene_disease_backend._HGNC_VERSION]]
     assert {e.source for e in resp.entities} == {'ClinGen Gene Validity', 'GenCC'}
     assert all(e.mondo_id.startswith('MONDO:') for e in resp.entities)
-    assert gene_disease_pb2.GATE_LEVEL_UNSPECIFIED not in {e.gate_level for e in resp.entities}
+    assert all(e.assertions for e in resp.entities)
     assert resp.gene_scoped.mechanism_statements
 
 

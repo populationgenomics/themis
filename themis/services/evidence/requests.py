@@ -20,10 +20,6 @@ from themis.services.evidence import errors
 _TRANSCRIPT_ACCESSION = re.compile(r'NM_\d{1,15}\.\d{1,5}')
 _GENOME_BUILDS = ('GRCh38', 'GRCh37')
 
-# A MONDO curie, whose local ids are seven digits throughout the ontology. A wider pattern would let
-# a mistyped id reach the curation tables and come back as an entity mismatch rather than as a typo.
-_MONDO_ID = re.compile(r'MONDO:\d{7}')
-
 # ClinVar's variation accession, zero-padded to nine digits. No version suffix: a version names one
 # revision of the record, and these rpcs answer about the variation as ClinVar currently holds it.
 _VCV_ACCESSION = re.compile(r'VCV\d{9}')
@@ -97,23 +93,6 @@ def require_hgnc_id(rpc: str, hgnc_id: str) -> None:
     if _HGNC_ID.fullmatch(hgnc_id) is None:
         raise errors.InvalidRequestError(
             f'{rpc} takes the gene as an HGNC id ("HGNC:" and digits, without a leading zero); got {hgnc_id!r}'
-        )
-
-
-def require_mondo_id(rpc: str, mondo_id: str) -> None:
-    """Hold a disease entity to a MONDO curie, so a mistyped one is not read as a curation gap.
-
-    A value that is not a curie at all would resolve against no curation and come back as "the gene is
-    curated for other entities than yours" — a statement about the curations rather than about the
-    request that produced it. A well-formed curie the ontology does not hold is not caught here and
-    answers that way; the rpc asks MONDO about curated terms, not requested ones.
-
-    Raises:
-        errors.InvalidRequestError: If `mondo_id` is not a MONDO curie.
-    """
-    if _MONDO_ID.fullmatch(mondo_id) is None:
-        raise errors.InvalidRequestError(
-            f'{rpc} takes the disease entity as a MONDO curie ("MONDO:" and seven digits); got {mondo_id!r}'
         )
 
 

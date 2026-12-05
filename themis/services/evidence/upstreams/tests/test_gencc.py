@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import csv
 import io
-import itertools
 import pathlib
 from collections.abc import Sequence
 
@@ -29,6 +28,7 @@ _REQUIRED = [
     'moi_title',
     'classification_title',
     'submitter_title',
+    'submitted_as_date',
     'submitted_as_notes',
     'submitted_run_date',
 ]
@@ -45,9 +45,11 @@ def _tsv(header: Sequence[str], *rows: Sequence[str]) -> bytes:
     return buffer.getvalue().encode()
 
 
-def _row(disease: str, moi: str, classification: str, submitter: str, notes: str = '') -> list[str]:
+def _row(
+    disease: str, moi: str, classification: str, submitter: str, notes: str = '', *, date: str = '2019-01-01 00:00:00'
+) -> list[str]:
     entity = [f'label {disease}', disease, moi, 'a mode']
-    return ['HGNC:9999', 'GENE', *entity, classification, submitter, notes, '2020-01-01']
+    return ['HGNC:9999', 'GENE', *entity, classification, submitter, date, notes, '2020-01-01']
 
 
 def _table() -> gencc.GenCC:
@@ -77,19 +79,12 @@ def test_every_submission_lands_on_exactly_one_entity() -> None:
     assert len(set(keys)) == len(keys) > 1
 
 
-def test_disagreeing_submitters_reduce_to_the_entity_strongest_and_are_all_kept() -> None:
+def test_disagreeing_submitters_each_keep_their_own_classification() -> None:
     result = _table().lookup('HGNC:1100')
     assert result is not None
     entity = _entity(result, 'MONDO:0011450')  # one submitter says Definitive, another Strong
     assert {s.classification for s in entity.submissions} == {'Definitive', 'Strong'}
-    assert entity.classification == 'Definitive'
     assert len({s.submitter for s in entity.submissions}) == len(entity.submissions)
-
-
-def test_entities_are_not_reduced_across_the_gene() -> None:
-    result = _table().lookup('HGNC:16636')  # a gene whose entities are curated at differing strengths
-    assert result is not None
-    assert len({entity.classification for entity in result.entities}) > 1
 
 
 def test_the_same_term_under_two_modes_is_two_entities() -> None:
@@ -102,32 +97,48 @@ def test_the_same_term_under_two_modes_is_two_entities() -> None:
     )
     result = table.lookup('HGNC:9999')
     assert result is not None
-    assert {(e.disease_curie, e.moi_curie, e.classification) for e in result.entities} == {
+    assert {(e.disease_curie, e.moi_curie, e.submissions[0].classification) for e in result.entities} == {
         ('MONDO:1', _AD, 'Definitive'),
         ('MONDO:1', _AR, 'Limited'),
     }
 
 
-# Strongest -> weakest; `Supportive` sits between `Moderate` and `Limited`, the two
-# contradicted tiers carry the ` Evidence` suffix, `No Known Disease Relationship` is weakest.
-_ORDER = [
-    'Definitive', 'Strong', 'Moderate', 'Supportive', 'Limited',
-    'Disputed Evidence', 'Refuted Evidence', 'No Known Disease Relationship',
-]  # fmt: skip
-
-
-@pytest.mark.parametrize(('stronger', 'weaker'), list(itertools.pairwise(_ORDER)))
-def test_adjacent_tier_ordering_within_one_entity(stronger: str, weaker: str) -> None:
+def test_submissions_on_one_entity_stay_in_export_order_whatever_their_strength() -> None:
     table = gencc.GenCC.from_bytes(
         _tsv(
             _REQUIRED,
-            _row('MONDO:1', _AD, weaker, 'Submitter X'),
-            _row('MONDO:1', _AD, stronger, 'Submitter Y'),
+            _row('MONDO:1', _AD, 'Limited', 'Submitter X'),
+            _row('MONDO:1', _AD, 'Definitive', 'Submitter Y'),
+            _row('MONDO:1', _AD, 'Supportive', 'Submitter Z'),
         )
     )
     result = table.lookup('HGNC:9999')
     assert result is not None
-    assert [entity.classification for entity in result.entities] == [stronger]
+    [entity] = result.entities
+    assert [(s.submitter, s.classification) for s in entity.submissions] == [
+        ('Submitter X', 'Limited'),
+        ('Submitter Y', 'Definitive'),
+        ('Submitter Z', 'Supportive'),
+    ]
+
+
+def test_a_submission_keeps_the_date_its_submitter_states_in_the_form_it_is_written() -> None:
+    table = gencc.GenCC.from_bytes(
+        _tsv(
+            _REQUIRED,
+            _row('MONDO:1', _AD, 'Limited', 'Submitter X', date='2018-03-30 13:31:56'),
+            _row('MONDO:1', _AD, 'Definitive', 'Submitter Y', date='2024-08-29T00:00:00.000000Z'),
+            _row('MONDO:1', _AD, 'Supportive', 'Submitter Z', date='2021-09-14'),
+        )
+    )
+    result = table.lookup('HGNC:9999')
+    assert result is not None
+    [entity] = result.entities
+    assert [(s.submitter, s.submitted_as_date) for s in entity.submissions] == [
+        ('Submitter X', '2018-03-30 13:31:56'),
+        ('Submitter Y', '2024-08-29T00:00:00.000000Z'),
+        ('Submitter Z', '2021-09-14'),
+    ]
 
 
 def test_mechanism_notes_ride_with_the_submission_that_carries_them() -> None:
@@ -150,10 +161,12 @@ def test_case_insensitive() -> None:
     result = _table().lookup('hgnc:1100')
     assert result is not None
     assert result.gene_symbol == 'BRCA1'
-    assert _entity(result, 'MONDO:0011450').classification == 'Definitive'
+    assert _entity(result, 'MONDO:0011450').submissions
 
 
-@pytest.mark.parametrize('dropped', ['gene_symbol', 'classification_title', 'moi_curie', 'moi_title'])
+@pytest.mark.parametrize(
+    'dropped', ['gene_symbol', 'classification_title', 'moi_curie', 'moi_title', 'submitted_as_date']
+)
 def test_missing_required_column_raises_value_error(dropped: str) -> None:
     header = [col for col in _REQUIRED if col != dropped]
     row = [

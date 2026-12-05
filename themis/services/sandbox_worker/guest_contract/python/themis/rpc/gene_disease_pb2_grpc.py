@@ -45,23 +45,19 @@ class GeneDiseaseServicer:
     """Missing associated documentation comment in .proto file."""
 
     def DescribeGene(self, request, context):
-        """ClinGen validity/dosage + GenCC + PanelApp AU, keyed under MONDO's subclass closure.
-        Lists every gene-disease record curated for the gene: one element per (source, MONDO term, the
-        source's mode term) a curator asserts, with its label, its mode term verbatim, its classification
-        on the published rank, the gate level that classification reads as, its mechanism narratives and
-        its source. Where a source states one record several times — GenCC files one row per submitter —
-        they reduce to its strongest classification on the published rank, an aggregation under a fixed
-        vocabulary, with each assertion kept. Across records the rpc reduces nothing and selects nothing:
-        which record describes the entity a presentation belongs to, its mode included, is the analyst's
-        call (SM21), and the level the gate reads is that record's, not the gene's (SM18). Name the
-        entity's disease term as `mondo_id` and the rpc resolves it: the requested term's own curations
-        decide wherever the gene is curated for that term, and only where it is not do the curations of
-        a MONDO subclass descendant of it resolve. It answers with every record on that one term, under
-        every mode, and FAILED_PRECONDITION where several distinct curated terms sit under the requested
-        one or none does — never the nearest. A gene the tables do not carry and a gene they carry with no
-        validity assertion are distinct answers (`coverage`). Classification, gate level, mode term and
-        mechanism narratives are per record; the haploinsufficiency score, the gain-of-function veto and
-        PanelApp's mode of inheritance are per gene. `gene_symbol` names the gene the answer is for and
+        """ClinGen validity/dosage + GenCC + PanelApp AU, keyed by HGNC id.
+        Lists every gene-disease record curated for the gene, on every disease term: one element per
+        (source, MONDO term, the source's mode term) a curator asserts, with its label, its mode term
+        verbatim, its mechanism narratives, its source, and each assertion the source states for it —
+        GenCC files one row per submitter — with that assertion's own classification and date. The rpc
+        reduces nothing, selects nothing, takes no disease to match and states no gate level: which
+        assertion bears on the entity a presentation belongs to, its disease and its mode included, is
+        the analyst's call (SM21), and the gate reads the validity of that entity, not the gene's (SM18).
+        A gene the tables do not carry and a gene they carry with no validity assertion are distinct
+        answers (`coverage`). The mode term and the mechanism narratives are per record, the
+        classification and the date per assertion; the haploinsufficiency score, the gain-of-function
+        veto and PanelApp's mode of inheritance are per gene.
+        `gene_symbol` names the gene the answer is for and
         `previous_symbols` lists the symbols HGNC approved for it earlier that name no other gene.
         Check the symbol of the gene meant against both, since an id that names another gene answers
         with that gene's records. If the caller's symbol equals `gene_symbol` or is among

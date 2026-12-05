@@ -31,7 +31,11 @@ breaking:
   # they refuse every deletion rather than the unsafe ones. proto.md, "Retiring an RPC or a message",
   # names what carries the rpc side instead. Both are ignored under the service trees, where a
   # message is an rpc's request or reply and dies with it, and so is FILE_NO_DELETE: deleting a
-  # service's contract file retires its rpcs and messages together. The models trees keep MESSAGE_NO_DELETE:
+  # service's contract file retires its rpcs and messages together. ENUM_NO_DELETE is ignored there for the
+  # same reason: an enum has no `reserved` for its name, and one that only an rpc's messages name dies with
+  # them. An enum of a service tree that a models message names (`GateLevel`, in a stored classification
+  # record) cannot be deleted either way, because the model's import of it stops the build.
+  # The models trees keep MESSAGE_NO_DELETE and ENUM_NO_DELETE:
   # litcache and sheaf are at-rest, and themis/workbench/models holds AnalysisInputs, which `analyses.inputs`
   # stores as bytes — a message deleted there is one no reader can parse back.
   # RPC_SAME_IDEMPOTENCY_LEVEL is ignored for the browser service alone: its only consumer is the
@@ -58,5 +62,8 @@ breaking:
       - schema/proto/themis/rpc
       - schema/proto/themis/workbench/rpc
     FILE_NO_DELETE:
+      - schema/proto/themis/rpc
+      - schema/proto/themis/workbench/rpc
+    ENUM_NO_DELETE:
       - schema/proto/themis/rpc
       - schema/proto/themis/workbench/rpc

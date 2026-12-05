@@ -692,12 +692,11 @@ decidable from either document. [`themis/svcv4/classify.py`](../../themis/svcv4/
 rule, rejecting any positive mechanism level (`Established`, `Likely`, or `Suspected`) when the gate level is below
 `Moderate`. This divergence has specific consequences for classification and reference evaluation:
 
-- **The difference affects classifications only at `Limited` validity (and GenCC's `Supportive` tier, which maps to the
-  `Limited` gate) and only in the downward direction.** Below `Limited`, the validity gate is terminal regardless of
-  points, and at `Limited` the gate already caps pathogenic totals at `VUS`. However, when a variant has moderate
-  negative evidence alongside positive predictive evidence, zeroing the predictive points under `Uncertain` (×0) can
-  drop the total from `VUS` into `Likely Benign`, whereas `Suspected` (×0.25) would have retained enough positive points
-  to keep the variant in `VUS`.
+- **The difference affects classifications only at `Limited` validity and only in the downward direction.** Below
+  `Limited`, the validity gate is terminal regardless of points, and at `Limited` the gate already caps pathogenic
+  totals at `VUS`. However, when a variant has moderate negative evidence alongside positive predictive evidence,
+  zeroing the predictive points under `Uncertain` (×0) can drop the total from `VUS` into `Likely Benign`, whereas
+  `Suspected` (×0.25) would have retained enough positive points to keep the variant in `VUS`.
 - **SM18's rule supports contrapositive inference from a curator's worksheet; the GenCC framework's rule does not.**
   Under SM18, if a curator's reference worksheet scores the mechanism as `Suspected`, `Likely`, or `Established`, that
   choice implies the MDE's validity is at least `Moderate`—allowing a reference evaluation on a gene lacking a published
@@ -705,7 +704,10 @@ rule, rejecting any positive mechanism level (`Established`, `Likely`, or `Suspe
   also be legal at `Limited` validity, so no such inference would hold.
 - **Neither document assigns a default validity level when no curation exists at all.** An MDE with no gene-disease
   validity curation is neither "Moderate or higher" nor "Limited or below". Rather than manufacturing a validity level
-  from absence, the library requires the caller to supply an explicit gate level so the judgement remains visible.
+  from absence, the library requires the caller to supply an explicit gate level so the judgement remains visible. The
+  same holds for a curation classified `Supportive`, GenCC's term, which the gate's table has no row for. In both cases
+  the classification record marks the level as the agent's and carries its reason
+  ([`svcv4-classification-widget.md`](svcv4-classification-widget.md#the-gate-level-and-what-it-rests-on)).
 
 #### The `Suspected × Most` matrix cell
 

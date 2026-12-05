@@ -76,8 +76,7 @@ _ADMITTED: Mapping[str, str] = {
         'keeps no caller-visible record of a query.'
     ),
     'www.ebi.ac.uk': (
-        'EBI — Europe PMC search and the OLS4 ontology API. Both answer queries; deposition to '
-        'Europe PMC is a separate authenticated route.'
+        'EBI — Europe PMC search. It answers queries; deposition to Europe PMC is a separate authenticated route.'
     ),
     'www.ncbi.nlm.nih.gov': (
         'NCBI LitVar2. Resolves variant entities and finds the literature citing them; read-only.'
@@ -87,13 +86,6 @@ _ADMITTED: Mapping[str, str] = {
 
 class UnadmittedDestinationError(RuntimeError):
     """A request was made to a host with no entry in this module."""
-
-
-# URL-shaped constants that are identifiers rather than destinations. Naming them keeps the
-# completeness check honest without admitting a host nothing dials.
-_NOT_DIALLED: Mapping[str, str] = {
-    'purl.obolibrary.org': 'The OBO IRI prefix. Percent-encoded into an OLS4 path as a term id, never dialled.',
-}
 
 
 async def _admit(request: httpx2.Request) -> None:
@@ -126,5 +118,5 @@ def admitting_client(
 
 
 def is_named(host: str) -> bool:
-    """Whether the host is accounted for — admitted as a destination, or named as never dialled."""
-    return host in _ADMITTED or host in _NOT_DIALLED
+    """Whether the host is accounted for: admitted as a destination."""
+    return host in _ADMITTED

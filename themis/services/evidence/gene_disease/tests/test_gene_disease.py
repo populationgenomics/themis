@@ -10,7 +10,6 @@ from collections.abc import AsyncIterator, Callable, Mapping
 
 import grpc
 import grpc.aio
-import httpx2
 import pytest
 
 from themis.common import authored_status
@@ -31,13 +30,13 @@ _FIXTURE_VAR = 'THEMIS_GENE_DISEASE_FIXTURE'
 _HGNC_RELEASE = '2026-01-01'
 
 
-def _seeded_with_one_gene(_client: httpx2.AsyncClient) -> gene_disease_backend.GeneDiseaseBackend:
+def _seeded_with_one_gene() -> gene_disease_backend.GeneDiseaseBackend:
     """The fixture adapter as an operator seeds it, through the seed document's own checks."""
     seed = {'describe_gene': {'HGNC:1100': {'gene_symbol': 'SEEDED1', 'coverage': 'GENE_COVERAGE_ABSENT'}}}
     return gene_disease_backend.fixture_backend_from_json(json.dumps(seed), var_name=_FIXTURE_VAR)
 
 
-def _live_with_one_gene(client: httpx2.AsyncClient) -> gene_disease_backend.GeneDiseaseBackend:
+def _live_with_one_gene() -> gene_disease_backend.GeneDiseaseBackend:
     """The live adapter over an HGNC set naming one gene, which no reference table curates."""
     tables = gene_disease_backend.ReferenceTables(
         validity=clingen_validity.ClinGenValidity({}, ()),
@@ -46,7 +45,7 @@ def _live_with_one_gene(client: httpx2.AsyncClient) -> gene_disease_backend.Gene
         panelapp=panelapp.PanelAppTable({}, '', ()),
         hgnc=hgnc.HgncCompleteSet({'HGNC:1100': hgnc.ApprovedGene('APPROVED1', ())}, _HGNC_RELEASE),
     )
-    return gene_disease_backend.LiveBackend(client, tables)
+    return gene_disease_backend.LiveBackend(tables)
 
 
 @contextlib.asynccontextmanager
@@ -64,9 +63,7 @@ def test_gene_disease_is_keyed_by_hgnc_id() -> None:
     tables = _backend(
         describe_gene={
             'HGNC:1100': gene_disease_pb2.DescribeGeneResponse(
-                entities=[
-                    gene_disease_pb2.CuratedEntity(mondo_id='MONDO:0011450', validity_classification='Definitive')
-                ]
+                entities=[gene_disease_pb2.CuratedEntity(mondo_id='MONDO:0011450')]
             )
         }
     )
@@ -75,7 +72,7 @@ def test_gene_disease_is_keyed_by_hgnc_id() -> None:
         async with _serving(tables) as stub:
             return await stub.DescribeGene(gene_disease_pb2.DescribeGeneRequest(hgnc_id='HGNC:1100'))
 
-    assert [entity.validity_classification for entity in asyncio.run(run()).entities] == ['Definitive']
+    assert [entity.mondo_id for entity in asyncio.run(run()).entities] == ['MONDO:0011450']
 
 
 @pytest.mark.parametrize(
@@ -99,11 +96,9 @@ class _Answer:
     details: str
 
 
-def _answer(
-    backend_over: Callable[[httpx2.AsyncClient], gene_disease_backend.GeneDiseaseBackend], hgnc_id: str
-) -> _Answer:
+def _answer(backend: Callable[[], gene_disease_backend.GeneDiseaseBackend], hgnc_id: str) -> _Answer:
     async def describe() -> _Answer:
-        async with httpx2.AsyncClient() as client, _serving(backend_over(client)) as stub:
+        async with _serving(backend()) as stub:
             try:
                 response = await stub.DescribeGene(gene_disease_pb2.DescribeGeneRequest(hgnc_id=hgnc_id))
             except grpc.aio.AioRpcError as e:
@@ -117,8 +112,8 @@ def test_the_fixture_and_live_backends_answer_a_held_and_an_unknown_id_alike() -
     # A caller handles an id the same way offline and deployed: a held one is answered under a
     # symbol, an unknown one fails with one status.
     backends = {'fixture': _seeded_with_one_gene, 'live': _live_with_one_gene}
-    held = {name: _answer(backend_over, 'HGNC:1100') for name, backend_over in backends.items()}
-    unknown = {name: _answer(backend_over, 'HGNC:404040') for name, backend_over in backends.items()}
+    held = {name: _answer(backend, 'HGNC:1100') for name, backend in backends.items()}
+    unknown = {name: _answer(backend, 'HGNC:404040') for name, backend in backends.items()}
 
     # Each backend names the gene from its own source, so the failure below is the id's and not the backend's.
     assert held == {
@@ -179,52 +174,3 @@ def test_gene_disease_requires_the_hgnc_id_the_tables_key_on(hgnc_id: str) -> No
     assert caught.value.code() == grpc.StatusCode.INVALID_ARGUMENT
     assert authored_status.authored(caught.value)
     assert '"HGNC:" and digits' in (caught.value.details() or '')
-
-
-@pytest.mark.parametrize(
-    'mondo_id',
-    [
-        '   ',
-        'familial hypercholesterolemia',
-        'MONDO:123',
-        'MONDO:007947',
-        'MONDO:12345678',
-        '0007254',
-        'Orphanet:145',
-    ],
-)
-def test_gene_disease_refuses_a_term_it_cannot_key_on(mondo_id: str) -> None:
-    # A free-text condition or a malformed curie would resolve against no curation and come back as
-    # a statement about the gene's records.
-    tables = _backend(describe_gene={'HGNC:1100': gene_disease_pb2.DescribeGeneResponse()})
-
-    async def run() -> gene_disease_pb2.DescribeGeneResponse:
-        async with _serving(tables) as stub:
-            return await stub.DescribeGene(gene_disease_pb2.DescribeGeneRequest(hgnc_id='HGNC:1100', mondo_id=mondo_id))
-
-    with pytest.raises(grpc.aio.AioRpcError) as caught:
-        asyncio.run(run())
-    assert caught.value.code() == grpc.StatusCode.INVALID_ARGUMENT
-    assert authored_status.authored(caught.value)
-    assert 'MONDO curie' in (caught.value.details() or '')
-
-
-def test_the_gene_disease_fixture_key_names_the_term_asked_about() -> None:
-    # A seed built for the gene alone answers no term: it carries no `resolution`, which is the
-    # gene-scoped answer this rpc exists to stop giving.
-    entity = gene_disease_pb2.DescribeGeneRequest(hgnc_id='HGNC:1100', mondo_id='MONDO:0011450')
-    seeded = gene_disease_pb2.DescribeGeneResponse(
-        resolution=gene_disease_pb2.EntityResolution(requested_mondo_id='MONDO:0011450')
-    )
-    tables = _backend(
-        describe_gene={
-            'HGNC:1100': gene_disease_pb2.DescribeGeneResponse(),
-            'HGNC:1100:MONDO:0011450': seeded,
-        }
-    )
-
-    async def run() -> gene_disease_pb2.DescribeGeneResponse:
-        async with _serving(tables) as stub:
-            return await stub.DescribeGene(entity)
-
-    assert asyncio.run(run()).resolution.requested_mondo_id == 'MONDO:0011450'

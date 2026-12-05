@@ -1,20 +1,18 @@
-// gene_disease: the curated gene-disease entities and the gene-scoped signals, composed over ClinGen
-// validity/dosage, GenCC and PanelApp under MONDO's subclass closure.
+// gene_disease: the gene-disease validity curations of a gene as their sources state them, and the
+// gene-scoped signals, composed over ClinGen validity/dosage, GenCC and PanelApp.
 // Design: docs/design/evidence-interfaces.md.
 //
 // Modelled from:
 //   ClinGen Gene Validity, ClinGen Dosage, GenCC and PanelApp Australia (the reference tables the
-//     weekly refresh job writes): `CuratedEntity`, `GenccSubmission`, `MechanismStatement` and
+//     weekly refresh job writes): `CuratedEntity`, `ValidityAssertion`, `MechanismStatement` and
 //     `GeneScopedSignals` carry each source's own values — its classification string, its mode term,
 //     its notes, its haploinsufficiency score.
 //   HGNC complete set (the pinned copy in the reference mirror): `DescribeGeneResponse.gene_symbol`
 //     and `previous_symbols`.
-//   EBI OLS4 MONDO subclass closure: `TermRelation`.
 //   SVCv4 SM18 (the gene-disease-validity gate) and SM21 (the MDE): `GateLevel` is the ladder the gate
-//     is keyed by — docs/design/evidence-interfaces.md § "is the gene-disease relationship valid, and
-//     by what mechanism?".
-//   This interface's own design: `DescribeGeneRequest`, `DescribeGeneResponse`, `EntityResolution`
-//     and `GeneCoverage`.
+//     is keyed by, which the classification record states a level of — docs/design/evidence-interfaces.md
+//     § "is the gene-disease relationship valid, and by what mechanism?".
+//   This interface's own design: `DescribeGeneRequest`, `DescribeGeneResponse` and `GeneCoverage`.
 //
 // Auth is per the service pattern (services.md): the session token arrives as x-themis-session-token
 // metadata and resolves via themis.clients.auth; it is never a message field.
@@ -34,14 +32,13 @@ import "themis/rpc/sandbox_options.proto";
 // The unit SVCv4 classifies is the MDE — gene x phenotype x mode of inheritance x mechanism — and
 // SM18 states the gate and the mechanism precondition per MDE, never per gene. So the message keeps
 // the two scopes apart rather than answering for the gene and letting that read as the entity's:
-//   entities[]  -> per curated record: gate_level feeds the GDV gate (Definitive/Strong -> any class;
-//                  Moderate -> cap LP; Limited -> cap VUS; below -> GUS / do-not-report) and the
-//                  SM18 precondition (Moderate+) for the mechanism multiplier to exceed Uncertain;
-//                  inheritance_term is the source's mode, verbatim, which the analyst reads to
-//                  decide which record describes the entity being classified; mechanism_statements
-//                  feed the Established/Likely/Suspected/Uncertain level call.
-//   resolution  -> the records on the disease term the requested MONDO id names, when the request
-//                  names one.
+//   entities[]  -> per curated record: each assertion's validity_classification is its source's own
+//                  word. The GDV gate is keyed by the levels of ClinGen's framework (Definitive/Strong
+//                  -> any class; Moderate -> cap LP; Limited -> cap VUS; below -> GUS /
+//                  do-not-report), and Moderate+ is the SM18 precondition for the mechanism multiplier
+//                  to exceed Uncertain; mondo_id is the disease term the source curates under and
+//                  inheritance_term its mode, both verbatim; mechanism_statements feed the
+//                  Established/Likely/Suspected/Uncertain level call.
 //   gene_scoped -> the ClinGen dosage haploinsufficiency score, PanelApp's GoF veto, PanelApp's
 //                  panel-level mode of inheritance and its evaluation comments. On a gene carrying
 //                  both an LoF and a GoF entity (SM21 ¶9) none of these is evidence about whichever
@@ -50,24 +47,20 @@ import "themis/rpc/sandbox_options.proto";
 // makes that call from these signals plus the mechanism narrative the literature service supplies.
 // Uncertain (x0) is the floor when undeterminable, not a default fired by an absent score.
 
-// The gate level a validity classification reads as. Not the classification vocabulary: four of the
-// published classifications are not gate levels, so this is the value themis.svcv4.classify takes —
-// never re-derive it from the classification by hand.
+// The levels the gene-disease-validity gate is keyed by, which are the levels of ClinGen's framework
+// (SM18). Not the classification vocabulary: the sources publish classifications that name no level
+// here (`No Known Disease Relationship`, `Disputed`, `Refuted`, GenCC's `Supportive`). No message of
+// this rpc carries a level. `themis.svcv4.gene_disease_validity` holds the table from a classification
+// to its level, which has no row for `Supportive`, and the SVCv4 classification record states the
+// level its class was capped by (`Svcv4Classification.Entity.gate_level`).
 enum GateLevel {
-  GATE_LEVEL_UNSPECIFIED = 0;  // no entity carries it: a curated classification always maps to one of the six below
+  GATE_LEVEL_UNSPECIFIED = 0;  // no level
   GATE_LEVEL_DEFINITIVE = 1;
   GATE_LEVEL_STRONG = 2;
   GATE_LEVEL_MODERATE = 3;
   GATE_LEVEL_LIMITED = 4;
   GATE_LEVEL_LESS_THAN_LIMITED = 5;
   GATE_LEVEL_DISPUTED_OR_REFUTED = 6;
-}
-
-// How the curated term relates to the one the request named.
-enum TermRelation {
-  TERM_RELATION_UNSPECIFIED = 0;
-  TERM_RELATION_SAME = 1;        // the curated term is the requested one
-  TERM_RELATION_DESCENDANT = 2;  // the curated term is a MONDO subclass descendant of it
 }
 
 // Whether the gene carries a curated entity, and which of the two absences it is in when it does
@@ -83,35 +76,30 @@ enum GeneCoverage {
   GENE_COVERAGE_ABSENT = 3;
 }
 
-// The gene to describe, and optionally the disease term to resolve against its curations.
+// The gene to describe. The request names no disease, and the rpc matches none.
 message DescribeGeneRequest {
-  reserved 3;
-  reserved "inheritance";
+  reserved 2, 3;
+  reserved "mondo_id", "inheritance";
   // "HGNC:nnnn" (required): the key every reference table is joined on, with the number as HGNC
   // writes it, without a leading zero. Empty, or any other form, is INVALID_ARGUMENT.
   // An id that names no gene is NOT_FOUND: the pinned HGNC complete set approves no symbol under
   // it, and no reference table carries it. An id HGNC approved after the pinned release answers
   // that way too until a table carries the gene, so the status text states the release.
   string hgnc_id = 1;
-  // The entity's disease term, as a MONDO curie ("MONDO:" and seven digits). Optional: unset returns
-  // the gene's curated records and resolves nothing. Set, the rpc resolves it against them under
-  // MONDO's own subsumption: the requested term's own curations decide wherever the gene is curated
-  // for that term, and only where it is not do the curations of one subclass descendant of it
-  // resolve. A free-text condition is not accepted (evidence-interfaces.md §gene_disease).
-  string mondo_id = 2;
 }
 // What the reference tables hold for the gene, with the entity scope and the gene scope kept apart.
 message DescribeGeneResponse {
-  // Every gene-disease validity assertion the tables carry for the gene, one element per (source,
-  // disease term, the source's mode term). Reduced across nothing and selected from by nothing: which
-  // curated record describes the entity a presentation belongs to is the analyst's call (SM21), and
-  // the level the gate reads is that record's, not the gene's (SM18). Empty is a real answer — see
+  reserved 2;
+  reserved "resolution";
+  // Every gene-disease validity record the tables carry for the gene, on every disease term the
+  // gene is curated under: one element per (source, disease term, the source's mode term), holding
+  // each assertion the source states for it. Reduced across nothing, selected from by nothing and
+  // compared with no disease: a record's term can be the term of the entity being classified or any
+  // other term the gene is curated under, and nothing here states how two terms are related. Which
+  // assertion bears on that entity, its disease and its mode, is the analyst's call (SM21), and the
+  // gate reads the validity of that entity, not the gene's (SM18). Empty is a real answer — see
   // `coverage`.
   repeated CuratedEntity entities = 1;
-  // Set when the request named a MONDO id and the gene carries records to resolve it against: the
-  // ones on the term it names, and how. A named term the curations do not settle is the rpc's
-  // FAILED_PRECONDITION, never an empty field; a gene with no curated record at all is `coverage`.
-  EntityResolution resolution = 2;
   GeneScopedSignals gene_scoped = 3;
   GeneCoverage coverage = 4;
   // The symbol of the gene `hgnc_id` names. Its reader is the caller, checking that the id it sent
@@ -139,54 +127,48 @@ message DescribeGeneResponse {
   // previous symbol is left out. Empty also where the set does not hold the id and `gene_symbol`
   // is the reference tables': the check then has that one symbol to compare with.
   repeated string previous_symbols = 6;
-  google.protobuf.Struct raw = 15;      // the per-source rows (ClinGen, GenCC, each PanelApp panel, the MONDO closure)
+  google.protobuf.Struct raw = 15;      // the per-source rows (ClinGen, GenCC, each PanelApp panel)
   repeated themis.evidence.models.Provenance provenance = 16;  // one per contributing source
 }
-// One source's validity assertion for one (MONDO term, the source's mode term): the record the GDV
-// gate reads, once the analyst has decided it describes the entity being classified.
+// One source's record for one (MONDO term, the source's mode term), with every assertion the source
+// states for it.
 message CuratedEntity {
-  reserved 4;
-  reserved "inheritance";
+  reserved 4, 6, 7, 8;
+  reserved "inheritance", "validity_classification", "gate_level", "submissions";
   string source = 1;         // "ClinGen Gene Validity" | "GenCC"
   string disease_label = 2;  // the curator's own label for the entity
-  string mondo_id = 3;       // the MONDO term curated, which the label is one alias of
+  // The MONDO term curated, which the label is one alias of, as the source's table writes it. The
+  // tables are refreshed weekly and are checked against no MONDO release, so the term can be one
+  // that MONDO has since retired.
+  string mondo_id = 3;
   // The source's own mode of inheritance, verbatim and mapped onto nothing: ClinGen's code ("AD",
   // "XL") or the title of GenCC's HPO term ("Autosomal dominant", "X-linked recessive"), whatever
   // the term. ClinGen curates one X-linked mode where GenCC states the dominant and recessive kinds
   // apart. Where GenCC's submitters title one HPO term several ways, the first title.
   string inheritance_term = 5;
-  // The source's own classification: the ClinGen set, plus GenCC's `Supportive` (below `Moderate`)
-  // and its `… Evidence` spellings for the two contradicted ones. Where several of the source's
-  // assertions share this record it is the strongest on the published rank — an aggregation under a
-  // published vocabulary; GenCC's assertions are kept in `submissions`, and every source's rows in `raw`.
-  string validity_classification = 6;
-  GateLevel gate_level = 7;
-  repeated GenccSubmission submissions = 8;  // GenCC only: one per submitter assertion behind this entity
   // The free-text mechanism narratives this entity's submitters supply (GenCC submitted_as_notes).
   // Entity-scoped; PanelApp's panel-level comments are in gene_scoped.mechanism_statements.
   repeated MechanismStatement mechanism_statements = 9;
+  // Every assertion the source states for this record, each as the source states it and in the
+  // order of the source's table, which is not an order in time; never empty, and reduced to no one
+  // of them. GenCC files one row per submitter, and its submitters can disagree. ClinGen files one
+  // row per curation, so a ClinGen record holds more than one assertion only where ClinGen's table
+  // carries its term and mode more than once. `raw` has each row whole.
+  repeated ValidityAssertion assertions = 10;
 }
-// One GenCC submitter's own assertion behind a CuratedEntity, unreduced.
-message GenccSubmission {
-  string submitter = 1;
-  string validity_classification = 2;  // this submitter's own classification, unreduced
-  string mechanism_note = 3;           // its submitted_as_notes, empty where the submission carries none
-}
-// Which of the gene's curated terms the requested MONDO id names, its records, and how the two terms
-// relate.
-message EntityResolution {
-  reserved 2, 4;
-  reserved "requested_inheritance", "inheritance";
-  string requested_mondo_id = 1;
-  string mondo_id = 3;  // the curated term: the requested one, or a descendant of it
-  TermRelation relation = 5;
-  // Every record on the curated term, under every mode and from every source, so a caller reads them
-  // without re-filtering `entities`, which still carries the gene's other terms. Which of them
-  // describes the entity being classified, its mode above all, is the analyst's call, read off each
-  // record's `inheritance_term`. Where both sources carry a mode the classifications are each
-  // source's own: SM18's gate names the ClinGen gene-disease validity framework, and GenCC (which
-  // aggregates a ClinGen submission of its own) fills in where ClinGen has not curated.
-  repeated CuratedEntity entities = 6;
+// One assertion of gene-disease validity as its source states it: a ClinGen curation, or one GenCC
+// submitter's submission.
+message ValidityAssertion {
+  string submitter = 1;  // GenCC: the submitter (`submitter_title`). Empty on a ClinGen assertion.
+  // The classification, verbatim: the ClinGen set, plus GenCC's `Supportive` and its `… Evidence`
+  // spellings for the two contradicted ones.
+  string validity_classification = 2;
+  // The date the source states for the assertion, verbatim: ClinGen's `CLASSIFICATION DATE`
+  // ("2024-04-26T18:00:00.000Z"), or GenCC's `submitted_as_date`, which its submitters write in
+  // several forms ("2018-03-30 13:31:56", "2024-08-29T00:00:00.000000Z", "2021-09-14"). Empty where
+  // the source's row states none.
+  string assertion_date = 3;
+  string mechanism_note = 4;  // GenCC: its submitted_as_notes, empty where the submission carries none
 }
 // Signals curated for the gene rather than for any one of its entities.
 message GeneScopedSignals {
@@ -211,23 +193,19 @@ message MechanismStatement {
 }
 
 service GeneDisease {
-  // ClinGen validity/dosage + GenCC + PanelApp AU, keyed under MONDO's subclass closure.
-  // Lists every gene-disease record curated for the gene: one element per (source, MONDO term, the
-  // source's mode term) a curator asserts, with its label, its mode term verbatim, its classification
-  // on the published rank, the gate level that classification reads as, its mechanism narratives and
-  // its source. Where a source states one record several times — GenCC files one row per submitter —
-  // they reduce to its strongest classification on the published rank, an aggregation under a fixed
-  // vocabulary, with each assertion kept. Across records the rpc reduces nothing and selects nothing:
-  // which record describes the entity a presentation belongs to, its mode included, is the analyst's
-  // call (SM21), and the level the gate reads is that record's, not the gene's (SM18). Name the
-  // entity's disease term as `mondo_id` and the rpc resolves it: the requested term's own curations
-  // decide wherever the gene is curated for that term, and only where it is not do the curations of
-  // a MONDO subclass descendant of it resolve. It answers with every record on that one term, under
-  // every mode, and FAILED_PRECONDITION where several distinct curated terms sit under the requested
-  // one or none does — never the nearest. A gene the tables do not carry and a gene they carry with no
-  // validity assertion are distinct answers (`coverage`). Classification, gate level, mode term and
-  // mechanism narratives are per record; the haploinsufficiency score, the gain-of-function veto and
-  // PanelApp's mode of inheritance are per gene. `gene_symbol` names the gene the answer is for and
+  // ClinGen validity/dosage + GenCC + PanelApp AU, keyed by HGNC id.
+  // Lists every gene-disease record curated for the gene, on every disease term: one element per
+  // (source, MONDO term, the source's mode term) a curator asserts, with its label, its mode term
+  // verbatim, its mechanism narratives, its source, and each assertion the source states for it —
+  // GenCC files one row per submitter — with that assertion's own classification and date. The rpc
+  // reduces nothing, selects nothing, takes no disease to match and states no gate level: which
+  // assertion bears on the entity a presentation belongs to, its disease and its mode included, is
+  // the analyst's call (SM21), and the gate reads the validity of that entity, not the gene's (SM18).
+  // A gene the tables do not carry and a gene they carry with no validity assertion are distinct
+  // answers (`coverage`). The mode term and the mechanism narratives are per record, the
+  // classification and the date per assertion; the haploinsufficiency score, the gain-of-function
+  // veto and PanelApp's mode of inheritance are per gene.
+  // `gene_symbol` names the gene the answer is for and
   // `previous_symbols` lists the symbols HGNC approved for it earlier that name no other gene.
   // Check the symbol of the gene meant against both, since an id that names another gene answers
   // with that gene's records. If the caller's symbol equals `gene_symbol` or is among

@@ -24,9 +24,15 @@ routing {
     mondo_id: "MONDO:0005045"
     mode_of_inheritance: MODE_OF_INHERITANCE_AUTOSOMAL_DOMINANT
     mechanism: "gain of function"
-    validity_source: "ClinGen Gene Validity"
-    validity_classification: "Definitive"
     gate_level: GATE_LEVEL_DEFINITIVE
+    curation {
+      source: "ClinGen Gene Validity"
+      mondo_id: "MONDO:0005045"
+      disease_label: "hypertrophic cardiomyopathy"
+      inheritance_term: "AD"
+      validity_classification: "Definitive"
+      rationale: "ClinGen curates MYH7 for hypertrophic cardiomyopathy itself, under the autosomal dominant mode the variant is classified under."
+    }
   }
   routes {
     family: "MIS"

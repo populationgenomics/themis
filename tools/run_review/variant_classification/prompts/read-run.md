@@ -79,11 +79,18 @@ so a difference that none of them fits, or one that a tag fits badly, is worth s
    a finding, and its cells answer a different question, so do not grade them against the curators'. Then compare the
    consequence class with each curator's: a run that routed on a different class has taken a different path, so do not
    grade the cells that class selects against that curator's. Say what the run routed on and why that differs.
-1. Read which curated gene-disease record the run took its validity level from. `DescribeGene` returns every record
-   curated on the disease term, under every mode and from every source, each with its source's own mode term, and the
-   run has to pick the one that describes the given entity. The record's source, its classification and the mode the run
-   classified under are in the record's entity; the response it chose from is in the event log. A level taken from a
-   record curated under another mode, or a mode term read wrongly, is a fact-recovery finding, whatever the class.
+1. Read which gene-disease curation the run took its validity level from. `DescribeGene` returns every record curated
+   for the gene, on every disease term, under every mode and from every source, each with its source's own mode term and
+   each assertion's own classification and date. It matches nothing to the entity and states no gate level, so the run
+   has to judge which assertion bears on the given entity. The classification record's entity states the curation the
+   run relied on (source, submitter, disease term, mode term, classification), the run's reason for it, and the mode it
+   classified under; the response it chose from is in the event log. The library looked the gate level up from that
+   classification. Where the entity carries a reason for the gate level, the run stated the level itself: it relied on
+   no curation, on one classified `Supportive`, or departed from the curation's level. Both the choice of curation and a
+   stated level are judgements. Read each against the reason the run gave and the records it chose from. A curation
+   under another mode term or on another disease term than the entity's can be the one that bears on it: ClinGen's `XL`
+   covers both X-linked kinds, and a source can curate a broader or a narrower term. A choice or a level that the run's
+   reason does not support is a finding.
 1. Inside the curator's openness. A call marked leaning or open admits its neighbouring cells, so a run that lands on
    one of them has not made a mistake. A call marked settled admits only its own cell.
 1. The curators disagree. Where they differ from each other, on a cell, the consequence class or the class, record that

@@ -45,8 +45,25 @@ class Svcv4Classification(_message.Message):
         hgnc_id: str
         caid: str
         def __init__(self, transcript_hgvs: _Optional[str] = ..., protein_hgvs: _Optional[str] = ..., genomic_hgvs: _Optional[str] = ..., gene_symbol: _Optional[str] = ..., hgnc_id: _Optional[str] = ..., caid: _Optional[str] = ...) -> None: ...
+    class Curation(_message.Message):
+        __slots__ = ("source", "submitter", "mondo_id", "disease_label", "inheritance_term", "validity_classification", "rationale")
+        SOURCE_FIELD_NUMBER: _ClassVar[int]
+        SUBMITTER_FIELD_NUMBER: _ClassVar[int]
+        MONDO_ID_FIELD_NUMBER: _ClassVar[int]
+        DISEASE_LABEL_FIELD_NUMBER: _ClassVar[int]
+        INHERITANCE_TERM_FIELD_NUMBER: _ClassVar[int]
+        VALIDITY_CLASSIFICATION_FIELD_NUMBER: _ClassVar[int]
+        RATIONALE_FIELD_NUMBER: _ClassVar[int]
+        source: str
+        submitter: str
+        mondo_id: str
+        disease_label: str
+        inheritance_term: str
+        validity_classification: str
+        rationale: str
+        def __init__(self, source: _Optional[str] = ..., submitter: _Optional[str] = ..., mondo_id: _Optional[str] = ..., disease_label: _Optional[str] = ..., inheritance_term: _Optional[str] = ..., validity_classification: _Optional[str] = ..., rationale: _Optional[str] = ...) -> None: ...
     class Entity(_message.Message):
-        __slots__ = ("disease", "mondo_id", "mechanism", "validity_source", "validity_classification", "gate_level", "mode_of_inheritance")
+        __slots__ = ("disease", "mondo_id", "mechanism", "validity_source", "validity_classification", "gate_level", "mode_of_inheritance", "curation", "gate_level_rationale")
         DISEASE_FIELD_NUMBER: _ClassVar[int]
         MONDO_ID_FIELD_NUMBER: _ClassVar[int]
         MECHANISM_FIELD_NUMBER: _ClassVar[int]
@@ -54,6 +71,8 @@ class Svcv4Classification(_message.Message):
         VALIDITY_CLASSIFICATION_FIELD_NUMBER: _ClassVar[int]
         GATE_LEVEL_FIELD_NUMBER: _ClassVar[int]
         MODE_OF_INHERITANCE_FIELD_NUMBER: _ClassVar[int]
+        CURATION_FIELD_NUMBER: _ClassVar[int]
+        GATE_LEVEL_RATIONALE_FIELD_NUMBER: _ClassVar[int]
         disease: str
         mondo_id: str
         mechanism: str
@@ -61,7 +80,9 @@ class Svcv4Classification(_message.Message):
         validity_classification: str
         gate_level: _gene_disease_pb2.GateLevel
         mode_of_inheritance: _svcv4_pb2.ModeOfInheritance
-        def __init__(self, disease: _Optional[str] = ..., mondo_id: _Optional[str] = ..., mechanism: _Optional[str] = ..., validity_source: _Optional[str] = ..., validity_classification: _Optional[str] = ..., gate_level: _Optional[_Union[_gene_disease_pb2.GateLevel, str]] = ..., mode_of_inheritance: _Optional[_Union[_svcv4_pb2.ModeOfInheritance, str]] = ...) -> None: ...
+        curation: Svcv4Classification.Curation
+        gate_level_rationale: str
+        def __init__(self, disease: _Optional[str] = ..., mondo_id: _Optional[str] = ..., mechanism: _Optional[str] = ..., validity_source: _Optional[str] = ..., validity_classification: _Optional[str] = ..., gate_level: _Optional[_Union[_gene_disease_pb2.GateLevel, str]] = ..., mode_of_inheritance: _Optional[_Union[_svcv4_pb2.ModeOfInheritance, str]] = ..., curation: _Optional[_Union[Svcv4Classification.Curation, _Mapping]] = ..., gate_level_rationale: _Optional[str] = ...) -> None: ...
     class Route(_message.Message):
         __slots__ = ("family", "label")
         FAMILY_FIELD_NUMBER: _ClassVar[int]

@@ -87,6 +87,42 @@ message Svcv4Classification {
     string caid = 6 [(buf.validate.field).string.pattern = "^(CA[0-9]+)?$"];
   }
 
+  // One assertion of gene-disease validity the agent relies on for the entity, and why it bears on
+  // the entity. The builder copies every field but `rationale` from the two messages of
+  // `GeneDisease.DescribeGene` it is handed: a `CuratedEntity` and one of its `ValidityAssertion`s.
+  message Curation {
+    // The record's source, e.g. "ClinGen Gene Validity".
+    string source = 1 [(buf.validate.field).string = {
+      min_len: 1
+      max_len: 256
+    }];
+    // GenCC: the submitter whose assertion it is. Empty on a ClinGen curation.
+    string submitter = 2 [(buf.validate.field).string.max_len = 256];
+    // The disease term the source curates under, as the source writes it. It can differ from the
+    // entity's `mondo_id`.
+    string mondo_id = 3 [(buf.validate.field).string = {
+      min_len: 1
+      max_len: 64
+    }];
+    // The source's label for that term.
+    string disease_label = 4 [(buf.validate.field).string.max_len = 512];
+    // The source's own mode term, verbatim, e.g. "AD" or "Autosomal dominant".
+    string inheritance_term = 5 [(buf.validate.field).string = {
+      min_len: 1
+      max_len: 256
+    }];
+    // The assertion's classification, verbatim, e.g. "Definitive".
+    string validity_classification = 6 [(buf.validate.field).string = {
+      min_len: 1
+      max_len: 256
+    }];
+    // Why this assertion bears on the entity, its disease and its mode, in the agent's words.
+    string rationale = 7 [(buf.validate.field).string = {
+      min_len: 1
+      max_len: 20000
+    }];
+  }
+
   // The Monogenic disease entity the variant is classified against.
   message Entity {
     reserved 3;
@@ -103,18 +139,14 @@ message Svcv4Classification {
       min_len: 1
       max_len: 256
     }];
-    // The curated record the gate was read from, as `GeneDisease.DescribeGene` names its source, e.g.
-    // "ClinGen Gene Validity": the record the agent judged to describe this entity, mode included.
-    string validity_source = 5 [(buf.validate.field).string = {
-      min_len: 1
-      max_len: 256
-    }];
-    // That curation's classification, verbatim, e.g. "Definitive".
-    string validity_classification = 6 [(buf.validate.field).string = {
-      min_len: 1
-      max_len: 256
-    }];
-    // The gate level the classification reads as: the gate that caps the class.
+    // Set only on a record written before `curation`, which states the curation the gate was read
+    // from in these two fields: its source, e.g. "ClinGen Gene Validity", and its classification,
+    // verbatim, e.g. "Definitive". The builder writes neither.
+    string validity_source = 5 [(buf.validate.field).string.max_len = 256];
+    string validity_classification = 6 [(buf.validate.field).string.max_len = 256];
+    // The gate level that caps the class. The builder looks it up from
+    // `curation.validity_classification` in the table `themis.svcv4.gene_disease_validity` holds; where
+    // `gate_level_rationale` is set, it is the level the agent stated.
     themis.rpc.gene_disease.GateLevel gate_level = 7 [(buf.validate.field).enum = {
       defined_only: true
       not_in: [0]
@@ -125,6 +157,14 @@ message Svcv4Classification {
       defined_only: true
       not_in: [0]
     }];
+    // The assertion the agent relies on for the entity's gene-disease validity. Unset where it relies
+    // on none.
+    Curation curation = 9;
+    // Why this gate level, in the agent's words: set exactly where the agent stated `gate_level`, and
+    // empty where the builder looked it up. The agent states the level where it relies on no
+    // curation, where the gate's table has no row for the curation's classification (GenCC's
+    // `Supportive`), and where it departs from the row.
+    string gate_level_rationale = 10 [(buf.validate.field).string.max_len = 20000];
   }
 
   // One path through a decision tree the variant was routed onto.

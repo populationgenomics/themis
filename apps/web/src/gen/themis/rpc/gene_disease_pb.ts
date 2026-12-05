@@ -1,20 +1,18 @@
-// gene_disease: the curated gene-disease entities and the gene-scoped signals, composed over ClinGen
-// validity/dosage, GenCC and PanelApp under MONDO's subclass closure.
+// gene_disease: the gene-disease validity curations of a gene as their sources state them, and the
+// gene-scoped signals, composed over ClinGen validity/dosage, GenCC and PanelApp.
 // Design: docs/design/evidence-interfaces.md.
 //
 // Modelled from:
 //   ClinGen Gene Validity, ClinGen Dosage, GenCC and PanelApp Australia (the reference tables the
-//     weekly refresh job writes): `CuratedEntity`, `GenccSubmission`, `MechanismStatement` and
+//     weekly refresh job writes): `CuratedEntity`, `ValidityAssertion`, `MechanismStatement` and
 //     `GeneScopedSignals` carry each source's own values — its classification string, its mode term,
 //     its notes, its haploinsufficiency score.
 //   HGNC complete set (the pinned copy in the reference mirror): `DescribeGeneResponse.gene_symbol`
 //     and `previous_symbols`.
-//   EBI OLS4 MONDO subclass closure: `TermRelation`.
 //   SVCv4 SM18 (the gene-disease-validity gate) and SM21 (the MDE): `GateLevel` is the ladder the gate
-//     is keyed by — docs/design/evidence-interfaces.md § "is the gene-disease relationship valid, and
-//     by what mechanism?".
-//   This interface's own design: `DescribeGeneRequest`, `DescribeGeneResponse`, `EntityResolution`
-//     and `GeneCoverage`.
+//     is keyed by, which the classification record states a level of — docs/design/evidence-interfaces.md
+//     § "is the gene-disease relationship valid, and by what mechanism?".
+//   This interface's own design: `DescribeGeneRequest`, `DescribeGeneResponse` and `GeneCoverage`.
 //
 // Auth is per the service pattern (services.md): the session token arrives as x-themis-session-token
 // metadata and resolves via themis.clients.auth; it is never a message field.
@@ -39,10 +37,10 @@ import type { JsonObject, Message } from "@bufbuild/protobuf";
  * Describes the file themis/rpc/gene_disease.proto.
  */
 export const file_themis_rpc_gene_disease: GenFile = /*@__PURE__*/
-  fileDesc("Ch10aGVtaXMvcnBjL2dlbmVfZGlzZWFzZS5wcm90bxIXdGhlbWlzLnJwYy5nZW5lX2Rpc2Vhc2UiSwoTRGVzY3JpYmVHZW5lUmVxdWVzdBIPCgdoZ25jX2lkGAEgASgJEhAKCG1vbmRvX2lkGAIgASgJSgQIAxAEUgtpbmhlcml0YW5jZSKWAwoURGVzY3JpYmVHZW5lUmVzcG9uc2USOAoIZW50aXRpZXMYASADKAsyJi50aGVtaXMucnBjLmdlbmVfZGlzZWFzZS5DdXJhdGVkRW50aXR5Ej0KCnJlc29sdXRpb24YAiABKAsyKS50aGVtaXMucnBjLmdlbmVfZGlzZWFzZS5FbnRpdHlSZXNvbHV0aW9uEj8KC2dlbmVfc2NvcGVkGAMgASgLMioudGhlbWlzLnJwYy5nZW5lX2Rpc2Vhc2UuR2VuZVNjb3BlZFNpZ25hbHMSNwoIY292ZXJhZ2UYBCABKA4yJS50aGVtaXMucnBjLmdlbmVfZGlzZWFzZS5HZW5lQ292ZXJhZ2USEwoLZ2VuZV9zeW1ib2wYBSABKAkSGAoQcHJldmlvdXNfc3ltYm9scxgGIAMoCRIkCgNyYXcYDyABKAsyFy5nb29nbGUucHJvdG9idWYuU3RydWN0EjYKCnByb3ZlbmFuY2UYECADKAsyIi50aGVtaXMuZXZpZGVuY2UubW9kZWxzLlByb3ZlbmFuY2Ui2AIKDUN1cmF0ZWRFbnRpdHkSDgoGc291cmNlGAEgASgJEhUKDWRpc2Vhc2VfbGFiZWwYAiABKAkSEAoIbW9uZG9faWQYAyABKAkSGAoQaW5oZXJpdGFuY2VfdGVybRgFIAEoCRIfChd2YWxpZGl0eV9jbGFzc2lmaWNhdGlvbhgGIAEoCRI2CgpnYXRlX2xldmVsGAcgASgOMiIudGhlbWlzLnJwYy5nZW5lX2Rpc2Vhc2UuR2F0ZUxldmVsEj0KC3N1Ym1pc3Npb25zGAggAygLMigudGhlbWlzLnJwYy5nZW5lX2Rpc2Vhc2UuR2VuY2NTdWJtaXNzaW9uEkkKFG1lY2hhbmlzbV9zdGF0ZW1lbnRzGAkgAygLMisudGhlbWlzLnJwYy5nZW5lX2Rpc2Vhc2UuTWVjaGFuaXNtU3RhdGVtZW50SgQIBBAFUgtpbmhlcml0YW5jZSJdCg9HZW5jY1N1Ym1pc3Npb24SEQoJc3VibWl0dGVyGAEgASgJEh8KF3ZhbGlkaXR5X2NsYXNzaWZpY2F0aW9uGAIgASgJEhYKDm1lY2hhbmlzbV9ub3RlGAMgASgJIuMBChBFbnRpdHlSZXNvbHV0aW9uEhoKEnJlcXVlc3RlZF9tb25kb19pZBgBIAEoCRIQCghtb25kb19pZBgDIAEoCRI3CghyZWxhdGlvbhgFIAEoDjIlLnRoZW1pcy5ycGMuZ2VuZV9kaXNlYXNlLlRlcm1SZWxhdGlvbhI4CghlbnRpdGllcxgGIAMoCzImLnRoZW1pcy5ycGMuZ2VuZV9kaXNlYXNlLkN1cmF0ZWRFbnRpdHlKBAgCEANKBAgEEAVSFXJlcXVlc3RlZF9pbmhlcml0YW5jZVILaW5oZXJpdGFuY2UigAIKEUdlbmVTY29wZWRTaWduYWxzEiUKGGhhcGxvaW5zdWZmaWNpZW5jeV9zY29yZRgBIAEoBUgAiAEBEh0KFW1vZGVfb2ZfcGF0aG9nZW5pY2l0eRgCIAEoCRIbChNtb2RlX29mX2luaGVyaXRhbmNlGAMgASgJEkkKFG1lY2hhbmlzbV9zdGF0ZW1lbnRzGAQgAygLMisudGhlbWlzLnJwYy5nZW5lX2Rpc2Vhc2UuTWVjaGFuaXNtU3RhdGVtZW50EiAKGHNvdXJjZXNfaG9sZGluZ190aGVfZ2VuZRgFIAMoCUIbChlfaGFwbG9pbnN1ZmZpY2llbmN5X3Njb3JlIkMKEk1lY2hhbmlzbVN0YXRlbWVudBIOCgZzb3VyY2UYASABKAkSDwoHY29udGV4dBgCIAEoCRIMCgR0ZXh0GAMgASgJKtABCglHYXRlTGV2ZWwSGgoWR0FURV9MRVZFTF9VTlNQRUNJRklFRBAAEhkKFUdBVEVfTEVWRUxfREVGSU5JVElWRRABEhUKEUdBVEVfTEVWRUxfU1RST05HEAISFwoTR0FURV9MRVZFTF9NT0RFUkFURRADEhYKEkdBVEVfTEVWRUxfTElNSVRFRBAEEiAKHEdBVEVfTEVWRUxfTEVTU19USEFOX0xJTUlURUQQBRIiCh5HQVRFX0xFVkVMX0RJU1BVVEVEX09SX1JFRlVURUQQBipjCgxUZXJtUmVsYXRpb24SHQoZVEVSTV9SRUxBVElPTl9VTlNQRUNJRklFRBAAEhYKElRFUk1fUkVMQVRJT05fU0FNRRABEhwKGFRFUk1fUkVMQVRJT05fREVTQ0VOREFOVBACKosBCgxHZW5lQ292ZXJhZ2USHQoZR0VORV9DT1ZFUkFHRV9VTlNQRUNJRklFRBAAEhkKFUdFTkVfQ09WRVJBR0VfQ1VSQVRFRBABEicKI0dFTkVfQ09WRVJBR0VfTk9fVkFMSURJVFlfQVNTRVJUSU9OEAISGAoUR0VORV9DT1ZFUkFHRV9BQlNFTlQQAzKBAQoLR2VuZURpc2Vhc2UScgoMRGVzY3JpYmVHZW5lEiwudGhlbWlzLnJwYy5nZW5lX2Rpc2Vhc2UuRGVzY3JpYmVHZW5lUmVxdWVzdBotLnRoZW1pcy5ycGMuZ2VuZV9kaXNlYXNlLkRlc2NyaWJlR2VuZVJlc3BvbnNlIgWitRgBA2IGcHJvdG8z", [file_google_protobuf_struct, file_themis_evidence_models_evidence, file_themis_rpc_sandbox_options]);
+  fileDesc("Ch10aGVtaXMvcnBjL2dlbmVfZGlzZWFzZS5wcm90bxIXdGhlbWlzLnJwYy5nZW5lX2Rpc2Vhc2UiSQoTRGVzY3JpYmVHZW5lUmVxdWVzdBIPCgdoZ25jX2lkGAEgASgJSgQIAhADSgQIAxAEUghtb25kb19pZFILaW5oZXJpdGFuY2Ui6QIKFERlc2NyaWJlR2VuZVJlc3BvbnNlEjgKCGVudGl0aWVzGAEgAygLMiYudGhlbWlzLnJwYy5nZW5lX2Rpc2Vhc2UuQ3VyYXRlZEVudGl0eRI/CgtnZW5lX3Njb3BlZBgDIAEoCzIqLnRoZW1pcy5ycGMuZ2VuZV9kaXNlYXNlLkdlbmVTY29wZWRTaWduYWxzEjcKCGNvdmVyYWdlGAQgASgOMiUudGhlbWlzLnJwYy5nZW5lX2Rpc2Vhc2UuR2VuZUNvdmVyYWdlEhMKC2dlbmVfc3ltYm9sGAUgASgJEhgKEHByZXZpb3VzX3N5bWJvbHMYBiADKAkSJAoDcmF3GA8gASgLMhcuZ29vZ2xlLnByb3RvYnVmLlN0cnVjdBI2Cgpwcm92ZW5hbmNlGBAgAygLMiIudGhlbWlzLmV2aWRlbmNlLm1vZGVscy5Qcm92ZW5hbmNlSgQIAhADUgpyZXNvbHV0aW9uIsQCCg1DdXJhdGVkRW50aXR5Eg4KBnNvdXJjZRgBIAEoCRIVCg1kaXNlYXNlX2xhYmVsGAIgASgJEhAKCG1vbmRvX2lkGAMgASgJEhgKEGluaGVyaXRhbmNlX3Rlcm0YBSABKAkSSQoUbWVjaGFuaXNtX3N0YXRlbWVudHMYCSADKAsyKy50aGVtaXMucnBjLmdlbmVfZGlzZWFzZS5NZWNoYW5pc21TdGF0ZW1lbnQSPgoKYXNzZXJ0aW9ucxgKIAMoCzIqLnRoZW1pcy5ycGMuZ2VuZV9kaXNlYXNlLlZhbGlkaXR5QXNzZXJ0aW9uSgQIBBAFSgQIBhAHSgQIBxAISgQICBAJUgtpbmhlcml0YW5jZVIXdmFsaWRpdHlfY2xhc3NpZmljYXRpb25SCmdhdGVfbGV2ZWxSC3N1Ym1pc3Npb25zIncKEVZhbGlkaXR5QXNzZXJ0aW9uEhEKCXN1Ym1pdHRlchgBIAEoCRIfChd2YWxpZGl0eV9jbGFzc2lmaWNhdGlvbhgCIAEoCRIWCg5hc3NlcnRpb25fZGF0ZRgDIAEoCRIWCg5tZWNoYW5pc21fbm90ZRgEIAEoCSKAAgoRR2VuZVNjb3BlZFNpZ25hbHMSJQoYaGFwbG9pbnN1ZmZpY2llbmN5X3Njb3JlGAEgASgFSACIAQESHQoVbW9kZV9vZl9wYXRob2dlbmljaXR5GAIgASgJEhsKE21vZGVfb2ZfaW5oZXJpdGFuY2UYAyABKAkSSQoUbWVjaGFuaXNtX3N0YXRlbWVudHMYBCADKAsyKy50aGVtaXMucnBjLmdlbmVfZGlzZWFzZS5NZWNoYW5pc21TdGF0ZW1lbnQSIAoYc291cmNlc19ob2xkaW5nX3RoZV9nZW5lGAUgAygJQhsKGV9oYXBsb2luc3VmZmljaWVuY3lfc2NvcmUiQwoSTWVjaGFuaXNtU3RhdGVtZW50Eg4KBnNvdXJjZRgBIAEoCRIPCgdjb250ZXh0GAIgASgJEgwKBHRleHQYAyABKAkq0AEKCUdhdGVMZXZlbBIaChZHQVRFX0xFVkVMX1VOU1BFQ0lGSUVEEAASGQoVR0FURV9MRVZFTF9ERUZJTklUSVZFEAESFQoRR0FURV9MRVZFTF9TVFJPTkcQAhIXChNHQVRFX0xFVkVMX01PREVSQVRFEAMSFgoSR0FURV9MRVZFTF9MSU1JVEVEEAQSIAocR0FURV9MRVZFTF9MRVNTX1RIQU5fTElNSVRFRBAFEiIKHkdBVEVfTEVWRUxfRElTUFVURURfT1JfUkVGVVRFRBAGKosBCgxHZW5lQ292ZXJhZ2USHQoZR0VORV9DT1ZFUkFHRV9VTlNQRUNJRklFRBAAEhkKFUdFTkVfQ09WRVJBR0VfQ1VSQVRFRBABEicKI0dFTkVfQ09WRVJBR0VfTk9fVkFMSURJVFlfQVNTRVJUSU9OEAISGAoUR0VORV9DT1ZFUkFHRV9BQlNFTlQQAzKBAQoLR2VuZURpc2Vhc2UScgoMRGVzY3JpYmVHZW5lEiwudGhlbWlzLnJwYy5nZW5lX2Rpc2Vhc2UuRGVzY3JpYmVHZW5lUmVxdWVzdBotLnRoZW1pcy5ycGMuZ2VuZV9kaXNlYXNlLkRlc2NyaWJlR2VuZVJlc3BvbnNlIgWitRgBA2IGcHJvdG8z", [file_google_protobuf_struct, file_themis_evidence_models_evidence, file_themis_rpc_sandbox_options]);
 
 /**
- * The gene to describe, and optionally the disease term to resolve against its curations.
+ * The gene to describe. The request names no disease, and the rpc matches none.
  *
  * @generated from message themis.rpc.gene_disease.DescribeGeneRequest
  */
@@ -57,17 +55,6 @@ export type DescribeGeneRequest = Message<"themis.rpc.gene_disease.DescribeGeneR
    * @generated from field: string hgnc_id = 1;
    */
   hgncId: string;
-
-  /**
-   * The entity's disease term, as a MONDO curie ("MONDO:" and seven digits). Optional: unset returns
-   * the gene's curated records and resolves nothing. Set, the rpc resolves it against them under
-   * MONDO's own subsumption: the requested term's own curations decide wherever the gene is curated
-   * for that term, and only where it is not do the curations of one subclass descendant of it
-   * resolve. A free-text condition is not accepted (evidence-interfaces.md §gene_disease).
-   *
-   * @generated from field: string mondo_id = 2;
-   */
-  mondoId: string;
 };
 
 /**
@@ -84,24 +71,18 @@ export const DescribeGeneRequestSchema: GenMessage<DescribeGeneRequest> = /*@__P
  */
 export type DescribeGeneResponse = Message<"themis.rpc.gene_disease.DescribeGeneResponse"> & {
   /**
-   * Every gene-disease validity assertion the tables carry for the gene, one element per (source,
-   * disease term, the source's mode term). Reduced across nothing and selected from by nothing: which
-   * curated record describes the entity a presentation belongs to is the analyst's call (SM21), and
-   * the level the gate reads is that record's, not the gene's (SM18). Empty is a real answer — see
+   * Every gene-disease validity record the tables carry for the gene, on every disease term the
+   * gene is curated under: one element per (source, disease term, the source's mode term), holding
+   * each assertion the source states for it. Reduced across nothing, selected from by nothing and
+   * compared with no disease: a record's term can be the term of the entity being classified or any
+   * other term the gene is curated under, and nothing here states how two terms are related. Which
+   * assertion bears on that entity, its disease and its mode, is the analyst's call (SM21), and the
+   * gate reads the validity of that entity, not the gene's (SM18). Empty is a real answer — see
    * `coverage`.
    *
    * @generated from field: repeated themis.rpc.gene_disease.CuratedEntity entities = 1;
    */
   entities: CuratedEntity[];
-
-  /**
-   * Set when the request named a MONDO id and the gene carries records to resolve it against: the
-   * ones on the term it names, and how. A named term the curations do not settle is the rpc's
-   * FAILED_PRECONDITION, never an empty field; a gene with no curated record at all is `coverage`.
-   *
-   * @generated from field: themis.rpc.gene_disease.EntityResolution resolution = 2;
-   */
-  resolution?: EntityResolution | undefined;
 
   /**
    * @generated from field: themis.rpc.gene_disease.GeneScopedSignals gene_scoped = 3;
@@ -149,7 +130,7 @@ export type DescribeGeneResponse = Message<"themis.rpc.gene_disease.DescribeGene
   previousSymbols: string[];
 
   /**
-   * the per-source rows (ClinGen, GenCC, each PanelApp panel, the MONDO closure)
+   * the per-source rows (ClinGen, GenCC, each PanelApp panel)
    *
    * @generated from field: google.protobuf.Struct raw = 15;
    */
@@ -171,8 +152,8 @@ export const DescribeGeneResponseSchema: GenMessage<DescribeGeneResponse> = /*@_
   messageDesc(file_themis_rpc_gene_disease, 1);
 
 /**
- * One source's validity assertion for one (MONDO term, the source's mode term): the record the GDV
- * gate reads, once the analyst has decided it describes the entity being classified.
+ * One source's record for one (MONDO term, the source's mode term), with every assertion the source
+ * states for it.
  *
  * @generated from message themis.rpc.gene_disease.CuratedEntity
  */
@@ -192,7 +173,9 @@ export type CuratedEntity = Message<"themis.rpc.gene_disease.CuratedEntity"> & {
   diseaseLabel: string;
 
   /**
-   * the MONDO term curated, which the label is one alias of
+   * The MONDO term curated, which the label is one alias of, as the source's table writes it. The
+   * tables are refreshed weekly and are checked against no MONDO release, so the term can be one
+   * that MONDO has since retired.
    *
    * @generated from field: string mondo_id = 3;
    */
@@ -209,34 +192,23 @@ export type CuratedEntity = Message<"themis.rpc.gene_disease.CuratedEntity"> & {
   inheritanceTerm: string;
 
   /**
-   * The source's own classification: the ClinGen set, plus GenCC's `Supportive` (below `Moderate`)
-   * and its `… Evidence` spellings for the two contradicted ones. Where several of the source's
-   * assertions share this record it is the strongest on the published rank — an aggregation under a
-   * published vocabulary; GenCC's assertions are kept in `submissions`, and every source's rows in `raw`.
-   *
-   * @generated from field: string validity_classification = 6;
-   */
-  validityClassification: string;
-
-  /**
-   * @generated from field: themis.rpc.gene_disease.GateLevel gate_level = 7;
-   */
-  gateLevel: GateLevel;
-
-  /**
-   * GenCC only: one per submitter assertion behind this entity
-   *
-   * @generated from field: repeated themis.rpc.gene_disease.GenccSubmission submissions = 8;
-   */
-  submissions: GenccSubmission[];
-
-  /**
    * The free-text mechanism narratives this entity's submitters supply (GenCC submitted_as_notes).
    * Entity-scoped; PanelApp's panel-level comments are in gene_scoped.mechanism_statements.
    *
    * @generated from field: repeated themis.rpc.gene_disease.MechanismStatement mechanism_statements = 9;
    */
   mechanismStatements: MechanismStatement[];
+
+  /**
+   * Every assertion the source states for this record, each as the source states it and in the
+   * order of the source's table, which is not an order in time; never empty, and reduced to no one
+   * of them. GenCC files one row per submitter, and its submitters can disagree. ClinGen files one
+   * row per curation, so a ClinGen record holds more than one assertion only where ClinGen's table
+   * carries its term and mode more than once. `raw` has each row whole.
+   *
+   * @generated from field: repeated themis.rpc.gene_disease.ValidityAssertion assertions = 10;
+   */
+  assertions: ValidityAssertion[];
 };
 
 /**
@@ -247,81 +219,51 @@ export const CuratedEntitySchema: GenMessage<CuratedEntity> = /*@__PURE__*/
   messageDesc(file_themis_rpc_gene_disease, 2);
 
 /**
- * One GenCC submitter's own assertion behind a CuratedEntity, unreduced.
+ * One assertion of gene-disease validity as its source states it: a ClinGen curation, or one GenCC
+ * submitter's submission.
  *
- * @generated from message themis.rpc.gene_disease.GenccSubmission
+ * @generated from message themis.rpc.gene_disease.ValidityAssertion
  */
-export type GenccSubmission = Message<"themis.rpc.gene_disease.GenccSubmission"> & {
+export type ValidityAssertion = Message<"themis.rpc.gene_disease.ValidityAssertion"> & {
   /**
+   * GenCC: the submitter (`submitter_title`). Empty on a ClinGen assertion.
+   *
    * @generated from field: string submitter = 1;
    */
   submitter: string;
 
   /**
-   * this submitter's own classification, unreduced
+   * The classification, verbatim: the ClinGen set, plus GenCC's `Supportive` and its `… Evidence`
+   * spellings for the two contradicted ones.
    *
    * @generated from field: string validity_classification = 2;
    */
   validityClassification: string;
 
   /**
-   * its submitted_as_notes, empty where the submission carries none
+   * The date the source states for the assertion, verbatim: ClinGen's `CLASSIFICATION DATE`
+   * ("2024-04-26T18:00:00.000Z"), or GenCC's `submitted_as_date`, which its submitters write in
+   * several forms ("2018-03-30 13:31:56", "2024-08-29T00:00:00.000000Z", "2021-09-14"). Empty where
+   * the source's row states none.
    *
-   * @generated from field: string mechanism_note = 3;
+   * @generated from field: string assertion_date = 3;
+   */
+  assertionDate: string;
+
+  /**
+   * GenCC: its submitted_as_notes, empty where the submission carries none
+   *
+   * @generated from field: string mechanism_note = 4;
    */
   mechanismNote: string;
 };
 
 /**
- * Describes the message themis.rpc.gene_disease.GenccSubmission.
- * Use `create(GenccSubmissionSchema)` to create a new message.
+ * Describes the message themis.rpc.gene_disease.ValidityAssertion.
+ * Use `create(ValidityAssertionSchema)` to create a new message.
  */
-export const GenccSubmissionSchema: GenMessage<GenccSubmission> = /*@__PURE__*/
+export const ValidityAssertionSchema: GenMessage<ValidityAssertion> = /*@__PURE__*/
   messageDesc(file_themis_rpc_gene_disease, 3);
-
-/**
- * Which of the gene's curated terms the requested MONDO id names, its records, and how the two terms
- * relate.
- *
- * @generated from message themis.rpc.gene_disease.EntityResolution
- */
-export type EntityResolution = Message<"themis.rpc.gene_disease.EntityResolution"> & {
-  /**
-   * @generated from field: string requested_mondo_id = 1;
-   */
-  requestedMondoId: string;
-
-  /**
-   * the curated term: the requested one, or a descendant of it
-   *
-   * @generated from field: string mondo_id = 3;
-   */
-  mondoId: string;
-
-  /**
-   * @generated from field: themis.rpc.gene_disease.TermRelation relation = 5;
-   */
-  relation: TermRelation;
-
-  /**
-   * Every record on the curated term, under every mode and from every source, so a caller reads them
-   * without re-filtering `entities`, which still carries the gene's other terms. Which of them
-   * describes the entity being classified, its mode above all, is the analyst's call, read off each
-   * record's `inheritance_term`. Where both sources carry a mode the classifications are each
-   * source's own: SM18's gate names the ClinGen gene-disease validity framework, and GenCC (which
-   * aggregates a ClinGen submission of its own) fills in where ClinGen has not curated.
-   *
-   * @generated from field: repeated themis.rpc.gene_disease.CuratedEntity entities = 6;
-   */
-  entities: CuratedEntity[];
-};
-
-/**
- * Describes the message themis.rpc.gene_disease.EntityResolution.
- * Use `create(EntityResolutionSchema)` to create a new message.
- */
-export const EntityResolutionSchema: GenMessage<EntityResolution> = /*@__PURE__*/
-  messageDesc(file_themis_rpc_gene_disease, 4);
 
 /**
  * Signals curated for the gene rather than for any one of its entities.
@@ -374,7 +316,7 @@ export type GeneScopedSignals = Message<"themis.rpc.gene_disease.GeneScopedSigna
  * Use `create(GeneScopedSignalsSchema)` to create a new message.
  */
 export const GeneScopedSignalsSchema: GenMessage<GeneScopedSignals> = /*@__PURE__*/
-  messageDesc(file_themis_rpc_gene_disease, 5);
+  messageDesc(file_themis_rpc_gene_disease, 4);
 
 /**
  * One free-text mechanism narrative, with the source and the scope it was filed under.
@@ -409,18 +351,21 @@ export type MechanismStatement = Message<"themis.rpc.gene_disease.MechanismState
  * Use `create(MechanismStatementSchema)` to create a new message.
  */
 export const MechanismStatementSchema: GenMessage<MechanismStatement> = /*@__PURE__*/
-  messageDesc(file_themis_rpc_gene_disease, 6);
+  messageDesc(file_themis_rpc_gene_disease, 5);
 
 /**
- * The gate level a validity classification reads as. Not the classification vocabulary: four of the
- * published classifications are not gate levels, so this is the value themis.svcv4.classify takes —
- * never re-derive it from the classification by hand.
+ * The levels the gene-disease-validity gate is keyed by, which are the levels of ClinGen's framework
+ * (SM18). Not the classification vocabulary: the sources publish classifications that name no level
+ * here (`No Known Disease Relationship`, `Disputed`, `Refuted`, GenCC's `Supportive`). No message of
+ * this rpc carries a level. `themis.svcv4.gene_disease_validity` holds the table from a classification
+ * to its level, which has no row for `Supportive`, and the SVCv4 classification record states the
+ * level its class was capped by (`Svcv4Classification.Entity.gate_level`).
  *
  * @generated from enum themis.rpc.gene_disease.GateLevel
  */
 export enum GateLevel {
   /**
-   * no entity carries it: a curated classification always maps to one of the six below
+   * no level
    *
    * @generated from enum value: GATE_LEVEL_UNSPECIFIED = 0;
    */
@@ -464,38 +409,6 @@ export const GateLevelSchema: GenEnum<GateLevel> = /*@__PURE__*/
   enumDesc(file_themis_rpc_gene_disease, 0);
 
 /**
- * How the curated term relates to the one the request named.
- *
- * @generated from enum themis.rpc.gene_disease.TermRelation
- */
-export enum TermRelation {
-  /**
-   * @generated from enum value: TERM_RELATION_UNSPECIFIED = 0;
-   */
-  UNSPECIFIED = 0,
-
-  /**
-   * the curated term is the requested one
-   *
-   * @generated from enum value: TERM_RELATION_SAME = 1;
-   */
-  SAME = 1,
-
-  /**
-   * the curated term is a MONDO subclass descendant of it
-   *
-   * @generated from enum value: TERM_RELATION_DESCENDANT = 2;
-   */
-  DESCENDANT = 2,
-}
-
-/**
- * Describes the enum themis.rpc.gene_disease.TermRelation.
- */
-export const TermRelationSchema: GenEnum<TermRelation> = /*@__PURE__*/
-  enumDesc(file_themis_rpc_gene_disease, 1);
-
-/**
  * Whether the gene carries a curated entity, and which of the two absences it is in when it does
  * not: a gene no reference table holds and a gene they hold with no validity assertion are
  * different facts about the gene, neither readable as the other. Every value is an answer about a
@@ -536,30 +449,26 @@ export enum GeneCoverage {
  * Describes the enum themis.rpc.gene_disease.GeneCoverage.
  */
 export const GeneCoverageSchema: GenEnum<GeneCoverage> = /*@__PURE__*/
-  enumDesc(file_themis_rpc_gene_disease, 2);
+  enumDesc(file_themis_rpc_gene_disease, 1);
 
 /**
  * @generated from service themis.rpc.gene_disease.GeneDisease
  */
 export const GeneDisease: GenService<{
   /**
-   * ClinGen validity/dosage + GenCC + PanelApp AU, keyed under MONDO's subclass closure.
-   * Lists every gene-disease record curated for the gene: one element per (source, MONDO term, the
-   * source's mode term) a curator asserts, with its label, its mode term verbatim, its classification
-   * on the published rank, the gate level that classification reads as, its mechanism narratives and
-   * its source. Where a source states one record several times — GenCC files one row per submitter —
-   * they reduce to its strongest classification on the published rank, an aggregation under a fixed
-   * vocabulary, with each assertion kept. Across records the rpc reduces nothing and selects nothing:
-   * which record describes the entity a presentation belongs to, its mode included, is the analyst's
-   * call (SM21), and the level the gate reads is that record's, not the gene's (SM18). Name the
-   * entity's disease term as `mondo_id` and the rpc resolves it: the requested term's own curations
-   * decide wherever the gene is curated for that term, and only where it is not do the curations of
-   * a MONDO subclass descendant of it resolve. It answers with every record on that one term, under
-   * every mode, and FAILED_PRECONDITION where several distinct curated terms sit under the requested
-   * one or none does — never the nearest. A gene the tables do not carry and a gene they carry with no
-   * validity assertion are distinct answers (`coverage`). Classification, gate level, mode term and
-   * mechanism narratives are per record; the haploinsufficiency score, the gain-of-function veto and
-   * PanelApp's mode of inheritance are per gene. `gene_symbol` names the gene the answer is for and
+   * ClinGen validity/dosage + GenCC + PanelApp AU, keyed by HGNC id.
+   * Lists every gene-disease record curated for the gene, on every disease term: one element per
+   * (source, MONDO term, the source's mode term) a curator asserts, with its label, its mode term
+   * verbatim, its mechanism narratives, its source, and each assertion the source states for it —
+   * GenCC files one row per submitter — with that assertion's own classification and date. The rpc
+   * reduces nothing, selects nothing, takes no disease to match and states no gate level: which
+   * assertion bears on the entity a presentation belongs to, its disease and its mode included, is
+   * the analyst's call (SM21), and the gate reads the validity of that entity, not the gene's (SM18).
+   * A gene the tables do not carry and a gene they carry with no validity assertion are distinct
+   * answers (`coverage`). The mode term and the mechanism narratives are per record, the
+   * classification and the date per assertion; the haploinsufficiency score, the gain-of-function
+   * veto and PanelApp's mode of inheritance are per gene.
+   * `gene_symbol` names the gene the answer is for and
    * `previous_symbols` lists the symbols HGNC approved for it earlier that name no other gene.
    * Check the symbol of the gene meant against both, since an id that names another gene answers
    * with that gene's records. If the caller's symbol equals `gene_symbol` or is among

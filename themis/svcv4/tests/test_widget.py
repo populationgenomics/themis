@@ -11,7 +11,18 @@ import pytest
 
 from themis.evidence.models import evidence_pb2
 from themis.rpc import gene_disease_pb2
-from themis.svcv4 import builders, classify, data, observations, provenance, reference, scoring, splice_tree, widget
+from themis.svcv4 import (
+    builders,
+    classify,
+    data,
+    gene_disease_validity,
+    observations,
+    provenance,
+    reference,
+    scoring,
+    splice_tree,
+    widget,
+)
 from themis.svcv4.models import svcv4_pb2
 from themis.svcv4.tests import widget_cases
 from themis.widgets import ownership
@@ -22,6 +33,7 @@ D = decimal.Decimal
 SCORED = svcv4_pb2.ASSESSMENT_STATUS_SCORED
 NO_DATA = svcv4_pb2.ASSESSMENT_STATUS_NO_DATA
 _missense = widget_cases.missense
+_curation = widget_cases.curation
 _routing = widget_cases.routing
 _annotations = widget_cases.code_annotations
 _built = widget_cases.built
@@ -61,7 +73,7 @@ def test_the_codes_are_the_ones_the_paths_taken_admit_in_the_reference_s_order(r
             nul_prd=D('6'), mechanism=scoring.MechanismLevel.ESTABLISHED, exon=scoring.ExonRelevance.ALL
         ),
         independent_codes=[classify.IndependentCode('POP_FRQ', D('0.0'))],
-        gate_level=gene_disease_pb2.GATE_LEVEL_DEFINITIVE,
+        validity=gene_disease_validity.CuratedLevel(_curation('Definitive')),
     )
     null_arm = _built(ref, nonsense)
     assert {code.family for code in null_arm.codes} & {'CDS', 'MIS', 'SPL'} == set()
@@ -206,7 +218,9 @@ def test_the_record_reports_no_class_where_an_open_value_lands_elsewhere(ref: re
 
 
 def test_a_terminal_gate_is_a_class_of_its_own(ref: reference.Reference) -> None:
-    payload = _built(ref, _missense(gate=gene_disease_pb2.GATE_LEVEL_LESS_THAN_LIMITED))
+    payload = _built(
+        ref, _missense(validity=gene_disease_validity.CuratedLevel(_curation('No Known Disease Relationship')))
+    )
     assert payload.tally.final_class == svcv4_pb2.CLASSIFICATION_VARIANT_IN_GENE_OF_UNCERTAIN_SIGNIFICANCE
     assert payload.tally.gate_capped
 
@@ -231,7 +245,7 @@ def test_a_whole_gene_deletion_is_reached(ref: reference.Reference) -> None:
         consequence=evidence_pb2.CONSEQUENCE_EXON_DELETION,
         evidence=builders.NullEvidence(nul_prd=D('10'), mechanism=scoring.MechanismLevel.ESTABLISHED),
         independent_codes=[classify.IndependentCode('POP_FRQ', D('0.0'))],
-        gate_level=gene_disease_pb2.GATE_LEVEL_DEFINITIVE,
+        validity=gene_disease_validity.CuratedLevel(_curation('Definitive')),
         whole_gene=True,
     )
     payload = _built(ref, inputs)
@@ -284,8 +298,9 @@ def test_the_routing_is_restated_when_its_route_or_gate_moves(ref: reference.Ref
     first = _built(ref, _missense())
     same = widget.build(ref, _missense(), committed=first)
     assert same.routing == first.routing
-    with pytest.raises(widget.AnnotationError, match='gate level changed; restate the routing'):
-        widget.build(ref, _missense(gate=gene_disease_pb2.GATE_LEVEL_STRONG), committed=first)
+    strong = _missense(validity=gene_disease_validity.CuratedLevel(_curation('Strong')))
+    with pytest.raises(widget.AnnotationError, match='gate level and curation relied on changed; restate the routing'):
+        widget.build(ref, strong, committed=first)
     with pytest.raises(widget.AnnotationError, match='paths taken changed; restate the routing'):
         widget.build(ref, _missense(splice=False), codes=_annotations(ref, _missense(splice=False)), committed=first)
 
@@ -353,7 +368,7 @@ def test_an_alternative_names_only_the_codes_the_record_lists(ref: reference.Ref
             nul_prd=D('6'), mechanism=scoring.MechanismLevel.ESTABLISHED, exon=scoring.ExonRelevance.ALL
         ),
         independent_codes=[classify.IndependentCode('POP_FRQ', D('0.0'))],
-        gate_level=gene_disease_pb2.GATE_LEVEL_DEFINITIVE,
+        validity=gene_disease_validity.CuratedLevel(_curation('Definitive')),
     )
     escape = dataclasses.replace(
         null,
@@ -637,3 +652,245 @@ def test_a_benign_observation_is_priced_only_from_a_table_the_mode_routes_to(
         return
     with pytest.raises(widget.AnnotationError, match=r'from its \w+ table, and a'):
         widget.build(ref, inputs, routing=_routing_under(mode), codes=codes)
+
+
+_BEARS = 'The curation is on Marfan syndrome itself, under the mode classified.'
+
+
+def _restated(
+    ref: reference.Reference,
+    validity: gene_disease_validity.Validity,
+    change: Callable[[svcv4_classification_pb2.Svcv4Classification.Entity], None],
+) -> svcv4_classification_pb2.Svcv4Classification:
+    """The payload under `validity`, its routing restated with `change` applied to the entity's annotation."""
+    inputs = _missense(validity=validity)
+    routing = _routing()
+    change(routing.entity)
+    return widget.build(ref, inputs, routing=routing, codes=_annotations(ref, inputs))
+
+
+def test_the_record_states_the_curation_relied_on_and_the_level_its_classification_reads_as(
+    ref: reference.Reference,
+) -> None:
+    relied_on = _curation('Moderate', source='GenCC', submitter='Submitter Y')
+    entity = _built(ref, _missense(validity=gene_disease_validity.CuratedLevel(relied_on))).routing.entity
+    assert entity.curation == Record.Curation(
+        source='GenCC',
+        submitter='Submitter Y',
+        mondo_id='MONDO:0007947',
+        disease_label='Marfan syndrome',
+        inheritance_term='AD',
+        validity_classification='Moderate',
+        rationale=_BEARS,
+    )
+    assert entity.gate_level == gene_disease_pb2.GATE_LEVEL_MODERATE
+    assert entity.gate_level_rationale == ''
+    assert (entity.validity_source, entity.validity_classification) == ('', '')
+
+
+def _give_level_reason(entity: svcv4_classification_pb2.Svcv4Classification.Entity) -> None:
+    entity.gate_level_rationale = 'The submission rests on two unrelated families and a functional study.'
+
+
+def test_a_level_stated_beside_a_curation_is_marked_as_the_agent_s_by_its_reason(ref: reference.Reference) -> None:
+    supportive = _curation('Supportive', source='GenCC', submitter='Submitter Z')
+    stated = gene_disease_validity.StatedLevel(gene_disease_pb2.GATE_LEVEL_LIMITED, supportive)
+    payload = _restated(ref, stated, _give_level_reason)
+    entity = payload.routing.entity
+    assert entity.gate_level == gene_disease_pb2.GATE_LEVEL_LIMITED
+    assert entity.gate_level_rationale == 'The submission rests on two unrelated families and a functional study.'
+    assert (entity.curation.submitter, entity.curation.validity_classification) == ('Submitter Z', 'Supportive')
+    # The stated level is the one that caps: the total is Likely pathogenic's, and Limited caps at VUS.
+    assert payload.tally.band == svcv4_pb2.CLASSIFICATION_LIKELY_PATHOGENIC
+    assert payload.tally.final_class == svcv4_pb2.CLASSIFICATION_VUS
+
+
+def _no_curation_and_a_level_reason(entity: svcv4_classification_pb2.Svcv4Classification.Entity) -> None:
+    entity.ClearField('curation')
+    entity.gate_level_rationale = 'No source curates the gene for this disease.'
+
+
+def test_an_entity_relying_on_no_curation_carries_the_stated_level_and_no_curation(ref: reference.Reference) -> None:
+    stated = gene_disease_validity.StatedLevel(gene_disease_pb2.GATE_LEVEL_MODERATE)
+    entity = _restated(ref, stated, _no_curation_and_a_level_reason).routing.entity
+    assert not entity.HasField('curation')
+    assert entity.gate_level == gene_disease_pb2.GATE_LEVEL_MODERATE
+    assert entity.gate_level_rationale == 'No source curates the gene for this disease.'
+
+
+def test_a_level_that_departs_from_the_curation_s_row_is_the_one_stated(ref: reference.Reference) -> None:
+    stated = gene_disease_validity.StatedLevel(gene_disease_pb2.GATE_LEVEL_MODERATE, _curation('Limited'))
+    entity = _restated(ref, stated, _give_level_reason).routing.entity
+    assert entity.curation.validity_classification == 'Limited'
+    assert entity.gate_level == gene_disease_pb2.GATE_LEVEL_MODERATE
+
+
+def _set_an_empty_curation(entity: svcv4_classification_pb2.Svcv4Classification.Entity) -> None:
+    entity.ClearField('curation')
+    entity.curation.SetInParent()
+    entity.gate_level_rationale = 'No source curates the gene for this disease.'
+
+
+def _no_curation_and_no_level_reason(entity: svcv4_classification_pb2.Svcv4Classification.Entity) -> None:
+    entity.ClearField('curation')
+
+
+def _no_curation_rationale(entity: svcv4_classification_pb2.Svcv4Classification.Entity) -> None:
+    entity.ClearField('curation')
+
+
+def _type_the_curation_source(entity: svcv4_classification_pb2.Svcv4Classification.Entity) -> None:
+    entity.curation.source = 'ClinGen Gene Validity'
+
+
+def _state_the_curation_in_the_fields_before_it(entity: svcv4_classification_pb2.Svcv4Classification.Entity) -> None:
+    entity.validity_source = 'ClinGen Gene Validity'
+
+
+def _nothing(_entity: svcv4_classification_pb2.Svcv4Classification.Entity) -> None:
+    pass
+
+
+@pytest.mark.parametrize(
+    ('validity', 'change', 'said'),
+    [
+        (
+            gene_disease_validity.CuratedLevel(_curation('Definitive')),
+            _no_curation_rationale,
+            'does not say why the curation relied on bears on the entity',
+        ),
+        (
+            gene_disease_validity.CuratedLevel(_curation('Definitive')),
+            _give_level_reason,
+            'gives a reason for a stated gate level',
+        ),
+        (
+            gene_disease_validity.CuratedLevel(_curation('Definitive')),
+            _type_the_curation_source,
+            'sets `curation.source`',
+        ),
+        (
+            gene_disease_validity.CuratedLevel(_curation('Definitive')),
+            _state_the_curation_in_the_fields_before_it,
+            'sets `validity_source` or `validity_classification`',
+        ),
+        (
+            gene_disease_validity.StatedLevel(gene_disease_pb2.GATE_LEVEL_MODERATE),
+            _give_level_reason,
+            "sets `curation`, and the inputs' `validity` relies on no curation",
+        ),
+        (
+            gene_disease_validity.StatedLevel(gene_disease_pb2.GATE_LEVEL_MODERATE),
+            _set_an_empty_curation,
+            "sets `curation`, and the inputs' `validity` relies on no curation",
+        ),
+        (
+            gene_disease_validity.StatedLevel(gene_disease_pb2.GATE_LEVEL_MODERATE),
+            _no_curation_and_no_level_reason,
+            'gives no reason for it',
+        ),
+        (
+            gene_disease_validity.StatedLevel(gene_disease_pb2.GATE_LEVEL_MODERATE, _curation('Limited')),
+            _nothing,
+            'gives no reason for it',
+        ),
+    ],
+    ids=[
+        'a curation, no rationale',
+        'a looked-up level, with a reason',
+        'a curation typed in the annotation',
+        'the fields a record stated a curation in before',
+        'no curation, with a rationale for one',
+        'no curation, with an empty curation',
+        'no curation, a stated level, no reason',
+        'a curation, a stated level, no reason',
+    ],
+)
+def test_an_entity_annotation_that_does_not_fit_the_validity_the_inputs_state_is_refused(
+    ref: reference.Reference,
+    validity: gene_disease_validity.Validity,
+    change: Callable[[svcv4_classification_pb2.Svcv4Classification.Entity], None],
+    said: str,
+) -> None:
+    with pytest.raises(widget.AnnotationError, match=said):
+        _restated(ref, validity, change)
+
+
+def test_the_routing_is_restated_when_the_curation_relied_on_moves_under_the_same_gate_level(
+    ref: reference.Reference,
+) -> None:
+    first = _built(ref, _missense())
+    gencc = gene_disease_validity.CuratedLevel(_curation('Definitive', source='GenCC', submitter='Submitter Y'))
+    with pytest.raises(widget.AnnotationError, match='its curation relied on changed; restate the routing'):
+        widget.build(ref, _missense(validity=gencc), committed=first)
+
+
+def test_the_routing_is_restated_when_the_same_level_stops_being_looked_up(ref: reference.Reference) -> None:
+    first = _restated(
+        ref, gene_disease_validity.StatedLevel(gene_disease_pb2.GATE_LEVEL_MODERATE), _no_curation_and_a_level_reason
+    )
+    same = widget.build(
+        ref,
+        _missense(validity=gene_disease_validity.StatedLevel(gene_disease_pb2.GATE_LEVEL_MODERATE)),
+        committed=first,
+    )
+    assert same.routing == first.routing
+    curated = gene_disease_validity.CuratedLevel(_curation('Moderate'))
+    with pytest.raises(widget.AnnotationError, match='its curation relied on changed; restate the routing'):
+        widget.build(ref, _missense(validity=curated), committed=first)
+
+
+def test_an_alternative_under_another_validity_is_scored_under_its_gate_level(ref: reference.Reference) -> None:
+    inputs = _missense()
+    limited = dataclasses.replace(inputs, validity=gene_disease_validity.CuratedLevel(_curation('Limited')))
+    payload = _built(ref, inputs, sensitivity=[widget.Alternative('the Limited curation applies', limited)])
+    assert payload.tally.final_class == svcv4_pb2.CLASSIFICATION_LIKELY_PATHOGENIC
+    assert payload.sensitivity[0].tally.final_class == svcv4_pb2.CLASSIFICATION_VUS
+    assert payload.sensitivity[0].tally.gate_capped
+
+
+def _as_written_before_the_curation_field(
+    payload: svcv4_classification_pb2.Svcv4Classification,
+) -> svcv4_classification_pb2.Svcv4Classification:
+    """`payload` with its entity in the shape a record had before `curation`: the source and the classification."""
+    earlier = Record()
+    earlier.CopyFrom(payload)
+    entity = earlier.routing.entity
+    entity.validity_source = entity.curation.source
+    entity.validity_classification = entity.curation.validity_classification
+    entity.ClearField('curation')
+    return earlier
+
+
+def test_a_record_written_before_the_curation_field_still_passes_its_rules(ref: reference.Reference) -> None:
+    earlier = _as_written_before_the_curation_field(_built(ref, _missense()))
+    assert not earlier.routing.entity.HasField('curation')
+    protovalidate.validate(earlier)
+
+
+def test_a_routing_carried_from_a_record_written_before_the_curation_field_is_refused(
+    ref: reference.Reference,
+) -> None:
+    earlier = _as_written_before_the_curation_field(_built(ref, _missense()))
+    with pytest.raises(widget.AnnotationError, match='its curation relied on changed; restate the routing'):
+        widget.build(ref, _missense(), committed=earlier)
+
+
+def test_a_routing_carried_from_a_record_written_before_the_curation_field_is_refused_under_a_stated_level(
+    ref: reference.Reference,
+) -> None:
+    # The earlier record reads "ClinGen Gene Validity: Definitive"; carried, it would draw that beside a level the
+    # agent now states with no curation and no reason.
+    earlier = _as_written_before_the_curation_field(_built(ref, _missense()))
+    stated = gene_disease_validity.StatedLevel(gene_disease_pb2.GATE_LEVEL_DEFINITIVE)
+    with pytest.raises(widget.AnnotationError, match='its basis of the gate level changed; restate the routing'):
+        widget.build(ref, _missense(validity=stated), committed=earlier)
+
+
+def test_a_rebuild_over_a_record_written_before_the_curation_field_states_the_curation(
+    ref: reference.Reference,
+) -> None:
+    earlier = _as_written_before_the_curation_field(_built(ref, _missense()))
+    entity = widget.build(ref, _missense(), routing=_routing(), committed=earlier).routing.entity
+    assert entity.curation.validity_classification == 'Definitive'
+    assert (entity.validity_source, entity.validity_classification) == ('', '')

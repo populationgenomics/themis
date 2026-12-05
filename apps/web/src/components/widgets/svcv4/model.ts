@@ -626,3 +626,24 @@ const GATE_LEVELS: ReadonlyMap<GateLevel, string> = new Map([
 export function gateLevelLabel(value: GateLevel): string {
   return GATE_LEVELS.get(value) ?? "unknown";
 }
+
+/** What the record states the entity's gate level to rest on: the curation the agent relies on, no
+ *  curation where the agent stated the level with its reason, or the source and the classification
+ *  of a record written before `curation`. Raises on an entity that states none of them, which the
+ *  builder does not write. */
+export function gateBasis(entity: Svcv4Classification_Entity): string {
+  const { curation } = entity;
+  if (curation !== undefined) {
+    const source = [curation.source, curation.submitter]
+      .filter((part) => part)
+      .join(", ");
+    return `${source}: ${curation.validityClassification}`;
+  }
+  if (entity.gateLevelRationale !== "") return "No curation relied on";
+  if (entity.validitySource === "" || entity.validityClassification === "") {
+    throw new Error(
+      "the entity states no curation and no reason for its gate level",
+    );
+  }
+  return `${entity.validitySource}: ${entity.validityClassification}`;
+}

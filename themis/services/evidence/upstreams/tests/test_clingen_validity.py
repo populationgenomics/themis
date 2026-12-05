@@ -108,6 +108,14 @@ def test_a_curation_carries_the_entity_key_and_a_gateable_classification() -> No
         assert gene_disease_validity.gate_level(curation.classification)
 
 
+def test_a_curation_keeps_the_classification_date_clingen_states() -> None:
+    result = _table().lookup('HGNC:47')  # ABCB6
+    assert result is not None
+    assert {(c.mondo_id, c.classification_date) for c in result.curations} >= {
+        ('MONDO:0013783', '2024-04-26T18:00:00.000Z')
+    }
+
+
 def test_a_gene_curated_at_several_tiers_keeps_them_all() -> None:
     result = _table().lookup('HGNC:143')  # ACTC1: Definitive + Moderate + No Known Disease Relationship
     assert result is not None

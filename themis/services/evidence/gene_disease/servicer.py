@@ -24,15 +24,6 @@ class Servicer(gene_disease_pb2_grpc.GeneDiseaseServicer, serving.EvidenceServic
     async def _describe_gene(
         self, request: gene_disease_pb2.DescribeGeneRequest
     ) -> gene_disease_pb2.DescribeGeneResponse:
-        """DescribeGene on the accepted request: the gene by HGNC id, the disease term by ontology id or not at all.
-
-        A value that is not a MONDO curie at all would resolve against no curation and come back as
-        "the gene is curated for other terms than yours" — a statement about the curations rather than
-        about the request that produced it. A well-formed curie the ontology does not hold is not
-        caught here and answers the same way; the rpc asks MONDO about curated terms, not requested
-        ones.
-        """
+        """DescribeGene on the accepted request: the gene by HGNC id."""
         requests.require_hgnc_id('DescribeGene', request.hgnc_id)
-        if request.mondo_id:
-            requests.require_mondo_id('DescribeGene', request.mondo_id)
         return await self._backend.describe_gene(request)

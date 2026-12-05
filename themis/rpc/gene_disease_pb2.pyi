@@ -20,12 +20,6 @@ class GateLevel(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     GATE_LEVEL_LESS_THAN_LIMITED: _ClassVar[GateLevel]
     GATE_LEVEL_DISPUTED_OR_REFUTED: _ClassVar[GateLevel]
 
-class TermRelation(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
-    __slots__ = ()
-    TERM_RELATION_UNSPECIFIED: _ClassVar[TermRelation]
-    TERM_RELATION_SAME: _ClassVar[TermRelation]
-    TERM_RELATION_DESCENDANT: _ClassVar[TermRelation]
-
 class GeneCoverage(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
     GENE_COVERAGE_UNSPECIFIED: _ClassVar[GeneCoverage]
@@ -39,26 +33,20 @@ GATE_LEVEL_MODERATE: GateLevel
 GATE_LEVEL_LIMITED: GateLevel
 GATE_LEVEL_LESS_THAN_LIMITED: GateLevel
 GATE_LEVEL_DISPUTED_OR_REFUTED: GateLevel
-TERM_RELATION_UNSPECIFIED: TermRelation
-TERM_RELATION_SAME: TermRelation
-TERM_RELATION_DESCENDANT: TermRelation
 GENE_COVERAGE_UNSPECIFIED: GeneCoverage
 GENE_COVERAGE_CURATED: GeneCoverage
 GENE_COVERAGE_NO_VALIDITY_ASSERTION: GeneCoverage
 GENE_COVERAGE_ABSENT: GeneCoverage
 
 class DescribeGeneRequest(_message.Message):
-    __slots__ = ("hgnc_id", "mondo_id")
+    __slots__ = ("hgnc_id",)
     HGNC_ID_FIELD_NUMBER: _ClassVar[int]
-    MONDO_ID_FIELD_NUMBER: _ClassVar[int]
     hgnc_id: str
-    mondo_id: str
-    def __init__(self, hgnc_id: _Optional[str] = ..., mondo_id: _Optional[str] = ...) -> None: ...
+    def __init__(self, hgnc_id: _Optional[str] = ...) -> None: ...
 
 class DescribeGeneResponse(_message.Message):
-    __slots__ = ("entities", "resolution", "gene_scoped", "coverage", "gene_symbol", "previous_symbols", "raw", "provenance")
+    __slots__ = ("entities", "gene_scoped", "coverage", "gene_symbol", "previous_symbols", "raw", "provenance")
     ENTITIES_FIELD_NUMBER: _ClassVar[int]
-    RESOLUTION_FIELD_NUMBER: _ClassVar[int]
     GENE_SCOPED_FIELD_NUMBER: _ClassVar[int]
     COVERAGE_FIELD_NUMBER: _ClassVar[int]
     GENE_SYMBOL_FIELD_NUMBER: _ClassVar[int]
@@ -66,56 +54,41 @@ class DescribeGeneResponse(_message.Message):
     RAW_FIELD_NUMBER: _ClassVar[int]
     PROVENANCE_FIELD_NUMBER: _ClassVar[int]
     entities: _containers.RepeatedCompositeFieldContainer[CuratedEntity]
-    resolution: EntityResolution
     gene_scoped: GeneScopedSignals
     coverage: GeneCoverage
     gene_symbol: str
     previous_symbols: _containers.RepeatedScalarFieldContainer[str]
     raw: _struct_pb2.Struct
     provenance: _containers.RepeatedCompositeFieldContainer[_evidence_pb2.Provenance]
-    def __init__(self, entities: _Optional[_Iterable[_Union[CuratedEntity, _Mapping]]] = ..., resolution: _Optional[_Union[EntityResolution, _Mapping]] = ..., gene_scoped: _Optional[_Union[GeneScopedSignals, _Mapping]] = ..., coverage: _Optional[_Union[GeneCoverage, str]] = ..., gene_symbol: _Optional[str] = ..., previous_symbols: _Optional[_Iterable[str]] = ..., raw: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., provenance: _Optional[_Iterable[_Union[_evidence_pb2.Provenance, _Mapping]]] = ...) -> None: ...
+    def __init__(self, entities: _Optional[_Iterable[_Union[CuratedEntity, _Mapping]]] = ..., gene_scoped: _Optional[_Union[GeneScopedSignals, _Mapping]] = ..., coverage: _Optional[_Union[GeneCoverage, str]] = ..., gene_symbol: _Optional[str] = ..., previous_symbols: _Optional[_Iterable[str]] = ..., raw: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., provenance: _Optional[_Iterable[_Union[_evidence_pb2.Provenance, _Mapping]]] = ...) -> None: ...
 
 class CuratedEntity(_message.Message):
-    __slots__ = ("source", "disease_label", "mondo_id", "inheritance_term", "validity_classification", "gate_level", "submissions", "mechanism_statements")
+    __slots__ = ("source", "disease_label", "mondo_id", "inheritance_term", "mechanism_statements", "assertions")
     SOURCE_FIELD_NUMBER: _ClassVar[int]
     DISEASE_LABEL_FIELD_NUMBER: _ClassVar[int]
     MONDO_ID_FIELD_NUMBER: _ClassVar[int]
     INHERITANCE_TERM_FIELD_NUMBER: _ClassVar[int]
-    VALIDITY_CLASSIFICATION_FIELD_NUMBER: _ClassVar[int]
-    GATE_LEVEL_FIELD_NUMBER: _ClassVar[int]
-    SUBMISSIONS_FIELD_NUMBER: _ClassVar[int]
     MECHANISM_STATEMENTS_FIELD_NUMBER: _ClassVar[int]
+    ASSERTIONS_FIELD_NUMBER: _ClassVar[int]
     source: str
     disease_label: str
     mondo_id: str
     inheritance_term: str
-    validity_classification: str
-    gate_level: GateLevel
-    submissions: _containers.RepeatedCompositeFieldContainer[GenccSubmission]
     mechanism_statements: _containers.RepeatedCompositeFieldContainer[MechanismStatement]
-    def __init__(self, source: _Optional[str] = ..., disease_label: _Optional[str] = ..., mondo_id: _Optional[str] = ..., inheritance_term: _Optional[str] = ..., validity_classification: _Optional[str] = ..., gate_level: _Optional[_Union[GateLevel, str]] = ..., submissions: _Optional[_Iterable[_Union[GenccSubmission, _Mapping]]] = ..., mechanism_statements: _Optional[_Iterable[_Union[MechanismStatement, _Mapping]]] = ...) -> None: ...
+    assertions: _containers.RepeatedCompositeFieldContainer[ValidityAssertion]
+    def __init__(self, source: _Optional[str] = ..., disease_label: _Optional[str] = ..., mondo_id: _Optional[str] = ..., inheritance_term: _Optional[str] = ..., mechanism_statements: _Optional[_Iterable[_Union[MechanismStatement, _Mapping]]] = ..., assertions: _Optional[_Iterable[_Union[ValidityAssertion, _Mapping]]] = ...) -> None: ...
 
-class GenccSubmission(_message.Message):
-    __slots__ = ("submitter", "validity_classification", "mechanism_note")
+class ValidityAssertion(_message.Message):
+    __slots__ = ("submitter", "validity_classification", "assertion_date", "mechanism_note")
     SUBMITTER_FIELD_NUMBER: _ClassVar[int]
     VALIDITY_CLASSIFICATION_FIELD_NUMBER: _ClassVar[int]
+    ASSERTION_DATE_FIELD_NUMBER: _ClassVar[int]
     MECHANISM_NOTE_FIELD_NUMBER: _ClassVar[int]
     submitter: str
     validity_classification: str
+    assertion_date: str
     mechanism_note: str
-    def __init__(self, submitter: _Optional[str] = ..., validity_classification: _Optional[str] = ..., mechanism_note: _Optional[str] = ...) -> None: ...
-
-class EntityResolution(_message.Message):
-    __slots__ = ("requested_mondo_id", "mondo_id", "relation", "entities")
-    REQUESTED_MONDO_ID_FIELD_NUMBER: _ClassVar[int]
-    MONDO_ID_FIELD_NUMBER: _ClassVar[int]
-    RELATION_FIELD_NUMBER: _ClassVar[int]
-    ENTITIES_FIELD_NUMBER: _ClassVar[int]
-    requested_mondo_id: str
-    mondo_id: str
-    relation: TermRelation
-    entities: _containers.RepeatedCompositeFieldContainer[CuratedEntity]
-    def __init__(self, requested_mondo_id: _Optional[str] = ..., mondo_id: _Optional[str] = ..., relation: _Optional[_Union[TermRelation, str]] = ..., entities: _Optional[_Iterable[_Union[CuratedEntity, _Mapping]]] = ...) -> None: ...
+    def __init__(self, submitter: _Optional[str] = ..., validity_classification: _Optional[str] = ..., assertion_date: _Optional[str] = ..., mechanism_note: _Optional[str] = ...) -> None: ...
 
 class GeneScopedSignals(_message.Message):
     __slots__ = ("haploinsufficiency_score", "mode_of_pathogenicity", "mode_of_inheritance", "mechanism_statements", "sources_holding_the_gene")
