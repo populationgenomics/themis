@@ -24,7 +24,7 @@ from typing import Any
 import anthropic
 import httpx2
 
-from themis.litcache import anthropic_ocr, claude_images, claude_turns, ocr, page_render, pdf
+from themis.litcache import anthropic_ocr, claude_http, claude_images, claude_turns, ocr, page_render, pdf
 from themis.litcache.models import figures_pb2
 
 _LOG = logging.getLogger(__name__)
@@ -967,8 +967,8 @@ async def annotate_paper(
         tokens: Where each turn's usage is counted.
         credentials: Builds the access-token provider for the call; None leaves the SDK to resolve credentials from
             the environment.
-        http_client: Custom HTTP client for the SDK (closed when `AsyncAnthropic` exits); None lets the
-            SDK open its own.
+        http_client: Custom HTTP client for the SDK (closed when `AsyncAnthropic` exits); None gives the
+            SDK `claude_http.GzipClient`.
 
     Returns:
         The paper's figure set, and how it was made.
@@ -990,7 +990,7 @@ async def annotate_paper(
             anthropic.AsyncAnthropic(
                 credentials=credentials() if credentials is not None else None,
                 timeout=_STALL_SECONDS,
-                http_client=http_client,
+                http_client=http_client if http_client is not None else claude_http.GzipClient(),
             ) as client,
             asyncio.timeout(_TIMEOUT_SECONDS),
         ):

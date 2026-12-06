@@ -30,6 +30,7 @@ from grus.models import pedigree_pb2
 
 from themis.litcache import (
     anthropic_ocr,
+    claude_http,
     claude_images,
     claude_turns,
     ocr,
@@ -740,7 +741,9 @@ async def read_paper(
     try:
         async with (
             anthropic.AsyncAnthropic(
-                credentials=credentials() if credentials is not None else None, timeout=_STALL_SECONDS
+                credentials=credentials() if credentials is not None else None,
+                timeout=_STALL_SECONDS,
+                http_client=claude_http.GzipClient(),
             ) as client,
             asyncio.timeout(_TIMEOUT_SECONDS),
         ):

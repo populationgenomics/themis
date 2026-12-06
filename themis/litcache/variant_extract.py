@@ -21,7 +21,15 @@ from typing import Any, Literal
 import anthropic
 import anthropic.types
 
-from themis.litcache import anthropic_ocr, claude_turns, ocr, variant_reference, variant_scan, variant_tools
+from themis.litcache import (
+    anthropic_ocr,
+    claude_http,
+    claude_turns,
+    ocr,
+    variant_reference,
+    variant_scan,
+    variant_tools,
+)
 from themis.litcache.models import variants_pb2
 
 _LOG = logging.getLogger(__name__)
@@ -490,7 +498,9 @@ async def extract_markdown(
     try:
         async with (
             anthropic.AsyncAnthropic(
-                credentials=credentials() if credentials is not None else None, timeout=_STALL_SECONDS
+                credentials=credentials() if credentials is not None else None,
+                timeout=_STALL_SECONDS,
+                http_client=claude_http.GzipClient(),
             ) as client,
             asyncio.timeout(_TIMEOUT_SECONDS),
         ):
