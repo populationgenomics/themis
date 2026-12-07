@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import base64
 import collections
+import hashlib
+import io
 from typing import cast
 
+import PIL.Image
 import pytest
 
-from themis.litcache import variant_reference, variant_tools
+from themis.litcache import pdf, variant_reference, variant_tools
 from themis.litcache.models import variants_pb2
 from themis.testing import litcache_variants
 
@@ -279,3 +283,29 @@ def test_a_printed_lrg_transcript_can_be_dismissed(references: variant_reference
 
     (mention,) = toolbox.mention_set.mentions
     assert [d.accession for d in mention.dismissed_accessions] == ['LRG_1t1']
+
+
+def test_a_page_region_the_agent_views_is_sent_in_its_declared_format_with_the_rendered_pixels_unchanged() -> None:
+    noise = PIL.Image.frombytes('RGB', (300, 400), hashlib.shake_256(b'noise').digest(300 * 400 * 3))
+    buffer = io.BytesIO()
+    noise.save(buffer, format='PDF', resolution=72)
+    document = buffer.getvalue()
+    toolbox = variant_tools.Toolbox(
+        cast(variant_reference.References, object()),
+        rendering=None,
+        reads_rendering=False,
+        pdf_bytes=document,
+        hits=None,
+    )
+    box = (0.0, 0.0, 0.5, 0.5)
+
+    result = toolbox.call('view_page', {'page': 1, 'left': box[0], 'top': box[1], 'right': box[2], 'bottom': box[3]})
+
+    assert isinstance(result, list)
+    (image,) = [block for block in result if block['type'] == 'image']
+    source = cast(dict[str, str], image.get('source'))
+    with PIL.Image.open(io.BytesIO(base64.standard_b64decode(source['data']))) as sent:
+        assert PIL.Image.MIME.get(sent.format or '') == source['media_type']
+        rendered = pdf.render_region(document, page=1, box=box, max_edge=max(sent.size)).result()
+        with PIL.Image.open(io.BytesIO(rendered.data)) as expected:
+            assert sent.convert('RGB').tobytes() == expected.convert('RGB').tobytes()

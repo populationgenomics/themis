@@ -85,7 +85,7 @@ _TIER = claude_images.HIGH_RESOLUTION
 _SEED_DPI = 400
 _POINTS_PER_INCH = 72
 
-# Both limits are on the base64 the request carries, so they become smaller budgets for the png bytes
+# Both limits are on the base64 the request carries, so they become smaller budgets for the encoded bytes
 # held here. The request body caps at 32 MB, less a margin for the prompt, the page labels and the
 # JSON envelope around the images.
 _BASE64_RATIO = 4 / 3
@@ -141,7 +141,7 @@ class _PageFit:
 
 
 async def render(pdf_bytes: bytes) -> list[pdf.PageImage]:
-    """Rasterize a paper's pages at the largest size this provider can both read and send.
+    """Rasterize a paper's pages, as lossless WebP, at the largest size this provider can both read and send.
 
     How many bytes a page encodes to depends on what is printed on it, not only on its size, so the
     size limits are measured rather than predicted: a paper whose pages overrun what one request
@@ -177,8 +177,9 @@ async def render(pdf_bytes: bytes) -> list[pdf.PageImage]:
             # `ValueError`. Both are permanent, so they settle here rather than propagating as a 5xx
             # into retries that render the same page again.
             raise ocr.OcrError(f'the pdf source has an unrenderable page: {e}') from e
-        encoded = sum(len(page.png) for page in pages)
-        largest = max(len(page.png) for page in pages)
+        pages = list(await asyncio.gather(*(asyncio.wrap_future(pdf.webp(page)) for page in pages)))
+        encoded = sum(len(page.data) for page in pages)
+        largest = max(len(page.data) for page in pages)
         if encoded <= _PAGE_BYTE_BUDGET and largest <= _IMAGE_BYTE_BUDGET:
             return pages
         size = (pages[0].width, pages[0].height)
@@ -208,8 +209,8 @@ def page_blocks(
                 'type': 'image',
                 'source': {
                     'type': 'base64',
-                    'media_type': 'image/png',
-                    'data': base64.standard_b64encode(page.png).decode('ascii'),
+                    'media_type': page.media_type,
+                    'data': base64.standard_b64encode(page.data).decode('ascii'),
                 },
             }
         )

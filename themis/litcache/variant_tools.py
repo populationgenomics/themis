@@ -817,17 +817,18 @@ class Toolbox:
             raise ToolInputError('this paper is read without its pages')
         box = (arguments['left'], arguments['top'], arguments['right'], arguments['bottom'])
         try:
-            image = pdf.render_region(self._pdf_bytes, page=arguments['page'], box=box, max_edge=_ZOOM_EDGE).result()
+            rendered = pdf.render_region(self._pdf_bytes, page=arguments['page'], box=box, max_edge=_ZOOM_EDGE).result()
         except ValueError as error:
             raise ToolInputError(str(error)) from error
+        image = pdf.webp(rendered).result()
         return [
             {'type': 'text', 'text': f'Page {image.number}, region {box}:'},
             {
                 'type': 'image',
                 'source': {
                     'type': 'base64',
-                    'media_type': 'image/png',
-                    'data': base64.standard_b64encode(image.png).decode('ascii'),
+                    'media_type': image.media_type,
+                    'data': base64.standard_b64encode(image.data).decode('ascii'),
                 },
             },
         ]

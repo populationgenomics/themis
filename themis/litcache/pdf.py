@@ -49,8 +49,9 @@ import re
 import signal
 import threading
 from collections.abc import Callable, Generator
-from typing import TypeVar
+from typing import Literal, TypeVar
 
+import PIL.Image
 import pypdfium2
 
 _T = TypeVar('_T')
@@ -101,6 +102,11 @@ that pickles — a module-level function, or an instance of a module-level class
 movable to another process."""
 
 
+MediaType = Literal['image/png', 'image/webp']
+_PNG: MediaType = 'image/png'
+_WEBP: MediaType = 'image/webp'
+
+
 @dataclasses.dataclass(frozen=True)
 class PageImage:
     """One rasterized pdf page.
@@ -109,13 +115,15 @@ class PageImage:
         number: The 1-based page number, as printed in a citation rather than an array index.
         width: The page area's width in pixels.
         height: The page area's height in pixels.
-        png: The encoded image.
+        data: The encoded image.
+        media_type: Its encoding: PNG as rendered, WebP once `webp` has converted it.
     """
 
     number: int
     width: int
     height: int
-    png: bytes
+    data: bytes
+    media_type: MediaType
 
 
 @dataclasses.dataclass(frozen=True)
@@ -373,7 +381,7 @@ def _render_page(page: pypdfium2.PdfPage, number: int, fit: PageFit) -> PageImag
     image = page.render(scale=width_px / width_pt).to_pil().resize((width_px, height_px))
     buffer = io.BytesIO()
     image.save(buffer, format='PNG')
-    return PageImage(number=number, width=width_px, height=height_px, png=buffer.getvalue())
+    return PageImage(number=number, width=width_px, height=height_px, data=buffer.getvalue(), media_type=_PNG)
 
 
 def _text_layer(pdf_bytes: bytes) -> str:
@@ -403,7 +411,7 @@ def _render_region(pdf_bytes: bytes, page: int, box: tuple[float, float, float, 
             image = pdf_page.render(scale=scale, crop=crop).to_pil()
     buffer = io.BytesIO()
     image.save(buffer, format='PNG')
-    return PageImage(number=page, width=image.width, height=image.height, png=buffer.getvalue())
+    return PageImage(number=page, width=image.width, height=image.height, data=buffer.getvalue(), media_type=_PNG)
 
 
 def _doi_from_xmp(pdf_bytes: bytes) -> str | None:
@@ -592,8 +600,32 @@ def render_region(
         max_edge: The longer side of the result, in pixels.
 
     Returns:
-        A future of the region as a png, its `number` the page's. It raises `pypdfium2.PdfiumError` if
+        A future of the region as a PNG, its `number` the page's. It raises `pypdfium2.PdfiumError` if
         the bytes are not a loadable pdf, and `ValueError` if the page does not exist, or the box is
         empty or outside the page.
     """
     return _PDFIUM.submit(_render_region, pdf_bytes, page, box, max_edge)
+
+
+# A high-tier page peaks at about 110 MB while it encodes, and takes about four times as long as its render. Two
+# encodes at a time, across every request in the process, bound that memory and match the worker's two CPUs.
+_WEBP_ENCODERS = 2
+_WEBP_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=_WEBP_ENCODERS, thread_name_prefix='webp')
+
+
+def _webp(image: PageImage, size: tuple[int, int] | None) -> PageImage:
+    with PIL.Image.open(io.BytesIO(image.data)) as opened:
+        resized = opened if size is None or size == opened.size else opened.resize(size, PIL.Image.Resampling.LANCZOS)
+        buffer = io.BytesIO()
+        resized.save(buffer, format='WEBP', lossless=True)
+    return dataclasses.replace(
+        image, width=resized.width, height=resized.height, data=buffer.getvalue(), media_type=_WEBP
+    )
+
+
+def webp(image: PageImage, *, size: tuple[int, int] | None = None) -> concurrent.futures.Future[PageImage]:
+    """The image as lossless WebP, the same pixels in about two fifths of a PNG's bytes, resized to `size` if given.
+
+    Encoded outside the pdfium child that every render queues for, on a pool shared by the whole process.
+    """
+    return _WEBP_POOL.submit(_webp, image, size)

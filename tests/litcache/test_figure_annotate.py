@@ -64,7 +64,7 @@ def _layouts(pages: int = 3) -> list[pdf.PageLayout]:
 
 @functools.cache
 def _page_by_image() -> dict[str, int]:
-    """Map each fixture page's base64 PNG to its 1-based page number so concurrent page requests route cleanly."""
+    """Map each fixture page's base64 image to its 1-based page number so concurrent page requests route cleanly."""
 
     async def render_all() -> dict[str, int]:
         mapping: dict[str, int] = {}

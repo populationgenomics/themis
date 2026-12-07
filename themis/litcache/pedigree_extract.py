@@ -173,7 +173,7 @@ def _harness_version() -> str:
 
     A pedigree set made under any other version gives the step work for a run that names it.
     """
-    probe = page_render.Image(png=b'', width=0, height=0)
+    probe = page_render.Image(data=b'', media_type='image/webp', width=0, height=0)
     given = {
         'model': MODEL,
         'effort': _EFFORT,

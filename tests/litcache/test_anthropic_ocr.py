@@ -13,15 +13,18 @@ import asyncio
 import base64
 import concurrent.futures
 import contextlib
+import dataclasses
 import functools
 import io
 import pathlib
 import subprocess
 import sys
 from collections.abc import Iterator
+from typing import cast
 
 import anthropic
 import httpx2
+import PIL.Image
 import pypdfium2
 import pytest
 from anthropic.lib import credentials as anthropic_credentials
@@ -158,9 +161,9 @@ def test_a_paper_whose_pages_together_overrun_is_rendered_small_enough_to_send()
     # many-image edge cap shrinks the pages before their weight ever does.
     (alone,) = asyncio.run(anthropic_ocr.render(_paper_of(1)))
     twenty = asyncio.run(anthropic_ocr.render(_paper_of(20)))
-    assert sum(len(page.png) for page in twenty) * 4 / 3 < _MAX_REQUEST_BYTES
+    assert sum(len(page.data) for page in twenty) * 4 / 3 < _MAX_REQUEST_BYTES
 
-    with _budget(sum(len(page.png) for page in twenty) - 1):
+    with _budget(sum(len(page.data) for page in twenty) - 1):
         pages = asyncio.run(anthropic_ocr.render(_paper_of(20)))
 
     assert len(pages) == 20
@@ -173,7 +176,7 @@ def test_a_page_too_heavy_to_send_is_rendered_smaller_before_it_is_given_up_on()
     # frees no bytes and the loop has nothing to show.
     (full,) = asyncio.run(anthropic_ocr.render(_paper_of(1)))
 
-    with _budget(len(full.png) - 1):
+    with _budget(len(full.data) - 1):
         (shrunk,) = asyncio.run(anthropic_ocr.render(_paper_of(1)))
 
     assert shrunk.width < full.width
@@ -222,7 +225,7 @@ def test_the_shrink_makes_progress_when_the_token_budget_binds() -> None:
     letter = _pdf(1)  # 612x792, the ratio at which the token budget binds before the edge does
     (full,) = asyncio.run(anthropic_ocr.render(letter))
 
-    with _budget(len(full.png) - 1):
+    with _budget(len(full.data) - 1):
         (shrunk,) = asyncio.run(anthropic_ocr.render(letter))
 
     assert shrunk.height < full.height
@@ -328,12 +331,33 @@ def test_the_pages_go_up_as_labelled_images() -> None:
     assert len(images) == 3
     # The label is how a reply names a page; unlabelled, the pages are only an order.
     assert labels[:3] == ['Page 1:', 'Page 2:', 'Page 3:']
-    assert all(
-        isinstance(image['source'], dict)
-        and isinstance(image['source']['data'], str)
-        and base64.standard_b64decode(image['source']['data']).startswith(b'\x89PNG\r\n\x1a\n')
-        for image in images
-    )
+
+
+@dataclasses.dataclass(frozen=True)
+class _Fixed:
+    """A fit that renders every page at one size; module-level, so it pickles into the pdfium process."""
+
+    size: tuple[int, int]
+
+    def __call__(self, _width_pt: float, _height_pt: float) -> tuple[int, int]:
+        return self.size
+
+
+def test_the_pages_go_up_in_their_declared_format_with_the_rendered_pixels_unchanged() -> None:
+    harness = anthropic_sse.Harness([anthropic_sse.MessageTurn(content=[anthropic_sse.Text('#')], model='m')])
+    paper = _paper_of(2)
+
+    _convert(harness, paper)
+
+    images = [block for block in harness.requests[0].content_blocks() if block['type'] == 'image']
+    assert len(images) == 2
+    for number, block in enumerate(images, start=1):
+        source = cast(dict[str, str], block['source'])
+        with PIL.Image.open(io.BytesIO(base64.standard_b64decode(source['data']))) as sent:
+            assert PIL.Image.MIME.get(sent.format or '') == source['media_type']
+            (rendered,) = [p for p in pdf.render_pages(paper, fit=_Fixed(sent.size)).result() if p.number == number]
+            with PIL.Image.open(io.BytesIO(rendered.data)) as expected:
+                assert sent.convert('RGB').tobytes() == expected.convert('RGB').tobytes()
 
 
 def test_no_pdf_is_uploaded() -> None:

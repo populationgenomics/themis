@@ -6,14 +6,18 @@ pixel size produced, and that it is reported alongside the image.
 
 from __future__ import annotations
 
+import asyncio
+import base64
 import dataclasses
+import hashlib
 import io
+from typing import cast
 
 import PIL.Image
 import pypdfium2
 import pytest
 
-from themis.litcache import pdf
+from themis.litcache import claude_images, page_render, pdf
 
 
 def _pdf(pages: list[tuple[int, int]]) -> bytes:
@@ -67,7 +71,7 @@ def test_the_fit_is_given_the_page_size_in_points() -> None:
 def test_the_raster_is_a_png() -> None:
     (page,) = pdf.render_pages(_pdf([(612, 792)]), fit=_Fixed(100, 100)).result()
 
-    with PIL.Image.open(io.BytesIO(page.png)) as image:
+    with PIL.Image.open(io.BytesIO(page.data)) as image:
         assert image.format == 'PNG'
 
 
@@ -88,7 +92,30 @@ def test_the_image_is_the_page_and_nothing_else() -> None:
     # precedes it in the request, so the image is exactly the pixels the fit asked for.
     (page,) = pdf.render_pages(_pdf([(612, 792)]), fit=_Fixed(600, 800)).result()
 
-    with PIL.Image.open(io.BytesIO(page.png)) as raw:
+    with PIL.Image.open(io.BytesIO(page.data)) as raw:
         image = raw.convert('RGB')
     assert image.size == (page.width, page.height) == (600, 800)
     assert image.getcolors() == [(600 * 800, (255, 255, 255))]
+
+
+def _noise_pdf() -> bytes:
+    """A one-page pdf of random pixels: content any lossy encoding would change."""
+    image = PIL.Image.frombytes('RGB', (300, 400), hashlib.shake_256(b'noise').digest(300 * 400 * 3))
+    buffer = io.BytesIO()
+    image.save(buffer, format='PDF', resolution=72)
+    return buffer.getvalue()
+
+
+def test_a_region_rendered_for_a_model_is_sent_in_its_declared_format_with_the_rendered_pixels_unchanged() -> None:
+    document = _noise_pdf()
+    (layout,) = pdf.page_layouts(document).result()
+    box = (0.0, 0.0, 1.0, 0.5)
+
+    image = asyncio.run(page_render.render(document, layout, box, tier=claude_images.HIGH_RESOLUTION))
+
+    source = cast(dict[str, str], image.block()['source'])
+    with PIL.Image.open(io.BytesIO(base64.standard_b64decode(source['data']))) as sent:
+        assert PIL.Image.MIME.get(sent.format or '') == source['media_type']
+        rendered = pdf.render_region(document, page=1, box=box, max_edge=max(sent.size)).result()
+        with PIL.Image.open(io.BytesIO(rendered.data)) as expected:
+            assert sent.convert('RGB').tobytes() == expected.convert('RGB').tobytes()
