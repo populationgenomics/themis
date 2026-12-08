@@ -243,9 +243,12 @@ GENOTYPES — a table of loci, and each person's genotype at them.
   are in trans.
 - The paper's checked variants are listed before the pages, each with the lines that print it. Use them to
   learn what a symbol stands for ("M1 and M2 denote c.123A>G and c.456del", a table of each family member's
-  genotype), but only where a line clearly refers to this family. When an allele is one of them, give it the name
-  the figure or paper prints, and the checked name as an `IDENTIFIER_SCHEME_HGVS` identifier. Otherwise leave the
-  allele's `name` empty.
+  genotype), but only where a line clearly refers to this family. An allele's `name` is the name printed nearest
+  the figure: in the drawing (a label beside a person, a family's heading, a key), else in the legend, else in the
+  line that says what the symbol stands for. The symbol keeps its own `symbol` and takes its name from where it is
+  defined: "M" with a legend reading "M, c.123A>G" is symbol "M", name "c.123A>G". When an allele is one of the
+  checked variants, whichever of its printed forms names it, give that variant's checked name as an
+  `IDENTIFIER_SCHEME_HGVS` identifier.
 - Record a genotype only where it is stated for that person: by a label drawn beside them, by a genotype key
   entry's fill on their symbol, or by text naming them. Never infer one: not for an obligate carrier, an untested
   relative, or from a person's affected status.

@@ -46,7 +46,7 @@ _LOG = logging.getLogger(__name__)
 
 # A change to what the model does that `_harness_version` does not digest, such as how a tool words its result, bumps
 # this.
-_REVISION = '2'
+_REVISION = '3'
 MODEL = 'claude-sonnet-5-5'
 # No effort is set: the API's default is what grus's reading ladder measured.
 _EFFORT: str | None = None
@@ -113,26 +113,56 @@ def _system() -> str:
 
 # Heads the paper's validated variants in a conversation's opening turn.
 _VARIANTS_HEAD = (
-    "The paper's variants, as Themis read them and checked each against its reference sequence: as printed, the "
-    'checked name, the gene, and the lines of the paper that print it. A variant here is not stated to be carried by '
+    "The paper's variants, as Themis read them and checked each against its reference sequence: each form the paper "
+    'prints it in, the checked name, the gene, and the lines of the paper that print it. A variant here is not '
+    'stated to be carried by '
     'anyone in this family unless the figure or a line says so. The page images that follow are what you transcribe.\n'
 )
 _NO_VARIANTS = 'Themis found no checked variant in this paper. The page images that follow are what you transcribe.\n'
 # Bounds on what one paper's list shows: a cohort's table of hundreds of variants is cut, not sent whole.
 _MAX_VARIANTS = 150
-_LINES_PER_VARIANT = 2
+_LINES_PER_FORM = 2
 _MAX_LINE = 300
+
+
+@dataclasses.dataclass(frozen=True)
+class KnownVariant:
+    """One of the paper's variants, as the variant steps read and checked it.
+
+    Attributes:
+        printed: Each form the paper prints it in, as printed, in sorted order: a coding change and the protein change
+            it predicts are one variant.
+        checked: The name it was checked under, against a reference sequence.
+        gene: Its gene, as the paper states it; empty when it does not.
+        lines: The lines of the paper's rendering that print it, each form's first lines before any form's later
+            ones.
+    """
+
+    printed: Sequence[str]
+    checked: str
+    gene: str
+    lines: Sequence[str]
+
+
+# Characters JSON leaves raw that still end a line: escaped, so a record stays one line.
+_LINE_BREAKS = str.maketrans({'\x85': '\\u0085', '\u2028': '\\u2028', '\u2029': '\\u2029'})
 
 
 def _variants_text(variants: Sequence[KnownVariant]) -> str:
     """The opening turn's list of the paper's variants, each with the lines that print it."""
     if not variants:
         return _NO_VARIANTS
-    rows = []
+    records = []
     for variant in variants[:_MAX_VARIANTS]:
-        lines = '; '.join(f'"{line[:_MAX_LINE]}"' for line in variant.lines[:_LINES_PER_VARIANT])
-        rows.append(f'- "{variant.printed}" = {variant.checked} ({variant.gene or "gene not stated"}): {lines}')
-    return _VARIANTS_HEAD + '\n'.join(rows) + '\n'
+        shown = variant.lines[: _LINES_PER_FORM * len(variant.printed)]
+        record = {
+            'checked': variant.checked,
+            'gene': variant.gene or None,
+            'printed': list(variant.printed),
+            'lines': [line[:_MAX_LINE] for line in shown],
+        }
+        records.append(json.dumps(record, ensure_ascii=False).translate(_LINE_BREAKS))
+    return _VARIANTS_HEAD + '\n'.join(records) + '\n'
 
 
 def _instruction(
@@ -187,7 +217,10 @@ def _harness_version() -> str:
         'repair': _repair(ValueError('{reason}')),
         'repairs': _REPAIRS,
         'system': _system(),
-        'variants': [_VARIANTS_HEAD, _NO_VARIANTS, _MAX_VARIANTS, _LINES_PER_VARIANT, _MAX_LINE],
+        'variants': _variants_text(
+            [KnownVariant(printed=('c.1A>G', 'p.Met1?'), checked='NM_0.1:c.1A>G', gene='GENE', lines=('line',))]
+        ),
+        'variant_bounds': [_NO_VARIANTS, _MAX_VARIANTS, _LINES_PER_FORM, _MAX_LINE],
         'instruction': _instruction('Figure 0', [(1, probe, '[]')], (2, probe), 0),
         'max_pages_shown': MAX_PAGES_SHOWN,
         'tool': ZOOM_TOOL,
@@ -287,23 +320,6 @@ class FigurePages:
     def name(self) -> str:
         """The figure as a log line names it: its label, or its index."""
         return self.label or f'figure {self.figure}'
-
-
-@dataclasses.dataclass(frozen=True)
-class KnownVariant:
-    """One of the paper's variants, as the variant steps read and checked it.
-
-    Attributes:
-        printed: As the paper prints it.
-        checked: The name it was checked under, against a reference sequence.
-        gene: Its gene, as the paper states it; empty when it does not.
-        lines: The lines of the paper's rendering that print it, in order.
-    """
-
-    printed: str
-    checked: str
-    gene: str
-    lines: Sequence[str]
 
 
 @dataclasses.dataclass(frozen=True)

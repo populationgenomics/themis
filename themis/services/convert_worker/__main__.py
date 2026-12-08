@@ -155,6 +155,8 @@ def _variants(
         ),
         validate=validate,
         validation=variant_validate.construction(references),
+        name=functools.partial(variant_validate.name_of, references=references),
+        pairs=functools.partial(variant_validate.settled_pairs, references=references),
     )
 
 

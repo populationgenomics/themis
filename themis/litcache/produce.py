@@ -121,6 +121,10 @@ class Variants:
         validate: weaver's verdicts on a mention set, given the text it was read from (`variant_validate.validate`,
             bound to the reference stores).
         validation: How verdicts this worker makes now are made; verdicts made otherwise are stale.
+        name: The name of one allele the verdicts check under several, each with its anchor (`variant_validate.name_of`,
+            bound).
+        pairs: The printed c./p. pairs the verdicts settle, as mention indices (`variant_validate.settled_pairs`,
+            bound).
     """
 
     extract: Callable[[str], Awaitable[variant_extract.Extraction]]
@@ -128,6 +132,8 @@ class Variants:
         [variants_pb2.MentionSet, str], tuple[variants_pb2.MentionSet, variants_pb2.Verdicts, Validation]
     ]
     validation: Validation
+    name: Callable[[Sequence[variant_validate.NamedAllele]], str]
+    pairs: Callable[[variants_pb2.MentionSet, variants_pb2.Verdicts], Sequence[tuple[int, int]]]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -882,12 +888,110 @@ def _pedigree_figures(
     return units
 
 
+@dataclasses.dataclass(frozen=True, order=True)
+class _Line:
+    """A line printing a mention, in the order a reader is shown them: the paper's own before cited, then by place."""
+
+    cited: bool
+    number: int
+    text: str
+
+
+@dataclasses.dataclass(frozen=True)
+class _Chosen:
+    """A mention whose verdict chose a candidate: what it prints, the name it was checked under, and its alleles."""
+
+    index: int
+    printed: str
+    checked: str
+    anchor: variants_pb2.Anchor
+    gene: str
+    lines: tuple[_Line, ...]
+    observed: bool
+    nucleotide: str | None
+    protein: str | None
+
+    @property
+    def is_protein_change(self) -> bool:
+        return ':p.' in self.checked
+
+
+def _by_variant(chosen: Sequence[_Chosen], pairs: Sequence[tuple[int, int]]) -> list[list[_Chosen]]:
+    """The mentions grouped by the variant they name.
+
+    Nucleotide changes are one variant when they share a GRCh38 allele, or, with none, a checked name. A protein change
+    joins the nucleotide variant that predicts it when exactly one does. A printed pair the verdicts settle (`pairs`,
+    mention indices) counts as predicting too, so a frameshift or start loss, which has no protein allele to join by,
+    joins the coding change printed beside it. Where several variants predict it or are paired with it, it stands alone
+    with the protein changes that share its allele or checked name, even where one of them is its printed pair: the
+    change may be printed elsewhere for another. Two nucleotide variants are never joined to each other.
+    """
+
+    def own(mention: _Chosen) -> tuple[str, str]:
+        if mention.is_protein_change:
+            return ('protein', mention.protein) if mention.protein else ('name', mention.checked)
+        return ('nucleotide', mention.nucleotide) if mention.nucleotide else ('name', mention.checked)
+
+    predicting: dict[str, set[tuple[str, str]]] = {}
+    for mention in chosen:
+        if not mention.is_protein_change and mention.protein:
+            predicting.setdefault(mention.protein, set()).add(own(mention))
+    by_index = {mention.index: mention for mention in chosen}
+    # By the protein change's own key, so the same change printed another way elsewhere joins with it.
+    paired: dict[tuple[str, str], set[tuple[str, str]]] = {}
+    for coding, protein in pairs:
+        if coding in by_index and protein in by_index and not by_index[coding].is_protein_change:
+            paired.setdefault(own(by_index[protein]), set()).add(own(by_index[coding]))
+    groups: dict[tuple[str, str], list[_Chosen]] = {}
+    for mention in chosen:
+        key = own(mention)
+        if mention.is_protein_change:
+            # Every variant that predicts it, or is printed paired with it: it joins one only when there is one.
+            candidates = set(predicting.get(mention.protein, ())) if mention.protein else set()
+            candidates |= paired.get(key, set())
+            if len(candidates) == 1:
+                (key,) = candidates
+        groups.setdefault(key, []).append(mention)
+    return list(groups.values())
+
+
+def _known_variant(
+    group: Sequence[_Chosen], name: Callable[[Sequence[variant_validate.NamedAllele]], str]
+) -> pedigree_extract.KnownVariant:
+    """One variant from its mentions, whatever order they were recorded in.
+
+    It is checked under the name `name` picks among its nucleotide changes', else all of its mentions'; its gene is
+    that name's mention's. Its lines take each printed form's first line, then each one's second, and so on, so a list
+    that shows a few lines per form shows every form's first lines; within a form, the paper's own lines come first.
+    """
+    nucleotide = [m for m in group if not m.is_protein_change] or list(group)
+    checked = name([variant_validate.NamedAllele(m.checked, m.anchor) for m in nucleotide])
+    forms = sorted({m.printed for m in group})
+    per_form = [
+        list(
+            dict.fromkeys(line.text for line in sorted({line for m in group if m.printed == form for line in m.lines}))
+        )
+        for form in forms
+    ]
+    depth = max(len(lines) for lines in per_form)
+    return pedigree_extract.KnownVariant(
+        printed=tuple(forms),
+        checked=checked,
+        gene=min((m.gene for m in group if m.checked == checked and m.gene), default='')
+        or min((m.gene for m in group if m.gene), default=''),
+        lines=tuple(dict.fromkeys(lines[i] for i in range(depth) for lines in per_form if i < len(lines))),
+    )
+
+
 def _known_variants(
     run: _Run, manifest: litcache_pb2.Manifest, verdicts_key: str, markdown: str
 ) -> list[pedigree_extract.KnownVariant]:
-    """The paper's validated variants in people or unspecified species, each with the lines that print it.
+    """The paper's validated variants in people or unspecified species, one per variant, with the lines that print it.
 
-    Variants the paper observed come before those it cites, so a list cut at the reader's bound keeps the family's.
+    A variant the paper prints several ways, as a coding change and the protein change it predicts, is one entry
+    carrying every form, so a reader cannot name one variant two ways. Variants the paper observed come before those
+    it cites, so a list cut at the reader's bound keeps the family's; each part is in order of the variants' names, so
+    two readings that found the same mentions give the reader the same list.
 
     Raises:
         _SettledError: The verdicts were not made from one mention set.
@@ -903,26 +1007,43 @@ def _known_variants(
         run.bucket.blob(writer.record_path(run.doc_id, _VERDICTS_DIR, verdicts_key, 'pb')).download_as_bytes()
     )
     lines = markdown.split('\n')
-    known: list[tuple[bool, pedigree_extract.KnownVariant]] = []
-    for mention, verdict in zip(mentions.mentions, verdicts.mentions, strict=True):
+    chosen: list[_Chosen] = []
+    for index, (mention, verdict) in enumerate(zip(mentions.mentions, verdicts.mentions, strict=True)):
         if not verdict.HasField('chosen'):
             continue
         if mention.known_species not in (variants_pb2.SPECIES_UNSPECIFIED, variants_pb2.SPECIES_HUMAN):
             continue
-        printing = dict.fromkeys(
-            ' '.join(lines[o.line - 1 : o.line + 1]).strip()
+        printing = tuple(
+            _Line(
+                cited=o.context != variants_pb2.CONTEXT_OBSERVED,
+                number=o.line,
+                text=' '.join(lines[o.line - 1 : o.line + 1]).strip(),
+            )
             for o in mention.occurrences
             if o.HasField('line') and o.line <= len(lines)
         )
-        observed = any(o.context == variants_pb2.CONTEXT_OBSERVED for o in mention.occurrences)
-        variant = pedigree_extract.KnownVariant(
-            printed=mention.verbatim,
-            checked=(list(mention.candidates) + list(verdict.derived))[verdict.chosen].hgvs,
-            gene=mention.gene,
-            lines=tuple(printing),
+        chosen.append(
+            _Chosen(
+                index=index,
+                printed=mention.verbatim,
+                checked=(list(mention.candidates) + list(verdict.derived))[verdict.chosen].hgvs,
+                anchor=verdict.candidates[verdict.chosen].anchor,
+                gene=mention.gene,
+                lines=printing,
+                observed=any(o.context == variants_pb2.CONTEXT_OBSERVED for o in mention.occurrences),
+                nucleotide=verdict.nucleotide_vrs_id if verdict.HasField('nucleotide_vrs_id') else None,
+                protein=verdict.protein_vrs_id if verdict.HasField('protein_vrs_id') else None,
+            )
         )
-        known.append((observed, variant))
-    return [variant for observed, variant in known if observed] + [v for observed, v in known if not observed]
+    groups = _by_variant(chosen, run.variants.pairs(mentions, verdicts))
+    observed = sorted(
+        (_known_variant(g, run.variants.name) for g in groups if any(m.observed for m in g)), key=lambda v: v.checked
+    )
+    cited = sorted(
+        (_known_variant(g, run.variants.name) for g in groups if not any(m.observed for m in g)),
+        key=lambda v: v.checked,
+    )
+    return observed + cited
 
 
 async def _run_pedigrees(run: _Run, manifest: litcache_pb2.Manifest, inputs: tuple[str, ...]) -> None:

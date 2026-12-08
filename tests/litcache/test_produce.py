@@ -39,6 +39,7 @@ from themis.litcache import (
     pedigree_extract,
     produce,
     variant_extract,
+    variant_validate,
     work,
     writer,
 )
@@ -1340,6 +1341,14 @@ def _write_variant_paper(bucket: gcs.Bucket, markdown: str = _VARIANT_MARKDOWN) 
     _write_paper(bucket, external_ids=litcache_pb2.ExternalIds(doi='10.1/abc'), renderings=[rendering])
 
 
+@dataclasses.dataclass(frozen=True)
+class _Allele:
+    hgvs: str
+    nucleotide: str | None = None
+    protein: str | None = None
+    anchor: variants_pb2.Anchor = variants_pb2.ANCHOR_MANE
+
+
 @dataclasses.dataclass
 class _Variants:
     """Variant collaborators that record what they were given, deriving one candidate per mention."""
@@ -1355,6 +1364,10 @@ class _Variants:
     extracted: list[str] = dataclasses.field(default_factory=list)
     validated: list[tuple[variants_pb2.MentionSet, str]] = dataclasses.field(default_factory=list)
     extract_error: Exception | None = None
+    # By a mention's verbatim: the candidate validation derives and chooses, and its allele, in place of the default.
+    alleles: dict[str, _Allele] = dataclasses.field(default_factory=dict)
+    # The printed c./p. pairs the validator settles, as mention indices.
+    settled: list[tuple[int, int]] = dataclasses.field(default_factory=list)
 
     async def extract(self, markdown: str) -> variant_extract.Extraction:
         self.extracted.append(markdown)
@@ -1375,17 +1388,31 @@ class _Variants:
         completed.CopyFrom(mention_set)
         verdicts = variants_pb2.Verdicts()
         for mention in completed.mentions:
+            allele = self.alleles.get(mention.verbatim, _Allele('NM_000001.2:c.123A>G'))
             mention.candidates.add(
-                hgvs='NM_000001.2:c.123A>G',
+                hgvs=allele.hgvs,
                 rewrites=[variants_pb2.Rewrite(kind=variants_pb2.REWRITE_KIND_VERSION_UPDATE)],
             )
-            verdict = verdicts.mentions.add(choice=variants_pb2.CHOICE_CHOSEN, chosen=1)
+            verdict = verdicts.mentions.add(choice=variants_pb2.CHOICE_CHOSEN, chosen=len(mention.candidates) - 1)
+            if allele.nucleotide is not None:
+                verdict.nucleotide_vrs_id = allele.nucleotide
+            if allele.protein is not None:
+                verdict.protein_vrs_id = allele.protein
             for _ in mention.candidates:
-                verdict.candidates.add(outcome=variants_pb2.OUTCOME_VALIDATED)
+                verdict.candidates.add(outcome=variants_pb2.OUTCOME_VALIDATED, anchor=allele.anchor)
         return completed, verdicts, self.validation
 
+    def name(self, names: Sequence[variant_validate.NamedAllele]) -> str:
+        # Stands in for the validator's ranking: by anchor, then any order that does not depend on the mentions'.
+        return min(names, key=lambda n: (n.anchor, n.hgvs)).hgvs
+
+    def pairs(self, _mentions: variants_pb2.MentionSet, _verdicts: variants_pb2.Verdicts) -> list[tuple[int, int]]:
+        return self.settled
+
     def seam(self) -> produce.Variants:
-        return produce.Variants(extract=self.extract, validate=self.validate, validation=self.validation)
+        return produce.Variants(
+            extract=self.extract, validate=self.validate, validation=self.validation, name=self.name, pairs=self.pairs
+        )
 
 
 def _named(bucket: gcs.Bucket, ref: str, directory: str) -> bytes:
@@ -1760,7 +1787,7 @@ def test_a_request_for_pedigrees_reads_the_paper_variants_first_and_names_them_t
     (paper,) = pedigrees.read_papers
     assert list(paper.variants) == [
         pedigree_extract.KnownVariant(
-            printed='c.123A>G',
+            printed=('c.123A>G',),
             checked='NM_000001.2:c.123A>G',
             gene='GENE1',
             lines=('The proband carried c.123A>G in GENE1.',),
@@ -1774,6 +1801,332 @@ def test_a_request_for_pedigrees_reads_the_paper_variants_first_and_names_them_t
         pdf_hash,
         manifest.refs['verdicts'],
     ]
+
+
+_TWO_FORMS_MARKDOWN = '# Results\n\n| c.490C>T | p.Arg164Trp |\n\nFamily 2 carried p.Arg164Trp.\n'
+
+
+def _mention(verbatim: str, line: int) -> variants_pb2.Mention:
+    mention = variants_pb2.Mention(
+        verbatim=verbatim,
+        gene='GENE1',
+        disposition=variants_pb2.DISPOSITION_HAS_CANDIDATES,
+        known_species=variants_pb2.SPECIES_HUMAN,
+    )
+    mention.candidates.add(hgvs=f'GENE1:{verbatim}')
+    mention.occurrences.add(context=variants_pb2.CONTEXT_OBSERVED, line=line)
+    return mention
+
+
+def test_a_coding_change_and_the_protein_change_it_predicts_are_named_to_the_reader_as_one_variant(
+    gcs_bucket: gcs.Bucket,
+) -> None:
+    _write_figure_paper(gcs_bucket, markdown=_TWO_FORMS_MARKDOWN)
+    mentions = variants_pb2.MentionSet(mentions=[_mention('p.Arg164Trp', 5), _mention('c.490C>T', 3)])
+    variants = _Variants(
+        mention_set=mentions,
+        alleles={
+            'c.490C>T': _Allele('NM_000001.2:c.490C>T', nucleotide='ga4gh:VA.nuc490', protein='ga4gh:VA.pro164'),
+            'p.Arg164Trp': _Allele('NP_000001.1:p.Arg164Trp', protein='ga4gh:VA.pro164'),
+        },
+    )
+    pedigrees = _Pedigrees()
+
+    _request_pedigrees(gcs_bucket, _Figures(), pedigrees, variants=variants)
+
+    (paper,) = pedigrees.read_papers
+    assert list(paper.variants) == [
+        pedigree_extract.KnownVariant(
+            printed=('c.490C>T', 'p.Arg164Trp'),
+            checked='NM_000001.2:c.490C>T',
+            gene='GENE1',
+            lines=('| c.490C>T | p.Arg164Trp |', 'Family 2 carried p.Arg164Trp.'),
+        )
+    ]
+
+
+def test_a_protein_change_two_coding_changes_predict_is_named_to_the_reader_on_its_own(
+    gcs_bucket: gcs.Bucket,
+) -> None:
+    markdown = '# Results\n\nFamily 1 carried c.490C>A.\n\nFamily 2 carried c.492G>T.\n\nBoth give p.Arg164Ser.\n'
+    _write_figure_paper(gcs_bucket, markdown=markdown)
+    mentions = variants_pb2.MentionSet(
+        mentions=[_mention('c.490C>A', 3), _mention('c.492G>T', 5), _mention('p.Arg164Ser', 7)]
+    )
+    variants = _Variants(
+        mention_set=mentions,
+        alleles={
+            'c.490C>A': _Allele('NM_000001.2:c.490C>A', nucleotide='ga4gh:VA.nuc490', protein='ga4gh:VA.pro164'),
+            'c.492G>T': _Allele('NM_000001.2:c.492G>T', nucleotide='ga4gh:VA.nuc492', protein='ga4gh:VA.pro164'),
+            'p.Arg164Ser': _Allele('NP_000001.1:p.Arg164Ser', protein='ga4gh:VA.pro164'),
+        },
+    )
+    pedigrees = _Pedigrees()
+
+    _request_pedigrees(gcs_bucket, _Figures(), pedigrees, variants=variants)
+
+    (paper,) = pedigrees.read_papers
+    assert [(v.printed, v.checked) for v in paper.variants] == [
+        (('c.490C>A',), 'NM_000001.2:c.490C>A'),
+        (('c.492G>T',), 'NM_000001.2:c.492G>T'),
+        (('p.Arg164Ser',), 'NP_000001.1:p.Arg164Ser'),
+    ]
+
+
+def test_each_printed_form_of_a_variant_gives_its_first_line_before_any_form_gives_a_second(
+    gcs_bucket: gcs.Bucket,
+) -> None:
+    markdown = (
+        '# Results\n\np.Arg164Trp is common.\n\np.Arg164Trp was reported before.\n\nIn family 2, M1 denotes c.490C>T.\n'
+    )
+    _write_figure_paper(gcs_bucket, markdown=markdown)
+    protein = _mention('p.Arg164Trp', 3)
+    protein.occurrences.add(context=variants_pb2.CONTEXT_OBSERVED, line=5)
+    mentions = variants_pb2.MentionSet(mentions=[protein, _mention('c.490C>T', 7)])
+    variants = _Variants(
+        mention_set=mentions,
+        alleles={
+            'c.490C>T': _Allele('NM_000001.2:c.490C>T', nucleotide='ga4gh:VA.nuc490', protein='ga4gh:VA.pro164'),
+            'p.Arg164Trp': _Allele('NP_000001.1:p.Arg164Trp', protein='ga4gh:VA.pro164'),
+        },
+    )
+    pedigrees = _Pedigrees()
+
+    _request_pedigrees(gcs_bucket, _Figures(), pedigrees, variants=variants)
+
+    (paper,) = pedigrees.read_papers
+    (variant,) = paper.variants
+    assert variant.lines == (
+        'In family 2, M1 denotes c.490C>T.',
+        'p.Arg164Trp is common.',
+        'p.Arg164Trp was reported before.',
+    )
+
+
+@pytest.mark.parametrize(('settled', 'entries'), [([(0, 1)], 1), ([], 2)])
+def test_a_frameshift_and_its_protein_change_are_one_entry_where_the_validator_settles_them_as_a_pair(
+    gcs_bucket: gcs.Bucket, settled: list[tuple[int, int]], entries: int
+) -> None:
+    # A frameshift's protein change has no protein allele, so only the validator's pairing joins the two.
+    markdown = '# Results\n\n| c.1078_1079del | p.Lys360ValfsTer18 |\n'
+    _write_figure_paper(gcs_bucket, markdown=markdown)
+    mentions = variants_pb2.MentionSet(mentions=[_mention('c.1078_1079del', 3), _mention('p.Lys360ValfsTer18', 3)])
+    variants = _Variants(
+        mention_set=mentions,
+        alleles={
+            'c.1078_1079del': _Allele('NM_000001.2:c.1078_1079del', nucleotide='ga4gh:VA.nuc1078'),
+            'p.Lys360ValfsTer18': _Allele('NP_000001.1:p.Lys360ValfsTer18'),
+        },
+        settled=settled,
+    )
+    pedigrees = _Pedigrees()
+
+    _request_pedigrees(gcs_bucket, _Figures(), pedigrees, variants=variants)
+
+    (paper,) = pedigrees.read_papers
+    assert len(paper.variants) == entries
+    assert paper.variants[0].checked == 'NM_000001.2:c.1078_1079del'
+
+
+def test_two_coding_changes_settled_with_one_protein_change_in_two_rows_stay_two_entries(
+    gcs_bucket: gcs.Bucket,
+) -> None:
+    # p.Arg4Ser is printed in both rows, so it is one mention settled with each row's coding change.
+    markdown = '# Results\n\n| 1 | c.12A>C | p.Arg4Ser |\n\n| 2 | c.12A>T | p.Arg4Ser |\n'
+    _write_figure_paper(gcs_bucket, markdown=markdown)
+    protein = _mention('p.Arg4Ser', 3)
+    protein.occurrences.add(context=variants_pb2.CONTEXT_OBSERVED, line=5)
+    mentions = variants_pb2.MentionSet(mentions=[_mention('c.12A>C', 3), _mention('c.12A>T', 5), protein])
+    variants = _Variants(
+        mention_set=mentions,
+        alleles={
+            'c.12A>C': _Allele('NM_000001.2:c.12A>C', nucleotide='ga4gh:VA.nuc12C', protein='ga4gh:VA.pro4'),
+            'c.12A>T': _Allele('NM_000001.2:c.12A>T', nucleotide='ga4gh:VA.nuc12T', protein='ga4gh:VA.pro4'),
+            'p.Arg4Ser': _Allele('NP_000001.1:p.Arg4Ser', protein='ga4gh:VA.pro4'),
+        },
+        settled=[(0, 2), (1, 2)],
+    )
+    pedigrees = _Pedigrees()
+
+    _request_pedigrees(gcs_bucket, _Figures(), pedigrees, variants=variants)
+
+    (paper,) = pedigrees.read_papers
+    assert sorted(v.checked for v in paper.variants) == [
+        'NM_000001.2:c.12A>C',
+        'NM_000001.2:c.12A>T',
+        'NP_000001.1:p.Arg4Ser',
+    ]
+
+
+def test_identical_rows_of_one_form_leave_room_for_its_defining_line(gcs_bucket: gcs.Bucket) -> None:
+    rows = '| x | Arg→Trp |\n\n| x | Arg→Trp |\n\n| x | Arg→Trp |'
+    coding = 'c.490C>T in family 1.\n\nc.490C>T in family 3.\n\nc.490C>T in family 4.\n\nc.490C>T in family 5.'
+    markdown = f'# Results\n\n{rows}\n\nIn family 2, M1 is Arg→Trp.\n\n{coding}\n'
+    _write_figure_paper(gcs_bucket, markdown=markdown)
+    protein = _mention('Arg→Trp', 3)
+    for line in (5, 7, 9):
+        protein.occurrences.add(context=variants_pb2.CONTEXT_OBSERVED, line=line)
+    coding_mention = _mention('c.490C>T', 11)
+    for line in (13, 15, 17):
+        coding_mention.occurrences.add(context=variants_pb2.CONTEXT_OBSERVED, line=line)
+    variants = _Variants(
+        mention_set=variants_pb2.MentionSet(mentions=[protein, coding_mention]),
+        alleles={
+            'Arg→Trp': _Allele('NP_000001.1:p.Arg164Trp', protein='ga4gh:VA.pro164'),
+            'c.490C>T': _Allele('NM_000001.2:c.490C>T', nucleotide='ga4gh:VA.nuc490', protein='ga4gh:VA.pro164'),
+        },
+    )
+    pedigrees = _Pedigrees()
+
+    _request_pedigrees(gcs_bucket, _Figures(), pedigrees, variants=variants)
+
+    (paper,) = pedigrees.read_papers
+    (variant,) = paper.variants
+    assert 'In family 2, M1 is Arg→Trp.' in variant.lines[:4]
+
+
+def test_a_variant_checked_under_two_names_is_named_by_its_mentions_anchors(gcs_bucket: gcs.Bucket) -> None:
+    _write_figure_paper(gcs_bucket, markdown=_TWO_FORMS_MARKDOWN)
+    mentions = variants_pb2.MentionSet(mentions=[_mention('c.490C>T', 3), _mention('c.490C > T', 5)])
+    variants = _Variants(
+        mention_set=mentions,
+        alleles={
+            'c.490C>T': _Allele('NM_000001.2:c.490C>T', nucleotide='ga4gh:VA.nuc490'),
+            'c.490C > T': _Allele(
+                'NM_000001.3:c.490C>T', nucleotide='ga4gh:VA.nuc490', anchor=variants_pb2.ANCHOR_STATED_ACCESSION
+            ),
+        },
+    )
+    pedigrees = _Pedigrees()
+
+    _request_pedigrees(gcs_bucket, _Figures(), pedigrees, variants=variants)
+
+    (paper,) = pedigrees.read_papers
+    (variant,) = paper.variants
+    assert variant.checked == 'NM_000001.3:c.490C>T'
+
+
+def test_a_frameshift_printed_a_second_way_elsewhere_joins_the_entry_of_its_settled_pair(
+    gcs_bucket: gcs.Bucket,
+) -> None:
+    # The row's pair is settled; the prose prints the same protein change another way, checked under the same name.
+    markdown = '# Results\n\n| c.1078_1079del | p.Lys360ValfsTer18 |\n\nK360Vfs*18 was found in family 2.\n'
+    _write_figure_paper(gcs_bucket, markdown=markdown)
+    mentions = variants_pb2.MentionSet(
+        mentions=[_mention('c.1078_1079del', 3), _mention('p.Lys360ValfsTer18', 3), _mention('K360Vfs*18', 5)]
+    )
+    variants = _Variants(
+        mention_set=mentions,
+        alleles={
+            'c.1078_1079del': _Allele('NM_000001.2:c.1078_1079del', nucleotide='ga4gh:VA.nuc1078'),
+            'p.Lys360ValfsTer18': _Allele('NP_000001.1:p.Lys360ValfsTer18'),
+            'K360Vfs*18': _Allele('NP_000001.1:p.Lys360ValfsTer18'),
+        },
+        settled=[(0, 1)],
+    )
+    pedigrees = _Pedigrees()
+
+    _request_pedigrees(gcs_bucket, _Figures(), pedigrees, variants=variants)
+
+    (paper,) = pedigrees.read_papers
+    (variant,) = paper.variants
+    assert variant.printed == ('K360Vfs*18', 'c.1078_1079del', 'p.Lys360ValfsTer18')
+
+
+def test_a_form_printed_in_many_rows_leaves_room_for_the_other_forms_first_line(gcs_bucket: gcs.Bucket) -> None:
+    # Each row's "Arg→Trp" prints no position, so it is a mention per row; the c. change defines M1 once.
+    rows = '| 1 | Arg→Trp |\n\n| 2 | Arg→Trp |\n\n| 3 | Arg→Trp |'
+    markdown = f'# Results\n\n{rows}\n\nIn family 2, M1 denotes c.490C>T.\n'
+    _write_figure_paper(gcs_bucket, markdown=markdown)
+    mentions = variants_pb2.MentionSet(
+        mentions=[_mention('Arg→Trp', 3), _mention('Arg→Trp', 5), _mention('Arg→Trp', 7), _mention('c.490C>T', 9)]
+    )
+    variants = _Variants(
+        mention_set=mentions,
+        alleles={
+            'Arg→Trp': _Allele('NP_000001.1:p.Arg164Trp', protein='ga4gh:VA.pro164'),
+            'c.490C>T': _Allele('NM_000001.2:c.490C>T', nucleotide='ga4gh:VA.nuc490', protein='ga4gh:VA.pro164'),
+        },
+    )
+    pedigrees = _Pedigrees()
+
+    _request_pedigrees(gcs_bucket, _Figures(), pedigrees, variants=variants)
+
+    (paper,) = pedigrees.read_papers
+    (variant,) = paper.variants
+    assert variant.lines[:2] == ('| 1 | Arg→Trp |', 'In family 2, M1 denotes c.490C>T.')
+
+
+def test_a_variants_observed_lines_come_before_the_lines_citing_it(gcs_bucket: gcs.Bucket) -> None:
+    markdown = '# Introduction\n\nc.490C>T was reported [12].\n\nc.490C>T was seen again [15].\n\nM1 is c.490C>T.\n'
+    _write_figure_paper(gcs_bucket, markdown=markdown)
+    mention = _mention('c.490C>T', 3)
+    mention.occurrences[0].context = variants_pb2.CONTEXT_CITED
+    mention.occurrences.add(context=variants_pb2.CONTEXT_CITED, line=5)
+    mention.occurrences.add(context=variants_pb2.CONTEXT_OBSERVED, line=7)
+    variants = _Variants(
+        mention_set=variants_pb2.MentionSet(mentions=[mention]),
+        alleles={'c.490C>T': _Allele('NM_000001.2:c.490C>T', nucleotide='ga4gh:VA.nuc490')},
+    )
+    pedigrees = _Pedigrees()
+
+    _request_pedigrees(gcs_bucket, _Figures(), pedigrees, variants=variants)
+
+    (paper,) = pedigrees.read_papers
+    (variant,) = paper.variants
+    assert variant.lines[0] == 'M1 is c.490C>T.'
+
+
+@pytest.mark.parametrize('reverse', [False, True])
+def test_the_reader_is_given_the_same_variants_in_the_same_order_whatever_order_they_were_recorded_in(
+    gcs_bucket: gcs.Bucket, reverse: bool
+) -> None:
+    markdown = '# Results\n\nFamily 1 carried c.490C>T.\n\nThat is p.Arg164Trp.\n\nFamily 2 carried c.100A>G.\n'
+    _write_figure_paper(gcs_bucket, markdown=markdown)
+    coding, protein, other = _mention('c.490C>T', 3), _mention('p.Arg164Trp', 5), _mention('c.100A>G', 7)
+    coding.gene, protein.gene = 'Cx26', 'GJB2'
+    recorded = [coding, protein, other]
+    variants = _Variants(
+        mention_set=variants_pb2.MentionSet(mentions=recorded[::-1] if reverse else recorded),
+        alleles={
+            'c.490C>T': _Allele('NM_000001.2:c.490C>T', nucleotide='ga4gh:VA.nuc490', protein='ga4gh:VA.pro164'),
+            'p.Arg164Trp': _Allele('NP_000001.1:p.Arg164Trp', protein='ga4gh:VA.pro164'),
+            'c.100A>G': _Allele('NM_000001.2:c.100A>G', nucleotide='ga4gh:VA.nuc100'),
+        },
+    )
+    pedigrees = _Pedigrees()
+
+    _request_pedigrees(gcs_bucket, _Figures(), pedigrees, variants=variants)
+
+    (paper,) = pedigrees.read_papers
+    assert [(v.checked, v.gene, v.printed) for v in paper.variants] == [
+        ('NM_000001.2:c.100A>G', 'GENE1', ('c.100A>G',)),
+        ('NM_000001.2:c.490C>T', 'Cx26', ('c.490C>T', 'p.Arg164Trp')),
+    ]
+
+
+@pytest.mark.parametrize('first', [0, 1])
+def test_one_coding_change_printed_two_ways_is_named_to_the_reader_once_whichever_was_recorded_first(
+    gcs_bucket: gcs.Bucket, first: int
+) -> None:
+    _write_figure_paper(gcs_bucket, markdown=_TWO_FORMS_MARKDOWN)
+    recorded = [_mention('c.490C>T', 3), _mention('c.490C > T', 5)]
+    mentions = variants_pb2.MentionSet(mentions=[recorded[first], recorded[1 - first]])
+    variants = _Variants(
+        mention_set=mentions,
+        alleles={
+            'c.490C>T': _Allele('NM_000001.2:c.490C>T', nucleotide='ga4gh:VA.nuc490'),
+            'c.490C > T': _Allele('NM_000001.3:c.490C>T', nucleotide='ga4gh:VA.nuc490'),
+        },
+    )
+    pedigrees = _Pedigrees()
+
+    _request_pedigrees(gcs_bucket, _Figures(), pedigrees, variants=variants)
+
+    (paper,) = pedigrees.read_papers
+    (variant,) = paper.variants
+    assert sorted(variant.printed) == ['c.490C > T', 'c.490C>T']
+    assert variant.checked == 'NM_000001.2:c.490C>T'
 
 
 def test_a_paper_with_no_variant_is_read_for_pedigrees_without_any(gcs_bucket: gcs.Bucket) -> None:

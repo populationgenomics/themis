@@ -12,7 +12,7 @@ from weaver_data_provider.build import genome as genome_build
 from weaver_data_provider.build import store as store_build
 from weaver_data_provider.v1 import bundle_pb2
 
-from themis.litcache import produce, variant_extract, variant_reference
+from themis.litcache import produce, variant_extract, variant_reference, variant_validate
 from themis.litcache.models import variants_pb2
 
 VALIDATION = variants_pb2.VariantValidationConstruction(
@@ -32,8 +32,16 @@ def _validate(
     raise AssertionError('the variant validation must not be called')
 
 
+def _name(_names: collections.abc.Sequence[variant_validate.NamedAllele]) -> str:
+    raise AssertionError('no allele must be named')
+
+
+def _pairs(_mentions: variants_pb2.MentionSet, _verdicts: variants_pb2.Verdicts) -> list[tuple[int, int]]:
+    raise AssertionError('no pair must be settled')
+
+
 # Collaborators that refuse to be called.
-UNUSED = produce.Variants(extract=_extract, validate=_validate, validation=VALIDATION)
+UNUSED = produce.Variants(extract=_extract, validate=_validate, validation=VALIDATION, name=_name, pairs=_pairs)
 
 CHROM_38 = 'NC_000001.11'
 CHROM_37 = 'NC_000001.10'

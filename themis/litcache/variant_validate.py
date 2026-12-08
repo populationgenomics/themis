@@ -21,7 +21,7 @@ from themis.litcache import variant_fit, variant_reference, variant_scan, varian
 from themis.litcache.models import variants_pb2
 
 # The anchor and choice rules; a change gives every paper validation work.
-VALIDATOR_VERSION = '17'
+VALIDATOR_VERSION = '18'
 
 ACCESSION = re.compile(r'\b((?:NM|NR|NP|XM|XR|XP|NC|NG|NT|NW)_\d+|ENS[TPG]\d{11}|LRG_\d+(?:[tp]\d+)?)(?:\.(\d+))?')
 _BUILDS = {
@@ -241,6 +241,8 @@ _CODONS = {
     )
 }
 _START_SUBSTITUTION = re.compile(r'^c\.([123])([ACGT])>([ACGT])$')
+# A frameshift in `_protein_change`'s spelling: the residue and position it starts at, then its new residue.
+_FRAMESHIFT = re.compile(r'^p\.([A-Z][a-z]{2}\d+)[A-Z][a-z]{2}fs$')
 
 
 # A substitution as a mention prints it, and as a candidate states it: residue or base, position, replacement.
@@ -514,13 +516,16 @@ def _predicted_changes(hgvs: str, references: variant_reference.References) -> f
     """The spellings of a c. change's predicted protein change a paper prints, in `_protein_change`'s spelling.
 
     A start loss is predicted as p.Met1? but often printed with the residue its new codon reads (p.Met1Val for
-    c.1A>G), so both spellings count; empty for anything that is not a c. change or does not project.
+    c.1A>G), and a frameshift is often printed without its new residue (p.Lys360fs for p.Lys360ValfsTer18), so both
+    spellings count; empty for anything that is not a c. change or does not project.
     """
     try:
         variant = weaver.parse(hgvs)
         if variant.coordinate_type != 'c':
             return frozenset()
         predicted = _protein_change(references.mapper(variant.ac).c_to_p(variant, None))
+        if frameshift := _FRAMESHIFT.match(predicted):
+            return frozenset({predicted, f'p.{frameshift[1]}fs'})
         if predicted != 'p.Met1?':
             return frozenset({predicted})
         residue = _new_start_residue(variant, references)
@@ -934,6 +939,85 @@ def _naming_order(
     )
     base, version = _accession_order(hgvs)
     return (named.nucleotide is None, _source_rank(hgvs), -length, base, -version, variant.format() != hgvs, hgvs)
+
+
+def settled_pairs(
+    mention_set: variants_pb2.MentionSet, verdicts: variants_pb2.Verdicts, references: variant_reference.References
+) -> list[tuple[int, int]]:
+    """The printed c./p. pairs the verdicts settle on one transcript and the protein it encodes, as mention indices.
+
+    A pair is two partners (`_partners`, by the partner the agent names or else the line), the c. mention chosen on a
+    transcript and the p. mention chosen on that transcript's protein, as the change the c. mention predicts there: a
+    line printing several changes of a gene pairs each c. change only with its own. It holds where allele identifiers
+    cannot join the two: a frameshift or a start loss, which has no protein allele, or a transcript placed on no
+    GRCh38 locus.
+
+    Args:
+        mention_set: The mention set the verdicts were made from, the agent's candidates alone.
+        verdicts: Its verdicts, with the derived candidates each holds.
+        references: The reference stores.
+    """
+
+    def chosen(index: int) -> weaver.Variant | None:
+        verdict = verdicts.mentions[index]
+        if not verdict.HasField('chosen'):
+            return None
+        hgvs = (list(mention_set.mentions[index].candidates) + list(verdict.derived))[verdict.chosen].hgvs
+        try:
+            return weaver.parse(hgvs)
+        except weaver.HGVSError:
+            return None
+
+    partners = _partners(mention_set, references)
+    pairs = []
+    for i in range(len(mention_set.mentions)):
+        coding = chosen(i)
+        if coding is None or coding.coordinate_type != 'c':
+            continue
+        protein = references.protein_of(coding.ac)
+        if protein is None:
+            continue
+        predicted = _predicted_changes(coding.format(), references)
+        for j in sorted(partners[i]):
+            printed = chosen(j)
+            if (
+                printed is not None
+                and printed.coordinate_type == 'p'
+                and printed.ac == protein
+                and _protein_change(printed) in predicted
+            ):
+                pairs.append((i, j))
+    return pairs
+
+
+class NamedAllele(NamedTuple):
+    """A name an allele was checked under in a paper, and the anchor its mention's verdict chose it on."""
+
+    hgvs: str
+    anchor: variants_pb2.Anchor
+
+
+def name_of(names: Sequence[NamedAllele], references: variant_reference.References) -> str:
+    """Of the names one allele is checked under in a paper, the one ranked first as a mention's candidates are.
+
+    The firmest anchor first, then the MANE transcript, then the fixed naming order (`_naming_order`), so an allele
+    printed several ways takes one name whichever mention a reader of the verdicts starts from.
+
+    Raises:
+        ValueError: There is no name.
+    """
+    unique = list(dict.fromkeys(names))
+    if not unique:
+        raise ValueError('no name to choose among')
+    if len({n.hgvs for n in unique}) == 1:
+        return unique[0].hgvs
+
+    def rank(named: NamedAllele) -> tuple[int, int, tuple[bool, int, int, str, int, bool, str]]:
+        mane = references.is_mane(weaver.parse(named.hgvs).ac)
+        order = _naming_order(named.hgvs, identity(named.hgvs, references), references)
+        return (_ANCHOR_ORDER.index(named.anchor), 0 if mane else 1, order)
+
+    return min(unique, key=rank).hgvs
 
 
 def _agreeing_coding_changes(

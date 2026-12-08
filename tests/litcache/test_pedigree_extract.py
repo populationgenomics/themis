@@ -484,7 +484,7 @@ def test_an_empty_reply_is_not_sent_back() -> None:
 
 
 _GENE1 = pedigree_extract.KnownVariant(
-    printed='c.123A>G', checked='NM_000001.2:c.123A>G', gene='GENE1', lines=('The proband carried c.123A>G.',)
+    printed=('c.123A>G',), checked='NM_000001.2:c.123A>G', gene='GENE1', lines=('The proband carried c.123A>G.',)
 )
 
 
@@ -503,6 +503,46 @@ def test_the_paper_variants_open_each_conversation_with_a_cache_point_of_their_o
         assert _MARKDOWN not in text  # the variants and their lines, not the whole paper
         assert opening['cache_control'] == {'type': 'ephemeral'}
     assert openings[0]['text'] == openings[1]['text']  # one cached prefix for every figure of the paper
+
+
+def test_a_variant_printed_two_ways_is_one_entry_showing_both_forms() -> None:
+    harness = _by_figure({0: [_answer(_answer_set())]})
+    two_forms = pedigree_extract.KnownVariant(
+        printed=('c.490C>T', 'p.Arg164Trp'),
+        checked='NM_000001.2:c.490C>T',
+        gene='GENE1',
+        lines=('| c.490C>T | p.Arg164Trp |',),
+    )
+
+    _read(harness, units=[_unit(0)], variants=[two_forms])
+
+    (opening,) = [request.content_blocks(0)[0] for request in harness.requests if len(request.messages) == 1]
+    text = opening['text']
+    assert isinstance(text, str)
+    entries = [json.loads(line) for line in text.splitlines() if line.startswith('{"checked"')]
+    assert entries == [
+        {
+            'checked': 'NM_000001.2:c.490C>T',
+            'gene': 'GENE1',
+            'printed': ['c.490C>T', 'p.Arg164Trp'],
+            'lines': ['| c.490C>T | p.Arg164Trp |'],
+        }
+    ]
+
+
+def test_a_paper_line_holding_a_line_separator_stays_inside_its_variants_record() -> None:
+    harness = _by_figure({0: [_answer(_answer_set())]})
+    broken = pedigree_extract.KnownVariant(
+        printed=('c.490C>T',), checked='NM_000001.2:c.490C>T', gene='GENE1', lines=('M1 is\u2028c.490C>T',)
+    )
+
+    _read(harness, units=[_unit(0)], variants=[broken])
+
+    (opening,) = [request.content_blocks(0)[0] for request in harness.requests if len(request.messages) == 1]
+    text = opening['text']
+    assert isinstance(text, str)
+    (record,) = [json.loads(line) for line in text.splitlines() if line.startswith('{"checked"')]
+    assert record['lines'] == ['M1 is\u2028c.490C>T']
 
 
 def test_a_spend_limit_refuses_the_reading_rather_than_failing_its_figure() -> None:

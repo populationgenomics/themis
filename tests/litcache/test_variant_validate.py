@@ -500,6 +500,63 @@ def test_the_protein_change_printed_beside_a_c_change_overrules_mane(
     assert completed.mentions[0].candidates[verdict.chosen].hgvs == 'NM_000102.1:c.28A>G'
 
 
+def test_the_pair_settled_on_one_transcript_and_its_protein_is_reported_by_mention_index(
+    references: variant_reference.References,
+) -> None:
+    # c.28A>G predicts p.Lys10Glu on NM_000102.1, so the row's two mentions are settled on it and on NP_000102.1.
+    c_mention = _mention('NM_000103.1:c.28A>G', verbatim='c.28A>G', line=4)
+    p_mention = _mention('NP_000102.1:p.Lys10Glu', verbatim='p.Lys10Glu', line=4)
+    agents = variants_pb2.MentionSet(mentions=[c_mention, p_mention])
+    completed, verdicts, _ = variant_validate.validate(agents, text='a\nb\nc\nrow\n', references=references)
+    for own, mention, verdict in zip(agents.mentions, completed.mentions, verdicts.mentions, strict=True):
+        verdict.derived.extend(mention.candidates[len(own.candidates) :])
+
+    assert variant_validate.settled_pairs(agents, verdicts, references) == [(0, 1)]
+
+
+def test_a_line_printing_two_changes_of_a_gene_does_not_settle_a_coding_change_with_the_other_protein_change(
+    references: variant_reference.References,
+) -> None:
+    # Both are chosen on MANE and its protein, but c.28A>G predicts p.Thr10Ala there, not p.Lys2Arg.
+    c_mention = _mention('NM_000101.1:c.28A>G', verbatim='c.28A>G', line=1)
+    p_mention = _mention('NP_000101.1:p.Lys2Arg', verbatim='p.Lys2Arg', line=1)
+    agents = variants_pb2.MentionSet(mentions=[c_mention, p_mention])
+    completed, verdicts, _ = variant_validate.validate(agents, text='c.28A>G and p.Lys2Arg\n', references=references)
+    for own, mention, verdict in zip(agents.mentions, completed.mentions, verdicts.mentions, strict=True):
+        verdict.derived.extend(mention.candidates[len(own.candidates) :])
+
+    assert variant_validate.settled_pairs(agents, verdicts, references) == []
+
+
+@pytest.mark.parametrize('printed', ['p.Glu11AsnfsTer5', 'p.Glu11fs'])
+def test_a_frameshift_settles_with_its_protein_change_printed_with_or_without_the_new_residue(
+    references: variant_reference.References, printed: str
+) -> None:
+    # c.30del on MANE predicts p.(Glu11AsnfsTer?); papers often print it as p.Glu11fs.
+    c_mention = _mention('NM_000101.1:c.30del', verbatim='c.30del', line=1)
+    p_mention = _mention(f'NP_000101.1:{printed}', verbatim=printed, line=1)
+    agents = variants_pb2.MentionSet(mentions=[c_mention, p_mention])
+    completed, verdicts, _ = variant_validate.validate(agents, text=f'c.30del {printed}\n', references=references)
+    for own, mention, verdict in zip(agents.mentions, completed.mentions, verdicts.mentions, strict=True):
+        verdict.derived.extend(mention.candidates[len(own.candidates) :])
+
+    assert variant_validate.settled_pairs(agents, verdicts, references) == [(0, 1)]
+
+
+def test_a_frameshift_printed_without_its_new_residue_beside_a_c_change_overrules_mane(
+    references: variant_reference.References,
+) -> None:
+    # c.28delA predicts p.Thr10ProfsTer on MANE (NM_000101.1) and p.Lys10ArgfsTer on NM_000102.1; the row prints
+    # p.Lys10fs.
+    c_mention = _mention('NM_000103.1:c.28delA', verbatim='c.28delA', line=4)
+    p_mention = _mention('NP_000102.1:p.Lys10fs', verbatim='p.Lys10fs', line=4)
+    completed, verdicts, _ = _validate(references, c_mention, p_mention, text='a\nb\nc\nrow\n')
+
+    verdict = verdicts.mentions[0]
+    assert verdict.choice == variants_pb2.CHOICE_CHOSEN
+    assert completed.mentions[0].candidates[verdict.chosen].hgvs == 'NM_000102.1:c.28delA'
+
+
 def test_a_protein_change_printed_on_another_line_does_not_pair(references: variant_reference.References) -> None:
     c_mention = _mention('NM_000103.1:c.28A>G', verbatim='c.28A>G', line=2)
     p_mention = _mention('NP_000102.1:p.Lys10Glu', verbatim='p.Lys10Glu', line=4)
@@ -1169,6 +1226,27 @@ def test_a_p_change_two_c_changes_settle_is_chosen_alike_whatever_order_they_wer
 
     p = order.index(2)
     assert completed.mentions[p].candidates[verdicts.mentions[p].chosen].hgvs == 'NP_000201.1:p.Phe2Leu'
+
+
+_OLDER = variant_validate.NamedAllele('NM_000202.1:c.4G>A', variants_pb2.ANCHOR_OTHER_TRANSCRIPT)
+_NEWER = variant_validate.NamedAllele('NM_000202.2:c.4G>A', variants_pb2.ANCHOR_OTHER_TRANSCRIPT)
+
+
+@pytest.mark.parametrize('names', [(_OLDER, _NEWER), (_NEWER, _OLDER)])
+def test_an_allele_checked_under_two_names_in_a_paper_takes_the_same_one_whichever_comes_first(
+    references: variant_reference.References, names: tuple[variant_validate.NamedAllele, ...]
+) -> None:
+    # c.4G>A puts the change at one genome position on NM_000202.1 and .2; at one anchor the newer version names it.
+    assert variant_validate.name_of(names, references) == 'NM_000202.2:c.4G>A'
+
+
+def test_an_allele_checked_under_two_names_takes_the_one_on_the_firmer_anchor(
+    references: variant_reference.References,
+) -> None:
+    # The naming order alone would take the newer version; the older is on an accession the paper prints.
+    stated = variant_validate.NamedAllele('NM_000202.1:c.4G>A', variants_pb2.ANCHOR_STATED_ACCESSION)
+
+    assert variant_validate.name_of([_NEWER, stated], references) == 'NM_000202.1:c.4G>A'
 
 
 @pytest.mark.parametrize(
