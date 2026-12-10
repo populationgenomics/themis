@@ -22,7 +22,9 @@ _DECLARATIONS = sorted(config.AGENTS_DIR.glob('*.agent.yaml'))
 _STACK_FILES = sorted((config.REPO_ROOT / 'infra').glob('Pulumi.*.yaml'))
 _BODY = '---\nname: a-skill\ndescription: d\n---\ntext\n'
 _MINIMAL = 'name: an agent\n'
-_MODEL = 'claude-test-1'
+_MODEL = 'model-a'
+# A stack's model ids, the agent's own first.
+_MODEL_IDS_JSON = '["model-a", "model-b"]'
 _COMMIT = 'c0ffee' * 6 + 'c0ff'
 # The stack's skill ids for the `_declared` declaration.
 _IDS = {'a': 'skill_a'}
@@ -104,8 +106,8 @@ def test_a_minimal_declaration_loads(tmp_path: pathlib.Path) -> None:
         ('- not\n- a mapping\n', 'is a mapping'),
         (_MINIMAL + 'mcp_servers: []\n', 'unknown keys'),
         ('model:\n  effort: high\n', '`name`'),
-        ('name: x\nmodel: claude-opus-5\n', '`model` is a mapping'),
-        ('name: x\nmodel:\n  id: claude-opus-5\n', 'confidential stack config'),
+        ('name: x\nmodel: model-a\n', '`model` is a mapping'),
+        ('name: x\nmodel:\n  id: model-a\n', 'the first entry of themis:anthropicAgentModelIds'),
         (_MINIMAL + 'system: 3\n', '`system`'),
         (_MINIMAL + 'tools: {}\n', '`tools`'),
         (_MINIMAL + 'tools:\n  - type: agent_toolset_20260401\n', 'default-deny'),
@@ -218,6 +220,49 @@ def test_skill_ids_name_directories_under_agents_skills(
     monkeypatch.setattr(config, 'SKILLS_DIR', tmp_path / 'skills')
     _write_skill(tmp_path / 'skills' / 'a')
     assert config.parse_skill_ids('{"a": "skill_a"}') == {'a': 'skill_a'}
+
+
+def test_model_ids_are_read_in_the_order_the_stack_lists_them() -> None:
+    assert config.parse_model_ids('["model-b", "model-a"]') == ('model-b', 'model-a')
+
+
+@pytest.mark.parametrize(
+    ('text', 'match'),
+    [
+        ('model-a', 'not JSON'),
+        ('"model-a"', 'a non-empty JSON list'),
+        ('{"model-a": "model-b"}', 'a non-empty JSON list'),
+        ('[]', 'a non-empty JSON list'),
+        ('["model-a", 3]', 'entry 2 of the model ids is not a non-blank string'),
+        ('["model-a", ["model-b"]]', 'entry 2 of the model ids is not a non-blank string'),
+        ('["model-a", ""]', 'entry 2 of the model ids is not a non-blank string'),
+        ('[" \\t", "model-b"]', 'entry 1 of the model ids is not a non-blank string'),
+        ('[" model-a", "model-b"]', 'entry 1 of the model ids has whitespace before or after the id'),
+        ('["model-a", "model-b "]', 'entry 2 of the model ids has whitespace before or after the id'),
+        ('["model-a", "model-b\\n"]', 'entry 2 of the model ids has whitespace before or after the id'),
+        ('["model-a", "model-b", "model-a"]', 'entries 1 and 3 of the model ids are the same model'),
+    ],
+    ids=[
+        'a-bare-id',
+        'one-id-as-a-string',
+        'an-object',
+        'an-empty-list',
+        'entry-not-a-string',
+        'entry-a-list',
+        'entry-empty',
+        'entry-blank',
+        'entry-with-a-leading-space',
+        'entry-with-a-trailing-space',
+        'entry-with-a-trailing-newline',
+        'one-model-twice',
+    ],
+)
+def test_model_ids_outside_the_shape_are_refused_without_quoting_one(text: str, match: str) -> None:
+    with pytest.raises(config.ConfigError, match=match) as refusal:
+        config.parse_model_ids(text)
+    # An id is confidential and the refusal reaches the deploy's log.
+    assert 'model-a' not in str(refusal.value)
+    assert 'model-b' not in str(refusal.value)
 
 
 # --- a skill directory's content ---
@@ -717,14 +762,51 @@ def test_diff_reports_a_moved_skill_as_unpublished_and_a_changed_field(
 # --- the command ---
 
 
-def test_the_command_refuses_to_run_without_the_model_id(
+def test_the_command_refuses_to_run_without_the_model_ids(
     monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
 ) -> None:
     client, _, _ = _fake_client()
     monkeypatch.setattr(anthropic, 'Anthropic', lambda: client)
-    monkeypatch.delenv(config.MODEL_ID_ENV, raising=False)
-    with pytest.raises(SystemExit, match=f'{config.MODEL_ID_ENV} is unset'):
+    monkeypatch.delenv(config.MODEL_IDS_ENV, raising=False)
+    with pytest.raises(SystemExit, match=f'{config.MODEL_IDS_ENV} is unset'):
         cli.main(['create', str(_declaration(tmp_path, _MINIMAL)), '--skill-ids', '{}'])
+
+
+def test_the_command_exits_on_malformed_model_ids_and_creates_nothing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    client, agents, _ = _fake_client()
+    monkeypatch.setattr(anthropic, 'Anthropic', lambda: client)
+    monkeypatch.setenv(config.MODEL_IDS_ENV, 'model-a')
+    with pytest.raises(SystemExit, match='the model ids are not JSON'):
+        cli.main(['create', str(_declaration(tmp_path, _MINIMAL)), '--skill-ids', '{}'])
+    assert agents.agents == {}
+
+
+def test_the_command_creates_the_agent_on_the_first_model_id(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    client, agents, _ = _fake_client()
+    monkeypatch.setattr(anthropic, 'Anthropic', lambda: client)
+    monkeypatch.setenv(config.MODEL_IDS_ENV, '["model-a", "model-b"]')
+
+    assert cli.main(['create', str(_declaration(tmp_path, _MINIMAL)), '--skill-ids', '{}']) == 0
+
+    assert agents.agents[capsys.readouterr().out.strip()]['model'] == {'id': 'model-a'}
+
+
+def test_the_command_applies_the_declaration_with_the_first_model_id(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    client, agents, _ = _fake_client()
+    monkeypatch.setattr(anthropic, 'Anthropic', lambda: client)
+    declaration = _declaration(tmp_path, _MINIMAL)
+    created = control_plane.create(config.load(declaration), 'model-a', {}, client)
+    monkeypatch.setenv(config.MODEL_IDS_ENV, '["model-b", "model-a"]')
+
+    assert cli.main(['apply', str(declaration), '--agent-id', created.id, '--skill-ids', '{}']) == 0
+
+    assert agents.agents[created.id]['model'] == {'id': 'model-b'}
 
 
 def test_the_command_refuses_to_run_with_no_credentials(
@@ -758,7 +840,7 @@ def test_a_failed_token_exchange_names_the_rule_and_account_it_ran_under(
     client, agents, _ = _fake_client()
     monkeypatch.setattr(agents, 'retrieve', refused)
     monkeypatch.setattr(anthropic, 'Anthropic', lambda: client)
-    monkeypatch.setenv(config.MODEL_ID_ENV, _MODEL)
+    monkeypatch.setenv(config.MODEL_IDS_ENV, _MODEL_IDS_JSON)
     monkeypatch.setenv('ANTHROPIC_FEDERATION_RULE_ID', 'pending-registration')
     monkeypatch.setenv('ANTHROPIC_SERVICE_ACCOUNT_ID', 'pending-registration')
     with pytest.raises(SystemExit, match=r"rule 'pending-registration' for service account 'pending-registration'"):
@@ -771,7 +853,7 @@ def test_the_command_creates_applies_and_reports(
     declaration = _declared(monkeypatch, repo)
     client, _, _ = _fake_client()
     monkeypatch.setattr(anthropic, 'Anthropic', lambda: client)
-    monkeypatch.setenv(config.MODEL_ID_ENV, _MODEL)
+    monkeypatch.setenv(config.MODEL_IDS_ENV, _MODEL_IDS_JSON)
 
     assert cli.main(['create', str(declaration.path), '--skill-ids', _IDS_JSON]) == 0
     agent_id = capsys.readouterr().out.strip()
@@ -793,7 +875,7 @@ def test_the_command_creates_applies_and_reports(
 def test_the_command_exits_naming_a_declaration_fault(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> None:
     client, _, _ = _fake_client()
     monkeypatch.setattr(anthropic, 'Anthropic', lambda: client)
-    monkeypatch.setenv(config.MODEL_ID_ENV, _MODEL)
+    monkeypatch.setenv(config.MODEL_IDS_ENV, _MODEL_IDS_JSON)
     with pytest.raises(SystemExit, match='`name`'):
         cli.main(['create', str(_declaration(tmp_path, 'model: {}\n')), '--skill-ids', '{}'])
 
@@ -804,7 +886,7 @@ def test_the_command_exits_naming_a_directory_the_stack_has_no_skill_for(
     declaration = _declared(monkeypatch, repo)
     client, _, skills = _fake_client()
     monkeypatch.setattr(anthropic, 'Anthropic', lambda: client)
-    monkeypatch.setenv(config.MODEL_ID_ENV, _MODEL)
+    monkeypatch.setenv(config.MODEL_IDS_ENV, _MODEL_IDS_JSON)
     with pytest.raises(SystemExit, match=r"no skill id for \['a'\]"):
         cli.main(['create', str(declaration.path), '--skill-ids', '{}'])
     assert skills.versions.created == []

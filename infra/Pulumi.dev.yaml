@@ -115,8 +115,8 @@ config:
   themis:costSpikeAlertCents: "10000"
   themis:costSpikeWindowMinutes: "30"
   themis:costFreshnessMinutes: "25"
-  themis:anthropicAgentModelId:
-    secure: v1:aSVIKt2pvbpQJ33i:KisjXBl+eK+0TzJ7V9OGekxDCXvwvX7ZhtXhK+DVTMo=
   themis:openalexApiKey:
     secure: v1:5DdJLE9zKkP4ABsJ:+45Cks4XLJoeVGn/A4dgt7AKNjKquVG7Q4v9GNigOO8DeHOcqF8=
+  themis:anthropicAgentModelIds:
+    secure: v1:p+UNP2gut9OImBvu:+DqKLgn9Ka+UzIbn/KYxJhA1yif/qtgIsK8cDIrkDZ67m2+6rzmjnn9VDAjHZu1wSdHVMs+v5Cx7dD9q1prFzvZcj7v4aWMabq8jvvPWyxunAk/Z6SBOHTTkRPa0
 encryptedkey: CiQA/ULBFfYDJS61pUB787l/Qu+QA9pFzNFSRaLPav6qpmmRgGcSSQDEj9vLseVFweRjjy01ICeH7b9oUPReXXfNlYA9QE1kDuj+gHR/ESbi1IWidwuSLlxzfxt/MVP16YPn+0ve42N9xqgHVlJUrcI=

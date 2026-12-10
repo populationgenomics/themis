@@ -16,10 +16,12 @@ import {
 import {
   analysisDetail,
   analysisTitle,
-  cardContent,
   isFamilyId,
   requireInputs,
+  SCENARIOS,
   scenarioLabel,
+  scenarioOfParam,
+  scenarioParam,
   splitVariant,
 } from "./scenario";
 
@@ -125,45 +127,52 @@ describe("how a scenario names its Analysis", () => {
       if (!inputs) throw new Error(`no sample inputs for scenario ${name}`);
       expect(analysisTitle(inputs)).not.toEqual(analysisTitle(unrecognised));
       expect(scenarioLabel(inputs)).not.toBe(scenarioLabel(unrecognised));
-      expect(cardContent(inputs).body).not.toBe(cardContent(unrecognised).body);
+      expect(analysisDetail(inputs)).not.toBe(analysisDetail(unrecognised));
     }
   });
 });
 
-describe("what a card shows", () => {
-  test("a classification leads with the variant and explains it with the clinical context", () => {
+describe("the scenarios the Project page offers", () => {
+  test("are every scenario the proto declares, each once", () => {
+    // A scenario the proto gains has to be offered, or nobody can start one from the browser or
+    // find one that a tool started.
+    const offered: string[] = [...SCENARIOS];
+    expect(offered.sort()).toEqual(scenarioCases().sort());
+  });
+
+  test("are each named in a URL by the name of its field in the contract", () => {
+    expect(scenarioParam("caseAnalysis")).toBe("case_analysis");
+  });
+
+  test.each([...SCENARIOS])(
+    "are each found again by the name a URL gives it: %s",
+    (scenario) => {
+      expect(scenarioOfParam(scenarioParam(scenario))).toBe(scenario);
+    },
+  );
+
+  test("include none for a name that no scenario has", () => {
+    expect(scenarioOfParam("case_analysis_2")).toBeNull();
+  });
+});
+
+describe("the prose of an Analysis's inputs", () => {
+  test("is a classification's clinical context", () => {
     expect(
-      cardContent(variant("NM_1.1", "c.1A>T", "hypotonia, de novo")),
-    ).toEqual({
-      identifier: {
-        primary: { label: null, text: "NM_1.1:c.1A>T" },
-        secondary: null,
-      },
-      body: "hypotonia, de novo",
-    });
+      analysisDetail(variant("NM_1.1", "c.1A>T", "hypotonia, de novo")),
+    ).toBe("hypotonia, de novo");
   });
 
-  test("a free-form instruction fills the card rather than being split against itself", () => {
-    // Splitting it into a heading and the remainder leaves the body starting mid-sentence.
+  test("is a free-form Analysis's whole instruction", () => {
     const prompt = "Re-review the MYH7 VUS calls against the current criteria.";
-    expect(cardContent(freeForm(prompt))).toEqual({
-      identifier: null,
-      body: prompt,
-    });
+    expect(analysisDetail(freeForm(prompt))).toBe(prompt);
   });
 
-  test("a case analysis leads with its family as its title names it, and has no prose, on the card or on hover", () => {
-    // The card shows how the family is named and nothing else of its inputs; the clinical picture
-    // is the registry's.
-    const inputs = caseAnalysis("f-7", { familyExternalId: "fam-19" });
-    expect(cardContent(inputs)).toEqual({
-      identifier: {
-        primary: { label: null, text: "fam-19" },
-        secondary: { label: "registry id", text: "f-7" },
-      },
-      body: null,
-    });
-    expect(analysisDetail(inputs)).toBe("");
+  test("is empty for a case analysis, whose inputs hold the family and no prose", () => {
+    // The clinical picture is the registry's.
+    expect(
+      analysisDetail(caseAnalysis("f-7", { familyExternalId: "fam-19" })),
+    ).toBe("");
   });
 });
 
@@ -180,7 +189,9 @@ describe("inputs are required to render an Analysis at all", () => {
     const unknown = create(AnalysisInputsSchema, {});
     expect(analysisTitle(unknown).primary.text).toBe("Unrecognised scenario");
     expect(scenarioLabel(unknown)).toBe("Unrecognised scenario");
-    expect(cardContent(unknown).body).toBeTruthy();
+    expect(analysisDetail(unknown)).toBe(
+      "This analysis was created by a newer version of Themis and cannot be shown here.",
+    );
   });
 });
 

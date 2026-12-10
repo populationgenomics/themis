@@ -40,11 +40,13 @@ export function createAnalysisPorts(): AnalysisPorts {
   const deriver = new MemoizedBearerDeriver(
     new KmsSessionTokenDeriver(loadKmsConfig()),
   );
+  const anthropic = loadAnthropicConfig();
   return {
     dataPlane: new DataPlane(
-      new AnthropicClient(loadAnthropicConfig()),
+      new AnthropicClient(anthropic),
       deriver,
       sharedSql(),
+      anthropic.modelIds,
     ),
     workspace: createWorkspace(loadSheafConfig(), deriver),
     documents: null,

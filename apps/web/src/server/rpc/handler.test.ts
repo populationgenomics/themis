@@ -10,6 +10,7 @@ import type { RefDocSnapshot } from "@/models/sheaf";
 import {
   type CreateAnalysisResponse,
   CreateAnalysisResponseSchema,
+  Effort,
   Workbench,
 } from "@/models/workbench";
 import { FIXTURE_GRANTS } from "@/server/adapters/fixture/access";
@@ -959,7 +960,9 @@ describe("the request boundary", () => {
     expect(Object.keys(body ?? {}).sort()).toEqual([
       "clinvarMaskSize",
       "dataScope",
+      "effort",
       "id",
+      "modelId",
     ]);
     expect(body?.clinvarMaskSize).toEqual({
       smallVariantEntries: 1,
@@ -1216,39 +1219,80 @@ describe("the request boundary", () => {
     expect(rows).toEqual([]);
   });
 
-  test.each<[string, object]>([
-    ["names a model", { modelId: "model-a" }],
-    ["states an effort level", { effort: "EFFORT_HIGH" }],
+  test.each<[string, object, string, Effort]>([
+    ["states neither a model nor a level", {}, "fixture-model-a", Effort.HIGH],
+    [
+      "names a model",
+      { modelId: "fixture-model-b" },
+      "fixture-model-b",
+      Effort.HIGH,
+    ],
+    [
+      "states an effort level",
+      { effort: "EFFORT_MAX" },
+      "fixture-model-a",
+      Effort.MAX,
+    ],
     [
       "names a model and states an effort level",
-      { modelId: "model-a", effort: "EFFORT_LOW" },
+      { modelId: "fixture-model-b", effort: "EFFORT_LOW" },
+      "fixture-model-b",
+      Effort.LOW,
     ],
   ])(
-    "a create that %s is refused before a session is started or a row written",
-    async (_what, choice) => {
-      // Accepting the request and dropping the field would run the Analysis on the default model
-      // or level, and the caller stated another.
-      const { plane, sessions, rows } = creatingDataPlane();
-      const { status, body } = await send(
-        servingOver(plane, new FixtureWorkspace()),
-        "CreateAnalysis",
+    "a create that %s is answered with the model and the level its Analysis records",
+    async (_what, choice, modelId, effort) => {
+      const { data, router } = ownFixture();
+      const reply = await createReply(
         {
           projectId: "fixture-cohort",
           inputs: { freeForm: { prompt: "Summarise the cohort." } },
           ...choice,
         },
+        router,
       );
-      expect(status).toBe(400);
-      expect(body?.code).toBe("invalid_argument");
-      // No rule is violated, so it is the method that refused the request.
-      expect(violatedRules(body)).toEqual([]);
-      expect(body?.message).toContain(
-        "cannot apply a choice of model or effort",
-      );
-      expect(sessions).toEqual([]);
-      expect(rows).toEqual([]);
+      expect([reply.modelId, reply.effort]).toEqual([modelId, effort]);
+      const recorded = await data.getAnalysis(reply.id);
+      expect([recorded.modelId, recorded.effort]).toEqual([modelId, effort]);
     },
   );
+
+  test("a create that names a model the deployment does not offer is refused before a session is started or a row written", async () => {
+    // This data plane offers `model-a` and `model-b`.
+    const { plane, sessions, rows } = creatingDataPlane();
+    const { status, body } = await send(
+      servingOver(plane, new FixtureWorkspace()),
+      "CreateAnalysis",
+      {
+        projectId: "fixture-cohort",
+        inputs: { freeForm: { prompt: "Summarise the cohort." } },
+        modelId: "model-c",
+      },
+    );
+    expect(status).toBe(400);
+    expect(body?.code).toBe("invalid_argument");
+    // No rule is violated, so it is the method that refused the request.
+    expect(violatedRules(body)).toEqual([]);
+    expect(sessions).toEqual([]);
+    expect(rows).toEqual([]);
+  });
+
+  test("a create outside the caller's membership that names a model the deployment does not offer is not-found, as any create there is", async () => {
+    // Answered as invalid input, it would tell a non-member that the Project exists.
+    const { plane, sessions } = creatingDataPlane();
+    const { status, body } = await send(
+      servingOver(plane, new FixtureWorkspace()),
+      "CreateAnalysis",
+      {
+        projectId: "someone-elses-cohort",
+        inputs: { freeForm: { prompt: "Summarise the cohort." } },
+        modelId: "model-c",
+      },
+    );
+    expect(status).toBe(404);
+    expect(body).toEqual({ code: "not_found", message: "resource not found" });
+    expect(sessions).toEqual([]);
+  });
 
   test.each([
     ["a non-ASCII id that is not path-safe", "Model A/β"],

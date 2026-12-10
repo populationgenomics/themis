@@ -4,6 +4,7 @@ import {
   curationPath,
   familiesPath,
   projectPath,
+  projectScenarioPath,
 } from "./routes";
 
 describe("a Project's path", () => {
@@ -22,6 +23,14 @@ describe("a Project's path", () => {
     ]);
     expect(url.search).toBe("");
     expect(url.hash).toBe("");
+  });
+});
+
+describe("a Project's page as it lists one scenario", () => {
+  test("is the Project's path with the scenario named by its field in the contract", () => {
+    expect(projectScenarioPath("acute-care", "caseAnalysis")).toBe(
+      "/project/acute-care?scenario=case_analysis",
+    );
   });
 });
 

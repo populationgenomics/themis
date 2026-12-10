@@ -17,6 +17,7 @@ import type {
 import type {
   Analysis,
   AnalysisInputs,
+  Effort,
   PollResponse,
   Project,
   ThreadResponse,
@@ -45,6 +46,18 @@ export interface CreateAnalysisInput {
   userEmail: string;
   // What to store with the Analysis's session.
   session: SessionAttributes;
+  // What the request states about how the run is carried out.
+  run: RunSettings;
+}
+
+/** The model and the effort level a create request states for its run
+ *  (docs/design/agent-runtime.md, "The model and effort of an Analysis"). Each is stated or left
+ *  to the deployment by itself. */
+export interface RunSettings {
+  /** One of the ids the deployment offers; undefined for the deployment's default model. */
+  readonly modelId: string | undefined;
+  /** `Effort.UNSPECIFIED` for the level the deployment's agent declares. */
+  readonly effort: Effort;
 }
 
 /** What a session is stored with beside its Project and its Analysis: the data scope and the
@@ -71,8 +84,14 @@ export interface CreatedAnalysis {
  *  `interruptAnalysis` raise `UnmanagedSessionError`. Everything else is the same for either. */
 export interface AnalysisDataPlane {
   /** Create the analysis and kick off its agent session: mint the id + session, store the
-   *  session's attributes, seed the run, and return the new row with the attributes it stored. */
+   *  session's attributes, seed the run, and return the new row with the attributes it stored. The
+   *  row states the model and the effort level the session runs on, also where `input.run` states
+   *  neither. Trusts `input.run.modelId` to be one of `offeredModels`. */
   createAnalysis(input: CreateAnalysisInput): Promise<CreatedAnalysis>;
+
+  /** The ids of the models the deployment offers for an Analysis, at least one and none twice. The
+   *  first is the default, which an Analysis runs on unless its create request names another. */
+  offeredModels(): readonly string[];
 
   /** Analyses in the given Projects, newest first — the session switcher's source.
    *  An empty Project set yields no rows. */

@@ -1,13 +1,19 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import Anthropic from "@anthropic-ai/sdk";
 import type { BetaManagedAgentsSessionEvent } from "@anthropic-ai/sdk/resources/beta/sessions/events";
 import { timestampDate } from "@bufbuild/protobuf/wkt";
 import {
   type ConversationEvent,
+  Effort,
   type SubAgent,
   SubAgentStatus,
 } from "@/models/workbench";
-import { ResourceNotFoundError, SessionBusyError } from "../../errors";
+import {
+  ClientInputError,
+  ResourceNotFoundError,
+  SessionBusyError,
+} from "../../errors";
+import type { RunSettings } from "../../ports";
 import {
   anthropicClientOverFetch,
   anthropicErrorResponse,
@@ -614,7 +620,60 @@ describe("the projected stream's order", () => {
   });
 });
 
+/** A create that states neither a model nor an effort level. */
+const NOTHING_STATED: RunSettings = {
+  modelId: undefined,
+  effort: Effort.UNSPECIFIED,
+};
+
+/** A session create's reply, as far as a create reads it: the session's id, and the model
+ *  configuration its agent snapshot states. */
+function sessionOn(model: { id: string; effort?: { type: string } }): unknown {
+  return {
+    id: "sesn_created",
+    agent: { model: { ...model, speed: "standard" } },
+  };
+}
+
+/** What the platform answers a create's calls with: see `creating`. */
+interface Replies {
+  agent?: unknown;
+  session: unknown;
+}
+
+/** A client of the agent `agent_cfg` in the environment `env_cfg`, over a platform that answers the
+ *  read of that agent with `agent`, a session create with `session`, and accepts the kickoff of the
+ *  session `sesn_created`. Either answer is a reply's body, or a whole response where the platform
+ *  refuses. A create that should read no agent is given none, and the read then fails the test's
+ *  create with a 404. */
+function creating(replies: Replies) {
+  const answer = (reply: unknown) =>
+    reply instanceof Response ? reply : jsonResponse(reply);
+  return anthropicClientOverFetch(
+    (req) => {
+      const call = `${req.method} ${req.url.pathname}`;
+      if (call === "GET /v1/agents/agent_cfg" && replies.agent !== undefined) {
+        return answer(replies.agent);
+      }
+      if (call === "POST /v1/sessions") return answer(replies.session);
+      if (call === "POST /v1/sessions/sesn_created/events") {
+        return jsonResponse({ data: [] });
+      }
+      return anthropicErrorResponse(404, "not_found_error", "unexpected path");
+    },
+    {
+      ...TEST_ANTHROPIC_CONFIG,
+      agentId: "agent_cfg",
+      environmentId: "env_cfg",
+    },
+  );
+}
+
 describe("AnthropicClient over the SDK", () => {
+  afterEach(() => {
+    mock.restore();
+  });
+
   test("the curator's text reaches the named session as a user.message", async () => {
     const { client, requests } = anthropicClientOverFetch(() =>
       jsonResponse({ data: [] }),
@@ -738,39 +797,28 @@ describe("AnthropicClient over the SDK", () => {
     const { client, requests } = anthropicClientOverFetch(() => {
       throw new Error("unexpected request");
     });
-    await expect(client.createSession("  ")).rejects.toBeInstanceOf(Error);
+    await expect(
+      client.createSession("  ", NOTHING_STATED),
+    ).rejects.toBeInstanceOf(Error);
     expect(requests).toEqual([]);
   });
 
   test("creating a session mints it and seeds the kickoff turn", async () => {
-    const { client, requests } = anthropicClientOverFetch(
-      (req) => {
-        if (req.url.pathname === "/v1/sessions") {
-          return jsonResponse({ id: "sesn_created" });
-        }
-        if (req.url.pathname === "/v1/sessions/sesn_created/events") {
-          return jsonResponse({ data: [] });
-        }
-        return anthropicErrorResponse(
-          404,
-          "not_found_error",
-          "unexpected path",
-        );
-      },
-      {
-        ...TEST_ANTHROPIC_CONFIG,
-        agentId: "agent_cfg",
-        environmentId: "env_cfg",
-      },
+    const { client, requests } = creating({
+      session: sessionOn({ id: "model-a", effort: { type: "high" } }),
+    });
+
+    const created = await client.createSession(
+      "Classify NM_000138.5:c.7003C>T",
+      NOTHING_STATED,
     );
 
-    expect(await client.createSession("Classify NM_000138.5:c.7003C>T")).toBe(
-      "sesn_created",
-    );
+    expect(created.sessionId).toBe("sesn_created");
     expect(requests).toHaveLength(2);
     expect(requests[0].headers.get("anthropic-beta")).toContain(
       MANAGED_AGENTS_BETA,
     );
+    // The agent by its bare id: no agent read, no override, and so the agent's latest version.
     expect(requests[0].body).toEqual({
       agent: "agent_cfg",
       environment_id: "env_cfg",
@@ -787,6 +835,403 @@ describe("AnthropicClient over the SDK", () => {
       ],
     });
   });
+
+  test.each<[string, RunSettings, { id: string; effort: string }]>([
+    [
+      "a model alone, with the level the agent declares",
+      { modelId: "model-b", effort: Effort.UNSPECIFIED },
+      { id: "model-b", effort: "high" },
+    ],
+    [
+      "an effort level alone, with the agent's own model",
+      { modelId: undefined, effort: Effort.MAX },
+      { id: "model-a", effort: "max" },
+    ],
+    [
+      "a model and an effort level, as stated",
+      { modelId: "model-b", effort: Effort.LOW },
+      { id: "model-b", effort: "low" },
+    ],
+  ])(
+    "a create that states %s overrides the model of the agent version it read",
+    async (_what, run, model) => {
+      const { client, requests } = creating({
+        agent: {
+          id: "agent_cfg",
+          version: 7,
+          model: { id: "model-a", effort: { type: "high" } },
+        },
+        session: sessionOn({ id: model.id, effort: { type: model.effort } }),
+      });
+
+      await client.createSession("Summarise the cohort.", run);
+
+      expect(requests).toHaveLength(3);
+      const [read, create, kickoff] = requests;
+      expect([read.method, read.url.pathname]).toEqual([
+        "GET",
+        "/v1/agents/agent_cfg",
+      ]);
+      expect(read.headers.get("anthropic-beta")).toContain(MANAGED_AGENTS_BETA);
+      expect(create.url.pathname).toBe("/v1/sessions");
+      expect(create.headers.get("anthropic-beta")).toContain(
+        MANAGED_AGENTS_BETA,
+      );
+      expect(create.body).toEqual({
+        agent: {
+          type: "agent_with_overrides",
+          id: "agent_cfg",
+          version: 7,
+          model,
+        },
+        environment_id: "env_cfg",
+      });
+      // The overridden session is started like any other.
+      expect(kickoff.url.pathname).toBe("/v1/sessions/sesn_created/events");
+      expect(kickoff.body).toEqual({
+        events: [
+          {
+            type: "user.message",
+            content: [{ type: "text", text: "Summarise the cohort." }],
+          },
+        ],
+      });
+    },
+  );
+
+  test("a create that states an effort level needs none from the agent", async () => {
+    const { client, requests } = creating({
+      agent: { id: "agent_cfg", version: 7, model: { id: "model-a" } },
+      session: sessionOn({ id: "model-a", effort: { type: "low" } }),
+    });
+
+    await client.createSession("Summarise the cohort.", {
+      modelId: undefined,
+      effort: Effort.LOW,
+    });
+
+    expect(requests[1].body).toEqual({
+      agent: {
+        type: "agent_with_overrides",
+        id: "agent_cfg",
+        version: 7,
+        model: { id: "model-a", effort: "low" },
+      },
+      environment_id: "env_cfg",
+    });
+  });
+
+  test("an override keeps what else the agent's model configuration states", async () => {
+    // The override replaces the configuration whole, so a part left out would be lost.
+    const { client, requests } = creating({
+      agent: {
+        id: "agent_cfg",
+        version: 7,
+        model: {
+          id: "model-a",
+          effort: { type: "high" },
+          speed: "fast",
+          inference_geo: "eu",
+        },
+      },
+      session: sessionOn({ id: "model-b", effort: { type: "high" } }),
+    });
+
+    await client.createSession("Summarise the cohort.", {
+      modelId: "model-b",
+      effort: Effort.UNSPECIFIED,
+    });
+
+    expect(requests[1].body).toEqual({
+      agent: {
+        type: "agent_with_overrides",
+        id: "agent_cfg",
+        version: 7,
+        model: {
+          id: "model-b",
+          effort: "high",
+          speed: "fast",
+          inference_geo: "eu",
+        },
+      },
+      environment_id: "env_cfg",
+    });
+  });
+
+  test("a create that states nothing returns the model and the level the reply states for the session", async () => {
+    const { client } = creating({
+      session: sessionOn({ id: "model-z", effort: { type: "medium" } }),
+    });
+
+    expect(
+      await client.createSession("Summarise the cohort.", NOTHING_STATED),
+    ).toEqual({
+      sessionId: "sesn_created",
+      modelId: "model-z",
+      effortLevel: "medium",
+    });
+  });
+
+  test.each<[string, { type: string } | undefined, string]>([
+    ["another level", { type: "medium" }, '"medium"'],
+    ["no level", undefined, "no effort level"],
+  ])(
+    "a stated effort level fails the create where the reply states %s, with both in the message, and the session gets no kickoff",
+    async (_what, effort, recorded) => {
+      spyOn(console, "error").mockImplementation(() => {});
+      const { client, requests } = creating({
+        agent: {
+          id: "agent_cfg",
+          version: 7,
+          model: { id: "model-a", effort: { type: "high" } },
+        },
+        session: sessionOn({ id: "model-a", effort }),
+      });
+
+      const failure = await client
+        .createSession("Summarise the cohort.", {
+          modelId: undefined,
+          effort: Effort.MAX,
+        })
+        .catch((e: unknown) => e);
+
+      expect(failure).toBeInstanceOf(Error);
+      expect((failure as Error).message).toContain(recorded);
+      expect((failure as Error).message).toContain('"max"');
+      expect(requests.map((req) => req.url.pathname)).toEqual([
+        "/v1/agents/agent_cfg",
+        "/v1/sessions",
+      ]);
+    },
+  );
+
+  test.each<[string, RunSettings, Replies]>([
+    [
+      "names another model than the stated one",
+      { modelId: "model-b", effort: Effort.UNSPECIFIED },
+      {
+        agent: {
+          id: "agent_cfg",
+          version: 7,
+          model: { id: "model-a", effort: { type: "high" } },
+        },
+        session: sessionOn({ id: "model-a", effort: { type: "high" } }),
+      },
+    ],
+    [
+      "states another effort level than the stated one",
+      { modelId: undefined, effort: Effort.MAX },
+      {
+        agent: {
+          id: "agent_cfg",
+          version: 7,
+          model: { id: "model-a", effort: { type: "high" } },
+        },
+        session: sessionOn({ id: "model-a", effort: { type: "high" } }),
+      },
+    ],
+    ["names no model", NOTHING_STATED, { session: { id: "sesn_created" } }],
+  ])(
+    "a create whose reply %s logs the session it leaves idle, in one error line that repeats no model id",
+    async (_what, run, replies) => {
+      const logged = spyOn(console, "error").mockImplementation(() => {});
+      const { client } = creating(replies);
+
+      await client.createSession("Summarise the cohort.", run).catch(() => {});
+
+      expect(logged.mock.calls).toHaveLength(1);
+      const [line] = logged.mock.calls[0];
+      expect(line).toContain("sesn_created");
+      expect(line).not.toMatch(/model-[a-z]/);
+    },
+  );
+
+  test("a reply that states no effort level returns none", async () => {
+    const { client } = creating({ session: sessionOn({ id: "model-a" }) });
+
+    const created = await client.createSession(
+      "Summarise the cohort.",
+      NOTHING_STATED,
+    );
+
+    expect(created.effortLevel).toBeUndefined();
+  });
+
+  test("a stated model that the reply does not name fails the create, and the session gets no kickoff", async () => {
+    spyOn(console, "error").mockImplementation(() => {});
+    const { client, requests } = creating({
+      agent: {
+        id: "agent_cfg",
+        version: 7,
+        model: { id: "model-a", effort: { type: "high" } },
+      },
+      session: sessionOn({ id: "model-a", effort: { type: "high" } }),
+    });
+
+    await expect(
+      client.createSession("Summarise the cohort.", {
+        modelId: "model-b",
+        effort: Effort.UNSPECIFIED,
+      }),
+    ).rejects.toThrow("does not run on the model its create stated");
+    expect(requests.map((req) => req.url.pathname)).toEqual([
+      "/v1/agents/agent_cfg",
+      "/v1/sessions",
+    ]);
+  });
+
+  test.each<[string, unknown]>([
+    ["no agent snapshot", { id: "sesn_created" }],
+    ["a blank model id", sessionOn({ id: " ", effort: { type: "high" } })],
+  ])(
+    "a reply with %s fails the create for naming no model, and the session gets no kickoff",
+    async (_what, session) => {
+      spyOn(console, "error").mockImplementation(() => {});
+      const { client, requests } = creating({ session });
+
+      await expect(
+        client.createSession("Summarise the cohort.", NOTHING_STATED),
+      ).rejects.toThrow("names no model");
+      expect(requests.map((req) => req.url.pathname)).toEqual(["/v1/sessions"]);
+    },
+  );
+
+  test("a create that states a model alone fails before any session is created where the agent declares no effort level", async () => {
+    // Sent without a level, the model would run at whatever the provider assumes for it.
+    const { client, requests } = creating({
+      agent: { id: "agent_cfg", version: 7, model: { id: "model-a" } },
+      session: sessionOn({ id: "model-b", effort: { type: "high" } }),
+    });
+
+    await expect(
+      client.createSession("Summarise the cohort.", {
+        modelId: "model-b",
+        effort: Effort.UNSPECIFIED,
+      }),
+    ).rejects.toThrow("states no effort level");
+    expect(requests.map((req) => req.url.pathname)).toEqual([
+      "/v1/agents/agent_cfg",
+    ]);
+  });
+
+  /** A create of a session on `model-b` at `xhigh`, over a platform that refuses the override
+   *  with `refusal`: what the create raised, the requests made, and what was logged as a warning. */
+  async function refusedOverride(refusal: Response) {
+    const warned = spyOn(console, "warn").mockImplementation(() => {});
+    const { client, requests } = creating({
+      agent: {
+        id: "agent_cfg",
+        version: 7,
+        model: { id: "model-a", effort: { type: "high" } },
+      },
+      session: refusal,
+    });
+    const raised = await client
+      .createSession("Summarise the cohort.", {
+        modelId: "model-b",
+        effort: Effort.XHIGH,
+      })
+      .catch((e: unknown) => e);
+    return { raised, requests, warnings: warned.mock.calls.map(String) };
+  }
+
+  test("the provider's refusal of an override reaches the caller as invalid input, with the provider's reason", async () => {
+    const { raised, requests } = await refusedOverride(
+      anthropicErrorResponse(
+        400,
+        "invalid_request_error",
+        "effort xhigh is not supported by model-b",
+      ),
+    );
+
+    expect(raised).toBeInstanceOf(ClientInputError);
+    expect((raised as Error).message).toEndWith(
+      ": effort xhigh is not supported by model-b",
+    );
+    expect(requests.map((req) => req.url.pathname)).toEqual([
+      "/v1/agents/agent_cfg",
+      "/v1/sessions",
+    ]);
+  });
+
+  test("the provider's refusal of an override is logged without its reason, which can quote a model id", async () => {
+    const { warnings } = await refusedOverride(
+      anthropicErrorResponse(
+        400,
+        "invalid_request_error",
+        "effort xhigh is not supported by model-b",
+      ),
+    );
+
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).not.toContain("model-b");
+  });
+
+  test("a refusal of an override whose body states no reason still reaches the caller as invalid input", async () => {
+    const { raised } = await refusedOverride(
+      new Response("refused", { status: 400 }),
+    );
+
+    expect(raised).toBeInstanceOf(ClientInputError);
+    expect((raised as Error).message).toContain("refused");
+  });
+
+  test.each<[string, RunSettings, Replies, new (...args: never[]) => Error]>([
+    [
+      "a 400 for a create that states nothing",
+      NOTHING_STATED,
+      {
+        session: anthropicErrorResponse(
+          400,
+          "invalid_request_error",
+          "the environment is archived",
+        ),
+      },
+      Anthropic.BadRequestError,
+    ],
+    [
+      "a 404 for a create that overrides",
+      { modelId: "model-b", effort: Effort.UNSPECIFIED },
+      {
+        agent: {
+          id: "agent_cfg",
+          version: 7,
+          model: { id: "model-a", effort: { type: "high" } },
+        },
+        session: anthropicErrorResponse(
+          404,
+          "not_found_error",
+          "model not found",
+        ),
+      },
+      Anthropic.NotFoundError,
+    ],
+    [
+      "a 400 for the agent read of a create that overrides",
+      { modelId: "model-b", effort: Effort.UNSPECIFIED },
+      {
+        agent: anthropicErrorResponse(
+          400,
+          "invalid_request_error",
+          "malformed agent id",
+        ),
+        session: sessionOn({ id: "model-b", effort: { type: "high" } }),
+      },
+      Anthropic.BadRequestError,
+    ],
+  ])(
+    "%s stays the provider's error, which is a fault of the server's",
+    async (_what, run, replies, raised) => {
+      const { client } = creating(replies);
+
+      const failure = await client
+        .createSession("Summarise the cohort.", run)
+        .catch((e: unknown) => e);
+
+      expect(failure).toBeInstanceOf(raised);
+      expect(failure).not.toBeInstanceOf(ClientInputError);
+    },
+  );
 
   test("listing session events requests ascending order and pages cursors to the end", async () => {
     const { client, requests } = anthropicClientOverFetch((req) => {

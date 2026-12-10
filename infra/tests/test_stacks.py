@@ -1,4 +1,4 @@
-"""Every stack file satisfies the program, a malformed site setting does not, and each opt-in is on in dev alone."""
+"""Every stack file satisfies the program, a malformed setting does not, and each opt-in is on in dev alone."""
 
 from __future__ import annotations
 
@@ -53,6 +53,14 @@ def test_the_program_refuses_a_site_setting_its_reader_would_refuse(key: str, va
     result = _run('dev', f'{key}={value}')
     assert result.returncode != 0
     assert f'ValueError: {key}' in result.stderr, result.stderr[-4000:]
+
+
+def test_the_program_refuses_a_malformed_list_of_model_ids_without_quoting_it() -> None:
+    # `tools.agents` would refuse it too, but only at the deploy's agent step, after the stack has been updated.
+    result = _run('dev', 'themis:anthropicAgentModelIds=["model-a", "model-a"]')
+    assert result.returncode != 0
+    assert 'ValueError: themis:anthropicAgentModelIds' in result.stderr, result.stderr[-4000:]
+    assert 'model-a' not in result.stderr
 
 
 def test_the_program_runs_with_a_well_formed_setting_replaced() -> None:

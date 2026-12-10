@@ -17,6 +17,9 @@ export interface AnthropicConfig {
   workspaceId: string;
   agentId: string;
   environmentId: string;
+  /** The ids of the models the deployment offers for an Analysis, at least one and none twice. The
+   *  first is the agent's own model, which is the default. */
+  modelIds: readonly string[];
 }
 
 /** The Cloud KMS MAC key version the bearer is derived through. Pinned to a
@@ -132,7 +135,46 @@ export function loadAnthropicConfig(
     workspaceId: required(env, "ANTHROPIC_WORKSPACE_ID"),
     agentId: required(env, "THEMIS_ANTHROPIC_AGENT_ID"),
     environmentId: required(env, "ANTHROPIC_ENVIRONMENT_ID"),
+    modelIds: requiredModelIds(env, "THEMIS_ANTHROPIC_AGENT_MODEL_IDS"),
   };
+}
+
+/** The ids of the models the deployment offers: a JSON list of one or more non-blank strings, none
+ *  with whitespace around it and no two equal. No error quotes the value or an entry of it,
+ *  because a model id is confidential and the message is logged. A JSON parser's own message can
+ *  repeat its input, so it is not passed on either. */
+function requiredModelIds(env: EnvLike, name: string): readonly string[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(required(env, name));
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    throw new Error(`${name} is not JSON`);
+  }
+  if (!Array.isArray(parsed) || parsed.length === 0) {
+    throw new Error(`${name} must be a non-empty JSON list of model ids`);
+  }
+  const modelIds: string[] = [];
+  for (const [index, entry] of parsed.entries()) {
+    if (typeof entry !== "string" || entry.trim() === "") {
+      throw new Error(
+        `entry ${index + 1} of ${name} is not a non-blank string`,
+      );
+    }
+    if (entry !== entry.trim()) {
+      throw new Error(
+        `entry ${index + 1} of ${name} has whitespace around the id`,
+      );
+    }
+    const earlier = modelIds.indexOf(entry);
+    if (earlier !== -1) {
+      throw new Error(
+        `entries ${earlier + 1} and ${index + 1} of ${name} are the same model`,
+      );
+    }
+    modelIds.push(entry);
+  }
+  return modelIds;
 }
 
 /** Read + validate the KMS MAC key version the session bearer derives through. */

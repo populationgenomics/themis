@@ -28,7 +28,7 @@ export function ReaderTime({
 
   useEffect(() => {
     // Bail out when neither string moved: the label changes at most once a minute and, past a week,
-    // never again — while a listing holds one of these per card, each on its own interval. Returning
+    // never again — while a listing holds one of these per row, each on its own interval. Returning
     // the previous object lets React skip the re-render instead of committing an identical `<time>`.
     const render = (): void =>
       setShown((prev) => {

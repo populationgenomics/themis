@@ -8,6 +8,7 @@ refuses either first, so a bad value fails a preview.
 
 from __future__ import annotations
 
+import dataclasses
 import re
 
 PLACEHOLDER = '{project}'
@@ -48,3 +49,22 @@ def check_dataset_storage_template(template: str) -> None:
             f'{key} must be {_STORAGE_SCHEME}<bucket name> with {PLACEHOLDER} in the name and nothing below the '
             f'bucket, got {template!r}'
         )
+
+
+@dataclasses.dataclass(frozen=True)
+class DatasetStorageTemplate:
+    """The site's rule for naming the storage of a Project's dataset, checked by `check_dataset_storage_template`.
+
+    A workload takes the rule as a value of this type, so none is handed a rule the program has not checked.
+
+    Attributes:
+        template: `gs://<bucket name>`, with `{project}` in the name for the Project's id.
+
+    Raises:
+        ValueError: See `check_dataset_storage_template`.
+    """
+
+    template: str
+
+    def __post_init__(self) -> None:
+        check_dataset_storage_template(self.template)

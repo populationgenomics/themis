@@ -80,6 +80,7 @@ function installSeam(
         steerAnalysis: () => unused("steerAnalysis"),
         interruptAnalysis: () => unused("interruptAnalysis"),
         getThread: () => unused("getThread"),
+        offeredModels: () => unused("offeredModels"),
       },
       workspace: {
         readRefDoc: () => unused("readRefDoc"),

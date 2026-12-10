@@ -392,18 +392,12 @@ class SandboxJob(pulumi.ComponentResource):
         sheaf_url: pulumi.Input[str],
         auth_url: pulumi.Input[str],
         sample_metadata_url: pulumi.Input[str],
-        dataset_storage_template: str,
+        dataset_storage_template: naming_templates.DatasetStorageTemplate,
         resources_bucket: pulumi.Input[str],
         task_timeout_seconds: int,
         trace_sample_ratio: float,
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
-        """Provision the job.
-
-        Raises:
-            ValueError: See `naming_templates.check_dataset_storage_template`.
-        """
-        naming_templates.check_dataset_storage_template(dataset_storage_template)
         super().__init__('themis:infra:SandboxJob', 'themis', None, opts)
         child = pulumi.ResourceOptions(parent=self)
 
@@ -453,7 +447,7 @@ class SandboxJob(pulumi.ComponentResource):
                                 _job_env('THEMIS_SHEAF_URL', sheaf_url),
                                 _job_env('THEMIS_AUTH_URL', auth_url),
                                 _job_env('THEMIS_SAMPLE_METADATA_URL', sample_metadata_url),
-                                _job_env('THEMIS_DATASET_STORAGE_TEMPLATE', dataset_storage_template),
+                                _job_env('THEMIS_DATASET_STORAGE_TEMPLATE', dataset_storage_template.template),
                                 _job_env('THEMIS_RESOURCES_BUCKET', resources_bucket),
                                 _job_env('THEMIS_SANDBOX_HOST_UID', str(_GUEST_HOST_UID)),
                                 _job_env('THEMIS_SANDBOX_HOST_GID', str(_GUEST_HOST_GID)),

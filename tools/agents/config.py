@@ -20,8 +20,9 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 AGENTS_DIR = REPO_ROOT / 'agents'
 SKILLS_DIR = AGENTS_DIR / 'skills'
 SKILL_FILE = 'SKILL.md'
-# The model id the declaration is applied with; the stack's encrypted `themis:anthropicAgentModelId`, never the yaml's.
-MODEL_ID_ENV = 'THEMIS_AGENT_MODEL_ID'
+# The stack's encrypted `themis:anthropicAgentModelIds`: the declaration is applied with its first entry, never with
+# an id from the yaml.
+MODEL_IDS_ENV = 'THEMIS_AGENT_MODEL_IDS'
 _SKILL_ID_PREFIX = 'skill_'
 
 _AGENT_KEYS = frozenset({'name', 'model', 'system', 'description', 'tools', 'skills', 'multiagent'})
@@ -110,8 +111,8 @@ def load(path: pathlib.Path) -> AgentConfig:
     model = _optional_mapping(raw, 'model', path) or {}
     if 'id' in model:
         raise ConfigError(
-            f'{path}: `model.id` is confidential stack config (themis:anthropicAgentModelId), supplied at apply as '
-            f"{MODEL_ID_ENV}; the yaml carries the model's other settings"
+            f'{path}: `model.id` is confidential stack config (the first entry of themis:anthropicAgentModelIds), '
+            f"supplied at apply in {MODEL_IDS_ENV}; the yaml carries the model's other settings"
         )
     return AgentConfig(
         path=path,
@@ -258,6 +259,38 @@ def parse_skill_ids(text: str) -> dict[str, str]:
     if shared:
         raise ConfigError(f'the skill ids give one skill to two directories: {shared}')
     return skill_ids
+
+
+def parse_model_ids(text: str) -> tuple[str, ...]:
+    """The ids of the models a stack offers, from the JSON list its `anthropic_agent_model_ids` output holds.
+
+    The first entry is the agent's own model, which the declaration is applied with. The Pulumi program checks
+    the same form with a copy of this rule (`infra/themis_infra/model_ids.py`), which
+    `infra/tests/test_model_ids.py` holds to this one.
+
+    Raises:
+        ConfigError: If `text` is not a JSON list of one or more non-blank strings, none with whitespace
+            before or after it and no two of them equal. The message quotes no entry: an id is confidential,
+            and the message is printed to the deploy's log.
+    """
+    try:
+        raw = json.loads(text)
+    except json.JSONDecodeError as e:
+        raise ConfigError(f'the model ids are not JSON: {e.msg} at character {e.pos}') from e
+    if not isinstance(raw, list) or not raw:
+        raise ConfigError('the model ids are a non-empty JSON list of model ids')
+    model_ids: list[str] = []
+    for position, model_id in enumerate(raw, start=1):
+        if not isinstance(model_id, str) or not model_id.strip():
+            raise ConfigError(f'entry {position} of the model ids is not a non-blank string')
+        if model_id != model_id.strip():
+            raise ConfigError(f'entry {position} of the model ids has whitespace before or after the id')
+        if model_id in model_ids:
+            raise ConfigError(
+                f'entries {model_ids.index(model_id) + 1} and {position} of the model ids are the same model'
+            )
+        model_ids.append(model_id)
+    return tuple(model_ids)
 
 
 def read_skill(directory: pathlib.Path) -> SkillFiles:

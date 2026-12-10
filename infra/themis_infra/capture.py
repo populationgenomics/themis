@@ -1,10 +1,10 @@
 """Run the Pulumi program under mocks and record what it grants.
 
 One run of `infra/__main__.py` against a stack's config, no cloud access, yielding every resource the
-program registers plus two derived views: each IAM binding as (capability, member, role, target), and
-each Cloud Run workload with the service account it runs as, its ingress, and the networks it egresses
-on. The exhaustiveness test and the grants diagram both read dev's run, which turns on every opt-in, so
-the two cannot disagree about what the program does.
+program registers, the stack outputs it exports by name, and two derived views: each IAM binding as
+(capability, member, role, target), and each Cloud Run workload with the service account it runs as, its
+ingress, and the networks it egresses on. The exhaustiveness test and the grants diagram both read dev's
+run, which turns on every opt-in, so the two cannot disagree about what the program does.
 
 The mocks synthesise the outputs the program reads off resources it creates. A service account's email
 follows GCP's form, `<account_id>@<project>.iam.gserviceaccount.com`, so two accounts that share a
@@ -28,9 +28,10 @@ from typing import NamedTuple, override
 import pulumi
 import yaml
 from pulumi.runtime import mocks
+from pulumi.runtime import stack as runtime_stack
 from pulumi.runtime.proto import resource_pb2
 
-from themis_infra import grants
+from themis_infra import grants, model_ids
 
 _INFRA = pathlib.Path(__file__).resolve().parents[1]
 _PROGRAM = _INFRA / '__main__.py'
@@ -46,6 +47,8 @@ OPT_INS = frozenset({'themis:cluDerivesSessionTokens', 'themis:enablePrScreensho
 NON_GRANT_SWITCHES = frozenset({'themis:workSweepScheduled'})
 # The keys whose value is an object; any other structured value is a secret's `secure` envelope.
 OBJECT_KEYS = frozenset({'themis:anthropicSkillIds'})
+# The secrets whose form the program checks, each with a placeholder of that form; any other is `mock-secret`.
+_SECRET_PLACEHOLDERS = {model_ids.CONFIG_KEY: '["mock-model"]'}
 
 # The input that names what each binding type is over.
 _TARGET_INPUT = {
@@ -107,6 +110,8 @@ class Capture(NamedTuple):
     `depends_on` names, with a component counted as its children."""
     bindings: list[Binding]
     workloads: list[Workload]
+    outputs: dict[str, bool]
+    """Each stack output the program exports, by name, with whether its value is a secret."""
 
 
 class _Mocks(mocks.Mocks):
@@ -139,6 +144,8 @@ class _Mocks(mocks.Mocks):
             'generated_id': 1,
             'connection_name': f'project:region:{args.name}',
             'address': '203.0.113.1',
+            # Secret Manager's number for a secret's version, which a template that carries the number reads.
+            'version': f'{args.name}-version',
         }
         return f'{args.name}-id', {**synthesised, **args.inputs}
 
@@ -234,7 +241,7 @@ def config_values(raw: Mapping[str, object], source: str) -> dict[str, str]:
         elif isinstance(value, dict | list):
             if not isinstance(value, dict) or set(value) != {'secure'}:
                 raise ValueError(f'{key}: unexpected structured config in {source}')
-            config[key] = 'mock-secret'
+            config[key] = _SECRET_PLACEHOLDERS.get(key, 'mock-secret')
         elif isinstance(value, bool):
             config[key] = str(value).lower()
         else:
@@ -400,11 +407,25 @@ def capture_program(stack: str, overrides: Mapping[str, str] | None = None) -> C
         pulumi.runtime.set_mocks(program_mocks, project=project, stack=stack, monitor=monitor)
         pulumi.runtime.set_all_config(config)
         run()
+        outputs = loop.run_until_complete(_exported())
     finally:
         asyncio.set_event_loop(None)
         loop.close()
     resources = monitor.resources
-    return Capture(config['gcp:project'], resources, monitor.dependencies, _bindings(resources), _workloads(resources))
+    return Capture(
+        config['gcp:project'], resources, monitor.dependencies, _bindings(resources), _workloads(resources), outputs
+    )
+
+
+async def _exported() -> dict[str, bool]:
+    """Each name the program passed to `pulumi.export`, with whether the value it exported is a secret.
+
+    The mock runtime keeps the exports on its root stack.
+    """
+    root = pulumi.runtime.get_root_resource()
+    if not isinstance(root, runtime_stack.Stack):
+        raise TypeError(f'the mock runtime has no root stack to read the exports off: {root!r}')
+    return {name: await pulumi.Output.from_input(value).is_secret() for name, value in root.outputs.items()}
 
 
 def capture_program_in_a_child(stack: str, overrides: Mapping[str, str] | None = None) -> Capture:

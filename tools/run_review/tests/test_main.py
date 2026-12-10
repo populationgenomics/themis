@@ -285,10 +285,24 @@ def _case_analysis(**changes: str) -> list[str]:
     return ['case-analysis', *(part for name, value in arguments.items() for part in (f'--{name}', value))]
 
 
+@pytest.fixture
+def nothing_reached(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A deployment the command has to stop short of: reading a new round's settings from it, or reaching it, fails."""
+
+    def reached(*_: object, **__: object) -> None:
+        pytest.fail('the command went on to the deployment')
+
+    monkeypatch.setattr(cli, '_settings', reached)
+    monkeypatch.setattr(cli, '_reach', reached)
+
+
+@pytest.mark.usefixtures('nothing_reached')
 @pytest.mark.parametrize(
     ('changes', 'error'),
     [
         ({'family': 'a family'}, 'CreateAnalysis would refuse the attempt'),
+        ({'model': ' '}, 'CreateAnalysis would refuse the attempt'),
+        ({'model': 'm' * 256}, 'CreateAnalysis would refuse the attempt'),
         ({'instance': 'instance-a '}, 'the instance id'),
         ({'instance': 'a/b'}, 'cannot name a directory'),
         ({'instance': rounds.ROUND_RECORD}, 'cannot name a directory'),
@@ -299,6 +313,8 @@ def _case_analysis(**changes: str) -> list[str]:
     ],
     ids=[
         'a family id that is not path-safe',
+        'a blank model id',
+        'a model id longer than the contract takes',
         'an instance id with a space',
         'a path',
         "the name of the round's record",
@@ -956,6 +972,128 @@ def test_case_analysis_fails_an_attempt_whose_create_reply_does_not_state_the_si
     assert not (directory / 'instance-a' / attempt.RESULT).exists()
     assert len(reached.app.interrupted) == 1
     assert mask_files.positions_in(_said_or_written(capsys, rounds_root, reached)) == []
+
+
+def test_case_analysis_without_a_model_or_an_effort_level_states_neither_and_records_that_it_stated_neither(
+    rounds_root: pathlib.Path, reached: scripted.Harness
+) -> None:
+    directory = _round(rounds_root, CASE_ANALYSIS_SETTINGS)
+    assert cli.main(_case_analysis()) == 0
+    assert [(sent.HasField('model_id'), sent.effort) for sent in reached.app.requests] == [
+        (False, workbench_pb2.EFFORT_UNSPECIFIED)
+    ]
+    assert (_recorded(directory)['model_id'], _recorded(directory)['effort']) == (None, None)
+
+
+def test_case_analysis_sends_the_model_it_is_given_and_records_it(
+    rounds_root: pathlib.Path, reached: scripted.Harness
+) -> None:
+    """The reply states the model at the level of the deployment's agent, which the attempt did not state."""
+    directory = _round(rounds_root, CASE_ANALYSIS_SETTINGS)
+    reached.app.applied.model_id = 'model-b'
+    reached.app.applied.effort = workbench_pb2.EFFORT_MEDIUM
+    reached.session.model_id = 'model-b'
+    assert cli.main(_case_analysis(model='model-b')) == 0
+    assert [(sent.model_id, sent.effort) for sent in reached.app.requests] == [
+        ('model-b', workbench_pb2.EFFORT_UNSPECIFIED)
+    ]
+    assert _recorded(directory)['model_id'] == 'model-b'
+
+
+@pytest.mark.parametrize(
+    ('level', 'effort'),
+    [
+        ('low', workbench_pb2.EFFORT_LOW),
+        ('medium', workbench_pb2.EFFORT_MEDIUM),
+        ('high', workbench_pb2.EFFORT_HIGH),
+        ('xhigh', workbench_pb2.EFFORT_XHIGH),
+        ('max', workbench_pb2.EFFORT_MAX),
+    ],
+    ids=['low', 'medium', 'high', 'xhigh', 'max'],
+)
+def test_case_analysis_sends_the_effort_level_it_is_given_and_records_it(
+    rounds_root: pathlib.Path, reached: scripted.Harness, level: str, effort: workbench_pb2.Effort
+) -> None:
+    """The reply states the level with the deployment's default model, which the attempt did not state."""
+    directory = _round(rounds_root, CASE_ANALYSIS_SETTINGS)
+    reached.app.applied.model_id = 'model-a'
+    reached.app.applied.effort = effort
+    reached.session.model_id = 'model-a'
+    assert cli.main(_case_analysis(effort=level)) == 0
+    assert [(sent.HasField('model_id'), sent.effort) for sent in reached.app.requests] == [(False, effort)]
+    assert _recorded(directory)['effort'] == level
+
+
+@pytest.mark.usefixtures('nothing_reached')
+@pytest.mark.parametrize('level', ['unspecified', 'higher'], ids=['the member that is no level', 'no member'])
+def test_case_analysis_refuses_an_effort_level_the_contract_does_not_have_before_reaching_anything(
+    rounds_root: pathlib.Path, level: str
+) -> None:
+    with pytest.raises(SystemExit) as refused:
+        cli.main(_case_analysis(effort=level))
+    assert refused.value.code == 2
+    assert not rounds_root.exists()
+
+
+@pytest.mark.parametrize(
+    ('recorded', 'given', 'error'),
+    [
+        ({'model': 'model-a'}, {'model': 'model-b'}, 'which differ in model_id;'),
+        ({'model': 'model-a'}, {}, 'which differ in model_id;'),
+        ({}, {'model': 'model-a'}, 'which differ in model_id;'),
+        ({'effort': 'high'}, {'effort': 'low'}, 'which differ in effort;'),
+        ({'effort': 'high'}, {}, 'which differ in effort;'),
+        ({}, {'effort': 'high'}, 'which differ in effort;'),
+    ],
+    ids=[
+        'another model',
+        'no model where one is recorded',
+        'a model where none is recorded',
+        'another level',
+        'no level where one is recorded',
+        'a level where none is recorded',
+    ],
+)
+def test_case_analysis_refuses_to_resume_an_attempt_with_another_model_or_effort_level_than_it_recorded(
+    rounds_root: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+    reached: scripted.Harness,
+    recorded: dict[str, str],
+    given: dict[str, str],
+    error: str,
+) -> None:
+    """The first pass leaves the attempt uncollected, so the second has a run to collect, and must not.
+
+    The reply states `model-a` at `high`, which is what a first pass states where it states either.
+    """
+    directory = _round(rounds_root, CASE_ANALYSIS_SETTINGS)
+    reached.app.applied.model_id = 'model-a'
+    reached.app.applied.effort = workbench_pb2.EFFORT_HIGH
+    reached.clone_fails = True
+    assert cli.main(_case_analysis(**recorded)) == 1
+    reached.clone_fails = False
+    before = _recorded(directory)
+    capsys.readouterr()
+    assert cli.main(_case_analysis(**given)) == 1
+    assert error in capsys.readouterr().err
+    assert _recorded(directory) == before
+    assert not (directory / 'instance-a' / attempt.RESULT).exists()
+    assert (len(reached.app.requests), reached.cloned_at) == (1, [])
+
+
+def test_case_analysis_resumes_an_attempt_given_the_model_and_the_effort_level_it_recorded(
+    rounds_root: pathlib.Path, reached: scripted.Harness
+) -> None:
+    directory = _round(rounds_root, CASE_ANALYSIS_SETTINGS)
+    reached.app.applied.model_id = 'model-a'
+    reached.app.applied.effort = workbench_pb2.EFFORT_HIGH
+    reached.session.model_id = 'model-a'
+    reached.clone_fails = True
+    assert cli.main(_case_analysis(model='model-a', effort='high')) == 1
+    reached.clone_fails = False
+    assert cli.main(_case_analysis(model='model-a', effort='high')) == 0
+    assert (directory / 'instance-a' / attempt.RESULT).is_file()
+    assert reached.app.created == 1
 
 
 def test_case_analysis_fails_for_a_run_that_was_not_collected_and_says_so_on_standard_error(

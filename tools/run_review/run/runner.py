@@ -67,7 +67,11 @@ class RunError(Exception):
 
 
 class RefusedReplyError(RunError):
-    """The run was created, and its create reply states something its scenario does not accept."""
+    """The run was created, and its create reply states something its scenario does not accept.
+
+    For a run whose create reply was never seen, it is the Analysis as the Project lists it that states it, and
+    that Analysis may be another round's run.
+    """
 
 
 class CloneError(Exception):
@@ -87,19 +91,33 @@ class RunRequest:
     The request states no data scope, so the Analysis gets its scenario's default. `clinvar_mask` is the ClinVar
     mask the request states; with None it states none, and the Analysis gets the empty mask. The mask is no
     input of the Analysis: the run's record holds the inputs and never the mask, and the text of an instance
-    leaves it out, so that nothing written or logged from a request holds an entry. `refuses` is how a scenario
-    holds the deployment to what it asked for: given the create reply, it returns why the run must not go on, or
-    None for a reply it accepts. A request without it accepts every reply.
+    leaves it out, so that nothing written or logged from a request holds an entry. `model_id` is the model the
+    request states, by the provider's id, and `effort` the effort level; with None and `EFFORT_UNSPECIFIED` it
+    states neither, and the Analysis runs on the deployment's default model at the level its agent declares.
+    Neither is an input of the Analysis: the run's record holds what the create reply states of them, and not
+    what the request stated. `refuses` is how a scenario holds the deployment to what it asked for: given the
+    create reply, it returns why the run must not go on, or None for a reply it accepts. A request without it
+    accepts every reply. `refuses_listed` does the same for a run whose create reply the harness never saw:
+    it is given the Analysis as the Project lists it, which states the model and the effort level and neither
+    a data scope nor a mask's size. A run it refuses is not interrupted, since an Analysis found in the list may
+    be another round's. A request without it holds such a run to nothing.
     """
 
     project_id: str
     inputs: workbench_pb2.AnalysisInputs
     refuses: Callable[[workbench_pb2.CreateAnalysisResponse], str | None] | None = None
+    refuses_listed: Callable[[workbench_pb2.Analysis], str | None] | None = None
     clinvar_mask: workbench_pb2.ClinVarMask | None = dataclasses.field(default=None, repr=False)
+    model_id: str | None = None
+    effort: workbench_pb2.Effort = workbench_pb2.EFFORT_UNSPECIFIED
 
     def create_request(self) -> workbench_pb2.CreateAnalysisRequest:
         return workbench_pb2.CreateAnalysisRequest(
-            project_id=self.project_id, inputs=self.inputs, clinvar_mask=self.clinvar_mask
+            project_id=self.project_id,
+            inputs=self.inputs,
+            clinvar_mask=self.clinvar_mask,
+            model_id=self.model_id,
+            effort=self.effort,
         )
 
 
@@ -163,10 +181,12 @@ class Ending:
 class Created:
     """The Analysis the run is: its id, when it was created and when the round interrupts it, by the harness's clock.
 
-    `applied` is what the create reply says the deployment applied to the Analysis, its data scope and the size
-    of its ClinVar mask, as the reply's JSON without the id. A reply holds the mask's size and none of its
-    entries. It is None for a run whose reply the harness never saw: one found in the Project's list after its
-    answer was lost, since the list states neither.
+    `applied` is what the create reply says the deployment applied to the Analysis, as the reply's JSON without
+    the id: its data scope, the size of its ClinVar mask and, where the reply states them, the model and the
+    effort level of its session. A reply holds the mask's size and none of its entries. It is None for a run
+    whose reply the harness never saw: one found in the Project's list after its answer was lost. The list
+    states neither a data scope nor a mask's size, so nothing of it is recorded here. It does state the model
+    and the effort level of the Analysis, which a request's `refuses_listed` reads there on every pass.
     """
 
     analysis_id: str
@@ -405,6 +425,11 @@ def _create(record: RunRecord, request: RunRequest, run_dir: pathlib.Path, *, ti
     if not reply.id:
         raise RunError('CreateAnalysis named no analysis id')
     deps.log(f'created {reply.id}')
+    if reply.effort not in workbench_pb2.Effort.values():
+        deps.log(
+            f'the create reply states an effort level numbered {reply.effort}, which the contract this harness '
+            'is built with lacks'
+        )
     applied = json_format.MessageToDict(reply, preserving_proto_field_name=True)
     del applied['id']
     return _created(reply.id, created, timing, applied)
@@ -436,21 +461,19 @@ def _require_accepted(
     A refused run is never watched, so the round's deadline would not stop it: its session is recorded and
     interrupted here, once, before the refusal is raised. An interrupt that fails is sent on the next pass.
 
-    A run whose reply the harness never saw cannot be held to anything: what the deployment applied to it is
-    not known, and the pass goes on with that logged.
+    A run whose reply the harness never saw is held to the Analysis as the Project lists it
+    (`_require_listed_accepted`).
 
     Raises:
-        RefusedReplyError: If the request refuses the reply.
-        RunError: If the Project does not list the refused run with its session.
+        RefusedReplyError: If the request refuses the reply, or the listed Analysis of a run whose reply was
+            never seen.
+        RunError: If the Project does not list the run with its session, where the list is read.
     """
-    if request.refuses is None:
-        return
     reply = created.reply()
     if reply is None:
-        deps.log(
-            f'the reply to the create of {created.analysis_id} was never seen, so the data scope and the ClinVar '
-            'mask the deployment applied to it are not known'
-        )
+        _require_listed_accepted(created, request, deps)
+        return
+    if request.refuses is None:
         return
     reason = request.refuses(reply)
     if reason is None:
@@ -460,6 +483,38 @@ def _require_accepted(
         _save(run_dir, record)
     stopped = _interrupt_unwatched(record, created, record.session_id, run_dir, deps)
     raise RefusedReplyError(f'{created.analysis_id} was created, and its create reply is refused: {reason}. {stopped}')
+
+
+def _require_listed_accepted(created: Created, request: RunRequest, deps: Deps) -> None:
+    """Hold a run whose create reply was never seen to the Analysis as the Project lists it, on every pass.
+
+    The list states neither the data scope nor the ClinVar mask the deployment applied, so those are not known,
+    and that is logged. It states the model and the effort level, which the request's `refuses_listed` reads.
+
+    The Analysis was found in the list by its inputs (`_reconcile`), so it may be the run of another round
+    that has the same inputs. One that is refused is therefore left as it is. Nothing interrupts it: an
+    interrupt would cut another round's run short and leave no mark of it there. If the run is this round's,
+    it goes on unwatched to its own end.
+
+    Raises:
+        RefusedReplyError: If the request refuses the listed Analysis.
+        RunError: If the Project does not list the Analysis with its session.
+    """
+    if request.refuses is not None:
+        deps.log(
+            f'the reply to the create of {created.analysis_id} was never seen, so the data scope and the ClinVar '
+            'mask the deployment applied to it are not known'
+        )
+    if request.refuses_listed is None:
+        return
+    listed = _listed(created.analysis_id, request.project_id, deps)
+    reason = request.refuses_listed(listed)
+    if reason is not None:
+        raise RefusedReplyError(
+            f'{created.analysis_id} was taken for the run of a create whose reply was never seen, and the Analysis '
+            f'as {request.project_id} lists it is refused: {reason}. Its session {listed.session_id} was not '
+            "interrupted, since an Analysis found in the list may be another round's run"
+        )
 
 
 def _require_stored(

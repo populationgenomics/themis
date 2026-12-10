@@ -3,8 +3,8 @@
 # self-hosted environment (agents/selfhosted.environment.yaml); `model`/`skills`/`tools` live here. A session works on
 # one Analysis, writing its working document to `/workspace/working_document.md`.
 name: Themis analysis agent
-# The model id is confidential stack config (`themis:anthropicAgentModelId`), supplied at apply; `effort` is spelled
-# out because a `model` sent without it resets effort to the model's default.
+# The model id is confidential stack config (the first entry of `themis:anthropicAgentModelIds`), supplied at apply;
+# `effort` is spelled out because a `model` sent without it resets effort to the model's default.
 model:
   effort: high
 # The reviewer runs as a `self` entry: it needs this agent's skills and tools, which a roster entry naming another

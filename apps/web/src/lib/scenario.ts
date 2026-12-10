@@ -3,12 +3,14 @@ import { field as fieldRules } from "@/gen/buf/validate/validate_pb";
 import {
   type Analysis,
   type AnalysisInputs,
+  AnalysisInputsSchema,
   CaseAnalysisInputsSchema,
 } from "@/models/workbench";
 
-// How each scenario names and presents itself. Every surface that labels an Analysis — a card, the
-// app bar, a page title — renders through here, so adding a scenario is adding its case, never
-// special-casing a card. The oneof case is the scenario (docs/design/analysis-scenarios.md).
+// How each scenario names and presents itself. Every surface that labels an Analysis — the Project
+// page's list, the app bar, a page title — renders through here, so adding a scenario is adding its
+// case, never special-casing a surface. The oneof case is the scenario
+// (docs/design/analysis-scenarios.md).
 
 /** The scenario inputs an Analysis was created from. Raises when unset: every surface renders from
  *  them, and an Analysis without them is a corrupt row rather than one to display blank. */
@@ -87,9 +89,38 @@ const LABELS: Record<Scenario, string> = {
   caseAnalysis: "Case analysis",
 };
 
+/** The scenarios the Project page offers, in its selector's order: the structured ones, then
+ *  free-form. */
+export const SCENARIOS: readonly Scenario[] = [
+  "variantClassification",
+  "caseAnalysis",
+  "freeForm",
+];
+
 /** What a scenario is called where a curator picks it, before any inputs exist. */
 export function scenarioName(scenario: Scenario): string {
   return LABELS[scenario];
+}
+
+const CREATE_LABELS: Record<Scenario, string> = {
+  variantClassification: "New variant classification",
+  freeForm: "New free-form analysis",
+  caseAnalysis: "New case analysis",
+};
+
+/** What the button reads that opens the form an Analysis of the scenario is created with. */
+export function scenarioCreateLabel(scenario: Scenario): string {
+  return CREATE_LABELS[scenario];
+}
+
+/** A scenario as a URL names it: by the name of its field in the contract. */
+export function scenarioParam(scenario: Scenario): string {
+  return AnalysisInputsSchema.field[scenario].name;
+}
+
+/** The scenario a URL names with `param`, or null where it names none this build offers. */
+export function scenarioOfParam(param: string): Scenario | null {
+  return SCENARIOS.find((each) => scenarioParam(each) === param) ?? null;
 }
 
 /** What the scenario is called where a curator reads it. */
@@ -98,38 +129,86 @@ export function scenarioLabel(inputs: AnalysisInputs): string {
   return scenario === undefined ? UNRECOGNISED : scenarioName(scenario);
 }
 
-/** What a card shows for this Analysis: the identifier the scenario is known by, when it has one,
- *  and the prose beneath it, when it has any. Free-form has no identifier — its instruction IS the
- *  content, so it fills the card rather than being split into a heading and the remainder of its
- *  own sentence. A family scenario has no prose here: its card shows how the family is named and
- *  nothing else of its inputs. */
-export function cardContent(inputs: AnalysisInputs): {
-  identifier: AnalysisTitle | null;
-  body: string | null;
-} {
+const UNRECOGNISED_DETAIL =
+  "This analysis was created by a newer version of Themis and cannot be shown here.";
+
+/** The prose of an Analysis's inputs: the clinical picture a classification runs against, and the
+ *  whole instruction of a free-form Analysis. The Project page shows it in the Analysis's row, and
+ *  the Analysis page's chrome on hover of the one-line title. Empty for a family scenario, whose
+ *  inputs hold the family and no prose. */
+export function analysisDetail(inputs: AnalysisInputs): string {
   switch (inputs.scenario.case) {
     case "variantClassification":
-      return {
-        identifier: analysisTitle(inputs),
-        body: inputs.scenario.value.clinicalContext,
-      };
+      return inputs.scenario.value.clinicalContext;
     case "freeForm":
-      return { identifier: null, body: inputs.scenario.value.prompt };
+      return inputs.scenario.value.prompt;
     case "caseAnalysis":
-      return { identifier: analysisTitle(inputs), body: null };
+      return "";
     default:
-      return {
-        identifier: null,
-        body: "This analysis was created by a newer version of Themis and cannot be shown here.",
-      };
+      return UNRECOGNISED_DETAIL;
   }
 }
 
-/** The line the Analysis page's chrome hovers to expand its one-line title: the clinical picture a
- *  classification runs against, and the whole instruction a free-form title was cut from. Empty for
- *  a scenario whose card shows no prose, and the title then has no hover. */
-export function analysisDetail(inputs: AnalysisInputs): string {
-  return cardContent(inputs).body ?? "";
+/** Where an Analysis stands in the list of its scenario's Analyses on the Project page
+ *  (docs/design/workbench-navigation.md, "Groups"). */
+export interface Listing {
+  /** What the Analysis is grouped by: the Analyses of a scenario that share a key are listed under
+   *  one heading. Null for a scenario that does not group. */
+  groupKey: string | null;
+  /** The ids a search of the list reads, which are the ids the Analysis's group is known by. */
+  searchIds: readonly string[];
+}
+
+/** How the Project page lists this Analysis. A classification is grouped by its variant as its
+ *  inputs spell it, and a family scenario by the registry's id of the family, the one id that every
+ *  Analysis of a family holds. A free-form Analysis has no key that a second one could share. */
+export function listing(inputs: AnalysisInputs): Listing {
+  switch (inputs.scenario.case) {
+    case "variantClassification": {
+      const { transcript, hgvsC } = inputs.scenario.value;
+      const variant = `${transcript}:${hgvsC}`;
+      return { groupKey: variant, searchIds: [variant] };
+    }
+    case "freeForm":
+      return { groupKey: null, searchIds: [inputs.scenario.value.prompt] };
+    case "caseAnalysis": {
+      const { familyId, familyExternalId } = inputs.scenario.value;
+      return {
+        groupKey: familyId,
+        searchIds:
+          familyExternalId === undefined
+            ? [familyId]
+            : [familyExternalId, familyId],
+      };
+    }
+    default:
+      return { groupKey: null, searchIds: [] };
+  }
+}
+
+/** The words of a scenario's list on the Project page. */
+export interface ListWords {
+  /** What the search field is called, which says what it reads. */
+  search: string;
+  /** What the list counts, as one of them and as several: a scenario's groups, or its Analyses
+   *  where it does not group. */
+  unit: readonly [singular: string, plural: string];
+}
+
+const LIST_WORDS: Record<Scenario, ListWords> = {
+  variantClassification: {
+    search: "Search by variant",
+    unit: ["variant", "variants"],
+  },
+  freeForm: { search: "Search instructions", unit: ["analysis", "analyses"] },
+  caseAnalysis: {
+    search: "Search by family id",
+    unit: ["family", "families"],
+  },
+};
+
+export function listWords(scenario: Scenario): ListWords {
+  return LIST_WORDS[scenario];
 }
 
 /** The opening of a free-form instruction, cut at a word boundary so a title never ends mid-word. */

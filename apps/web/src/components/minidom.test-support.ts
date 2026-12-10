@@ -430,6 +430,38 @@ export function input(
   for (const listener of root.listeners.input ?? []) listener(event);
 }
 
+/** Choose the option of the select `target` whose value is `value`, and dispatch `change` to the
+ *  listeners React put on `root`. Raises where the select offers no such option, which a person
+ *  could not choose either. */
+export function choose(
+  root: MiniNode,
+  target: MiniElement,
+  value: string,
+): void {
+  for (let at: MiniNode | null = target; at !== null; at = at.parentNode) {
+    if (at instanceof MiniElement && at.disabled) return;
+  }
+  if (!target.options.some((option) => option.value === value)) {
+    throw new Error(`the select offers no option ${JSON.stringify(value)}`);
+  }
+  Object.getOwnPropertyDescriptor(MiniElement.prototype, "value")?.set?.call(
+    target,
+    value,
+  );
+  const event = {
+    type: "change",
+    target,
+    bubbles: true,
+    cancelable: false,
+    timeStamp: 0,
+    defaultPrevented: false,
+    preventDefault() {},
+    stopPropagation() {},
+    composedPath: () => [],
+  };
+  for (const listener of root.listeners.change ?? []) listener(event);
+}
+
 /** Press `key` on `target`, with the modifiers named, and dispatch `keydown` to the listeners React
  *  put on `root`. */
 export function press(

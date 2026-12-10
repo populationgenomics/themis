@@ -49,17 +49,20 @@ def _client() -> anthropic.Anthropic:
 
 
 def _model_id() -> str:
-    """The model id the declaration is applied with, read from the environment.
+    """The model id the declaration is applied with: the first of the stack's model ids, read from the environment.
 
-    Its source is the stack's encrypted config, read by hand or exported to the deploy.
+    Their source is the stack's encrypted config, read by hand or exported to the deploy.
+
+    Raises:
+        config_mod.ConfigError: If the variable holds anything but a list of model ids (`parse_model_ids`).
     """
-    model_id = os.environ.get(config_mod.MODEL_ID_ENV, '')
-    if not model_id.strip():
+    model_ids = os.environ.get(config_mod.MODEL_IDS_ENV, '')
+    if not model_ids.strip():
         raise SystemExit(
-            f'{config_mod.MODEL_ID_ENV} is unset: the model id is confidential stack config — '
-            '`pulumi config get --stack dev themis:anthropicAgentModelId` by hand, the stack output in the deploy'
+            f'{config_mod.MODEL_IDS_ENV} is unset: the model ids are confidential stack config, read by hand with '
+            '`pulumi config get --stack dev themis:anthropicAgentModelIds` and from the stack output in the deploy'
         )
-    return model_id
+    return config_mod.parse_model_ids(model_ids)[0]
 
 
 def main(argv: list[str] | None = None) -> int:

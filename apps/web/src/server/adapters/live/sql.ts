@@ -3,11 +3,13 @@ import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import type { Attributes } from "@opentelemetry/api";
 import type { Pool, PoolClient } from "pg";
 import { ClinVarMaskSchema } from "@/gen/themis/rpc/auth_pb";
+import { effortOfLevel } from "@/lib/effort";
 import {
   type Analysis,
   type AnalysisInputs,
   AnalysisInputsSchema,
   AnalysisSchema,
+  Effort,
 } from "@/models/workbench";
 import type { SessionClinVarMask } from "../../clinvar-mask";
 import type { SessionDataScope } from "../../data-scope";
@@ -33,7 +35,8 @@ import { clientSpan } from "../../tracing/spans";
 // on acquired in a `pg.connect` span of its own: the pool hands back an idle connection, or opens one
 // through the Cloud SQL connector.
 
-const ANALYSIS_COLUMNS = "id, session_id, project_id, inputs, created_at";
+const ANALYSIS_COLUMNS =
+  "id, session_id, project_id, inputs, created_by, created_at, model_id, effort";
 
 interface AnalysisRow {
   id: string;
@@ -41,7 +44,11 @@ interface AnalysisRow {
   project_id: string;
   // The serialized AnalysisInputs; pg hands a bytea back as a Buffer.
   inputs: Buffer;
+  created_by: string;
   created_at: Date;
+  // NULL in a row whose writer recorded neither (migration 0023).
+  model_id: string | null;
+  effort: string | null;
 }
 
 /** The create write: the `analyses` row plus its `session_context` grant row. */
@@ -53,6 +60,11 @@ export interface InsertAnalysisInput {
   createdBy: string;
   tokenHash: string;
   session: SessionAttributes;
+  /** The model the session runs on, by the provider's id. */
+  modelId: string;
+  /** The provider's word for the level the session runs at, or null where its record states
+   *  none. */
+  effortLevel: string | null;
 }
 
 /** A `session_context` row as the create writes it, by column. */
@@ -169,7 +181,7 @@ export class Sql {
        WHERE project_id = ANY($1::text[]) ORDER BY created_at DESC`,
       [projectIds],
     );
-    // A row whose payload will not decode costs its own card, not the listing it sits in — `/` is the
+    // A row whose payload will not decode costs its own entry, not the listing it sits in — `/` is the
     // entry route, and one corrupt row must not be the whole surface. It degrades to the same unset
     // oneof a scenario this build predates produces, so `lib/scenario.ts` renders it as unrecognised
     // by the case it already has. Opening that Analysis still raises: see `getAnalysis`.
@@ -184,8 +196,9 @@ async function insertAnalysisRows(
   input: InsertAnalysisInput,
 ): Promise<Date> {
   const analysis = await client.query<{ created_at: Date }>(
-    `INSERT INTO analyses (id, session_id, project_id, inputs, created_by)
-     VALUES ($1, $2, $3, $4, $5)
+    `INSERT INTO analyses
+       (id, session_id, project_id, inputs, created_by, model_id, effort)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)
      RETURNING created_at`,
     [
       input.id,
@@ -193,6 +206,8 @@ async function insertAnalysisRows(
       input.projectId,
       Buffer.from(toBinary(AnalysisInputsSchema, input.inputs)),
       input.createdBy,
+      input.modelId,
+      input.effortLevel,
     ],
   );
   const createdAt = analysis.rows[0]?.created_at;
@@ -268,14 +283,32 @@ function unreadableAnalysis(row: AnalysisRow): Analysis {
     sessionId: row.session_id,
     projectId: row.project_id,
     inputs: create(AnalysisInputsSchema, {}),
+    createdBy: row.created_by,
     createdAt: timestampFromDate(row.created_at),
+    ...recordedRun(row.model_id, row.effort),
   });
+}
+
+/** The model and the effort level of an Analysis as its row records them, in the contract's terms:
+ *  no model and `EFFORT_UNSPECIFIED` for a row that records neither. The column holds the level in
+ *  the provider's word, whose vocabulary is open, so a word this contract does not name also reads
+ *  as `EFFORT_UNSPECIFIED`. A read says nothing about such a word: the create that stores it
+ *  does. */
+export function recordedRun(
+  modelId: string | null,
+  effortLevel: string | null,
+): { modelId: string | undefined; effort: Effort } {
+  const effort = effortLevel === null ? undefined : effortOfLevel(effortLevel);
+  return {
+    modelId: modelId ?? undefined,
+    effort: effort ?? Effort.UNSPECIFIED,
+  };
 }
 
 function parseAnalysis(row: AnalysisRow): Analysis {
   // A scenario this build predates parses into an unset oneof — proto keeps the member it does not
   // know as an unknown field. The row is returned as it is; naming it is `lib/scenario.ts`'s job, so
-  // one such Analysis costs its own card rather than the listing it appears in.
+  // one such Analysis costs its own row rather than the listing it appears in.
   // A decode failure carries its Project: the point-access check authorizes against it, so an
   // unreadable row answers a non-member exactly as an unknown id does.
   let inputs: AnalysisInputs;
@@ -289,7 +322,9 @@ function parseAnalysis(row: AnalysisRow): Analysis {
     sessionId: row.session_id,
     projectId: row.project_id,
     inputs,
+    createdBy: row.created_by,
     // pg hands back timestamptz as a Date; the wire carries a Timestamp.
     createdAt: timestampFromDate(row.created_at),
+    ...recordedRun(row.model_id, row.effort),
   });
 }

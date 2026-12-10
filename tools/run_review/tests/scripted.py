@@ -65,6 +65,8 @@ class Session(sessions.Sessions):
     # Events listed with no `processed_at` until their offset: queued behind earlier ones.
     queued: frozenset[str] = frozenset()
     thread_ids: tuple[object, ...] = ('thread_main', 'thread_reviewer')
+    # The model the session's agent snapshot states.
+    model_id: str = 'claude-model'
 
     def end_after_interrupt(self) -> None:
         offset = self.clock.at - START + datetime.timedelta(minutes=1)
@@ -86,7 +88,7 @@ class Session(sessions.Sessions):
             'agent': {
                 'id': 'agent_1',
                 'version': 7,
-                'model': {'id': 'claude-model'},
+                'model': {'id': self.model_id},
                 'skills': [{'type': 'custom', 'skill_id': 's', 'version': '3'}],
             },
         }
@@ -140,7 +142,8 @@ class App:
     # How far the app's clock is behind the harness's, as the Analysis's `created_at` shows it.
     clock_behind: datetime.timedelta = datetime.timedelta(0)
     # What a create reply states the deployment applied, its id aside: nothing, as a deployment that stores
-    # neither a data scope nor a ClinVar mask answers.
+    # neither a data scope nor a ClinVar mask answers. The Analysis is listed with the model and the effort
+    # level that the reply states.
     applied: workbench_pb2.CreateAnalysisResponse = dataclasses.field(
         default_factory=workbench_pb2.CreateAnalysisResponse
     )
@@ -172,7 +175,13 @@ class App:
             raise RefusedError('invalid_argument: the request was refused at the boundary')
         self.requests.append(request)
         n = self.created + 1
-        analysis = workbench_pb2.Analysis(id=f'an_{n}', session_id=f'sesn_{n}', inputs=request.inputs)
+        analysis = workbench_pb2.Analysis(
+            id=f'an_{n}',
+            session_id=f'sesn_{n}',
+            inputs=request.inputs,
+            model_id=self.applied.model_id if self.applied.HasField('model_id') else None,
+            effort=self.applied.effort,
+        )
         analysis.created_at.FromDatetime(self.session.clock.at - self.clock_behind)
         self.analyses.append(analysis)
         if self.create_fails_after_creating:

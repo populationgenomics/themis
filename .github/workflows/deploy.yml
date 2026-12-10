@@ -238,9 +238,13 @@ jobs:
           THEMIS_ANTHROPIC_AGENT_ID: ${{ steps.pulumi.outputs.anthropic_agent_id }}
           # An object output; the action writes it as JSON.
           THEMIS_AGENT_SKILL_IDS: ${{ steps.pulumi.outputs.anthropic_skill_ids }}
-          # A secret output; the action masks it in the log.
-          THEMIS_AGENT_MODEL_ID: ${{ steps.pulumi.outputs.anthropic_agent_model_id }}
+          # A secret output, one JSON list of model ids. The action masks the whole string in the log; the
+          # first line below masks each id, since an error from the provider can quote one on its own. That
+          # line prints nothing but whole string entries and drops jq's own errors, which quote the start of
+          # a value: the tool is what refuses a malformed list, in a message that quotes none of it.
+          THEMIS_AGENT_MODEL_IDS: ${{ steps.pulumi.outputs.anthropic_agent_model_ids }}
         run: |-
+          jq -r '.[] | strings' <<< "$THEMIS_AGENT_MODEL_IDS" 2>/dev/null | sed 's/^/::add-mask::/'
           uv run --locked --group agents python -m tools.agents apply \
             agents/analysis.agent.yaml --agent-id "$THEMIS_ANTHROPIC_AGENT_ID" \
             --skill-ids "$THEMIS_AGENT_SKILL_IDS"

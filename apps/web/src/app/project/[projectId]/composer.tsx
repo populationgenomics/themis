@@ -2,26 +2,21 @@
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ArrowUp } from "lucide-react";
-import { useRouter } from "next/navigation";
-import { useMemo, useRef, useState } from "react";
-import { Eyebrow } from "@/components/eyebrow";
+import { useId, useMemo, useRef, useState } from "react";
 import { FamilyPicker } from "@/components/families/family-picker";
 import { RetryButton } from "@/components/families/retry-button";
+import { EFFORT_LEVELS, effortOfLevel, namedEffort } from "@/lib/effort";
 import {
   familyErrorText,
   registryHoldsNoDataset,
   sortFamilies,
 } from "@/lib/families";
 import { familyScopeRules } from "@/lib/family-scope";
-import {
-  type FamilyReads,
-  useCreateAnalysis,
-  useProjectFamilies,
-} from "@/lib/queries";
-import { errorMessage } from "@/lib/rpc";
-import { type Scenario, scenarioName } from "@/lib/scenario";
+import { type FamilyReads, useProjectFamilies } from "@/lib/queries";
+import { type Scenario, scenarioCreateLabel } from "@/lib/scenario";
 import { cn } from "@/lib/utils";
 import type { ListedFamily } from "@/models/sample-metadata";
+import { Effort } from "@/models/workbench";
 import {
   type ComposerFields,
   createRequest,
@@ -31,20 +26,22 @@ import {
   initialFields,
   kickoffBodyProblem,
   pickedScopeProblem,
-  requiresFamily,
-  SCENARIOS,
   scopeFamiliesProblem,
   withTypedFamiliesListed,
 } from "./composer-inputs";
 
-// The one client island on the Project page: state a scenario's inputs and go to the Analysis they
-// start. The created Analysis is the composer's only outcome, so this never renders a run in
-// progress. Each scenario contributes its own form and its own `AnalysisInputs`; the agent's kickoff
-// text is rendered server-side from those (docs/design/analysis-scenarios.md). A form that states
-// families offers the Project's own, from the listing the family page reads
+// The Project page's composer: state the inputs of the scenario the page has selected, and create
+// the Analysis they start. Each scenario contributes its own form and its own `AnalysisInputs`; the
+// agent's kickoff text is rendered server-side from those (docs/design/analysis-scenarios.md). A
+// form that states families offers the Project's own, from the listing the family page reads
 // (docs/design/project-families.md §"Choosing a family when creating an Analysis").
 
-type CreateRequest = NonNullable<ReturnType<typeof createRequest>>;
+/** A create request: what the picked scenario's fields state, and the model and the effort level
+ *  where a picker was moved off its default. */
+export type CreateRequest = NonNullable<ReturnType<typeof createRequest>> & {
+  modelId?: string;
+  effort?: Effort;
+};
 
 /** The one Workbench method the composer reads families through. Its tests hand it their own. */
 export type ComposerReads = Pick<FamilyReads, "listProjectFamilies">;
@@ -80,55 +77,23 @@ function familyEntry(listing: FamilyListing): FamilyEntry {
   }
 }
 
-/** `caseAnalysisKickoffBody` is the server's default body of a case analysis's kickoff, which
- *  that scenario's form shows for editing. */
-export function Composer({
-  projectId,
-  caseAnalysisKickoffBody,
-}: {
+export interface ComposerFormProps {
   projectId: string;
+  /** The scenario whose form shows, which the page's selector holds. What is entered in another
+   *  scenario's form is kept while this one shows. */
+  scenario: Scenario;
+  /** Whether the form shows. The page's button opens and closes it, so that the list of Analyses
+   *  starts near the top of the page. What was entered is kept while it is closed. */
+  open: boolean;
+  /** Whether a person has selected, on this page, a scenario whose form needs a family. That is
+   *  reason enough to ask the sample registry for the Project's families; the page having opened
+   *  on such a scenario is not. */
+  familiesWanted: boolean;
+  /** The server's default body of a case analysis's kickoff, which that scenario's form shows for
+   *  editing. */
   caseAnalysisKickoffBody: string;
-}) {
-  // Latched rather than `isPending`: the mutation settles when the id comes back, but the navigation
-  // it triggers is still in flight, and a second create would start a second Analysis.
-  const [submitted, setSubmitted] = useState(false);
-  const createAnalysis = useCreateAnalysis();
-  const router = useRouter();
-
-  const create = (request: CreateRequest) => {
-    if (submitted) return;
-    setSubmitted(true);
-    createAnalysis.mutate(request, {
-      onSuccess: (res) => {
-        // Invalidates the client router cache, so this Project's list is re-read when the
-        // curator comes back to it rather than served without the Analysis they just created.
-        router.refresh();
-        router.push(`/analysis/${res.id}`);
-      },
-      onError: () => setSubmitted(false),
-    });
-  };
-
-  return (
-    <ComposerForm
-      projectId={projectId}
-      caseAnalysisKickoffBody={caseAnalysisKickoffBody}
-      creating={submitted}
-      refusal={
-        createAnalysis.isError ? errorMessage(createAnalysis.error) : null
-      }
-      onCreate={create}
-      // Only a settled refusal is cleared: resetting a create in flight would drop its outcome.
-      onEdit={() => {
-        if (createAnalysis.isError) createAnalysis.reset();
-      }}
-    />
-  );
-}
-
-interface ComposerFormProps {
-  projectId: string;
-  caseAnalysisKickoffBody: string;
+  /** The ids of the models the deployment offers, the default first. */
+  models: readonly string[];
   creating: boolean;
   refusal: string | null;
   onCreate: (request: CreateRequest) => void;
@@ -138,9 +103,9 @@ interface ComposerFormProps {
   reads?: ComposerReads;
 }
 
-/** The composer's form, apart from the call that creates: the scenario picker, the picked
- *  scenario's fields, and Create. `refusal` is why the last create failed, shown until `onEdit`
- *  says the form no longer holds the request it was about. */
+/** The composer's form, apart from the call that creates: the selected scenario's fields, the
+ *  pickers of the model and the effort level, and Create. `refusal` is why the last create failed,
+ *  shown until `onEdit` says the form no longer holds the request it was about. */
 export function ComposerForm(props: ComposerFormProps) {
   // A client of the form's own: the listing of the Project's families is held for as long as the
   // page is, and goes with it.
@@ -154,20 +119,29 @@ export function ComposerForm(props: ComposerFormProps) {
 
 function Form({
   projectId,
+  scenario,
+  open,
+  familiesWanted,
   caseAnalysisKickoffBody,
+  models,
   creating,
   refusal,
   onCreate,
   onEdit,
   reads,
 }: ComposerFormProps) {
-  const [scenario, setScenario] = useState<Scenario>("variantClassification");
+  const headingId = useId();
   const [fields, setFields] = useState(() =>
     initialFields(caseAnalysisKickoffBody),
   );
+  // What the two pickers hold: undefined and `Effort.UNSPECIFIED` are their default options, which
+  // leave the setting to the deployment.
+  const [modelId, setModelId] = useState<string | undefined>(undefined);
+  const [effort, setEffort] = useState(Effort.UNSPECIFIED);
   // Latched by the first turn to a family field. Drawing the Project page asks the sample registry
   // nothing, so a slow registry never holds up the page that leads to every Analysis.
-  const [familiesAsked, setFamiliesAsked] = useState(false);
+  const [familyFieldOpened, setFamilyFieldOpened] = useState(false);
+  const familiesAsked = familyFieldOpened || familiesWanted;
   const [retrying, setRetrying] = useState(false);
   const listing = useProjectFamilies(projectId, reads, {
     enabled: familiesAsked,
@@ -219,7 +193,11 @@ function Form({
 
   const submit = () => {
     if (request === null || creating) return;
-    onCreate(request);
+    onCreate({
+      ...request,
+      ...(modelId !== undefined && { modelId }),
+      ...(effort !== Effort.UNSPECIFIED && { effort }),
+    });
   };
 
   const edit: EditField = (field, value) => {
@@ -231,33 +209,19 @@ function Form({
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submit();
   };
 
+  // Closed, the form draws nothing and keeps what it holds.
+  if (!open) return null;
   return (
-    <section className="flex flex-col gap-[14px] rounded-card border border-line-primary bg-white px-[20px] py-[18px]">
-      <div className="flex items-center gap-[14px]">
-        <Eyebrow className="text-[10px]">New analysis</Eyebrow>
-        <div className="flex items-center gap-[2px] rounded-field border border-line-primary p-[2px]">
-          {SCENARIOS.map((value) => (
-            <button
-              key={value}
-              type="button"
-              aria-pressed={scenario === value}
-              onClick={() => {
-                onEdit();
-                setScenario(value);
-                if (requiresFamily(value)) setFamiliesAsked(true);
-              }}
-              className={cn(
-                "h-[26px] rounded-[5px] px-[11px] text-[12px] font-medium",
-                scenario === value
-                  ? "bg-primary text-primary-foreground"
-                  : "text-ink-muted hover:bg-surface-idle hover:text-ink-primary",
-              )}
-            >
-              {scenarioName(value)}
-            </button>
-          ))}
-        </div>
-      </div>
+    <section
+      aria-labelledby={headingId}
+      className="flex flex-col gap-[14px] rounded-card border border-line-primary bg-white px-[20px] py-[18px]"
+    >
+      <h2
+        id={headingId}
+        className="text-[15px] font-semibold tracking-[-0.01em] text-ink-primary"
+      >
+        {scenarioCreateLabel(scenario)}
+      </h2>
 
       <ScenarioFields
         scenario={scenario}
@@ -265,11 +229,26 @@ function Form({
         edit={edit}
         onKeyDown={onKeyDown}
         families={families}
-        onFamiliesWanted={() => setFamiliesAsked(true)}
+        onFamiliesWanted={() => setFamilyFieldOpened(true)}
       />
 
-      <div className="flex items-center justify-end gap-[14px]">
-        <span className="text-[11.5px] text-ink-faintest">⌘↵ to create</span>
+      <div className="flex flex-wrap items-center gap-x-[14px] gap-y-[10px]">
+        <RunPickers
+          models={models}
+          modelId={modelId}
+          onModel={(picked) => {
+            onEdit();
+            setModelId(picked);
+          }}
+          effort={effort}
+          onEffort={(picked) => {
+            onEdit();
+            setEffort(picked);
+          }}
+        />
+        <span className="ml-auto text-[11.5px] text-ink-faintest">
+          ⌘↵ to create
+        </span>
         <button
           type="button"
           onClick={submit}
@@ -293,6 +272,81 @@ function Form({
   );
 }
 
+const PICKER_LABEL =
+  "flex items-center gap-[8px] text-[12.5px] font-medium text-ink-label";
+
+const PICKER =
+  "h-[32px] max-w-[260px] rounded-field border border-line-input bg-white px-[8px] text-[12.5px] font-normal text-ink-body outline-none focus:shadow-focus-ring";
+
+/** The pickers of the model and the effort level an Analysis runs on
+ *  (docs/design/analysis-scenarios.md, "Choosing the model and the effort"). Each opens on its
+ *  default option, which leaves the setting to the deployment: `modelId` is then undefined and
+ *  `effort` is `Effort.UNSPECIFIED`. The default model is the first of `models`. */
+function RunPickers({
+  models,
+  modelId,
+  onModel,
+  effort,
+  onEffort,
+}: {
+  models: readonly string[];
+  modelId: string | undefined;
+  onModel: (picked: string | undefined) => void;
+  effort: Effort;
+  onEffort: (picked: Effort) => void;
+}) {
+  const [defaultModel, ...otherModels] = models;
+  if (defaultModel === undefined) {
+    throw new Error("the deployment offers no model");
+  }
+  return (
+    <>
+      <label className={PICKER_LABEL}>
+        Model
+        <select
+          value={modelId ?? ""}
+          onChange={(e) =>
+            onModel(e.target.value === "" ? undefined : e.target.value)
+          }
+          className={cn(PICKER, "font-mono")}
+        >
+          <option value="">{defaultModel} (default)</option>
+          {otherModels.map((id) => (
+            <option key={id} value={id}>
+              {id}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className={PICKER_LABEL}>
+        Effort
+        <select
+          value={namedEffort(effort)?.level ?? ""}
+          onChange={(e) => onEffort(pickedEffort(e.target.value))}
+          className={PICKER}
+        >
+          <option value="">Default</option>
+          {EFFORT_LEVELS.map(({ level, label }) => (
+            <option key={level} value={level}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+    </>
+  );
+}
+
+/** The effort an option of the effort picker stands for, by the option's value. */
+function pickedEffort(value: string): Effort {
+  if (value === "") return Effort.UNSPECIFIED;
+  const effort = effortOfLevel(value);
+  if (effort === undefined) {
+    throw new Error(`the effort picker offers no level ${value}`);
+  }
+  return effort;
+}
+
 const INPUT =
   "h-[40px] w-full rounded-card border border-line-input bg-white px-[14px] font-mono text-[13px] text-ink-body outline-none placeholder:font-mono placeholder:text-ink-faintest focus:shadow-focus-ring";
 
@@ -305,9 +359,9 @@ type EditField = <Key extends keyof ComposerFields>(
   value: ComposerFields[Key],
 ) => void;
 
-/** The picked scenario's fields. The switch has no default, so a scenario without a form here fails
- *  the type check rather than rendering a picker button that leads to nothing. `onFamiliesWanted`
- *  is called when a person turns to a field that states families. */
+/** The selected scenario's fields. The switch has no default, so a scenario without a form here
+ *  fails the type check rather than the selector offering one that leads to nothing.
+ *  `onFamiliesWanted` is called when a person turns to a field that states families. */
 export function ScenarioFields({
   scenario,
   fields,

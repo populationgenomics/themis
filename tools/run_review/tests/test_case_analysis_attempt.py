@@ -78,9 +78,19 @@ def _newer_field() -> bytes:
     return asset.encode(newer)
 
 
-def _applied(*family_ids: str, mask_size: tuple[int, int] | None = (0, 0)) -> workbench_pb2.CreateAnalysisResponse:
-    """A create reply's statement: the data scope that lists `family_ids`, and a mask of `mask_size`, or no size."""
-    applied = workbench_pb2.CreateAnalysisResponse(data_scope=workbench_pb2.DataScope(family_ids=family_ids))
+def _applied(
+    *family_ids: str,
+    mask_size: tuple[int, int] | None = (0, 0),
+    model_id: str | None = None,
+    effort: workbench_pb2.Effort = workbench_pb2.EFFORT_UNSPECIFIED,
+) -> workbench_pb2.CreateAnalysisResponse:
+    """A create reply's statement: the data scope that lists `family_ids`, and a mask of `mask_size`, or no size.
+
+    It states the model `model_id` at the level `effort`, and neither unless a test gives them.
+    """
+    applied = workbench_pb2.CreateAnalysisResponse(
+        data_scope=workbench_pb2.DataScope(family_ids=family_ids), model_id=model_id, effort=effort
+    )
     if mask_size is not None:
         applied.clinvar_mask_size.CopyFrom(mask_files.size_reply(mask_size))
     return applied
@@ -171,6 +181,8 @@ def test_a_run_that_left_a_record_submits_it_and_the_result_says_how_the_session
         'reply_seen': True,
         'data_scope': {'families': [FAMILY]},
         'clinvar_mask_size': {'small_variant_entries': 0, 'structural_variant_entries': 0},
+        'model_id': None,
+        'effort': None,
     }
     session = rounds.Fields(written['session'], 'session')
     assert (session.text('ending'), session.flag('interrupted_at_deadline'), session.integer('errors')) == (
@@ -536,11 +548,7 @@ def test_an_attempt_with_a_mask_file_sends_its_entries_and_the_result_states_the
     result = attempt.execute(made, tmp_path / 'attempt', clinvar_mask=stated, timing=scripted.TIMING, deps=h.deps())
     assert result is not None
     assert [sent.clinvar_mask for sent in h.app.requests] == [mask_files.request_mask()]
-    assert result.applied == {
-        'reply_seen': True,
-        'data_scope': {'families': [FAMILY]},
-        'clinvar_mask_size': {'small_variant_entries': 2, 'structural_variant_entries': 1},
-    }
+    assert result.applied['clinvar_mask_size'] == {'small_variant_entries': 2, 'structural_variant_entries': 1}
 
 
 def test_nothing_an_attempt_with_a_mask_file_writes_or_logs_holds_an_entry(tmp_path: pathlib.Path) -> None:
@@ -646,7 +654,220 @@ def test_a_run_found_after_its_answer_was_lost_is_read_and_the_result_says_the_r
     result = _execute(h, tmp_path)
     assert result is not None
     assert result.submitted
-    assert result.applied == {'reply_seen': False, 'data_scope': None, 'clinvar_mask_size': None}
+    assert result.applied == {
+        'reply_seen': False,
+        'data_scope': None,
+        'clinvar_mask_size': None,
+        'model_id': None,
+        'effort': None,
+    }
+
+
+# An effort level's number that no build of the contract has, as a deployment ahead of the tooling may state one.
+_LEVEL_AHEAD = 99
+
+
+@pytest.mark.parametrize(
+    ('model_id', 'effort', 'applied', 'reason'),
+    [
+        ('model-a', None, _applied(FAMILY), 'states no model'),
+        (None, 'high', _applied(FAMILY), 'states no model'),
+        (
+            'model-a',
+            None,
+            _applied(FAMILY, model_id='model-b'),
+            "the model 'model-b', where the attempt stated 'model-a'",
+        ),
+        (
+            None,
+            'high',
+            _applied(FAMILY, model_id='model-a'),
+            'no effort level, where the attempt stated the effort level high',
+        ),
+        (
+            None,
+            'high',
+            _applied(FAMILY, model_id='model-a', effort=workbench_pb2.EFFORT_LOW),
+            'the effort level low, where the attempt stated the effort level high',
+        ),
+        (
+            None,
+            'high',
+            _applied(FAMILY, model_id='model-a', effort=_LEVEL_AHEAD),  # pyright: ignore[reportArgumentType]
+            'the effort level 99, where the attempt stated the effort level high',
+        ),
+        (
+            'model-a',
+            'high',
+            _applied(FAMILY, model_id='model-a', effort=workbench_pb2.EFFORT_MAX),
+            'the effort level max, where the attempt stated the effort level high',
+        ),
+    ],
+    ids=[
+        'a model stated and none replied',
+        'a level stated and no model replied',
+        'another model',
+        'no level',
+        'another level',
+        'a level the tooling is behind',
+        'the model stated and another level',
+    ],
+)
+def test_a_reply_that_does_not_state_the_model_and_the_effort_level_the_attempt_stated_fails_it_before_it_waits(
+    tmp_path: pathlib.Path,
+    model_id: str | None,
+    effort: str | None,
+    applied: workbench_pb2.CreateAnalysisResponse,
+    reason: str,
+) -> None:
+    h = _harness(*ENDS, record=asset.encode(_candidates()))
+    h.app.applied = applied
+    made = dataclasses.replace(ATTEMPT, model_id=model_id, effort=effort)
+    with pytest.raises(runner.RefusedReplyError, match=reason):
+        attempt.execute(made, tmp_path, timing=scripted.TIMING, deps=h.deps())
+    assert h.clock.at == scripted.START
+    assert not (tmp_path / attempt.RESULT).exists()
+
+
+@pytest.mark.parametrize('effort', ['unspecified', 'higher'], ids=['the member that is no level', 'no member'])
+def test_an_effort_level_the_contract_does_not_have_is_refused_before_anything_is_created(
+    tmp_path: pathlib.Path, effort: str
+) -> None:
+    h = _harness(*ENDS, record=None)
+    made = dataclasses.replace(ATTEMPT, effort=effort)
+    with pytest.raises(attempt.AttemptError, match='an attempt states one of the effort levels'):
+        attempt.execute(made, tmp_path, timing=scripted.TIMING, deps=h.deps())
+    assert h.app.created == 0
+
+
+def test_the_result_states_the_model_and_the_effort_level_of_the_reply_to_an_attempt_that_stated_neither(
+    tmp_path: pathlib.Path,
+) -> None:
+    h = _harness(*ENDS, record=asset.encode(_candidates()))
+    h.app.applied = _applied(FAMILY, model_id='model-a', effort=workbench_pb2.EFFORT_MEDIUM)
+    h.session.model_id = 'model-a'
+    result = _execute(h, tmp_path)
+    assert result is not None
+    assert (result.applied['model_id'], result.applied['effort']) == ('model-a', 'medium')
+
+
+def test_a_reply_with_an_effort_level_the_tooling_is_behind_fails_the_reading_and_leaves_no_result(
+    tmp_path: pathlib.Path,
+) -> None:
+    """The attempt stated no level, so the reply is held to none, and the run is collected before it is read."""
+    h = _harness(*ENDS, record=asset.encode(_candidates()))
+    h.app.applied = _applied(FAMILY, model_id='model-a', effort=_LEVEL_AHEAD)  # pyright: ignore[reportArgumentType]
+    h.session.model_id = 'model-a'
+    with pytest.raises(attempt.AttemptError, match='an effort level numbered 99'):
+        _execute(h, tmp_path)
+    assert not (tmp_path / attempt.RESULT).exists()
+    assert not (tmp_path / attempt.SUBMISSION).exists()
+    assert h.app.created == 1
+
+
+def test_a_collected_run_whose_session_ran_on_another_model_than_its_create_reply_states_is_not_read(
+    tmp_path: pathlib.Path,
+) -> None:
+    h = _harness(*ENDS, record=asset.encode(_candidates()))
+    h.app.applied = _applied(FAMILY, model_id='model-a')
+    h.session.model_id = 'model-b'
+    with pytest.raises(attempt.AttemptError, match=r"the create reply states the model 'model-a', and .* 'model-b'"):
+        _execute(h, tmp_path)
+    assert not (tmp_path / attempt.RESULT).exists()
+    assert not (tmp_path / attempt.SUBMISSION).exists()
+    assert h.app.created == 1
+
+
+def test_a_reply_with_an_effort_level_the_tooling_is_behind_is_logged_when_it_arrives(tmp_path: pathlib.Path) -> None:
+    """Before the run is waited for, so its operator learns of it ahead of the reading that fails."""
+    h = _harness(*ENDS, record=asset.encode(_candidates()))
+    h.app.applied = _applied(FAMILY, model_id='model-a', effort=_LEVEL_AHEAD)  # pyright: ignore[reportArgumentType]
+    h.session.model_id = 'model-a'
+    logged: list[tuple[datetime.datetime, str]] = []
+    deps = dataclasses.replace(h.deps(), log=lambda line: logged.append((h.clock.at, line)))
+    with pytest.raises(attempt.AttemptError):
+        attempt.execute(ATTEMPT, tmp_path, timing=scripted.TIMING, deps=deps)
+    assert [at for at, line in logged if 'an effort level numbered 99' in line] == [scripted.START]
+
+
+@pytest.mark.parametrize(
+    ('model_id', 'effort', 'applied', 'reason'),
+    [
+        (
+            'model-b',
+            None,
+            _applied(FAMILY, model_id='model-a'),
+            "the model 'model-a', where the attempt stated 'model-b'",
+        ),
+        (
+            None,
+            'high',
+            _applied(FAMILY, model_id='model-a', effort=workbench_pb2.EFFORT_LOW),
+            'the effort level low, where the attempt stated the effort level high',
+        ),
+        ('model-b', None, _applied(FAMILY), 'states no model'),
+    ],
+    ids=['another model listed', 'another level listed', 'no model listed'],
+)
+def test_a_run_found_after_its_answer_was_lost_is_refused_on_every_pass_and_left_running_where_the_list_states_other(
+    tmp_path: pathlib.Path,
+    model_id: str | None,
+    effort: str | None,
+    applied: workbench_pb2.CreateAnalysisResponse,
+    reason: str,
+) -> None:
+    """The app lists an Analysis with the model and the level that its reply states.
+
+    An Analysis found in the list may be another round's run, so nothing interrupts it, and no pass waits for it.
+    """
+    h = _harness(*ENDS, record=asset.encode(_candidates()))
+    h.app.applied = applied
+    made = dataclasses.replace(ATTEMPT, model_id=model_id, effort=effort)
+    h.app.create_fails_after_creating = True
+    with pytest.raises(scripted.UnreachableError):
+        attempt.execute(made, tmp_path, timing=scripted.TIMING, deps=h.deps())
+    h.app.create_fails_after_creating = False
+    for _ in range(2):
+        with pytest.raises(runner.RefusedReplyError, match=reason) as refused:
+            attempt.execute(made, tmp_path, timing=scripted.TIMING, deps=h.deps())
+        assert 'was not interrupted' in str(refused.value)
+    assert (h.app.created, h.app.interrupted, h.clock.at) == (1, [], scripted.START)
+    assert not (tmp_path / attempt.RESULT).exists()
+
+
+def test_a_run_found_after_its_answer_was_lost_goes_on_where_the_list_states_the_model_and_the_level_of_the_attempt(
+    tmp_path: pathlib.Path,
+) -> None:
+    h = _harness(*ENDS, record=asset.encode(_candidates()))
+    h.app.applied = _applied(FAMILY, model_id='model-b', effort=workbench_pb2.EFFORT_HIGH)
+    h.session.model_id = 'model-b'
+    made = dataclasses.replace(ATTEMPT, model_id='model-b', effort='high')
+    h.app.create_fails_after_creating = True
+    with pytest.raises(scripted.UnreachableError):
+        attempt.execute(made, tmp_path, timing=scripted.TIMING, deps=h.deps())
+    h.app.create_fails_after_creating = False
+    result = attempt.execute(made, tmp_path, timing=scripted.TIMING, deps=h.deps())
+    assert result is not None
+    assert (result.submitted, result.applied['reply_seen']) == (True, False)
+    assert (h.app.created, h.app.interrupted) == (1, [])
+
+
+def test_a_collected_run_whose_session_ran_on_another_model_than_the_attempt_stated_is_not_read(
+    tmp_path: pathlib.Path,
+) -> None:
+    """The create reply was not seen, and the Analysis is listed with the model the attempt stated."""
+    h = _harness(*ENDS, record=asset.encode(_candidates()))
+    h.app.applied = _applied(FAMILY, model_id='model-b')
+    h.session.model_id = 'model-a'
+    made = dataclasses.replace(ATTEMPT, model_id='model-b')
+    h.app.create_fails_after_creating = True
+    with pytest.raises(scripted.UnreachableError):
+        attempt.execute(made, tmp_path, timing=scripted.TIMING, deps=h.deps())
+    h.app.create_fails_after_creating = False
+    with pytest.raises(attempt.AttemptError, match=r"the attempt stated the model 'model-b', and .* 'model-a'"):
+        attempt.execute(made, tmp_path, timing=scripted.TIMING, deps=h.deps())
+    assert not (tmp_path / attempt.RESULT).exists()
+    assert h.app.created == 1
 
 
 def test_a_run_s_record_holds_the_kickoff_body_among_its_inputs_and_the_analysis_is_created_with_it(

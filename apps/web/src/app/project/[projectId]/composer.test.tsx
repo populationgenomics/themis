@@ -3,24 +3,23 @@ import { create, type JsonValue } from "@bufbuild/protobuf";
 import { renderToStaticMarkup } from "react-dom/server";
 import { familyScopeRules } from "@/lib/family-scope";
 import { workbench } from "@/lib/rpc";
-import { type Scenario, scenarioLabel } from "@/lib/scenario";
+import { SCENARIOS, type Scenario } from "@/lib/scenario";
 import {
   type ListedFamily,
   ListedFamilySchema,
 } from "@/models/sample-metadata";
-import { SAMPLES, scenarioCases } from "@/models/workbench.test-support";
 import { defaultCaseAnalysisKickoffBody } from "@/server/kickoff";
 import { serveRpc } from "@/server/rpc/handler";
-import { AnalysisCard } from "./analysis-card";
+import { listedAnalysis } from "./analysis-list";
 import { ComposerForm, type FamilyListing, ScenarioFields } from "./composer";
 import {
   type ComposerFields,
   createRequest,
   familyIdProblem,
   kickoffBodyProblem,
-  SCENARIOS,
   scopeFamiliesProblem,
 } from "./composer-inputs";
+import { ProjectViewContent } from "./project-view";
 
 process.env.THEMIS_BACKEND = "fixture";
 
@@ -44,11 +43,18 @@ afterEach(() => {
   (globalThis.fetch as unknown as { mockRestore?: () => void }).mockRestore?.();
 });
 
-function form(refusal: string | null = null): string {
+function form(
+  refusal: string | null = null,
+  models: readonly string[] = ["model-a", "model-b"],
+): string {
   return renderToStaticMarkup(
     <ComposerForm
       projectId="fixture-cohort"
+      scenario="variantClassification"
+      open
+      familiesWanted={false}
       caseAnalysisKickoffBody={defaultCaseAnalysisKickoffBody()}
+      models={models}
       creating={false}
       refusal={refusal}
       onCreate={() => {}}
@@ -58,19 +64,7 @@ function form(refusal: string | null = null): string {
 }
 
 describe("the composer's form", () => {
-  test("offers every scenario the proto declares, by the label its Analyses are read by", () => {
-    const html = form();
-    const picker = [...html.matchAll(/aria-pressed="[^"]*"[^>]*>([^<]*)</g)];
-    const offered = picker.map((match) => match[1]).sort();
-    const labels = scenarioCases().map((name) => {
-      const inputs = SAMPLES[name];
-      if (!inputs) throw new Error(`no sample inputs for scenario ${name}`);
-      return scenarioLabel(inputs);
-    });
-    expect(offered).toEqual(labels.sort());
-  });
-
-  test("leaves Create disabled while the picked scenario's fields are empty", () => {
+  test("leaves Create disabled while the selected scenario's fields are empty", () => {
     expect(form()).toMatch(/<button[^>]*\sdisabled=""[^>]*>.*Create<\/button>/);
   });
 
@@ -79,6 +73,10 @@ describe("the composer's form", () => {
       "Could not create the analysis: the family id is not one",
     );
     expect(form()).not.toContain('role="alert"');
+  });
+
+  test("fails to draw for a deployment that offers no model, which has no default to show", () => {
+    expect(() => form(null, [])).toThrow("offers no model");
   });
 });
 
@@ -574,8 +572,9 @@ describe("a free-form Analysis created from the composer", () => {
   });
 });
 
-/** The card that the fixture Project's page draws for the Analysis `analysisId`, as markup. */
-async function cardOf(analysisId: string): Promise<string> {
+/** The list that the fixture Project's page would draw of the Analysis `analysisId` alone, as the
+ *  markup of the list's blocks. */
+async function listedAlone(analysisId: string): Promise<string> {
   const { analyses } = await workbench.listAnalyses({
     projectId: "fixture-cohort",
   });
@@ -583,11 +582,28 @@ async function cardOf(analysisId: string): Promise<string> {
   if (mine.length !== 1) {
     throw new Error(`the Project lists ${mine.length} Analyses ${analysisId}`);
   }
-  return renderToStaticMarkup(<AnalysisCard analysis={mine[0]} />);
+  const html = renderToStaticMarkup(
+    <ProjectViewContent
+      projectId="fixture-cohort"
+      userEmail="user@localhost"
+      listed={mine.map(listedAnalysis)}
+      openedOn="caseAnalysis"
+      openedOnMine={false}
+      caseAnalysisKickoffBody={defaultCaseAnalysisKickoffBody()}
+      models={["model-a"]}
+      creating={false}
+      refusal={null}
+      onCreate={() => {}}
+      onEdit={() => {}}
+    />,
+  );
+  const blocks = html.match(/<ul\b[\s\S]*<\/ul>/);
+  if (blocks === null) throw new Error("the page lists no Analysis");
+  return blocks[0];
 }
 
 describe("a case analysis created from the composer", () => {
-  test("with the body left as shown is sent with its picked family's registry id and external id, no body, no data scope and no ClinVar mask, gets the family scope of its family, and is listed with a card that leads with the external id", async () => {
+  test("with the body left as shown is sent with its picked family's registry id and external id, no body, no data scope and no ClinVar mask, gets the family scope of its family, and is listed under the external id", async () => {
     const sent = servedByFixture();
     const pickedFamily = await listedByFixture("f-12");
     expect(pickedFamily.externalId).toBe("fam-24");
@@ -615,13 +631,12 @@ describe("a case analysis created from the composer", () => {
     expect(reply.dataScope?.familyIds).toEqual(["f-12"]);
     expect(reply.clinvarMaskSize).toMatchObject(EMPTY_MASK_SIZE);
 
-    const card = await cardOf(reply.id);
-    expect(card.replace(/<[^>]*>/g, "")).toStartWith("fam-24 registry id f-12");
-    expect(card).toContain("Case analysis");
-    expect(card).toContain(`href="/analysis/${reply.id}"`);
+    const list = await listedAlone(reply.id);
+    expect(list.replace(/<[^>]*>/g, "")).toStartWith("fam-24 registry id f-12");
+    expect(list).toContain(`href="/analysis/${reply.id}"`);
   });
 
-  test("with its family typed as a registry id, where no listing could be loaded, is sent with that id and no external id, and is listed with a card that leads with the id under its label", async () => {
+  test("with its family typed as a registry id, where no listing could be loaded, is sent with that id and no external id, and is listed under the id with its label", async () => {
     const sent = servedByFixture();
     const request = createRequest(
       "fixture-cohort",
@@ -644,8 +659,8 @@ describe("a case analysis created from the composer", () => {
         inputs: { caseAnalysis: { familyId: "f-12" } },
       },
     ]);
-    const card = await cardOf(reply.id);
-    expect(card.replace(/<[^>]*>/g, "")).toStartWith("registry id f-12");
+    const list = await listedAlone(reply.id);
+    expect(list.replace(/<[^>]*>/g, "")).toStartWith("registry id f-12");
   });
 
   test("with an edited body is sent with that body, and the conversation opens with the family's first line and then the body", async () => {

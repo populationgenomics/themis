@@ -1,10 +1,9 @@
 import type { MessageInitShape } from "@bufbuild/protobuf";
 import type { ServiceImpl } from "@connectrpc/connect";
 import { Representation } from "@/models/literature";
-import {
-  type CreateAnalysisResponseSchema,
-  Effort,
-  type Workbench,
+import type {
+  CreateAnalysisResponseSchema,
+  Workbench,
 } from "@/models/workbench";
 import { clinvarMaskFor, type SessionClinVarMask } from "@/server/clinvar-mask";
 import { literaturePort } from "@/server/context";
@@ -45,16 +44,6 @@ export const workbenchService: Partial<ServiceImpl<typeof Workbench>> = {
     // `inputs` is validated present by the boundary interceptor; the backend renders the agent's
     // kickoff text from it.
     if (!request.inputs) throw new Error("create request carries no inputs");
-    // Every session runs on the deployment's default model at the level its agent declares, so an
-    // Analysis created with a stated model or level could run on one it did not state.
-    if (
-      request.modelId !== undefined ||
-      request.effort !== Effort.UNSPECIFIED
-    ) {
-      throw new ClientInputError(
-        "this deployment cannot apply a choice of model or effort",
-      );
-    }
     const created = await backend.createAnalysis({
       inputs: request.inputs,
       projectId: request.projectId,
@@ -62,11 +51,14 @@ export const workbenchService: Partial<ServiceImpl<typeof Workbench>> = {
         dataScope: dataScopeFor(request.inputs, request.dataScope),
         clinvarMask: clinvarMaskFor(request.clinvarMask),
       },
+      run: { modelId: request.modelId, effort: request.effort },
     });
     return {
       id: created.analysis.id,
       dataScope: replyDataScope(created.session.dataScope),
       clinvarMaskSize: replyClinVarMaskSize(created.session.clinvarMask),
+      modelId: created.analysis.modelId,
+      effort: created.analysis.effort,
     };
   },
 

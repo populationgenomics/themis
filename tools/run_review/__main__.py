@@ -13,7 +13,8 @@ the dev deployment's workspace.
 
     uv run --group run_review python -m tools.run_review case-analysis --round 2026-11-13-1000 \
         --project <gcp project> --workbench-project <id> --family <family id> --instance <instance id> \
-        --anthropic-profile <profile> [--kickoff-body-file <path>] [--clinvar-mask-file <path>]
+        --anthropic-profile <profile> [--kickoff-body-file <path>] [--clinvar-mask-file <path>] \
+        [--model <id>] [--effort <level>]
 
 `case-analysis` makes one attempt at one instance of an evaluation: it creates a case analysis run of
 the family, waits for it, collects it, and reads it into the attempt's directory, where `result.json`
@@ -45,6 +46,17 @@ digest and the number of entries in each list, and no entry is recorded, printed
 attempt needs the same file again: the command refuses to go on with a file of another digest, with no
 file where the attempt recorded one, and with a file where it recorded none. The create reply has to
 state the size of the mask the request stated, or the attempt fails.
+
+`--model` names the model the Analysis runs on, by a model id that the deployment offers, and `--effort`
+the effort level it runs at. Without them the Analysis runs on the deployment's default model, at the
+level the deployment's agent declares. `attempt.json` records both, and a resumed attempt needs the same
+model and level again. Where either is given, the create reply has to state a model, and the model and
+the level it states have to be the ones given, or the attempt fails and its run is interrupted. A run
+whose create answer was lost is held to the model and the level the Project lists for its Analysis. Where
+those are not the ones given, the command fails each time and interrupts nothing, since an Analysis found
+in the list may be another round's run. `result.json` holds the model and the level of the create reply.
+A collected run is not read, and the command fails, where its session ran on another model than the one
+given, or than its create reply states where none was given.
 """
 
 from __future__ import annotations
@@ -216,6 +228,17 @@ def _parser() -> argparse.ArgumentParser:
         'both ends inclusive, and the lists `small` and `structural` of entries with `chrom`, `start` and `end`, '
         'sent as the file holds them; the attempt records the SHA-256 digest of the file and the size of each list, '
         'never an entry, and is resumed with the same file only',
+    )
+    case_analysis.add_argument(
+        '--model',
+        help="a model id that the deployment offers, for the Analysis to run on in place of the deployment's "
+        'default model; recorded with the attempt, which is resumed with the same id only',
+    )
+    case_analysis.add_argument(
+        '--effort',
+        choices=list(attempt.EFFORT_LEVELS),
+        help="the effort level the Analysis runs at, in place of the level the deployment's agent declares; "
+        'recorded with the attempt, which is resumed with the same level only',
     )
     case_analysis.add_argument(
         '--deadline-minutes',
@@ -459,6 +482,8 @@ def _case_analysis(args: argparse.Namespace) -> int:
         instance=args.instance,
         kickoff_body=None if args.kickoff_body_file is None else _kickoff_body(args.kickoff_body_file),
         clinvar_mask=None if mask is None else mask.recorded,
+        model_id=args.model,
+        effort=args.effort,
     )
     stated.run_request(mask)
     directory = rounds.round_dir(args.round)

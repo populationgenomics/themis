@@ -1,11 +1,15 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import Anthropic from "@anthropic-ai/sdk";
 import { create } from "@bufbuild/protobuf";
-import { type Analysis, AnalysisSchema } from "@/models/workbench";
+import { type Analysis, AnalysisSchema, Effort } from "@/models/workbench";
 import { freeForm } from "@/models/workbench.test-support";
 import { ResourceNotFoundError, UnmanagedSessionError } from "../../errors";
 import { createPool } from "../../pg";
-import type { CreateAnalysisInput, SessionAttributes } from "../../ports";
+import type {
+  CreateAnalysisInput,
+  RunSettings,
+  SessionAttributes,
+} from "../../ports";
 import {
   anthropicClientOverFetch,
   anthropicErrorResponse,
@@ -13,9 +17,9 @@ import {
   type RecordedRequest,
 } from "./anthropic.test-support";
 import { DataPlane } from "./data-plane";
-import { creatingDataPlane } from "./data-plane.test-support";
+import { creatingDataPlane, OFFERED_MODELS } from "./data-plane.test-support";
 import type { BearerDeriver } from "./derive";
-import { Sql } from "./sql";
+import { type InsertAnalysisInput, Sql } from "./sql";
 
 // A run driven by another harness has no session here. The poll still has to answer, because the
 // backend adds the workspace tip to its response and the document pane has no other source; but
@@ -51,7 +55,12 @@ function plane(
 ) {
   const { client, requests } = anthropicClientOverFetch(handler);
   return {
-    dataPlane: new DataPlane(client, UNUSED_DERIVER, unusedSql()),
+    dataPlane: new DataPlane(
+      client,
+      UNUSED_DERIVER,
+      unusedSql(),
+      OFFERED_MODELS,
+    ),
     requests,
   };
 }
@@ -152,14 +161,135 @@ describe("a run the platform holds", () => {
   });
 });
 
-function createInput(session: SessionAttributes): CreateAnalysisInput {
+function createInput(
+  session: SessionAttributes,
+  run: RunSettings = { modelId: undefined, effort: Effort.UNSPECIFIED },
+): CreateAnalysisInput {
   return {
     inputs: freeForm("Summarise the cohort."),
     projectId: "proj_a",
     userEmail: "someone@example.org",
     session,
+    run,
   };
 }
+
+const EMPTY_SESSION: SessionAttributes = {
+  dataScope: { familyIds: [] },
+  clinvarMask: { smallVariants: [], structuralVariants: [] },
+};
+
+/** The live data plane over the real session client, on a platform whose record of every session
+ *  it creates states `model`, and over stand-ins for KMS and the database. `rows` holds each create
+ *  write. */
+function creatingOn(model: { id: string; effort?: { type: string } }) {
+  const { client } = anthropicClientOverFetch((req) => {
+    const call = `${req.method} ${req.url.pathname}`;
+    if (call === "POST /v1/sessions") {
+      return jsonResponse({ id: "sesn_1", agent: { model } });
+    }
+    if (call === "POST /v1/sessions/sesn_1/events") {
+      return jsonResponse({ data: [] });
+    }
+    return anthropicErrorResponse(404, "not_found_error", "unexpected path");
+  });
+  const rows: InsertAnalysisInput[] = [];
+  const deriver: BearerDeriver = {
+    deriveBearer: async (sessionId) => `bearer-of-${sessionId}`,
+  };
+  const sql = {
+    insertAnalysis: async (input: InsertAnalysisInput) => {
+      rows.push(input);
+      return new Date("2026-08-01T00:00:00Z");
+    },
+  } as unknown as Sql;
+  return { plane: new DataPlane(client, deriver, sql, OFFERED_MODELS), rows };
+}
+
+describe("a created Analysis's model and effort level", () => {
+  afterEach(() => {
+    mock.restore();
+  });
+
+  test("are the ones the provider's record of the session states, in the row and in the answer", async () => {
+    // The request states neither, so nothing but the record can be where they come from.
+    const { plane, rows } = creatingOn({
+      id: "model-a",
+      effort: { type: "xhigh" },
+    });
+
+    const created = await plane.createAnalysis(createInput(EMPTY_SESSION));
+
+    expect(rows.map((row) => [row.modelId, row.effortLevel])).toEqual([
+      ["model-a", "xhigh"],
+    ]);
+    expect(created.analysis.modelId).toBe("model-a");
+    expect(created.analysis.effort).toBe(Effort.XHIGH);
+  });
+
+  test("with a record that states no level are the model and no level", async () => {
+    const { plane, rows } = creatingOn({ id: "model-a" });
+
+    const created = await plane.createAnalysis(createInput(EMPTY_SESSION));
+
+    expect(rows.map((row) => [row.modelId, row.effortLevel])).toEqual([
+      ["model-a", null],
+    ]);
+    expect(created.analysis.modelId).toBe("model-a");
+    expect(created.analysis.effort).toBe(Effort.UNSPECIFIED);
+  });
+
+  test("with a level the contract does not name are stored with the provider's word and answered with no level", async () => {
+    spyOn(console, "warn").mockImplementation(() => {});
+    const { plane, rows } = creatingOn({
+      id: "model-a",
+      effort: { type: "ultra" },
+    });
+
+    const created = await plane.createAnalysis(createInput(EMPTY_SESSION));
+
+    expect(rows.map((row) => row.effortLevel)).toEqual(["ultra"]);
+    expect(created.analysis.effort).toBe(Effort.UNSPECIFIED);
+  });
+
+  test("with a level the contract does not name warn with the Analysis and the provider's word", async () => {
+    const warned = spyOn(console, "warn").mockImplementation(() => {});
+    const { plane } = creatingOn({ id: "model-a", effort: { type: "ultra" } });
+
+    const created = await plane.createAnalysis(createInput(EMPTY_SESSION));
+
+    expect(warned.mock.calls).toHaveLength(1);
+    const [warning] = warned.mock.calls[0];
+    expect(warning).toContain(created.analysis.id);
+    expect(warning).toContain('"ultra"');
+  });
+});
+
+describe("a created Analysis's creator", () => {
+  const session = EMPTY_SESSION;
+
+  test("is written with the Analysis's row as the account the request was made as", async () => {
+    const { plane, rows } = creatingDataPlane();
+
+    await plane.createAnalysis({
+      ...createInput(session),
+      userEmail: "jane.roe@example.org",
+    });
+
+    expect(rows.map((row) => row.createdBy)).toEqual(["jane.roe@example.org"]);
+  });
+
+  test("is stated by the create's answer", async () => {
+    const { plane } = creatingDataPlane();
+
+    const created = await plane.createAnalysis({
+      ...createInput(session),
+      userEmail: "jane.roe@example.org",
+    });
+
+    expect(created.analysis.createdBy).toBe("jane.roe@example.org");
+  });
+});
 
 describe("a created Analysis's session attributes", () => {
   test.each<[string, SessionAttributes]>([

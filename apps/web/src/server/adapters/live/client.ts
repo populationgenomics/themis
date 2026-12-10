@@ -6,15 +6,22 @@ import type {
   BetaManagedAgentsSessionThreadStatusIdleEvent,
   EventSendParams,
 } from "@anthropic-ai/sdk/resources/beta/sessions/events";
+import type { BetaManagedAgentsSession } from "@anthropic-ai/sdk/resources/beta/sessions/sessions";
 import { create, type MessageInitShape } from "@bufbuild/protobuf";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import { GoogleAuth } from "google-auth-library";
+import { type EffortLevel, namedEffort } from "@/lib/effort";
 import {
   type ConversationEvent,
   ConversationEventSchema,
   SubAgentStatus,
 } from "@/models/workbench";
-import { ResourceNotFoundError, SessionBusyError } from "../../errors";
+import {
+  ClientInputError,
+  ResourceNotFoundError,
+  SessionBusyError,
+} from "../../errors";
+import type { RunSettings } from "../../ports";
 import { projectToolCall } from "../../tool-projection";
 import type { AnthropicConfig } from "./config";
 
@@ -25,6 +32,8 @@ import type { AnthropicConfig } from "./config";
 // (prebuilt `agent.tool_use` or the custom `shell` tool's `agent.custom_tool_use`)
 // → a tool event paired with its later result, each spawned thread → one
 // sub-agent card, and an idle whose turn was refused → a refusal line.
+// A session runs on the agent as it is, or on an override of its model and effort level that the
+// create request stated; the model and level that the provider records for it are returned either way.
 // Stateless: `listEvents` re-pages the whole log each poll (the
 // events API has no replay-since cursor); the client re-projects and the caller
 // replaces by id. `listThreadEvents` pages one spawned thread's own log the same way
@@ -81,6 +90,60 @@ export interface SessionEvents {
   events: ConversationEvent[];
 }
 
+/** A created session, and what the provider's record of it states that it runs on. */
+export interface CreatedSession {
+  sessionId: string;
+  /** The model, by the provider's id. */
+  modelId: string;
+  /** The provider's word for the effort level, which may be one that `lib/effort.ts` does not
+   *  name; undefined where the record states no level. */
+  effortLevel: string | undefined;
+}
+
+/** The model and the effort level a create states for its session, each stated or left out. */
+interface StatedRun {
+  modelId: string | undefined;
+  level: EffortLevel | undefined;
+}
+
+/** What a create reply states about its session, held to what the create stated. Raises on a reply
+ *  that names no model, on one that names another model than the stated one, and on one whose
+ *  effort level is not the stated one. No message repeats a model id. */
+function confirmedRecord(
+  session: BetaManagedAgentsSession,
+  stated: StatedRun,
+): CreatedSession {
+  // Typed as always present; a reply that breaks that fails by name, not as a TypeError.
+  const model = session.agent?.model;
+  if (typeof model?.id !== "string" || model.id.trim() === "") {
+    throw new Error(`the reply for session ${session.id} names no model`);
+  }
+  if (stated.modelId !== undefined && model.id !== stated.modelId) {
+    throw new Error(
+      `session ${session.id} does not run on the model its create stated`,
+    );
+  }
+  const effortLevel: string | undefined = model.effort?.type;
+  if (stated.level !== undefined && effortLevel !== stated.level) {
+    const recorded =
+      effortLevel === undefined
+        ? "no effort level"
+        : `the effort level ${JSON.stringify(effortLevel)}`;
+    throw new Error(
+      `session ${session.id} runs at ${recorded}, and its create stated ${JSON.stringify(stated.level)}`,
+    );
+  }
+  return { sessionId: session.id, modelId: model.id, effortLevel };
+}
+
+/** Why the provider refused a request, as its error body states it. A body without the reason is
+ *  given as the SDK renders it. */
+function refusalReason(error: InstanceType<typeof Anthropic.APIError>): string {
+  const body = error.error as { error?: { message?: unknown } } | undefined;
+  const reason = body?.error?.message;
+  return typeof reason === "string" && reason !== "" ? reason : error.message;
+}
+
 export class AnthropicClient {
   private client?: Anthropic;
 
@@ -101,18 +164,93 @@ export class AnthropicClient {
   }
 
   /** Create the agent session and seed it with the user prompt. Returns the
-   *  Anthropic-minted session id (the HMAC input for the bearer). The body is built
-   *  before the session is minted, so a blank prompt leaves no empty session behind. */
-  async createSession(prompt: string): Promise<string> {
+   *  Anthropic-minted session id (the HMAC input for the bearer) with the model and the effort
+   *  level that the provider's reply states for the session. The body is built before the session
+   *  is minted, so a blank prompt leaves no empty session behind.
+   *
+   *  With nothing stated the session is created against the agent as it is. A stated model or
+   *  level is applied as an override on that one session
+   *  (docs/design/agent-runtime.md, "The model and effort of an Analysis"), and a refusal of the
+   *  override by the provider is the caller's error, raised as `ClientInputError` with the
+   *  provider's reason. A reply that states another model or another effort level than the create
+   *  stated fails the create before the kickoff is sent. The session then stays at the provider,
+   *  idle, and an error line says which one. */
+  async createSession(
+    prompt: string,
+    run: RunSettings,
+  ): Promise<CreatedSession> {
     const body = userMessageSend(prompt);
     const beta = this.beta();
-    const session = await beta.sessions.create({
-      agent: this.config.agentId,
-      environment_id: this.config.environmentId,
+    const stated: StatedRun = {
+      modelId: run.modelId,
+      level: namedEffort(run.effort)?.level,
+    };
+    const session =
+      stated.modelId === undefined && stated.level === undefined
+        ? await beta.sessions.create({
+            agent: this.config.agentId,
+            environment_id: this.config.environmentId,
+            betas: [MANAGED_AGENTS_BETA],
+          })
+        : await this.createOverridden(stated);
+    let created: CreatedSession;
+    try {
+      created = confirmedRecord(session, stated);
+    } catch (error) {
+      // A session cannot be deleted, so this one stays at the provider with no kickoff.
+      console.error(
+        `session ${session.id} is left idle, with no kickoff: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      throw error;
+    }
+    await beta.sessions.events.send(session.id, body);
+    return created;
+  }
+
+  /** Create a session that overrides the agent's model configuration. The override replaces that
+   *  configuration whole, so it is the one read from the agent with the stated model and the stated
+   *  level put in, and the session is pinned to the agent version that was read. */
+  private async createOverridden(
+    stated: StatedRun,
+  ): Promise<BetaManagedAgentsSession> {
+    const beta = this.beta();
+    const agent = await beta.agents.retrieve(this.config.agentId, {
       betas: [MANAGED_AGENTS_BETA],
     });
-    await beta.sessions.events.send(session.id, body);
-    return session.id;
+    const effort = stated.level ?? agent.model.effort?.type;
+    if (effort === undefined) {
+      throw new Error(
+        `agent ${agent.id} version ${agent.version} states no effort level to keep`,
+      );
+    }
+    try {
+      return await beta.sessions.create({
+        agent: {
+          type: "agent_with_overrides",
+          id: agent.id,
+          version: agent.version,
+          model: {
+            ...agent.model,
+            id: stated.modelId ?? agent.model.id,
+            effort,
+          },
+        },
+        environment_id: this.config.environmentId,
+        betas: [MANAGED_AGENTS_BETA],
+      });
+    } catch (error) {
+      if (error instanceof Anthropic.BadRequestError) {
+        // An invalid-input answer is logged nowhere else. The body stays out of the line: it can
+        // quote a model id.
+        console.warn(
+          `the provider refused an overridden session create (${error.type}, request ${error.requestID})`,
+        );
+        throw new ClientInputError(
+          `the provider refused a session with this model and effort level: ${refusalReason(error)}`,
+        );
+      }
+      throw error;
+    }
   }
 
   /** Append a curator turn to a live session — the same send that seeds a new one.

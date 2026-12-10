@@ -10,16 +10,8 @@ import {
   DataScopeSchema,
 } from "@/models/workbench";
 
-// What the create composer makes of what a curator typed and picked: the scenarios it offers, and
-// the inputs a scenario's fields amount to. Nothing here is React, so the rules that disable Create
-// are tested without a browser.
-
-/** The scenarios the composer offers, in the picker's order: the structured ones, then free-form. */
-export const SCENARIOS: readonly Scenario[] = [
-  "variantClassification",
-  "caseAnalysis",
-  "freeForm",
-];
+// What the create composer makes of what a curator typed and picked: the inputs a scenario's fields
+// amount to. Nothing here is React, so the rules that disable Create are tested without a browser.
 
 /** Whether a scenario's form is incomplete without a family, so that choosing the scenario is
  *  reason enough to ask the sample registry for the Project's families. A form on which families
@@ -184,7 +176,8 @@ export function buildInputs(
 /** What the composer sends to create an Analysis: the Project, the scenario's inputs and, for a
  *  free-form Analysis that states families, the data scope that lists their registry ids in the
  *  order they were picked or typed. A request without it states no data scope, so the scenario's
- *  default scope applies. No request states a ClinVar mask. Null while the inputs are null, while
+ *  default scope applies. No request states a ClinVar mask. The model and the effort level are no
+ *  scenario's to state: the form adds what its two pickers hold. Null while the inputs are null, while
  *  the stated families break a rule of the contract, and while the field that finds families
  *  holds text that no family was picked for. */
 export function createRequest(

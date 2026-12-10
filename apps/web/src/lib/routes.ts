@@ -1,7 +1,23 @@
+import { type Scenario, scenarioParam } from "./scenario";
+
 /** The path of a Project's page. The id comes from the site's ACL, so it is encoded as one
  *  path segment rather than trusted to hold no reserved character. */
 export function projectPath(projectId: string): string {
   return `/project/${encodeURIComponent(projectId)}`;
+}
+
+/** The query parameter of a Project's page that names the scenario whose Analyses it lists. */
+export const SCENARIO_PARAM = "scenario";
+
+/** The path of a Project's page as it lists one scenario's Analyses. */
+export function projectScenarioPath(
+  projectId: string,
+  scenario: Scenario,
+): string {
+  const query = new URLSearchParams({
+    [SCENARIO_PARAM]: scenarioParam(scenario),
+  });
+  return `${projectPath(projectId)}?${query}`;
 }
 
 /** The path of a Project's family list. It names the Project and no family: a URL reaches the

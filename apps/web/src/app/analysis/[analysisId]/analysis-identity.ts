@@ -5,6 +5,7 @@ import {
   analysisDetail,
   analysisTitle,
   requireInputs,
+  type Scenario,
   scenarioLabel,
 } from "@/lib/scenario";
 import type { Analysis } from "@/models/workbench";
@@ -17,10 +18,13 @@ export interface AnalysisIdentity {
    *  free-form instruction (lib/scenario.ts). */
   title: AnalysisTitle;
   /** The scenario's prose, shown as the title's hover: the clinical picture, or the whole
-   *  instruction a free-form title was cut from. Empty for a scenario whose card shows no prose,
+   *  instruction a free-form title was cut from. Empty for a scenario whose inputs hold no prose,
    *  such as one that names a family, and the title then has no hover. */
   detail: string;
   scenario: string;
+  /** The scenario whose list on the Project page holds this Analysis, which is where the page's
+   *  back link leads. Null for a scenario this build does not know. */
+  listedUnder: Scenario | null;
   /** When the Analysis was created, with the page's pinned render of it — what the markup carries
    *  until `ReaderTime` reformats it on the reader's clock. */
   created: { iso: string; pinnedLabel: string };
@@ -43,6 +47,7 @@ export function analysisIdentity(analysis: Analysis): AnalysisIdentity {
     title: analysisTitle(inputs),
     detail: analysisDetail(inputs),
     scenario: scenarioLabel(inputs),
+    listedUnder: inputs.scenario.case ?? null,
     created: { iso, pinnedLabel: timeAgo(iso) },
     projectId: analysis.projectId,
     sessionId: analysis.sessionId,

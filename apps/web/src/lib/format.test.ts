@@ -76,7 +76,7 @@ function formatInTimeZone(
   return parsed;
 }
 
-describe("how a card dates an Analysis", () => {
+describe("how a listing dates an Analysis", () => {
   test.each([
     ["under a minute", 30 * 1000, "just now"],
     ["minutes", 5 * 60 * 1000, "5 min ago"],

@@ -98,7 +98,8 @@ provenance and its own writer, who alone holds `objectAdmin` on the bucket. It i
 GCS default: nearly every object is re-derivable from a pinned upstream, so the cost of losing one is a re-run. The
 weekly PanelApp Australia snapshots are the exception: PanelApp serves its current state only, so a snapshot of an
 earlier week cannot be crawled again. Autoclass tiers to Nearline rather than Archive, because a cold read is on a
-service cold start or a fresh pipeline machine, where Archive retrieval fees would land on the critical path.
+service cold start or a fresh pipeline machine, where Archive retrieval fees would land on the critical path. It carries
+no CORS rule, because no browser reads it: the web app reads the reference genome from it and serves the bytes itself.
 
 The litcache **scratch** bucket, `gs://cpg-themis-<env>-litcache-scratch`, is the seed ingestion's working space:
 Dataflow's staging and temp files for every run, and a staged rehearsal's copied seed and output
@@ -150,16 +151,23 @@ deploy, not just its own.
   runtime credential — provisions it into Secret Manager (`themis_infra/secrets.py`) so the workload reads it there, not
   from Pulumi config: `themis:semanticScholarApiKey` → the `semantic-scholar-api-key` secret, say, or
   `themis:openalexApiKey` → `openalex-api-key`, which Cloud Run mounts into the evidence service and the Dataflow ingest
-  workers read directly (`themis/litcache/openalex_key.py`). The IAP OAuth client's `themis:iapOauthClientSecret` is no
-  runtime credential: the program hands it to IAP's settings, and no workload reads it. A credential a Google-managed
-  service also holds for us — the Slack bot token, `themis:slackBotToken`, behind the spend alerts' notification channel
-  — goes to that resource's sensitive field directly as well as into Secret Manager (`slack-bot-token`), which the
-  morning report Job reads (`themis_infra/cost_report.py`). A setting that describes the site's systems is no credential
-  and stays plain config: the sample registry's address, the audience of the identity tokens the sample metadata service
-  presents to it, and the two naming templates (`themis:sampleMetadataMetamistUrl`,
-  `themis:sampleMetadataMetamistAudience`, `themis:sampleMetadataRegistryProjectTemplate`,
-  `themis:datasetStorageTemplate`). Each reaches its workload as a plain environment value, and the program checks its
-  form, so a malformed one fails a preview.
+  workers read directly (`themis/litcache/openalex_key.py`). A confidential value that is no credential takes the same
+  path: `themis:anthropicAgentModelIds`, a JSON list of the ids of the models the deployment offers with the agent's own
+  model first, becomes the `anthropic-agent-model-ids` secret. The program checks the list's form
+  (`themis_infra/model_ids.py`), so a malformed one fails a preview. Cloud Run mounts its latest version into the web
+  service, and the service's template also carries the version's number as a plain value, so a changed list rolls a web
+  revision. The list is also a secret stack output, from which the deploy's agent step applies the agent's declaration
+  with the first entry. The commands that change it are in
+  [`self-hosted-sandbox.md`](../docs/runbooks/self-hosted-sandbox.md) ("Changing the offered models"). The IAP OAuth
+  client's `themis:iapOauthClientSecret` is no runtime credential: the program hands it to IAP's settings, and no
+  workload reads it. A credential a Google-managed service also holds for us — the Slack bot token,
+  `themis:slackBotToken`, behind the spend alerts' notification channel — goes to that resource's sensitive field
+  directly as well as into Secret Manager (`slack-bot-token`), which the morning report Job reads
+  (`themis_infra/cost_report.py`). A setting that describes the site's systems is no credential and stays plain config:
+  the sample registry's address, the audience of the identity tokens the sample metadata service presents to it, and the
+  two naming templates (`themis:sampleMetadataMetamistUrl`, `themis:sampleMetadataMetamistAudience`,
+  `themis:sampleMetadataRegistryProjectTemplate`, `themis:datasetStorageTemplate`). Each reaches the workloads that read
+  it as a plain environment value, and the program checks its form, so a malformed one fails a preview.
 
 ## Config
 

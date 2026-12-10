@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { create, toJson } from "@bufbuild/protobuf";
 import { createValidator } from "@bufbuild/protovalidate";
 import { familyScopeRules } from "@/lib/family-scope";
+import { SCENARIOS } from "@/lib/scenario";
 import {
   type ListedFamily,
   ListedFamilySchema,
@@ -11,7 +12,6 @@ import {
   CreateAnalysisRequestSchema,
   DataScopeSchema,
 } from "@/models/workbench";
-import { scenarioCases } from "@/models/workbench.test-support";
 import { defaultCaseAnalysisKickoffBody } from "@/server/kickoff";
 import {
   buildInputs,
@@ -23,7 +23,6 @@ import {
   initialFields,
   kickoffBodyProblem,
   pickedScopeProblem,
-  SCENARIOS,
   scopeFamiliesProblem,
   typedFamilyIds,
   withTypedFamiliesListed,
@@ -76,14 +75,6 @@ const BYTE_ORDER_MARK = String.fromCharCode(0xfeff);
 const SOFT_HYPHEN = String.fromCharCode(0xad);
 const NO_BREAK_SPACE = String.fromCharCode(0xa0);
 const NUL = String.fromCharCode(0);
-
-describe("the scenarios the composer offers", () => {
-  test("are every scenario the proto declares, each once", () => {
-    // A scenario the proto gains has to get a form here, or nobody can start one from the browser.
-    const offered: string[] = [...SCENARIOS];
-    expect(offered.sort()).toEqual(scenarioCases().sort());
-  });
-});
 
 describe("the fields of a form that nobody has typed in", () => {
   test("hold the default body as a case analysis's kickoff body", () => {

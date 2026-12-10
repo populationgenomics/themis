@@ -1,31 +1,40 @@
-import { headers } from "next/headers";
+import { cookies, headers } from "next/headers";
 import Link from "next/link";
 import { AppBar } from "@/components/app-bar";
 import { BackLink } from "@/components/back-link";
-import { Eyebrow } from "@/components/eyebrow";
-import { curationPath, familiesPath } from "@/lib/routes";
+import { Tooltip } from "@/components/ui/tooltip";
+import { curationPath, familiesPath, SCENARIO_PARAM } from "@/lib/routes";
 import { userContext } from "@/server/context";
 import { defaultCaseAnalysisKickoffBody } from "@/server/kickoff";
-import { AnalysisCard } from "./analysis-card";
-import { Composer } from "./composer";
+import { listedAnalysis, openingScenario } from "./analysis-list";
 import { memberProject } from "./member-project";
+import { MINE_COOKIE, mineFromCookie } from "./mine-preference";
+import { ProjectView } from "./project-view";
 
-// One Project: start an Analysis, or open one already run. The scenario an Analysis was created from
-// renders its card (docs/design/analysis-scenarios.md); this page places them.
+// One Project: start an Analysis, or find one again. The server reads the Project's Analyses and
+// derives each one's entry; the scenario each was created from says how it is named and grouped
+// (docs/design/analysis-scenarios.md), and the page's client island lists them
+// (docs/design/workbench-navigation.md, "Project page").
 
 export const dynamic = "force-dynamic";
 
 export default async function ProjectPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ projectId: string }>;
+  searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
 }) {
   const { projectId } = await params;
   const { userEmail, backend } = await userContext(await headers());
   // Checked against the membership up front, so a Project the caller is not on is a 404 before any
   // Analysis is listed.
   const project = await memberProject(backend, projectId);
-  const analyses = await backend.listAnalyses(projectId);
+  const listed = (await backend.listAnalyses(projectId)).map(listedAnalysis);
+  const openedOn = openingScenario(
+    listed,
+    (await searchParams)[SCENARIO_PARAM],
+  );
 
   return (
     <div className="flex h-svh flex-col overflow-hidden bg-surface-warm-panel">
@@ -45,70 +54,47 @@ export default async function ProjectPage({
             </span>
           </>
         }
+        right={
+          <nav aria-label="This Project" className="flex items-center">
+            <Tooltip
+              placement="below"
+              content="The families of this Project's dataset as the sample registry holds them: their members, what was sequenced, and each family's clinical record."
+            >
+              <Link href={familiesPath(projectId)} className={SIBLING}>
+                Families
+              </Link>
+            </Tooltip>
+            <Tooltip
+              placement="below"
+              content="SVCv4 worksheets on this Project's variants: each records one curator's judgement on one variant, unaided."
+            >
+              <Link href={curationPath(projectId)} className={SIBLING}>
+                Curation
+              </Link>
+            </Tooltip>
+          </nav>
+        }
       />
-      <main className="tscroll flex-1 overflow-auto px-[56px] py-[40px]">
-        <div className="mx-auto flex max-w-[1100px] flex-col gap-[32px]">
-          <Composer
+      {/* No padding above: what sticks to the top of the list sticks to this box's padding edge. */}
+      <main className="tscroll flex-1 overflow-auto px-[20px] pb-[56px] md:px-[56px]">
+        <div className="mx-auto flex max-w-[1280px] flex-col gap-[14px] pt-[26px]">
+          <ProjectView
             projectId={projectId}
-            caseAnalysisKickoffBody={defaultCaseAnalysisKickoffBody()}
-          />
-
-          <section className="flex flex-col gap-[14px]">
-            <div className="flex items-baseline gap-[8px]">
-              <Eyebrow className="text-[10px]">Recent analyses</Eyebrow>
-              <span className="font-mono text-[11px] text-ink-faintest">
-                {analyses.length}
-              </span>
-            </div>
-            {analyses.length === 0 ? (
-              <p className="rounded-card border border-dashed border-line-dashed bg-white px-[20px] py-[28px] text-[13px] text-ink-faintest">
-                No analysis has been run in this Project yet.
-              </p>
-            ) : (
-              <ul className="grid grid-cols-[repeat(auto-fill,minmax(340px,1fr))] gap-[14px]">
-                {analyses.map((analysis) => (
-                  <li key={analysis.id}>
-                    <AnalysisCard analysis={analysis} />
-                  </li>
-                ))}
-              </ul>
+            userEmail={userEmail}
+            listed={listed}
+            openedOn={openedOn}
+            openedOnMine={mineFromCookie(
+              (await cookies()).get(MINE_COOKIE)?.value,
             )}
-          </section>
-
-          <section className="flex flex-col gap-[6px] border-t border-line-soft pt-[24px]">
-            <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-ink-primary">
-              Families
-            </h2>
-            <p className="text-[13px] text-ink-muted">
-              The families of this Project's dataset as the sample registry
-              holds them: their members, what was sequenced, and each family's
-              clinical record.
-            </p>
-            <Link
-              href={familiesPath(projectId)}
-              className="mt-[6px] w-fit rounded-card border border-line-primary bg-white px-[18px] py-[12px] text-[13px] text-ink-body hover:border-line-input"
-            >
-              Open families
-            </Link>
-          </section>
-
-          <section className="flex flex-col gap-[6px] border-t border-line-soft pt-[24px]">
-            <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-ink-primary">
-              Curation
-            </h2>
-            <p className="text-[13px] text-ink-muted">
-              SVCv4 worksheets on this Project's variants: each records one
-              curator's judgement on one variant, unaided.
-            </p>
-            <Link
-              href={curationPath(projectId)}
-              className="mt-[6px] w-fit rounded-card border border-line-primary bg-white px-[18px] py-[12px] text-[13px] text-ink-body hover:border-line-input"
-            >
-              Open curation
-            </Link>
-          </section>
+            caseAnalysisKickoffBody={defaultCaseAnalysisKickoffBody()}
+            models={await backend.offeredModels(projectId)}
+          />
         </div>
       </main>
     </div>
   );
 }
+
+/** A link to another page of the Project, in the app bar. */
+const SIBLING =
+  "flex h-[30px] items-center rounded-field px-[10px] text-[13px] font-medium text-ink-muted outline-none hover:bg-surface-idle hover:text-ink-primary focus-visible:shadow-focus-ring";

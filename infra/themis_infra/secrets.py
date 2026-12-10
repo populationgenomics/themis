@@ -1,8 +1,9 @@
-"""Secret Manager secrets: credentials the stack writes.
+"""Secret Manager secrets: the credentials and confidential values the stack writes.
 
-A credential with no keyless alternative arrives as `config.require_secret`, so the plaintext never enters the
-repo, and leaves as one secret whose latest version a Cloud Run container reads as env (`stack_secret`). Who may
-read one is a `grants.SecretReader` where its consumer is wired. See `infra/README.md` (State and secrets).
+A credential with no keyless alternative, or a confidential value a workload reads, arrives as
+`config.require_secret`, so the plaintext never enters the repo, and leaves as one secret whose latest version a
+Cloud Run container reads as env (`stack_secret`). Who may read one is a `grants.SecretReader` where its consumer
+is wired. See `infra/README.md` (State and secrets).
 """
 
 from __future__ import annotations

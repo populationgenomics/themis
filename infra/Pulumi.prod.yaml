@@ -74,5 +74,5 @@ config:
     secure: v1:4xM5W6p1M1xzsJBe:6BcrxG1msAoVaccfW+jfvqVdezAbURlXpMCASr9Zu9Z0NajddSaesSYT4ZZ86Fs/5HYOiftNWpYsF+fzYW1Pfla2
   themis:slackBotToken:
     secure: v1:nY3/SWczWXn0FDRl:vFXA0feurOOprYybHoAS3tD/1Yf/gMoKsbIDWS8OSFn3QL+gsIlMh/GGhs8MFAqiwy0zzOhRTo+tCtzsgClFf1ZdU2QMqR4ATVg=
-  themis:anthropicAgentModelId:
-    secure: v1:I0sfJH8u9G60aS3v:/ITXO+MNS0JZMWN6pDsAek9khX3fqMxDcBPofwNKB9k=
+  themis:anthropicAgentModelIds:
+    secure: v1:AnN2j3uwLKxqT49/:NmfSucBZ99reQwvLi4j27agbxJ4eT8qpxArDBIpXK8ussi2bH0oUwfPC+7UK8qRphxXhThP53qAfglmpP8dmd5QKYtCHq7GThOQfFUfZCqGu4qiRxLcOhfPXj7s3

@@ -33,17 +33,21 @@ Manual steps around the Pulumi-managed sandbox (self-hosted-sandbox.md). The inf
 1. **Create the agent** — `agents/analysis.agent.yaml` is the agent's whole declaration: model, system prompt, tools,
    skills and roster. An agent carries no environment — a session binds the two — so create it in the workspace that
    owns the environment. `tools.agents` reads the declaration and makes the calls. It authenticates through the SDK's
-   credential resolution, which after `ant auth login` is the CLI's profile, and takes the model id from the
-   environment, since the id is confidential stack config rather than the yaml's. A skill belongs to one workspace, so
-   first create each custom skill the declaration names in this workspace and record its id in the stack's
-   `themis:anthropicSkillIds`, keyed by its directory:
+   credential resolution, which after `ant auth login` is the CLI's profile. It takes the agent's model from the
+   environment, because a model id is confidential stack config and the yaml carries none: `THEMIS_AGENT_MODEL_IDS`
+   holds the stack's `themis:anthropicAgentModelIds`, a JSON list of the models the deployment offers, and the agent is
+   created on the first entry. Set the list first, with
+   `pulumi config set --stack dev --secret themis:anthropicAgentModelIds`, which prompts for the value (see "Changing
+   the offered models" below for its form). A skill belongs to one workspace, so also create each custom skill the
+   declaration names in this workspace and record its id in the stack's `themis:anthropicSkillIds`, keyed by its
+   directory:
 
    ```sh
    for SKILL in classifying-sequence-variants diagnosing-family-cases reading-panelapp-australia; do
      SKILL_ID=$(uv run --group agents python -m tools.agents create-skill "agents/skills/$SKILL")
      (cd infra && pulumi config set --stack dev --path "themis:anthropicSkillIds.$SKILL" "$SKILL_ID")
    done
-   export THEMIS_AGENT_MODEL_ID=$(cd infra && pulumi config get --stack dev themis:anthropicAgentModelId)
+   export THEMIS_AGENT_MODEL_IDS=$(cd infra && pulumi config get --stack dev themis:anthropicAgentModelIds)
    SKILL_IDS=$(cd infra && pulumi config get --stack dev themis:anthropicSkillIds)
    uv run --group agents python -m tools.agents create agents/analysis.agent.yaml --skill-ids "$SKILL_IDS"   # prints the agent id
    ```
@@ -156,7 +160,7 @@ people, so its contents never enter this repo.
   wait for a deploy:
 
   ```sh
-  export THEMIS_AGENT_MODEL_ID=$(cd infra && pulumi config get --stack dev themis:anthropicAgentModelId)
+  export THEMIS_AGENT_MODEL_IDS=$(cd infra && pulumi config get --stack dev themis:anthropicAgentModelIds)
   AGENT_ID=$(cd infra && pulumi config get --stack dev themis:anthropicAgentId)
   SKILL_IDS=$(cd infra && pulumi config get --stack dev themis:anthropicSkillIds)
   uv run --group agents python -m tools.agents diff agents/analysis.agent.yaml --agent-id "$AGENT_ID" --skill-ids "$SKILL_IDS"   # read-only
@@ -165,6 +169,24 @@ people, so its contents never enter this repo.
 
   A session pins the agent version at creation, so a running Analysis keeps the old prompt: create a fresh one to
   exercise the change.
+
+- **Changing the offered models**: the stack's `themis:anthropicAgentModelIds` is one encrypted value, a JSON list of
+  model ids such as `["model-a","model-b"]`. Every entry is an id with no whitespace around it, and no id appears twice.
+  The list holds the models that the deployment offers, and its first entry is the agent's own model. Set the whole new
+  list, then commit the stack file and deploy:
+
+  ```sh
+  cd infra
+  pulumi config get --stack dev themis:anthropicAgentModelIds            # prints the current list
+  pulumi config set --stack dev --secret themis:anthropicAgentModelIds   # prompts for the new one
+  ```
+
+  The deploy applies the list in two places. `pulumi up` writes it as a new version of the `anthropic-agent-model-ids`
+  secret and rolls a revision of the web service. The agent step then applies the declaration with the first entry,
+  which creates a new agent version when that entry changed. Every instance of the web service reads the secret's latest
+  version as it starts, so an earlier revision that traffic is shifted back to reads the current list too, and to bring
+  an earlier list back you set it again. The ids are confidential, so keep them out of tracked files, pull requests and
+  shared logs ([`deployment.md`](../design/deployment.md#state-secrets-and-confidential-configuration)).
 
 - **Updating a custom skill** — edit its files under `agents/skills/<directory>`, commit them, and deploy, or apply by
   hand as above. `apply` publishes the directory as a new skill version when its content is not what the agent runs, and

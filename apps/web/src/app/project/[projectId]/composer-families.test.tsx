@@ -16,29 +16,31 @@ import {
   MiniElement,
   press,
 } from "@/components/minidom.test-support";
+import type { Scenario } from "@/lib/scenario";
 import {
   type ListProjectFamiliesResponse,
   ListProjectFamiliesResponseSchema,
 } from "@/models/sample-metadata";
 import { CreateAnalysisRequestSchema } from "@/models/workbench";
+import { installBrowserState } from "./browser-state.test-support";
 import type { ComposerReads } from "./composer";
 
-// The composer's form, mounted over a listing of families that the test answers: how a person finds
-// and picks the families of a case analysis and of a free-form Analysis, what the request
+// The composer's form on the Project page, mounted over a listing of families that the test
+// answers: how a person finds and picks the families of a case analysis and of a free-form Analysis, what the request
 // then names, when the sample registry is asked, and what the form does when the listing fails or
 // holds no family.
 
 let dom: ReturnType<typeof install>;
 let React: typeof import("react");
 let createRoot: typeof import("react-dom/client").createRoot;
-let ComposerForm: typeof import("./composer").ComposerForm;
+let ProjectViewContent: typeof import("./project-view").ProjectViewContent;
 const unmounts: (() => void)[] = [];
 
 beforeAll(async () => {
   dom = install();
   React = await import("react");
   ({ createRoot } = await import("react-dom/client"));
-  ({ ComposerForm } = await import("./composer"));
+  ({ ProjectViewContent } = await import("./project-view"));
 });
 
 afterEach(() => {
@@ -90,21 +92,32 @@ async function settle(): Promise<void> {
   }
 }
 
-async function mount(using: ComposerReads) {
+/** The Project page's view of a Project that holds no Analysis, opened on `openedOn`. */
+async function mount(
+  using: ComposerReads,
+  openedOn: Scenario = "variantClassification",
+) {
   const created: unknown[] = [];
   const edits = { told: 0 };
+  const browser = installBrowserState(dom.document, "/project/ds-a");
   const container = dom.document.createElement("div");
   dom.document.body.appendChild(container);
   const root = createRoot(container as unknown as Element);
   unmounts.push(() => {
     React.act(() => root.unmount());
     dom.document.body.removeChild(container);
+    browser.uninstall();
   });
   await React.act(async () =>
     root.render(
-      <ComposerForm
+      <ProjectViewContent
         projectId="ds-a"
+        userEmail="john.doe@example.org"
+        listed={[]}
+        openedOn={openedOn}
+        openedOnMine={false}
         caseAnalysisKickoffBody="Rank the candidate diagnoses."
+        models={["model-a", "model-b"]}
         creating={false}
         refusal={null}
         onCreate={(request) =>
@@ -123,11 +136,41 @@ async function mount(using: ComposerReads) {
     ),
   );
 
-  const all = (matches: (element: MiniElement) => boolean): MiniElement[] =>
+  const within = (
+    root: MiniElement,
+    matches: (element: MiniElement) => boolean,
+  ): MiniElement[] =>
     findAll(
-      container,
+      root,
       (node) => node instanceof MiniElement && matches(node),
     ) as MiniElement[];
+  /** The composer, apart from the page's selector above it and its list beneath. */
+  const composer = (): MiniElement => {
+    const found = within(
+      container as unknown as MiniElement,
+      (element) =>
+        element.tagName === "SECTION" && element.textContent.startsWith("New "),
+    );
+    if (found.length !== 1) {
+      throw new Error(`the page has ${found.length} composers`);
+    }
+    return found[0];
+  };
+  const all = (matches: (element: MiniElement) => boolean): MiniElement[] =>
+    within(composer(), matches);
+  /** The entry of the page's scenario selector that reads `scenario`. */
+  const selectorEntry = (scenario: string): MiniElement => {
+    const found = within(
+      container as unknown as MiniElement,
+      (element) =>
+        element.getAttribute("aria-pressed") !== null &&
+        element.textContent.startsWith(scenario),
+    );
+    if (found.length !== 1) {
+      throw new Error(`the selector has ${found.length} of: ${scenario}`);
+    }
+    return found[0];
+  };
   const one = (
     what: string,
     matches: (element: MiniElement) => boolean,
@@ -189,9 +232,9 @@ async function mount(using: ComposerReads) {
       )
         .map((region) => region.textContent)
         .filter((text) => text !== ""),
-    /** Choose a scenario in the picker, and let a listing it asks for arrive. */
+    /** Select a scenario on the page, and let a listing it asks for arrive. */
     choose: async (scenario: string) => {
-      await act(() => click(container, button(scenario)));
+      await act(() => click(container, selectorEntry(scenario)));
       await settle();
     },
     familyField,
@@ -269,6 +312,31 @@ describe("the sample registry", () => {
         inputs: { freeForm: { prompt: "Summarise the cohort." } },
       },
     ]);
+  });
+
+  test("is asked for nothing by a page that opens on the case analysis form", async () => {
+    // Drawing the Project page asks the registry nothing, whichever scenario its URL names.
+    const using = reads([]);
+    await mount(using, "caseAnalysis");
+    await settle();
+
+    expect(using.listed).toBe(0);
+  });
+
+  test("is asked when the family field is opened on a page that opened on the case analysis form", async () => {
+    const using = reads([LISTING]);
+    const form = await mount(using, "caseAnalysis");
+    await form.open();
+
+    expect(using.listed).toBe(1);
+  });
+
+  test("is asked for nothing by a click on the scenario that the page opened on", async () => {
+    const using = reads([]);
+    const form = await mount(using, "caseAnalysis");
+    await form.choose(CASE_ANALYSIS);
+
+    expect(using.listed).toBe(0);
   });
 
   test("is asked for the Project's families when the case analysis form is chosen, and the form says that it is loading them", async () => {
@@ -712,6 +780,27 @@ describe("a Project whose registry lists no family", () => {
 });
 
 describe("a listing that cannot be loaded", () => {
+  test("is not asked for again when a person leaves the case analysis form and comes back to it", async () => {
+    // Only the retry button asks the registry again.
+    const using = reads([NO_ANSWER]);
+    const form = await mount(using);
+    await form.choose(CASE_ANALYSIS);
+    await form.choose(FREE_FORM);
+    await form.choose(CASE_ANALYSIS);
+
+    expect(using.listed).toBe(1);
+  });
+
+  test("keeps the registry id typed into the case analysis form while a person looks at another scenario", async () => {
+    const form = await mount(reads([NO_ANSWER]));
+    await form.choose(CASE_ANALYSIS);
+    await form.type("f-7");
+    await form.choose(FREE_FORM);
+    await form.choose(CASE_ANALYSIS);
+
+    expect(form.familyField().value).toBe("f-7");
+  });
+
   test("is said to have failed, and the case analysis form takes a typed registry id under a label that says so", async () => {
     const form = await mount(reads([NO_ANSWER]));
     await form.choose(CASE_ANALYSIS);

@@ -6,6 +6,7 @@ import {
   type AnalysisInputs,
   AnalysisInputsSchema,
   AnalysisSchema,
+  Effort,
   type PollResponse,
   PollResponseSchema,
   type ThreadResponse,
@@ -22,10 +23,12 @@ import type {
   AnalysisDataPlane,
   CreateAnalysisInput,
   CreatedAnalysis,
+  RunSettings,
   SessionAttributes,
 } from "../../ports";
 import { COLLABORATIVE_BRANCH } from "../../workspace";
 import { FIXTURE_PROJECT, SECOND_FIXTURE_PROJECT } from "./access";
+import { DEV_USER_EMAIL } from "./identity";
 import {
   afterPoll,
   awaitingToolResult,
@@ -65,6 +68,11 @@ interface Entry {
  *  the run at that many released stages (docs/design/conversation-view.md). */
 type SeedReveal = "start" | "finished" | "refused" | { heldAt: number };
 
+/** The other accounts whose Analyses the offline navigator shows beside the dev user's: a second
+ *  member of the Project, and the account a tool creates Analyses as. */
+const COLLEAGUE_EMAIL = "colleague@localhost";
+const TOOL_EMAIL = "tool@localhost";
+
 // The prior analyses the offline navigator browses. Nothing persists across a restart, so without
 // these the Projects and Project pages render empty and neither can be tried or reviewed. `agedHours`
 // is how long before startup the run was created. Every clinical context below is composed for this
@@ -72,6 +80,7 @@ type SeedReveal = "start" | "finished" | "refused" | { heldAt: number };
 const SEEDS: ReadonlyArray<{
   projectId: string;
   agedHours: number;
+  createdBy: string;
   reveal: SeedReveal;
   inputs: AnalysisInputs;
   /** Seeded with a session the platform does not hold, so the offline navigator can see what a run
@@ -81,6 +90,7 @@ const SEEDS: ReadonlyArray<{
   {
     projectId: FIXTURE_PROJECT,
     agedHours: 1.5,
+    createdBy: DEV_USER_EMAIL,
     reveal: "finished",
     inputs: variantClassification(
       "NM_001382309.1",
@@ -91,6 +101,7 @@ const SEEDS: ReadonlyArray<{
   {
     projectId: FIXTURE_PROJECT,
     agedHours: 6,
+    createdBy: COLLEAGUE_EMAIL,
     reveal: "finished",
     inputs: variantClassification(
       "NM_000059.4",
@@ -101,6 +112,7 @@ const SEEDS: ReadonlyArray<{
   {
     projectId: FIXTURE_PROJECT,
     agedHours: 27,
+    createdBy: DEV_USER_EMAIL,
     reveal: "start",
     inputs: variantClassification(
       "NM_000535.7",
@@ -111,6 +123,7 @@ const SEEDS: ReadonlyArray<{
   {
     projectId: FIXTURE_PROJECT,
     agedHours: 96,
+    createdBy: COLLEAGUE_EMAIL,
     reveal: "finished",
     inputs: freeForm(
       "Re-review the MYH7 variants this cohort previously called VUS against the current gene-specific criteria, and list the ones whose class would change.",
@@ -119,6 +132,7 @@ const SEEDS: ReadonlyArray<{
   {
     projectId: FIXTURE_PROJECT,
     agedHours: 0.4,
+    createdBy: DEV_USER_EMAIL,
     reveal: { heldAt: FANOUT_SPAWNED_REVEAL },
     inputs: variantClassification(
       "NM_004006.3",
@@ -129,6 +143,7 @@ const SEEDS: ReadonlyArray<{
   {
     projectId: FIXTURE_PROJECT,
     agedHours: 0.7,
+    createdBy: DEV_USER_EMAIL,
     reveal: { heldAt: FANOUT_PARTIAL_REVEAL },
     inputs: variantClassification(
       "NM_000257.4",
@@ -139,6 +154,7 @@ const SEEDS: ReadonlyArray<{
   {
     projectId: FIXTURE_PROJECT,
     agedHours: 3,
+    createdBy: DEV_USER_EMAIL,
     reveal: "refused",
     inputs: variantClassification(
       "NM_000548.5",
@@ -149,6 +165,7 @@ const SEEDS: ReadonlyArray<{
   {
     projectId: SECOND_FIXTURE_PROJECT,
     agedHours: 10,
+    createdBy: DEV_USER_EMAIL,
     reveal: "finished",
     inputs: variantClassification(
       "NM_021007.3",
@@ -159,6 +176,7 @@ const SEEDS: ReadonlyArray<{
   {
     projectId: SECOND_FIXTURE_PROJECT,
     agedHours: 52,
+    createdBy: COLLEAGUE_EMAIL,
     reveal: "start",
     inputs: freeForm(
       "Summarise gnomAD v4 constraint for SCN2A and flag which missense regions are depleted.",
@@ -167,6 +185,7 @@ const SEEDS: ReadonlyArray<{
   {
     projectId: FIXTURE_PROJECT,
     agedHours: 0.5,
+    createdBy: TOOL_EMAIL,
     reveal: "finished",
     unmanaged: true,
     inputs: variantClassification(
@@ -178,8 +197,43 @@ const SEEDS: ReadonlyArray<{
   {
     projectId: FIXTURE_PROJECT,
     agedHours: 2,
+    createdBy: DEV_USER_EMAIL,
     reveal: "start",
     inputs: caseAnalysis("f-7", "fam-19"),
+  },
+  // Repeats, so that the Project page has groups of more than one Analysis to show: a variant and
+  // a family that two people ran, and a family that a tool ran without its name.
+  {
+    projectId: FIXTURE_PROJECT,
+    agedHours: 30,
+    createdBy: COLLEAGUE_EMAIL,
+    reveal: "finished",
+    inputs: variantClassification(
+      "NM_001382309.1",
+      "c.332del",
+      "Proband with global developmental delay and hypotonia; trio exome, variant absent from both parents.",
+    ),
+  },
+  {
+    projectId: FIXTURE_PROJECT,
+    agedHours: 50,
+    createdBy: COLLEAGUE_EMAIL,
+    reveal: "start",
+    inputs: caseAnalysis("f-7", "fam-19"),
+  },
+  {
+    projectId: FIXTURE_PROJECT,
+    agedHours: 200,
+    createdBy: TOOL_EMAIL,
+    reveal: "start",
+    inputs: caseAnalysis("f-7"),
+  },
+  {
+    projectId: FIXTURE_PROJECT,
+    agedHours: 75,
+    createdBy: COLLEAGUE_EMAIL,
+    reveal: "start",
+    inputs: caseAnalysis("f-8", "fam-20"),
   },
 ];
 
@@ -204,12 +258,15 @@ function freeForm(prompt: string): AnalysisInputs {
 
 function caseAnalysis(
   familyId: string,
-  familyExternalId: string,
+  familyExternalId?: string,
 ): AnalysisInputs {
   return create(AnalysisInputsSchema, {
     scenario: {
       case: "caseAnalysis",
-      value: { familyId, familyExternalId },
+      value:
+        familyExternalId === undefined
+          ? { familyId }
+          : { familyId, familyExternalId },
     },
   });
 }
@@ -221,6 +278,22 @@ function defaultSession(inputs: AnalysisInputs): SessionAttributes {
     clinvarMask: clinvarMaskFor(undefined),
   };
 }
+
+/** The models the fixture deployment offers, the default first. Made up: no provider knows them. */
+export const FIXTURE_MODELS: readonly string[] = [
+  "fixture-model-a",
+  "fixture-model-b",
+];
+
+/** The level a fixture run records where its create states none, as the level a deployment's agent
+ *  declares. */
+export const FIXTURE_DEFAULT_EFFORT = Effort.HIGH;
+
+/** A create that states neither a model nor a level. */
+const NOTHING_STATED: RunSettings = {
+  modelId: undefined,
+  effort: Effort.UNSPECIFIED,
+};
 
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -246,9 +319,10 @@ export class FixtureDataPlane implements AnalysisDataPlane {
       const entry = this.mint(
         seed.projectId,
         seed.inputs,
+        seed.createdBy,
         createdAt,
         defaultSession(seed.inputs),
-        seed.unmanaged,
+        seed.unmanaged ? null : NOTHING_STATED,
       );
       if (seed.reveal === "finished") {
         entry.run = { ...entry.run, revealed: SCRIPTED_STAGES };
@@ -268,23 +342,36 @@ export class FixtureDataPlane implements AnalysisDataPlane {
   }
 
   /** Mint an analysis, hold it, and return its entry — the one place an id and a
-   *  session are assigned, so seeded and created runs cannot drift apart. */
+   *  session are assigned, so seeded and created runs cannot drift apart. `run` is what the create
+   *  states about its run, and the Analysis records the stated model or the default and the stated
+   *  level or the fixture's. A null `run` is a run the platform does not hold, which records
+   *  neither. */
   private mint(
     projectId: string,
     inputs: AnalysisInputs,
+    createdBy: string,
     createdAt: Date,
     session: SessionAttributes,
-    unmanaged = false,
+    run: RunSettings | null,
   ): Entry {
     this.counter += 1;
     const analysis = create(AnalysisSchema, {
       id: `an_${this.counter}`,
-      sessionId: unmanaged
-        ? `${UNMANAGED_SESSION_PREFIX}${this.counter}`
-        : `sess_${this.counter}`,
+      sessionId:
+        run === null
+          ? `${UNMANAGED_SESSION_PREFIX}${this.counter}`
+          : `sess_${this.counter}`,
       projectId,
       inputs,
+      createdBy,
       createdAt: timestampFromDate(createdAt),
+      ...(run !== null && {
+        modelId: run.modelId ?? FIXTURE_MODELS[0],
+        effort:
+          run.effort === Effort.UNSPECIFIED
+            ? FIXTURE_DEFAULT_EFFORT
+            : run.effort,
+      }),
     });
     const entry: Entry = {
       analysis,
@@ -315,9 +402,11 @@ export class FixtureDataPlane implements AnalysisDataPlane {
     const entry = this.mint(
       projectId,
       inputs,
+      // Offline, every request is the dev user's, the one that asks for a document included.
+      DEV_USER_EMAIL,
       createdAt,
       defaultSession(inputs),
-      true,
+      null,
     );
     // The scripted run has nothing left to push over the seeded document.
     entry.revealedDocVersion = FINAL_DOC_VERSION;
@@ -334,13 +423,19 @@ export class FixtureDataPlane implements AnalysisDataPlane {
     const entry = this.mint(
       input.projectId,
       input.inputs,
+      input.userEmail,
       new Date(),
       input.session,
+      input.run,
     );
     return {
       analysis: entry.analysis,
       session: this.sessionOf(entry.analysis.id),
     };
+  }
+
+  offeredModels(): readonly string[] {
+    return FIXTURE_MODELS;
   }
 
   /** The attributes stored with an Analysis's session, which the live adapter writes to the row

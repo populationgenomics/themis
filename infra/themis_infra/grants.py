@@ -312,8 +312,14 @@ class SessionBearerDeriver(_Capability):
 class BucketObjectReader(_Capability):
     """May read and list every object in one bucket.
 
-    The whole bucket, not a prefix: GCS IAM has no prefix scope, so a holder granted for one dataset in a
-    shared bucket reads them all.
+    The whole bucket, not a prefix, so a holder granted for one dataset in a shared bucket reads them all. An
+    IAM condition on `resource.name` can hold a bucket's grant to the objects under one prefix, and no holder
+    has one. That stands for as long as each bucket granted this way holds nothing its holder must be kept
+    from. The shared one is the resources bucket, which holds non-sensitive reference data: the web account
+    serves the reference genome alone from it, and a fault that made it serve another object there
+    would hand out reference data, none of it a participant's or a Project's. A bucket that mixes what a
+    holder may read with what it may not needs a capability that carries the condition, and a test that the
+    prefix it names is the one the reader's code reads.
     """
 
     def __init__(
@@ -375,8 +381,9 @@ class BucketObjectCreator(_Capability):
 
     `objectCreator` carries `storage.objects.create` without `storage.objects.delete`, and GCS treats
     replacing an object as deleting it, so a write to a name that exists is refused whatever the
-    writer's code asks for. `objectViewer` adds the reads and the listing. Bucket-wide, as every GCS
-    grant is: the holder reads every dataset in the bucket and may add to any, but changes none.
+    writer's code asks for. `objectViewer` adds the reads and the listing. Bucket-wide, with no IAM
+    condition holding it to a prefix: the holder reads every dataset in the bucket and may add to any, but
+    changes none.
     """
 
     def __init__(

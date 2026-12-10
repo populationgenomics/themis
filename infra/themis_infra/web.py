@@ -29,11 +29,18 @@ from collections.abc import Sequence
 import pulumi
 import pulumi_gcp as gcp
 
-from themis_infra import cloud_run, grants, sql
+from themis_infra import cloud_run, grants, naming_templates, secrets, sql
 
 # The service's own name is also an input to its IAP-assertion audience, so it is a
 # literal rather than the resource's output, which the template cannot read.
 _SERVICE_NAME = 'themis-web'
+
+# Cloud Run answers 504 and closes the connection of a request that has not finished by then, a streamed answer of a
+# stored file's bytes included. The value is the one Cloud Run gives a service that states none.
+_REQUEST_TIMEOUT = '300s'
+# The requests one instance holds open at once, each streamed answer among them. The value is the one Cloud Run gives
+# a service of one vCPU or more that states none.
+_REQUESTS_PER_INSTANCE = 80
 
 
 def _env(name: str, value: pulumi.Input[str]) -> gcp.cloudrunv2.ServiceTemplateContainerEnvArgs:
@@ -150,6 +157,12 @@ def reserve_address(*, project: str) -> gcp.compute.GlobalAddress:
 class WebService(pulumi.ComponentResource):
     """Cloud Run web service with IAP, fronted by an external HTTPS LB.
 
+    The service answers a browser's read of a paper with a redirect to a V4 URL it signs as its own account, so
+    such a URL reaches what that account reads in the fulltext bucket. The reference genome in the resources
+    bucket and a family's aligned reads in the storage of a Project's dataset, which `dataset_storage_template`
+    names, it reads as its own account and serves itself. The program grants the account read on the two
+    buckets. The site grants it read on the dataset storage; the stack grants nothing on it.
+
     Attributes:
         ip_address: The load balancer's reserved global IP. The environment's
             hostname A record points here (added out of band).
@@ -187,11 +200,14 @@ class WebService(pulumi.ComponentResource):
         iap_oauth_client_secret: pulumi.Input[str],
         evidence_url: pulumi.Input[str],
         fulltext_bucket: pulumi.Input[str],
+        resources_bucket: pulumi.Input[str],
+        dataset_storage_template: naming_templates.DatasetStorageTemplate,
         sheaf_url: pulumi.Input[str],
         sheaf_bucket: pulumi.Input[str],
         sample_metadata_url: pulumi.Input[str],
         anthropic_environment_id: str,
         anthropic_agent_id: str,
+        anthropic_agent_model_ids: secrets.StackSecret,
         anthropic_federation_rule_id: str,
         anthropic_organization_id: str,
         anthropic_service_account_id: str,
@@ -252,6 +268,15 @@ class WebService(pulumi.ComponentResource):
         grants.TraceWriter(
             'themis-web', member=grants.service_account(service_account.email), project=project, opts=child
         )
+        # Each instance reads the ids of the models the deployment offers as it starts.
+        model_ids_reader = grants.SecretReader(
+            'themis-web',
+            member=grants.service_account(service_account.email),
+            secret=anthropic_agent_model_ids.secret.secret_id,
+            project=project,
+            target='anthropic-agent-model-ids',
+            opts=child,
+        )
 
         self._service = gcp.cloudrunv2.Service(
             'themis-service',
@@ -273,6 +298,8 @@ class WebService(pulumi.ComponentResource):
             template=gcp.cloudrunv2.ServiceTemplateArgs(
                 service_account=service_account.email,
                 execution_environment=cloud_run.EXECUTION_ENVIRONMENT,
+                timeout=_REQUEST_TIMEOUT,
+                max_instance_request_concurrency=_REQUESTS_PER_INSTANCE,
                 # Each instance pools its own Cloud SQL connections (apps/web/src/server/pg.ts).
                 scaling=gcp.cloudrunv2.ServiceTemplateScalingArgs(
                     min_instance_count=min_instances, max_instance_count=max_instances
@@ -309,6 +336,13 @@ class WebService(pulumi.ComponentResource):
                             _env('ANTHROPIC_SERVICE_ACCOUNT_ID', anthropic_service_account_id),
                             _env('ANTHROPIC_WORKSPACE_ID', anthropic_workspace_id),
                             _env('THEMIS_ANTHROPIC_AGENT_ID', anthropic_agent_id),
+                            # A JSON list, the agent's own model first, read at `latest` as each instance starts.
+                            secrets.secret_env(
+                                'THEMIS_ANTHROPIC_AGENT_MODEL_IDS', anthropic_agent_model_ids.secret.secret_id
+                            ),
+                            # No code reads this one. The number changes with the list, which changes the
+                            # template, so Cloud Run makes a revision whose instances start on the new list.
+                            _env('THEMIS_ANTHROPIC_AGENT_MODEL_IDS_VERSION', anthropic_agent_model_ids.version.version),
                             _env('THEMIS_SESSION_TOKEN_KEY_VERSION', session_token_key_version),
                             _env('THEMIS_AUTH_URL', auth_url),
                             _env('THEMIS_SQL_CONNECTION_NAME', sql_connection_name),
@@ -316,6 +350,8 @@ class WebService(pulumi.ComponentResource):
                             _env('THEMIS_DB_USER', db_user.name),
                             _env('THEMIS_EVIDENCE_URL', evidence_url),
                             _env('THEMIS_FULLTEXT_BUCKET', fulltext_bucket),
+                            _env('THEMIS_RESOURCES_BUCKET', resources_bucket),
+                            _env('THEMIS_DATASET_STORAGE_TEMPLATE', dataset_storage_template.template),
                             _env('THEMIS_SHEAF_URL', sheaf_url),
                             _env('THEMIS_SHEAF_BUCKET', sheaf_bucket),
                             _env('THEMIS_SAMPLE_METADATA_URL', sample_metadata_url),
@@ -332,7 +368,11 @@ class WebService(pulumi.ComponentResource):
                     )
                 ],
             ),
-            opts=child,
+            # Cloud Run resolves the secret's `latest` when it deploys a revision: the version must exist and
+            # the SA must already read it.
+            opts=pulumi.ResourceOptions.merge(
+                child, pulumi.ResourceOptions(depends_on=[anthropic_agent_model_ids.version, model_ids_reader])
+            ),
         )
 
         # Identity gate: IAP invokes Cloud Run as its service agent (the

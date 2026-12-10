@@ -32,6 +32,8 @@ from themis_infra import (
     hello,
     ingest,
     ingest_network,
+    model_ids,
+    naming_templates,
     operator_ingress,
     reference,
     sample_metadata,
@@ -73,6 +75,8 @@ gcp_config = pulumi.Config('gcp')
 project = gcp_config.require('project')
 region = gcp_config.require('region')
 domain = config.require('domain')
+# The origin of the workbench's pages, which each bucket a browser reads from admits in its CORS rule.
+workbench_origin = f'https://{domain}'
 # The OAuth client IAP signs people in through (docs/runbooks/access-control.md): created by hand with an External
 # consent screen, so its id is plain config and its secret encrypted config.
 iap_oauth_client_id = config.require('iapOauthClientId')
@@ -100,9 +104,10 @@ anthropic_agent_id = config.require('anthropicAgentId')
 # Each custom skill directory under agents/skills/ to its skill in this stack's workspace; `tools.agents` checks the
 # ids against the declaration when it applies them from the exported output.
 anthropic_skill_ids = config.require_object('anthropicSkillIds')
-# The model the agent runs: confidential config (docs/design/deployment.md, "Confidential config"), so encrypted here
-# and never in the agent's tracked declaration; `tools.agents` applies it from the exported output.
-anthropic_agent_model_id = config.require_secret('anthropicAgentModelId')
+# The ids of the models the deployment offers for an Analysis, as one JSON list with the agent's own model first.
+# Confidential config, so encrypted here and never in plain text: `tools.agents` applies the declaration with the
+# first from the exported output, and the web service reads the list from Secret Manager. A malformed list fails here.
+anthropic_agent_model_ids = config.require_secret('anthropicAgentModelIds').apply(model_ids.checked)
 # Anthropic Managed-Agents WIF (Path B) identifiers — plaintext, not credentials
 # (docs/runbooks/claude-api-wif.md); the web app (the client) presents these.
 anthropic_federation_rule_id = config.require('anthropicFederationRuleId')
@@ -161,9 +166,9 @@ sql_maintenance_window = sql.parse_maintenance_window(config.require('sqlMainten
 # `sampleMetadataBackend`, then `sampleMetadataMetamistUrl`, `sampleMetadataMetamistAudience` and
 # `sampleMetadataRegistryProjectTemplate`, or `sampleMetadataFixture`.
 sample_metadata_registry = sample_metadata.registry_from_config(config.require)
-# The site's rule for naming the storage of a Project's dataset, `gs://…{project}…`, which the sandbox worker reads
-# a session's files by.
-dataset_storage_template = config.require('datasetStorageTemplate')
+# The site's rule for naming the storage of a Project's dataset, `gs://…{project}…`: the sandbox worker reads a
+# session's files by it, and the web service serves a family's aligned reads by it.
+dataset_storage_template = naming_templates.DatasetStorageTemplate(config.require('datasetStorageTemplate'))
 # Instances kept warm and instance caps. Each instance of the auth service and the web app pools its own Cloud SQL
 # connections and each evidence instance opens one per worker thread, so their caps together must fit the tier's
 # connection limit. Required, not defaulted: both trade cost against latency or capacity, so a stack decides.
@@ -324,7 +329,7 @@ sheaf_service = sheaf.SheafService(
     auth_url=auth_service.url,
     services_net=services_net,
     # The workbench downloads repository packs cross-origin by URLs the sheaf service signs.
-    cors_origins=[f'https://{domain}'],
+    cors_origins=[workbench_origin],
     trace_sample_ratio=trace_sample_ratio,
     opts=pulumi.ResourceOptions(depends_on=[base]),
 )
@@ -334,7 +339,7 @@ fulltext = storage.fulltext_bucket(
     region=region,
     # The BFF 302s paper-content reads to signed URLs on this bucket, so the browser fetches its
     # bytes cross-origin from the workbench; allow that origin (pdf.js / fetch read the body).
-    cors_origins=[f'https://{domain}'],
+    cors_origins=[workbench_origin],
     opts=pulumi.ResourceOptions(depends_on=[base]),
 )
 # The re-derivable reference data the Project shares, one dataset per top-level prefix: the
@@ -720,6 +725,13 @@ operator_routes = [
     for label, grpc_services in (('evidence', evidence.GRPC_SERVICES), ('sheaf', sheaf.GRPC_SERVICES))
     for grpc_service in grpc_services
 ]
+anthropic_agent_model_ids_secret = secrets.stack_secret(
+    'anthropic-agent-model-ids',
+    project=project,
+    region=region,
+    value=anthropic_agent_model_ids,
+    opts=pulumi.ResourceOptions(depends_on=[base]),
+)
 site = web.WebService(
     project=project,
     region=region,
@@ -735,11 +747,14 @@ site = web.WebService(
     iap_oauth_client_secret=iap_oauth_client_secret,
     evidence_url=evidence_service.url,
     fulltext_bucket=fulltext.name,
+    resources_bucket=resources.name,
+    dataset_storage_template=dataset_storage_template,
     sheaf_url=sheaf_service.url,
     sheaf_bucket=sheaf_service.repository_bucket,
     sample_metadata_url=sample_metadata_service.url,
     anthropic_environment_id=anthropic_environment_id,
     anthropic_agent_id=anthropic_agent_id,
+    anthropic_agent_model_ids=anthropic_agent_model_ids_secret,
     anthropic_federation_rule_id=anthropic_federation_rule_id,
     anthropic_organization_id=anthropic_organization_id,
     anthropic_service_account_id=anthropic_service_account_id,
@@ -801,6 +816,14 @@ grants.BucketObjectReader(
     bucket=fulltext.name,
     target='fulltext',
     prior=grants.Prior('themis-web-fulltext-object-viewer'),
+)
+# The BFF serves the reference genome that a family's aligned reads are drawn against from the resources bucket,
+# as it serves a paper. The grant is the whole bucket's, and no Project owns any of what it holds.
+grants.BucketObjectReader(
+    'themis-web',
+    member=web_member,
+    bucket=resources.name,
+    target='resources',
 )
 # The BFF relays the workbench's copy of the workspace: ReadRefDoc, SignPackUrls and Publish, each through a
 # session it derives for the Analysis (workbench-workspace.md).
@@ -1058,8 +1081,9 @@ pulumi.export('ingest_subnetwork', ingest_net.subnetwork.self_link)
 pulumi.export('session_token_signing_key', session_token_key.id)
 pulumi.export('anthropic_environment_key_secret_id', anthropic_environment_key_secret.secret.secret_id)
 pulumi.export('anthropic_webhook_signing_key_secret_id', anthropic_webhook_signing_key_secret.secret.secret_id)
-# The model the agent declaration is applied with; a secret output, as the config it comes from.
-pulumi.export('anthropic_agent_model_id', anthropic_agent_model_id)
+# The ids of the models the deployment offers, for the deploy workflow's agent step, which applies the declaration
+# with the first; a secret output, as the config it comes from.
+pulumi.export('anthropic_agent_model_ids', anthropic_agent_model_ids)
 # What the deploy workflow's agent step reads: the agent it applies the declaration to, the skills the declaration
 # names, and the identity it federates into the workspace as.
 pulumi.export('anthropic_agent_id', anthropic_agent_id)

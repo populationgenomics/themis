@@ -36,7 +36,7 @@ import {
 } from "@/components/workbench/workspace-model";
 import { isManagedSession } from "@/lib/harness";
 import { usePoll } from "@/lib/queries";
-import { projectPath } from "@/lib/routes";
+import { projectPath, projectScenarioPath } from "@/lib/routes";
 import { useTipAnnouncements } from "@/lib/tip-announcements";
 import { AnalysisHeading } from "./analysis-heading";
 import type { AnalysisIdentity } from "./analysis-identity";
@@ -173,7 +173,16 @@ export function Workbench({
         userEmail={userEmail}
         left={
           <>
-            <BackLink href={projectPath(analysis.projectId)}>
+            <BackLink
+              href={
+                analysis.listedUnder === null
+                  ? projectPath(analysis.projectId)
+                  : projectScenarioPath(
+                      analysis.projectId,
+                      analysis.listedUnder,
+                    )
+              }
+            >
               {analysis.projectId}
             </BackLink>
             <AnalysisHeading analysis={analysis} />

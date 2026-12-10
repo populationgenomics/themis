@@ -17,6 +17,7 @@ import type {
   WorkspaceTip,
 } from "@/models/workbench";
 import {
+  ClientInputError,
   isUndecodableAnalysisError,
   isWorkspaceDamagedError,
   ResourceNotFoundError,
@@ -28,6 +29,7 @@ import type {
   DocumentSeeding,
   ProjectFamiliesPort,
   ProjectMembership,
+  RunSettings,
   SessionAttributes,
   WorkspaceRepository,
 } from "./ports";
@@ -56,18 +58,37 @@ export class AuthorizedBackend {
     return this.membership.projects();
   }
 
+  /** Create an Analysis in a Project the user belongs to. A model that the deployment does not
+   *  offer is refused as the caller's error, and nothing is created. The refusal repeats neither
+   *  the offered ids nor the stated one (docs/design/agent-runtime.md, "The model and effort of an
+   *  Analysis"). */
   async createAnalysis(input: {
     inputs: AnalysisInputs;
     projectId: string;
     session: SessionAttributes;
+    run: RunSettings;
   }): Promise<CreatedAnalysis> {
     this.requireMemberOf(input.projectId);
+    const { modelId } = input.run;
+    if (modelId !== undefined && !this.data.offeredModels().includes(modelId)) {
+      throw new ClientInputError(
+        "model_id names no model that this deployment offers",
+      );
+    }
     return this.data.createAnalysis({
       inputs: input.inputs,
       projectId: input.projectId,
       userEmail: this.userEmail,
       session: input.session,
+      run: input.run,
     });
+  }
+
+  /** The ids of the models the deployment offers for an Analysis, the default first. They are
+   *  for members only, so the caller names a Project they belong to. */
+  async offeredModels(projectId: string): Promise<readonly string[]> {
+    this.requireMemberOf(projectId);
+    return this.data.offeredModels();
   }
 
   /** Open `files` as a new Analysis that no run drives, in the Project the backend seeds documents

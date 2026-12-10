@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { create } from "@bufbuild/protobuf";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
+import { effortOfLevel } from "@/lib/effort";
 import { isManagedSession } from "@/lib/harness";
 import {
   type Analysis,
@@ -19,7 +20,7 @@ import type {
 } from "../../ports";
 import type { AnthropicClient } from "./client";
 import { type BearerDeriver, hashBearer } from "./derive";
-import type { Sql } from "./sql";
+import { recordedRun, type Sql } from "./sql";
 
 // The raw `AnalysisDataPlane` over the self-hosted data plane: Anthropic session control, a
 // KMS-derived bearer, Cloud SQL persistence. Authorization is the
@@ -39,20 +40,27 @@ const NO_INTERRUPT =
   "this run is driven outside the workbench and cannot be interrupted from here";
 
 export class DataPlane implements AnalysisDataPlane {
+  /** `modelIds` are the ids of the models the deployment offers, the default first. */
   constructor(
     private readonly anthropic: AnthropicClient,
     private readonly deriver: BearerDeriver,
     private readonly sql: Sql,
+    private readonly modelIds: readonly string[],
   ) {}
+
+  offeredModels(): readonly string[] {
+    return this.modelIds;
+  }
 
   async createAnalysis(input: CreateAnalysisInput): Promise<CreatedAnalysis> {
     const analysisId = `an_${randomUUID()}`;
-    const sessionId = await this.anthropic.createSession(
-      kickoffText(input.inputs),
-    );
+    // The model and the level stored and answered are the provider's record of the session.
+    const { sessionId, modelId, effortLevel } =
+      await this.anthropic.createSession(kickoffText(input.inputs), input.run);
     const bearer = await this.deriver.deriveBearer(sessionId);
     // The one value the insert binds and the caller is answered with.
     const { session } = input;
+    const stored = { modelId, effortLevel: effortLevel ?? null };
     const createdAt = await this.sql.insertAnalysis({
       id: analysisId,
       sessionId,
@@ -61,14 +69,26 @@ export class DataPlane implements AnalysisDataPlane {
       createdBy: input.userEmail,
       tokenHash: hashBearer(bearer),
       session,
+      ...stored,
     });
+    if (
+      stored.effortLevel !== null &&
+      effortOfLevel(stored.effortLevel) === undefined
+    ) {
+      // Said once, here: every read of the row maps the word without a line.
+      console.warn(
+        `analysis ${analysisId} is stored with the effort level ${JSON.stringify(stored.effortLevel)}, which the Effort enum does not name`,
+      );
+    }
     return {
       analysis: create(AnalysisSchema, {
         id: analysisId,
         sessionId,
         projectId: input.projectId,
         inputs: input.inputs,
+        createdBy: input.userEmail,
         createdAt: timestampFromDate(createdAt),
+        ...recordedRun(stored.modelId, stored.effortLevel),
       }),
       session,
     };

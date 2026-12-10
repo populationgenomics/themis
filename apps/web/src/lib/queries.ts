@@ -17,6 +17,7 @@ import type {
 import {
   type AnalysisInputs,
   type DataScope,
+  type Effort,
   type PollResponse,
   SubAgentStatus,
   type ThreadResponse,
@@ -44,6 +45,8 @@ export function useCreateAnalysis() {
       inputs: AnalysisInputs;
       projectId: string;
       dataScope?: DataScope;
+      modelId?: string;
+      effort?: Effort;
     }) => workbench.createAnalysis(input),
   });
 }

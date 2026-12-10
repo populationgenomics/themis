@@ -128,7 +128,7 @@ function problem(example: WidgetExample): string | undefined {
     : undefined;
 }
 
-/** One example as a card that opens it, drawn as the Project page draws an Analysis. */
+/** One example as a card that opens it. */
 function ExampleCard({ example }: { example: WidgetExample }) {
   const why = problem(example);
   const handle = `${example.group}/${example.name}`;

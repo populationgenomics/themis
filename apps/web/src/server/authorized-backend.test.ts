@@ -22,6 +22,7 @@ import {
   type Analysis,
   AnalysisInputsSchema,
   AnalysisSchema,
+  Effort,
   type PollResponse,
   PollResponseSchema,
   type ThreadResponse,
@@ -29,6 +30,7 @@ import {
 } from "@/models/workbench";
 import { AuthorizedBackend } from "./authorized-backend";
 import {
+  ClientInputError,
   isWorkspaceDamagedError,
   ResourceNotFoundError,
   UndecodableAnalysisError,
@@ -42,6 +44,7 @@ import type {
   DocumentFiles,
   DocumentSeeding,
   ProjectFamiliesPort,
+  RunSettings,
   SessionAttributes,
   WorkspaceRepository,
 } from "./ports";
@@ -110,6 +113,9 @@ class FakeDataPlane implements AnalysisDataPlane {
   }
   async interruptAnalysis(analysis: Analysis): Promise<void> {
     this.interrupts.push(analysis.id);
+  }
+  offeredModels(): readonly string[] {
+    return ["model-a", "model-b"];
   }
   async getAnalysis(analysisId: string): Promise<Analysis> {
     this.rowReads += 1;
@@ -383,12 +389,19 @@ describe("AuthorizedBackend create", () => {
     },
   };
 
+  /** A create that states neither a model nor an effort level. */
+  const NOTHING_STATED: RunSettings = {
+    modelId: undefined,
+    effort: Effort.UNSPECIFIED,
+  };
+
   test("creates in the named Project with the session attributes given, and records the user", async () => {
     const { authz, data } = backend();
     const created = await authz.createAnalysis({
       inputs: INPUTS,
       projectId: "proj_a",
       session: SESSION,
+      run: NOTHING_STATED,
     });
     expect(created.analysis.projectId).toBe("proj_a");
     expect(created.session).toEqual(SESSION);
@@ -398,6 +411,7 @@ describe("AuthorizedBackend create", () => {
         projectId: "proj_a",
         userEmail: USER,
         session: SESSION,
+        run: NOTHING_STATED,
       },
     ]);
   });
@@ -409,9 +423,79 @@ describe("AuthorizedBackend create", () => {
         inputs: INPUTS,
         projectId: "proj_b",
         session: SESSION,
+        run: NOTHING_STATED,
       }),
     ).rejects.toBeInstanceOf(ResourceNotFoundError);
     expect(data.creates).toEqual([]);
+  });
+
+  test("hands on a model the deployment offers, with the effort level stated", async () => {
+    const { authz, data } = backend();
+    await authz.createAnalysis({
+      inputs: INPUTS,
+      projectId: "proj_a",
+      session: SESSION,
+      run: { modelId: "model-b", effort: Effort.MAX },
+    });
+    expect(data.creates.map((made) => made.run)).toEqual([
+      { modelId: "model-b", effort: Effort.MAX },
+    ]);
+  });
+
+  test("refuses a model the deployment does not offer as the caller's error, creating nothing", async () => {
+    const { authz, data } = backend();
+    await expect(
+      authz.createAnalysis({
+        inputs: INPUTS,
+        projectId: "proj_a",
+        session: SESSION,
+        run: { modelId: "model-c", effort: Effort.UNSPECIFIED },
+      }),
+    ).rejects.toBeInstanceOf(ClientInputError);
+    expect(data.creates).toEqual([]);
+  });
+
+  test("repeats neither the offered ids nor the stated one where it refuses a model", async () => {
+    // The fake offers `model-a` and `model-b`.
+    const { authz } = backend();
+    const refusal = await authz
+      .createAnalysis({
+        inputs: INPUTS,
+        projectId: "proj_a",
+        session: SESSION,
+        run: { modelId: "model-c", effort: Effort.UNSPECIFIED },
+      })
+      .catch((e: unknown) => e);
+    expect((refusal as Error).message).not.toMatch(/model-[abc]/);
+  });
+
+  test("answers a non-member who names a model the deployment does not offer as it answers any non-member", async () => {
+    // The membership check comes first: the other answer would tell a non-member that the Project
+    // exists.
+    const { authz, data } = backend();
+    await expect(
+      authz.createAnalysis({
+        inputs: INPUTS,
+        projectId: "proj_b",
+        session: SESSION,
+        run: { modelId: "model-c", effort: Effort.UNSPECIFIED },
+      }),
+    ).rejects.toBeInstanceOf(ResourceNotFoundError);
+    expect(data.creates).toEqual([]);
+  });
+});
+
+describe("AuthorizedBackend offered models", () => {
+  test("a member of the Project named gets the deployment's list, the default first", async () => {
+    const { authz } = backend();
+    expect(await authz.offeredModels("proj_a")).toEqual(["model-a", "model-b"]);
+  });
+
+  test("a non-member gets not-found and no list", async () => {
+    const { authz } = backend();
+    await expect(authz.offeredModels("proj_b")).rejects.toBeInstanceOf(
+      ResourceNotFoundError,
+    );
   });
 });
 

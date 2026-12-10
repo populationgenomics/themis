@@ -8,17 +8,17 @@ a given VBC" — so the choice is frozen policy (`predictor_policy`), not classi
 judgement. This module enforces that at the API: one predictor and its one score go in, one bin
 comes out. There is no entry point that accepts several predictors and picks a winner.
 
-Scored here are the two predictors the policy names: BayesDel (the default; the score is
-`BayesDel_noAF`, the build ClinGen calibrated) and AlphaMissense (PKD1). The other five have no
-table here, for three different reasons. VEST4 has no lookup service — Ensembl's dbNSFP build
-answers its column with "invalid_field". ESM1b's Figure 2 row cannot be transcribed at all: its -3.0
-and -2.0 cells overlap at 8.8/8.9, ClinGen's own vci-v4 (cited at the BayesDel table below)
-reproduces that overlap exactly, and two independent readings agreeing means the defect is the
-figure's rather than a mis-reading — settling it needs the Working Group or ESM1b's published
-calibration, not another attempt at the cell. VARITY_R's row prints 0.063 as the upper bound of the
--3.0 cell AND the lower bound of the -2.0 cell, which vci-v4 does settle: it states the -3.0 cell as
-[0.037, 0.062], so 0.063 scores -2.0. REVEL and MutPred2 are served and their rows unambiguous; they
-are simply not what the policy names.
+Two of SM6's seven have a table here: AlphaMissense, and BayesDel (the score is `BayesDel_noAF`,
+the build ClinGen calibrated). Which of the two a gene's score comes from is the policy's answer.
+The other five have no table here, for three different reasons. VEST4 has no lookup service —
+Ensembl's dbNSFP build answers its column with "invalid_field". ESM1b's Figure 2 row cannot be
+transcribed at all: its -3.0 and -2.0 cells overlap at 8.8/8.9, ClinGen's own vci-v4 (cited at the
+BayesDel table below) reproduces that overlap exactly, and two independent readings agreeing means
+the defect is the figure's rather than a mis-reading — settling it needs the Working Group or
+ESM1b's published calibration, not another attempt at the cell. VARITY_R's row prints 0.063 as the
+upper bound of the -3.0 cell AND the lower bound of the -2.0 cell, which vci-v4 does settle: it
+states the -3.0 cell as [0.037, 0.062], so 0.063 scores -2.0. REVEL and MutPred2 are served and
+their rows unambiguous; a policy entry selecting either needs its row transcribed here first.
 """
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ def _exact(score: Score) -> decimal.Decimal:
 
 
 class Predictor(enum.Enum):
-    """The seven SVCv4-calibrated missense predictors (SM6). Only the policy's are scored."""
+    """The seven SVCv4-calibrated missense predictors (SM6). Only those `implements` accepts are scored."""
 
     ALPHAMISSENSE = 'AlphaMissense'
     BAYESDEL = 'BayesDel'
@@ -149,9 +149,9 @@ def bayesdel_points(score: Score) -> decimal.Decimal:
 
     Args:
         score: The `BayesDel_noAF` score, in [-1.29334, 0.75731]. The no-allele-frequency build is
-            the one ClinGen calibrated, and the only one with a GRCh38 release; an `addAF` score is
-            on a different scale and this table does not apply to it. Pass the upstream's number as
-            it comes; a float is converted exactly.
+            the one ClinGen calibrated; an `addAF` score is on a different scale and this table
+            does not apply to it. Pass the upstream's number as it comes; a float is converted
+            exactly.
 
     Returns:
         The MIS_PRD initial points (before the exon-relevance matrix).

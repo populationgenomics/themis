@@ -6,6 +6,7 @@ import {
   type Analysis,
   AnalysisInputsSchema,
   type ConversationEvent,
+  Effort,
   type PollResponse,
   PollResponseSchema,
   type SubAgent,
@@ -13,7 +14,7 @@ import {
 } from "@/models/workbench";
 import { gitText, runGit, scratchDir } from "@/workspace-copy/git.test-support";
 import { ResourceNotFoundError } from "../../errors";
-import type { SessionAttributes } from "../../ports";
+import type { RunSettings, SessionAttributes } from "../../ports";
 import { COLLABORATIVE_BRANCH } from "../../workspace";
 import { FIXTURE_PROJECT, SECOND_FIXTURE_PROJECT } from "./access";
 import { FixtureDataPlane } from "./data-plane";
@@ -37,6 +38,12 @@ const cardsOf = (events: readonly ConversationEvent[]): SubAgent[] =>
 
 /** A request that never goes away: these reads are not about cancellation. */
 const NEVER = new AbortController().signal;
+
+/** A create that states neither a model nor an effort level. */
+const NOTHING_STATED: RunSettings = {
+  modelId: undefined,
+  effort: Effort.UNSPECIFIED,
+};
 
 /** The collaborative branch's tip in `run`'s repository, or undefined before its first commit. */
 async function tipOf(
@@ -106,6 +113,36 @@ async function pollTo(
   return cardsOf(events);
 }
 
+describe("an Analysis the fixture holds", () => {
+  test("states the account that its create request was made as", async () => {
+    const data = new FixtureDataPlane(new FixtureWorkspace());
+    const { analysis } = await data.createAnalysis({
+      projectId: FIXTURE_PROJECT,
+      inputs: create(AnalysisInputsSchema, {
+        scenario: { case: "freeForm", value: { prompt: "Summarise PS3." } },
+      }),
+      userEmail: "jane.roe@example.org",
+      session: {
+        dataScope: { familyIds: [] },
+        clinvarMask: { smallVariants: [], structuralVariants: [] },
+      },
+      run: NOTHING_STATED,
+    });
+
+    expect((await data.getAnalysis(analysis.id)).createdBy).toBe(
+      "jane.roe@example.org",
+    );
+  });
+
+  test("states a creator where the fixture seeded it, since the Project page lists none without", async () => {
+    const data = new FixtureDataPlane(new FixtureWorkspace());
+
+    const creators = (await everyRun(data)).map(({ createdBy }) => createdBy);
+    expect(creators.length).toBeGreaterThan(0);
+    expect(creators.filter((creator) => creator === "")).toEqual([]);
+  });
+});
+
 describe("the fixture's spawned threads", () => {
   test("every card the run shows resolves to a body", async () => {
     // A card whose thread id did not resolve would 404 the moment a curator expanded
@@ -127,7 +164,8 @@ describe("the fixture's spawned threads", () => {
       }
     }
     expect(seen).toBeGreaterThan(0);
-  });
+    // Walks every seeded run through its whole reveal, so its time grows with the seeds.
+  }, 15_000);
 
   test("a thread the run never spawned is not-found", async () => {
     const data = new FixtureDataPlane(new FixtureWorkspace());
@@ -181,7 +219,8 @@ describe("the fixture's spawned threads", () => {
           cards.some((c) => c.status !== SubAgentStatus.RUNNING),
       ),
     }).toEqual({ spawnedWithoutPrompt: true, partiallyReturned: true });
-  });
+    // Polls every seeded run eight times, so its time grows with the seeds.
+  }, 15_000);
 
   test("a curator turn releases a held run, which then runs to its ending", async () => {
     // The hold is a display seed, not a frozen analysis: a run spoken to resumes. The
@@ -230,6 +269,7 @@ describe("the fixture agent's workspace pushes", () => {
         dataScope: { familyIds: [] },
         clinvarMask: { smallVariants: [], structuralVariants: [] },
       },
+      run: NOTHING_STATED,
     });
     const tips: string[] = [];
     for (let tick = 0; tick < SCRIPTED_STAGES + 2; tick += 1) {
@@ -275,6 +315,7 @@ describe("the attributes stored with a fixture session", () => {
           }),
           userEmail: "user@localhost",
           session,
+          run: NOTHING_STATED,
         }),
       );
     }
@@ -317,6 +358,16 @@ describe("the attributes stored with a fixture session", () => {
 });
 
 describe("a seeded document", () => {
+  test("states the offline user as its creator, so that the Project page it lands on lists it", () => {
+    const data = new FixtureDataPlane(new FixtureWorkspace());
+
+    const run = data.seedDocument(FIXTURE_PROJECT, "Widget examples", {
+      [WORKING_DOCUMENT_PATH]: "# Widget examples\n",
+    });
+
+    expect(run.createdBy).toBe("user@localhost");
+  });
+
   test("is an Analysis no session drives, whose tip is the document, and which no poll pushes over", async () => {
     const workspace = new FixtureWorkspace();
     const data = new FixtureDataPlane(workspace);
@@ -328,6 +379,8 @@ describe("a seeded document", () => {
     });
     expect(isManagedSession(run.sessionId)).toBe(false);
     expect(run.projectId).toBe(FIXTURE_PROJECT);
+    // No session ran it, so there is no model to record.
+    expect(run.modelId).toBeUndefined();
     const tip = await tipOf(workspace, run);
     if (tip === undefined) throw new Error("the seeded repository has no tip");
     for (let tick = 0; tick < SCRIPTED_STAGES + 2; tick += 1) {

@@ -100,12 +100,14 @@ not satisfy. These come from outside the repo:
   read on it to the auth service's account and read on the datasets to the sandbox job's. It also grants read on its
   sample registry to the sample metadata service's account. Google Cloud refuses a grant to an account that does not
   exist, so the site deploys once the tool's first step has created all three accounts; the tool waits for the first
-  version.
+  version. The web app's account is not one of the three: the full `up` creates it. Once the bring-up has finished, the
+  site deploys a second time and grants that account read on the datasets. Until then the reads view of a case analysis
+  shows no reads and says that the grant is missing; everything else works.
 - The settings that describe the site's sample registry and its naming rules
   ([`family-data.md`](../design/family-data.md)). `themis:sampleMetadataBackend` names the registry the sample metadata
   service reads. For `metamist` the service needs the registry's address (`themis:sampleMetadataMetamistUrl`), the
   audience its identity tokens are minted for (`themis:sampleMetadataMetamistAudience`), and the template that names a
-  Project in the registry (`themis:sampleMetadataRegistryProjectTemplate`). The sandbox worker needs
+  Project in the registry (`themis:sampleMetadataRegistryProjectTemplate`). The sandbox worker and the web app need
   `themis:datasetStorageTemplate`, the template that names the storage of a Project's dataset. All four are plain
   config, and each template names a dataset in the tier the environment reads.
 

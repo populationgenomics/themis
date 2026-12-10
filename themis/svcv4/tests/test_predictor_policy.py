@@ -21,66 +21,128 @@ def _policy(tmp_path: pathlib.Path, payload: object) -> predictor_policy.Policy:
 
 
 def _valid(**overrides: object) -> dict[str, object]:
+    """A policy whose default and one per-gene entry select different predictors."""
     payload: dict[str, object] = {
         'version': '2026-01-01',
-        'default': {'predictor': 'BayesDel', 'rationale': 'r', 'source': 's'},
-        'genes': [
-            {'hgnc_id': 'HGNC:1', 'symbol': 'AAA', 'predictor': 'AlphaMissense', 'rationale': 'r', 'source': 's'}
-        ],
+        'default': {'predictor': 'AlphaMissense', 'rationale': 'r', 'source': 's'},
+        'genes': [{'hgnc_id': 'HGNC:1', 'symbol': 'AAA', 'predictor': 'BayesDel', 'rationale': 'r', 'source': 's'}],
     }
     return payload | overrides
 
 
-def test_the_committed_policy_pins_pkd1_to_alphamissense() -> None:
-    """The substantive claim of the policy: PKD1 is the gene SM6's per-gene licence is exercised for."""
-    selection = predictor_policy.load_policy().for_symbol('PKD1')
+def test_the_packaged_policy_defaults_to_alphamissense() -> None:
+    """The policy decision itself: a gene the packaged file holds no entry for is scored by AlphaMissense."""
+    selection = predictor_policy.load_policy().for_symbol('NOSUCHGENE')
 
     assert selection.predictor is predictors.Predictor.ALPHAMISSENSE
-    assert selection.gene is not None
-    assert selection.gene.hgnc_id == 'HGNC:9008'
+    assert selection.gene is None
 
 
-def test_the_committed_policy_defaults_a_gene_it_names_no_entry_for() -> None:
-    selection = predictor_policy.load_policy().for_symbol('NF1')
+def test_a_gene_without_an_entry_gets_the_default(tmp_path: pathlib.Path) -> None:
+    # BayesDel is not the packaged default, so a lookup that ignored the loaded file would answer otherwise.
+    policy = _policy(
+        tmp_path,
+        _valid(
+            default={'predictor': 'BayesDel', 'rationale': 'r', 'source': 's'},
+            genes=[
+                {'hgnc_id': 'HGNC:1', 'symbol': 'AAA', 'predictor': 'AlphaMissense', 'rationale': 'r', 'source': 's'}
+            ],
+        ),
+    )
+
+    selection = policy.for_hgnc_id('HGNC:2')
 
     assert selection.predictor is predictors.Predictor.BAYESDEL
     assert selection.gene is None
 
 
-def test_every_resolution_carries_what_makes_it_auditable() -> None:
+def test_a_gene_with_an_entry_gets_its_predictor(tmp_path: pathlib.Path) -> None:
+    """SM6's per-gene licence: an entry selects another admitted predictor for its gene alone."""
+    policy = _policy(
+        tmp_path,
+        _valid(
+            default={'predictor': 'AlphaMissense', 'rationale': 'r', 'source': 's'},
+            genes=[{'hgnc_id': 'HGNC:1', 'symbol': 'AAA', 'predictor': 'BayesDel', 'rationale': 'r', 'source': 's'}],
+        ),
+    )
+
+    selection = policy.for_hgnc_id('HGNC:1')
+
+    assert selection.predictor is predictors.Predictor.BAYESDEL
+    assert selection.gene == predictor_policy.Gene(hgnc_id='HGNC:1', symbol='AAA')
+
+
+def test_a_resolution_by_the_default_carries_what_makes_it_auditable(tmp_path: pathlib.Path) -> None:
     """A run has to be able to say which predictor it used and on whose authority, from the result."""
-    policy = predictor_policy.load_policy()
+    default = {'predictor': 'AlphaMissense', 'rationale': 'why the default', 'source': 'where the default is argued'}
+    policy = _policy(tmp_path, _valid(version='2026-02-03', default=default))
 
-    for selection in (policy.for_symbol('PKD1'), policy.for_symbol('NF1')):
-        assert selection.rationale
-        assert selection.source
-        assert selection.version == policy.version
+    selection = policy.for_hgnc_id('HGNC:2')
+
+    assert (selection.rationale, selection.source, selection.version) == (
+        'why the default',
+        'where the default is argued',
+        datetime.date(2026, 2, 3),
+    )
 
 
-def test_either_key_reaches_the_same_entry() -> None:
+def test_a_resolution_by_an_entry_carries_what_makes_it_auditable(tmp_path: pathlib.Path) -> None:
+    entry = {
+        'hgnc_id': 'HGNC:1',
+        'symbol': 'AAA',
+        'predictor': 'BayesDel',
+        'rationale': 'why this gene differs',
+        'source': 'where the entry is argued',
+    }
+    policy = _policy(tmp_path, _valid(version='2026-02-03', genes=[entry]))
+
+    selection = policy.for_hgnc_id('HGNC:1')
+
+    assert (selection.rationale, selection.source, selection.version) == (
+        'why this gene differs',
+        'where the entry is argued',
+        datetime.date(2026, 2, 3),
+    )
+
+
+def test_either_key_reaches_the_same_entry(tmp_path: pathlib.Path) -> None:
     """The id is the stable key and the symbol the one a caller has; they must not disagree."""
-    policy = predictor_policy.load_policy()
+    policy = _policy(
+        tmp_path,
+        _valid(
+            genes=[{'hgnc_id': 'HGNC:1', 'symbol': 'AAA', 'predictor': 'BayesDel', 'rationale': 'r', 'source': 's'}]
+        ),
+    )
 
-    assert policy.for_hgnc_id('HGNC:9008') == policy.for_symbol('PKD1')
+    by_symbol = policy.for_symbol('AAA')
+
+    assert by_symbol.gene == predictor_policy.Gene(hgnc_id='HGNC:1', symbol='AAA')
+    assert policy.for_hgnc_id('HGNC:1') == by_symbol
 
 
 def test_a_symbol_is_matched_case_insensitively(tmp_path: pathlib.Path) -> None:
     """Falling through to the default on casing would be a silently different predictor."""
-    policy = _policy(tmp_path, _valid())
+    policy = _policy(
+        tmp_path,
+        _valid(
+            default={'predictor': 'AlphaMissense', 'rationale': 'r', 'source': 's'},
+            genes=[{'hgnc_id': 'HGNC:1', 'symbol': 'AAA', 'predictor': 'BayesDel', 'rationale': 'r', 'source': 's'}],
+        ),
+    )
 
-    assert policy.for_symbol('aaa').predictor is predictors.Predictor.ALPHAMISSENSE
+    assert policy.for_symbol('aaa').predictor is predictors.Predictor.BAYESDEL
 
 
 @pytest.mark.parametrize('gene', ['', '   '])
-def test_an_absent_gene_is_a_missing_input_not_an_unnamed_one(gene: str) -> None:
+def test_an_absent_gene_is_a_missing_input_not_an_unnamed_one(tmp_path: pathlib.Path, gene: str) -> None:
     with pytest.raises(ValueError, match='HGNC symbol'):
-        predictor_policy.load_policy().for_symbol(gene)
+        _policy(tmp_path, _valid()).for_symbol(gene)
 
 
-@pytest.mark.parametrize('hgnc_id', ['', 'PKD1', '9008', 'HGNC:'])
-def test_a_lookup_by_id_holds_the_id_to_its_shape(hgnc_id: str) -> None:
+@pytest.mark.parametrize('hgnc_id', ['', 'AAA', '1', 'HGNC:'])
+def test_a_lookup_by_id_holds_the_id_to_its_shape(tmp_path: pathlib.Path, hgnc_id: str) -> None:
     with pytest.raises(ValueError, match='HGNC id'):
-        predictor_policy.load_policy().for_hgnc_id(hgnc_id)
+        _policy(tmp_path, _valid()).for_hgnc_id(hgnc_id)
 
 
 def test_a_predictor_with_no_threshold_table_is_refused_at_load(tmp_path: pathlib.Path) -> None:
@@ -167,6 +229,7 @@ def _scored(
 
 
 def _selection(predictor: predictors.Predictor = predictors.Predictor.BAYESDEL) -> predictor_policy.Selection:
+    """A gene's entry. BayesDel unless stated, the predictor `responses.VEP_TRANSCRIPTS` scores on two transcripts."""
     return predictor_policy.Selection(
         predictor=predictor,
         gene=predictor_policy.Gene(hgnc_id='HGNC:1', symbol='AAA'),
@@ -187,8 +250,9 @@ def _with(transcript_id: str, **changes: object) -> list[responses.VepTranscript
 
 
 def test_the_request_asks_for_the_selected_predictor_and_no_other() -> None:
-    request = predictor_policy.annotate_request(_selection(), variant=f'{_TRANSCRIPT}:c.3496G>C')
-    assert list(request.predictors) == ['BayesDel']
+    selection = _selection(predictors.Predictor.ALPHAMISSENSE)
+    request = predictor_policy.annotate_request(selection, variant=f'{_TRANSCRIPT}:c.3496G>C')
+    assert list(request.predictors) == ['AlphaMissense']
     assert request.variant == f'{_TRANSCRIPT}:c.3496G>C'
 
 
@@ -306,5 +370,6 @@ def test_a_response_fetched_without_this_predictor_is_refused() -> None:
     other = predictor_policy.annotate_request(
         _selection(predictors.Predictor.ALPHAMISSENSE), variant=f'{_TRANSCRIPT}:c.3496G>C'
     )
+    selection = _selection(predictors.Predictor.BAYESDEL)
     with pytest.raises(ValueError, match='not BayesDel'):
-        predictor_policy.mis_prd_from_vep(other, responses.vep_response(), _selection(), transcript=_TRANSCRIPT)
+        predictor_policy.mis_prd_from_vep(other, responses.vep_response(), selection, transcript=_TRANSCRIPT)

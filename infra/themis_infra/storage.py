@@ -15,6 +15,31 @@ import pulumi_gcp as gcp
 NONCURRENT_RETENTION_DAYS = 30
 
 
+def _ranged_read_cors(origins: list[str]) -> list[gcp.storage.BucketCorArgs]:
+    """The CORS rules of a bucket whose objects a browser reads by range, through URLs the BFF signs.
+
+    Raises:
+        ValueError: If `origins` is empty, which would leave every such read blocked by CORS.
+    """
+    if not origins:
+        raise ValueError('a bucket the browser reads requires at least one CORS origin')
+    # GET/HEAD reads only, with the Range headers a reader needs to fetch part of a large object.
+    return [
+        gcp.storage.BucketCorArgs(
+            origins=origins,
+            methods=['GET', 'HEAD'],
+            response_headers=[
+                'Content-Type',
+                'Content-Range',
+                'Content-Length',
+                'Accept-Ranges',
+                'Range',
+            ],
+            max_age_seconds=3600,
+        )
+    ]
+
+
 def fulltext_bucket(
     *,
     project: str,
@@ -29,11 +54,8 @@ def fulltext_bucket(
     and pdf.js / fetch read the body cross-origin.
 
     Raises:
-        ValueError: If `cors_origins` is empty — the bucket's only reader is the browser, so a
-            missing origin list would leave every paper-content read blocked by CORS.
+        ValueError: If `cors_origins` is empty (`_ranged_read_cors`).
     """
-    if not cors_origins:
-        raise ValueError('fulltext_bucket requires at least one CORS origin')
     return gcp.storage.Bucket(
         'themis-fulltext',
         project=project,
@@ -41,21 +63,7 @@ def fulltext_bucket(
         location=region,
         uniform_bucket_level_access=True,
         public_access_prevention='enforced',
-        # GET/HEAD reads only, with the Range headers pdf.js needs to page a large PDF.
-        cors=[
-            gcp.storage.BucketCorArgs(
-                origins=cors_origins,
-                methods=['GET', 'HEAD'],
-                response_headers=[
-                    'Content-Type',
-                    'Content-Range',
-                    'Content-Length',
-                    'Accept-Ranges',
-                    'Range',
-                ],
-                max_age_seconds=3600,
-            )
-        ],
+        cors=_ranged_read_cors(cors_origins),
         # Recovery is object versioning, not soft delete: soft delete's window
         # can't be overridden, which would block a deliberate reclaim.
         versioning=gcp.storage.BucketVersioningArgs(enabled=True),
@@ -92,7 +100,8 @@ def resources_bucket(
     project, so dev and prod never read each other's data. Unversioned: re-derivable objects need
     no history, and the GCS-default soft delete covers an accidental deletion. The exception is the
     weekly PanelApp Australia snapshots under `panelapp-australia/`, which cannot be re-derived
-    because PanelApp serves its current state only.
+    because PanelApp serves its current state only. No browser reads the bucket: the web service
+    reads the reference genome from it and serves the bytes itself, so it carries no CORS rule.
     """
     return gcp.storage.Bucket(
         'themis-resources',

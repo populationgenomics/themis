@@ -1,15 +1,18 @@
 import {
   afterAll,
+  afterEach,
   beforeAll,
   beforeEach,
   describe,
   expect,
+  mock,
+  spyOn,
   test,
 } from "bun:test";
-import { create, fromBinary } from "@bufbuild/protobuf";
+import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { timestampDate } from "@bufbuild/protobuf/wkt";
 import { ClinVarMaskSchema } from "@/gen/themis/rpc/auth_pb";
-import { AnalysisInputsSchema } from "@/models/workbench";
+import { AnalysisInputsSchema, Effort } from "@/models/workbench";
 import { freeForm } from "@/models/workbench.test-support";
 import type { SessionClinVarMask } from "@/server/clinvar-mask";
 import {
@@ -45,7 +48,14 @@ const EMPTY_SCOPE: SessionAttributes = {
   clinvarMask: EMPTY_MASK,
 };
 
-function insertInput(session: SessionAttributes): InsertAnalysisInput {
+/** What a create records of its run, for a test that is about something else. */
+const RECORDED_RUN = { modelId: "model-a", effortLevel: "high" };
+
+/** A create write of the Analysis `an_1`, recording `run` where the test states one. */
+function insertInput(
+  session: SessionAttributes,
+  run: { modelId: string; effortLevel: string | null } = RECORDED_RUN,
+): InsertAnalysisInput {
   return {
     id: "an_1",
     sessionId: "sesn_1",
@@ -54,6 +64,7 @@ function insertInput(session: SessionAttributes): InsertAnalysisInput {
     createdBy: "someone@example.org",
     tokenHash: "0".repeat(64),
     session,
+    ...run,
   };
 }
 
@@ -108,6 +119,10 @@ describe.skipIf(SKIP_WITHOUT_POSTGRES)("Sql against Postgres", () => {
     await db.adminPool.query("TRUNCATE session_context, analyses");
   });
 
+  afterEach(() => {
+    mock.restore();
+  });
+
   test("insertAnalysis writes the analysis and its session_context grant, and getAnalysis reads it back", async () => {
     const tokenHash = "a".repeat(64);
     const createdAt = await sql.insertAnalysis({
@@ -118,6 +133,7 @@ describe.skipIf(SKIP_WITHOUT_POSTGRES)("Sql against Postgres", () => {
       createdBy: "curator@example.org",
       tokenHash,
       session: EMPTY_SCOPE,
+      ...RECORDED_RUN,
     });
 
     const loaded = await sql.getAnalysis("an_1");
@@ -151,6 +167,7 @@ describe.skipIf(SKIP_WITHOUT_POSTGRES)("Sql against Postgres", () => {
       createdBy: "curator@example.org",
       tokenHash: sharedHash,
       session: EMPTY_SCOPE,
+      ...RECORDED_RUN,
     });
 
     await expect(
@@ -162,6 +179,7 @@ describe.skipIf(SKIP_WITHOUT_POSTGRES)("Sql against Postgres", () => {
         createdBy: "curator@example.org",
         tokenHash: sharedHash,
         session: EMPTY_SCOPE,
+        ...RECORDED_RUN,
       }),
     ).rejects.toThrow();
 
@@ -176,6 +194,58 @@ describe.skipIf(SKIP_WITHOUT_POSTGRES)("Sql against Postgres", () => {
     );
   });
 
+  test("getAnalysis reads an Analysis back with the creator it was written with", async () => {
+    await sql.insertAnalysis({
+      id: "an_1",
+      sessionId: "sesn_1",
+      projectId: "proj_a",
+      inputs: VALID_INPUTS,
+      createdBy: "jane.roe@example.org",
+      tokenHash: "a".repeat(64),
+      session: EMPTY_SCOPE,
+      ...RECORDED_RUN,
+    });
+
+    expect((await sql.getAnalysis("an_1")).createdBy).toBe(
+      "jane.roe@example.org",
+    );
+  });
+
+  test("listAnalysesIn lists an Analysis with the creator it was written with", async () => {
+    await sql.insertAnalysis({
+      id: "an_1",
+      sessionId: "sesn_1",
+      projectId: "proj_a",
+      inputs: VALID_INPUTS,
+      createdBy: "jane.roe@example.org",
+      tokenHash: "a".repeat(64),
+      session: EMPTY_SCOPE,
+      ...RECORDED_RUN,
+    });
+
+    expect(
+      (await sql.listAnalysesIn(["proj_a"])).map(({ createdBy }) => createdBy),
+    ).toEqual(["jane.roe@example.org"]);
+  });
+
+  test("listAnalysesIn lists an undecodable row with its creator, which the Project page lists it by", async () => {
+    await db.adminPool.query(
+      `INSERT INTO analyses (id, session_id, project_id, inputs, created_by)
+       VALUES ($1, $2, $3, $4, $5)`,
+      [
+        "an_corrupt",
+        "sesn_corrupt",
+        "proj_a",
+        Buffer.from([0xff, 0xff, 0xff]),
+        "jane.roe@example.org",
+      ],
+    );
+
+    expect(
+      (await sql.listAnalysesIn(["proj_a"])).map(({ createdBy }) => createdBy),
+    ).toEqual(["jane.roe@example.org"]);
+  });
+
   test("listAnalysesIn returns only rows in the requested Projects", async () => {
     await sql.insertAnalysis({
       id: "an_proj_a",
@@ -185,6 +255,7 @@ describe.skipIf(SKIP_WITHOUT_POSTGRES)("Sql against Postgres", () => {
       createdBy: "curator@example.org",
       tokenHash: "d".repeat(64),
       session: EMPTY_SCOPE,
+      ...RECORDED_RUN,
     });
     await sql.insertAnalysis({
       id: "an_proj_b",
@@ -194,6 +265,7 @@ describe.skipIf(SKIP_WITHOUT_POSTGRES)("Sql against Postgres", () => {
       createdBy: "curator@example.org",
       tokenHash: "e".repeat(64),
       session: EMPTY_SCOPE,
+      ...RECORDED_RUN,
     });
 
     const listed = await sql.listAnalysesIn(["proj_a"]);
@@ -209,6 +281,7 @@ describe.skipIf(SKIP_WITHOUT_POSTGRES)("Sql against Postgres", () => {
       createdBy: "curator@example.org",
       tokenHash: "b".repeat(64),
       session: EMPTY_SCOPE,
+      ...RECORDED_RUN,
     });
     await db.adminPool.query(
       `INSERT INTO analyses (id, session_id, project_id, inputs, created_by)
@@ -227,7 +300,7 @@ describe.skipIf(SKIP_WITHOUT_POSTGRES)("Sql against Postgres", () => {
     const valid = listed.find((analysis) => analysis.id === "an_valid");
     expect(corrupt?.projectId).toBe("proj_a");
     // `inputs` itself must be present (an empty AnalysisInputs message) so `requireInputs` on `/`
-    // renders the unreadable-scenario card instead of throwing on missing `inputs`.
+    // renders the Analysis as one of an unrecognised scenario instead of throwing on missing `inputs`.
     expect(corrupt?.inputs).toBeDefined();
     expect(corrupt?.inputs?.scenario.case).toBeUndefined();
     expect(valid?.inputs?.scenario.case).toBe("variantClassification");
@@ -256,6 +329,77 @@ describe.skipIf(SKIP_WITHOUT_POSTGRES)("Sql against Postgres", () => {
 
   test("listAnalysesIn short-circuits when given no Projects", async () => {
     expect(await sql.listAnalysesIn([])).toEqual([]);
+  });
+
+  test.each<[string, string | null, Effort]>([
+    ["a level the contract names", "xhigh", Effort.XHIGH],
+    ["no level", null, Effort.UNSPECIFIED],
+  ])(
+    "an Analysis written with a model and %s reads back with that model and that level, by id and in a listing",
+    async (_what, effortLevel, effort) => {
+      await sql.insertAnalysis(
+        insertInput(EMPTY_SCOPE, { modelId: "model-b", effortLevel }),
+      );
+
+      const stored = await db.adminPool.query(
+        "SELECT model_id, effort FROM analyses WHERE id = 'an_1'",
+      );
+      expect(stored.rows).toEqual([
+        { model_id: "model-b", effort: effortLevel },
+      ]);
+      const byId = await sql.getAnalysis("an_1");
+      const listed = await sql.listAnalysesIn(["proj_a"]);
+      expect([byId.modelId, byId.effort]).toEqual(["model-b", effort]);
+      expect(listed.map((row) => [row.modelId, row.effort])).toEqual([
+        ["model-b", effort],
+      ]);
+    },
+  );
+
+  test("a row that records neither a model nor a level reads as no model and no level", async () => {
+    // What a row older than the two columns holds, and the row of a run the platform does not hold.
+    await db.adminPool.query(
+      `INSERT INTO analyses (id, session_id, project_id, inputs, created_by)
+       VALUES ('an_old', 'sesn_old', 'proj_a', $1, 'curator@example.org')`,
+      [Buffer.from(toBinary(AnalysisInputsSchema, VALID_INPUTS))],
+    );
+
+    const loaded = await sql.getAnalysis("an_old");
+
+    expect(loaded.modelId).toBeUndefined();
+    expect(loaded.effort).toBe(Effort.UNSPECIFIED);
+  });
+
+  test("a stored level the contract does not name reads as no level, by id and in a listing", async () => {
+    await sql.insertAnalysis(
+      insertInput(EMPTY_SCOPE, { modelId: "model-b", effortLevel: "ultra" }),
+    );
+
+    const byId = await sql.getAnalysis("an_1");
+    const listed = await sql.listAnalysesIn(["proj_a"]);
+
+    expect([byId.modelId, byId.effort]).toEqual([
+      "model-b",
+      Effort.UNSPECIFIED,
+    ]);
+    expect(listed.map((row) => [row.modelId, row.effort])).toEqual([
+      ["model-b", Effort.UNSPECIFIED],
+    ]);
+  });
+
+  test("a read of a stored level the contract does not name logs nothing", async () => {
+    // A poll reads the row every few seconds: the create that stored the level has said so once.
+    await sql.insertAnalysis(
+      insertInput(EMPTY_SCOPE, { modelId: "model-b", effortLevel: "ultra" }),
+    );
+    const warned = spyOn(console, "warn").mockImplementation(() => {});
+    const failed = spyOn(console, "error").mockImplementation(() => {});
+
+    await sql.getAnalysis("an_1");
+    await sql.listAnalysesIn(["proj_a"]);
+
+    expect(warned.mock.calls).toEqual([]);
+    expect(failed.mock.calls).toEqual([]);
   });
 
   test.each(SESSIONS)(

@@ -53,10 +53,9 @@ _ANNOTATION_OPTIONS: Mapping[str, int] = {'hgvs': 1, 'numbers': 1, 'canonical': 
 _FIRST_CLASS_PREDICTORS = frozenset({'AlphaMissense', 'CADD', 'REVEL', 'SpliceAI'})
 
 # Scores with no flag of their own, reached through the dbNSFP plugin by naming a column: `?BayesDel=1`
-# is a 200 with the score absent. `BayesDel` resolves to the no-allele-frequency build — the one
-# ClinGen calibrated, and the only one with a GRCh38 release. VEST4 is the one predictor SM6 approves
-# that neither table holds: Ensembl's dbNSFP build answers `VEST4_score` with the string
-# "invalid_field" on every variant.
+# is a 200 with the score absent. `BayesDel` resolves to the no-allele-frequency build, the one
+# ClinGen calibrated. VEST4 is the one predictor SM6 approves that neither table holds: Ensembl's
+# dbNSFP build answers `VEST4_score` with the string "invalid_field" on every variant.
 _DBNSFP_COLUMNS: Mapping[str, str] = {
     'BayesDel': 'BayesDel_noAF_score',
     'ESM1b': 'ESM1b_score',

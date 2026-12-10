@@ -2,8 +2,8 @@ import type { AnalysisTitle, TitleId } from "@/lib/scenario";
 import { cn } from "@/lib/utils";
 
 /** An Analysis's title on one line: what the Analysis is known by, then the id that stands beside
- *  it, where the title has one. Every surface that names an Analysis draws this, so a card and the
- *  app bar name one alike.
+ *  it, where the title has one. Every surface that names an Analysis draws this, so the Project
+ *  page and the app bar name one alike.
  *
  *  A name is text a person stated, and an id under its label is the key, so where the line is too
  *  short it is the name that is cut: an id is drawn whole whatever the name's length. */

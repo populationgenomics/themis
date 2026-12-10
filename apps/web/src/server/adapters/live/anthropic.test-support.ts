@@ -9,6 +9,7 @@ export const TEST_ANTHROPIC_CONFIG: AnthropicConfig = {
   workspaceId: "ws_test",
   agentId: "agent_test",
   environmentId: "env_test",
+  modelIds: ["model-a", "model-b"],
 };
 
 export interface RecordedRequest {
