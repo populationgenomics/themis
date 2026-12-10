@@ -25,7 +25,19 @@ from themis.testing import in_process_grpc
 
 _FIXTURES = pathlib.Path(__file__).resolve().parents[2] / 'upstreams' / 'tests' / 'fixtures'
 _SEED = json.dumps(
-    {'describe_gene': {'HGNC:1100': {'gene_symbol': 'BRCA1', 'entities': [{'disease_label': 'breast-ovarian cancer'}]}}}
+    {
+        'describe_gene': {
+            'HGNC:1100': {
+                'gene_symbol': 'BRCA1',
+                'entities': [{'disease_label': 'breast-ovarian cancer'}],
+                'provenance': [
+                    {'source': 'ClinGen Gene Validity', 'dataset_versions': ['2026-01-01']},
+                    {'source': 'GenCC', 'dataset_versions': ['2026-01-01']},
+                    {'source': 'ClinGen Dosage Sensitivity', 'dataset_versions': ['2026-01-01']},
+                ],
+            }
+        }
+    }
 )
 
 
@@ -152,7 +164,6 @@ def test_live_selector_serves_over_the_named_bucket(
         gene_disease_backend._GENCC_OBJECT: (_FIXTURES / 'gencc.tsv').read_bytes(),
         gene_disease_backend._VALIDITY_OBJECT: (_FIXTURES / 'clingen_validity.csv').read_bytes(),
         gene_disease_backend._DOSAGE_OBJECT: (_FIXTURES / 'clingen_dosage.csv').read_bytes(),
-        gene_disease_backend._PANELAPP_OBJECT: (_FIXTURES / 'panelapp.json').read_bytes(),
         gene_disease_backend._HGNC_OBJECT: (_FIXTURES / 'hgnc_complete_set.tsv').read_bytes(),
     }
     for name, content in objects.items():

@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 from themis.rpc import gene_disease_pb2
-from themis.services.evidence.upstreams import clingen_validity, gencc
+from themis.services.evidence.upstreams import clingen_validity, gencc, reference_table
 
 
 def _mode_term(term: str, *, source: str, mondo_id: str) -> str:
@@ -28,21 +28,23 @@ def _mode_term(term: str, *, source: str, mondo_id: str) -> str:
     return term
 
 
-def _clingen_entities(result: clingen_validity.ClinGenValidityResult) -> Iterable[gene_disease_pb2.CuratedEntity]:
+def _clingen_entities(
+    source: str, held: clingen_validity.ClinGenValidityResult
+) -> Iterable[gene_disease_pb2.CuratedEntity]:
     """ClinGen's curations grouped onto the records they are, in first-seen order.
 
     ClinGen files one row per curation and can state one (term, mode) more than once; each row stays
     an assertion of its own.
     """
     grouped: dict[tuple[str, str], gene_disease_pb2.CuratedEntity] = {}
-    for curation in result.curations:
+    for curation in held.curations:
         key = (curation.mondo_id, curation.moi)
         if key not in grouped:
             grouped[key] = gene_disease_pb2.CuratedEntity(
-                source=result.source,
+                source=source,
                 disease_label=curation.disease_label,
                 mondo_id=curation.mondo_id,
-                inheritance_term=_mode_term(curation.moi, source=result.source, mondo_id=curation.mondo_id),
+                inheritance_term=_mode_term(curation.moi, source=source, mondo_id=curation.mondo_id),
             )
         grouped[key].assertions.append(
             gene_disease_pb2.ValidityAssertion(
@@ -52,12 +54,12 @@ def _clingen_entities(result: clingen_validity.ClinGenValidityResult) -> Iterabl
     return grouped.values()
 
 
-def _gencc_entity(result: gencc.GenCCResult, entity: gencc.Entity) -> gene_disease_pb2.CuratedEntity:
+def _gencc_entity(source: str, entity: gencc.Entity) -> gene_disease_pb2.CuratedEntity:
     return gene_disease_pb2.CuratedEntity(
-        source=result.source,
+        source=source,
         disease_label=entity.disease_title,
         mondo_id=entity.disease_curie,
-        inheritance_term=_mode_term(entity.moi_title, source=result.source, mondo_id=entity.disease_curie),
+        inheritance_term=_mode_term(entity.moi_title, source=source, mondo_id=entity.disease_curie),
         assertions=[
             gene_disease_pb2.ValidityAssertion(
                 submitter=submission.submitter,
@@ -69,7 +71,7 @@ def _gencc_entity(result: gencc.GenCCResult, entity: gencc.Entity) -> gene_disea
         ],
         mechanism_statements=[
             gene_disease_pb2.MechanismStatement(
-                source=result.source, context=entity.disease_title, text=submission.mechanism_note
+                source=source, context=entity.disease_title, text=submission.mechanism_note
             )
             for submission in entity.submissions
             if submission.mechanism_note.strip()
@@ -78,13 +80,14 @@ def _gencc_entity(result: gencc.GenCCResult, entity: gencc.Entity) -> gene_disea
 
 
 def entities(
-    validity: clingen_validity.ClinGenValidityResult | None, harmonised: gencc.GenCCResult | None
+    validity: reference_table.Lookup[clingen_validity.ClinGenValidityResult],
+    harmonised: reference_table.Lookup[gencc.GenCCResult],
 ) -> list[gene_disease_pb2.CuratedEntity]:
     """Every curated record the two tables carry for one gene, ClinGen's first.
 
     Args:
-        validity: The gene's ClinGen validity lookup, or None where ClinGen does not carry the gene.
-        harmonised: The gene's GenCC lookup, or None where GenCC does not carry the gene.
+        validity: The gene's ClinGen validity lookup, holding nothing where ClinGen does not carry the gene.
+        harmonised: The gene's GenCC lookup, holding nothing where GenCC does not carry the gene.
 
     Returns:
         One element per (source, MONDO term, the source's mode term), each with every assertion its
@@ -95,8 +98,8 @@ def entities(
         ValueError: If a source states an assertion with no mode term.
     """
     curated: list[gene_disease_pb2.CuratedEntity] = []
-    if validity is not None:
-        curated.extend(_clingen_entities(validity))
-    if harmonised is not None:
-        curated.extend(_gencc_entity(harmonised, entity) for entity in harmonised.entities)
+    if validity.held is not None:
+        curated.extend(_clingen_entities(validity.source, validity.held))
+    if harmonised.held is not None:
+        curated.extend(_gencc_entity(harmonised.source, entity) for entity in harmonised.held.entities)
     return curated

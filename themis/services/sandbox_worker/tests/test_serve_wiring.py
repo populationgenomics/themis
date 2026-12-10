@@ -2241,12 +2241,12 @@ def test_a_session_of_the_empty_scope_asks_neither_the_registry_nor_a_projects_s
         asyncio.run(worker._serve_until_terminated())
 
     assert harness.registry_asked == []
-    # The requests to storage are those of the reference data: one for the bucket, one for each file, and the two
-    # reads of the proof.
+    # The requests to storage are those of the reference data: one for the bucket, one that lists the snapshots of
+    # PanelApp Australia, one for each file, and the two reads of the proof.
     assert all(f'/b/{_RESOURCES_BUCKET}/' in asked.path for asked in harness.storage.asked)
     reads = harness.storage.media_requests()
     assert len(reads) == 2
-    assert len(harness.storage.asked) - len(reads) == 1 + len(dataset_fakes.REFERENCE_GUEST_PATHS)
+    assert len(harness.storage.asked) - len(reads) == dataset_fakes.REFERENCE_REQUESTS
 
 
 def _starting(

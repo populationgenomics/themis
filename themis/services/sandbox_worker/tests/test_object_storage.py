@@ -156,6 +156,146 @@ def test_a_bucket_is_readable_when_it_exists_and_admits_the_account(
         reads.require_readable('no-such-bucket')
 
 
+def _put_sets(storage: fake_storage.FakeStorage, count: int) -> list[str]:
+    """Put `count` sets of a file and its marker under `sets/` and return the markers' names, in their order."""
+    markers = [f'sets/{position:04}/done.json' for position in range(count)]
+    for marker in markers:
+        storage.put(_BUCKET, marker)
+        storage.put(_BUCKET, marker.replace('done.json', 'rows.parquet'))
+    return markers
+
+
+def _listing_requests(storage: fake_storage.FakeStorage) -> list[fake_storage.Asked]:
+    return [asked for asked in storage.asked if 'matchGlob' in asked.query]
+
+
+def _listed(reads: object_storage.CloudStorage, bucket: str, *, limit: int) -> list[str]:
+    """The markers of the sets of `bucket`, listed with a deadline that no test reaches."""
+    return reads.names(
+        bucket, prefix='sets/', glob='sets/*/done.json', limit=limit, deadline=time.monotonic() + _WAIT_S
+    )
+
+
+def test_a_listing_gives_the_names_under_the_prefix_that_the_pattern_matches_and_no_other(
+    storage: fake_storage.FakeStorage, reads: object_storage.CloudStorage
+) -> None:
+    markers = _put_sets(storage, 3)
+    # Each has a marker's name in it and is no marker of a set under the prefix.
+    for other in ('sets/done.json', 'sets/0001/part/done.json', 'sets/0001/done.json.tmp', 'other/0001/done.json'):
+        storage.put(_BUCKET, other)
+    assert _listed(reads, _BUCKET, limit=10) == markers
+    assert len(storage.asked) == 1
+
+
+def test_a_listing_that_matches_nothing_is_empty(
+    storage: fake_storage.FakeStorage, reads: object_storage.CloudStorage
+) -> None:
+    storage.put(_BUCKET, 'sets/0001/rows.parquet')
+    assert _listed(reads, _BUCKET, limit=10) == []
+
+
+@pytest.mark.parametrize('page_names', [1, 2, 5], ids=lambda names: f'pages of {names}')
+def test_a_listing_is_read_through_every_page_storage_answers_it_in(
+    storage: fake_storage.FakeStorage, reads: object_storage.CloudStorage, page_names: int
+) -> None:
+    markers = _put_sets(storage, 5)
+    storage.listing_page_names = page_names
+    assert _listed(reads, _BUCKET, limit=5) == markers
+    pages = _listing_requests(storage)
+    assert len(pages) == -(-len(markers) // page_names)
+    # Each page after the first is asked for by the token storage gave with the page before it.
+    assert 'pageToken' not in pages[0].query
+    assert len({page.query['pageToken'] for page in pages[1:]}) == len(pages) - 1
+
+
+@pytest.mark.parametrize('page_names', [1000, 2], ids=['in one page', 'over several pages'])
+def test_a_listing_longer_than_its_limit_is_refused_and_not_cut_short(
+    storage: fake_storage.FakeStorage, reads: object_storage.CloudStorage, page_names: int
+) -> None:
+    _put_sets(storage, 6)
+    storage.listing_page_names = page_names
+    with pytest.raises(object_storage.ListingTooLongError, match='more than the 5 objects'):
+        _listed(reads, _BUCKET, limit=5)
+    # No page is asked for more than one name past the limit, which is what shows the limit passed.
+    assert all(int(page.query['maxResults']) <= 6 for page in _listing_requests(storage))
+
+
+def test_a_listing_that_storage_never_ends_stops_after_a_fixed_number_of_pages(
+    storage: fake_storage.FakeStorage, reads: object_storage.CloudStorage
+) -> None:
+    _put_sets(storage, 2)
+    storage.listing_ends = False
+    with pytest.raises(object_storage.ListingTooLongError, match='had not ended a listing'):
+        _listed(reads, _BUCKET, limit=5)
+    assert len(storage.asked) == object_storage._LISTING_PAGES
+
+
+def test_a_listing_asks_for_no_page_once_its_deadline_has_passed(
+    storage: fake_storage.FakeStorage, reads: object_storage.CloudStorage
+) -> None:
+    _put_sets(storage, 2)
+    storage.listing_ends = False
+    deadline = time.monotonic() + 0.2
+
+    def answer_after_the_deadline() -> None:
+        while time.monotonic() < deadline:
+            time.sleep(0.01)
+
+    # A page is answered only after the deadline, so the listing can ask for one page and for none after it.
+    storage.on_request = answer_after_the_deadline
+    with pytest.raises(TimeoutError, match='deadline'):
+        reads.names(_BUCKET, prefix='sets/', glob='sets/*/done.json', limit=5, deadline=deadline)
+    asked = len(storage.asked)
+    assert asked <= 1
+    with pytest.raises(TimeoutError, match='deadline'):
+        reads.names(_BUCKET, prefix='sets/', glob='sets/*/done.json', limit=5, deadline=time.monotonic())
+    assert len(storage.asked) == asked
+
+
+def test_a_listing_counts_its_deadline_by_the_monotonic_clock_whatever_clock_counts_the_clients_budget(
+    storage: fake_storage.FakeStorage, timed: object_storage.CloudStorage, clock: _Clock
+) -> None:
+    markers = _put_sets(storage, 2)
+    passed = time.monotonic() - 1
+    # By the client's clock that deadline is a minute away.
+    clock.now = passed - 60
+    with pytest.raises(TimeoutError, match='deadline'):
+        timed.names(_BUCKET, prefix='sets/', glob='sets/*/done.json', limit=5, deadline=passed)
+    assert not storage.asked
+    ahead = time.monotonic() + _WAIT_S
+    # By the client's clock that deadline passed a minute ago.
+    clock.now = ahead + 60
+    assert timed.names(_BUCKET, prefix='sets/', glob='sets/*/done.json', limit=5, deadline=ahead) == markers
+
+
+def test_a_listing_of_a_bucket_that_refuses_the_account_or_does_not_exist_is_refused(
+    storage: fake_storage.FakeStorage, reads: object_storage.CloudStorage
+) -> None:
+    _put_sets(storage, 1)
+    storage.refuse(_BUCKET)
+    for bucket in (_BUCKET, 'no-such-bucket'):
+        with pytest.raises(object_storage.StorageRefusedError):
+            _listed(reads, bucket, limit=5)
+
+
+def test_a_listing_page_that_is_no_list_of_names_is_a_fault(
+    storage: fake_storage.FakeStorage, reads: object_storage.CloudStorage
+) -> None:
+    _put_sets(storage, 1)
+    storage.listing_states_names = False
+    with pytest.raises(object_storage.StorageFaultError, match='no list of names'):
+        _listed(reads, _BUCKET, limit=5)
+
+
+def test_a_listing_page_larger_than_the_worker_reads_is_a_fault(
+    storage: fake_storage.FakeStorage, reads: object_storage.CloudStorage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    markers = _put_sets(storage, 4)
+    monkeypatch.setattr(object_storage, '_LISTING_PAGE_BYTES', len(markers[0]) * 2)
+    with pytest.raises(object_storage.StorageFaultError, match='larger than the worker reads'):
+        _listed(reads, _BUCKET, limit=5)
+
+
 def test_a_status_storage_asks_to_be_tried_again_after_is_tried_again(
     storage: fake_storage.FakeStorage, timed: object_storage.CloudStorage
 ) -> None:

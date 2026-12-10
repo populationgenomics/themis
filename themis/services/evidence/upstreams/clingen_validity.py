@@ -1,19 +1,19 @@
 """ClinGen Gene-Disease Validity: the gene's curated disease entities.
 
 The gene-validity CSV is parsed once from the reference-bucket dump and indexed by HGNC id.
-``lookup`` returns every curation the gene carries, one per row, plus the rows verbatim for ``raw``.
-It selects nothing: which curated entity a presentation belongs to is the analyst's call, made
-against the whole list.
+``lookup`` returns every curation the gene carries, one per row, plus the rows verbatim for ``raw``,
+at the release the table was parsed from. It selects nothing: which curated entity a presentation
+belongs to is the analyst's call, made against the whole list.
 """
 
 from __future__ import annotations
 
 import dataclasses
 
-from themis.services.evidence.upstreams import _clingen_download
+from themis.services.evidence.upstreams import _clingen_download, reference_table
 from themis.svcv4 import gene_disease_validity
 
-_SOURCE = 'ClinGen Gene Validity'
+SOURCE = 'ClinGen Gene Validity'
 
 _SYMBOL_COL = 'GENE SYMBOL'
 _HGNC_COL = 'GENE ID (HGNC)'
@@ -51,29 +51,29 @@ class ClinGenValidityResult:
         gene_symbol: The gene symbol the gene's first row records beside its HGNC id.
         curations: One per curated row: a (disease term, mode of inheritance) and its classification.
         raw: The curation rows verbatim, for the proto ``Struct``.
-        source: Provenance source label.
-        dataset_versions: The download's ``FILE CREATED`` date — the one release the curations rest on.
-        query: The lookup key (HGNC id).
     """
 
     gene_symbol: str
     curations: list[Curation]
     raw: dict[str, object]
-    source: str
-    dataset_versions: tuple[str, ...]
-    query: str
 
 
 class ClinGenValidity:
-    """The gene-validity table: HGNC id -> its ClinGen validity curations.
+    """The gene-validity table at one release: HGNC id -> its ClinGen validity curations.
 
     Parsed once via :meth:`from_bytes`; ``lookup`` is a synchronous in-memory query. A gene absent
-    from the table is a ``None`` result, never a fabricated classification.
+    from the table is a lookup that holds nothing, never a fabricated classification.
     """
 
-    def __init__(self, by_hgnc: dict[str, list[dict[str, str]]], dataset_versions: tuple[str, ...]) -> None:
+    def __init__(self, by_hgnc: dict[str, list[dict[str, str]]], release: str) -> None:
+        """Hold the parsed rows and the release they were read from.
+
+        Args:
+            by_hgnc: Each gene's curation rows, keyed by its HGNC id in upper case.
+            release: The download's ``FILE CREATED`` date: the one release every lookup rests on.
+        """
         self._by_hgnc = by_hgnc
-        self._dataset_versions = dataset_versions
+        self._release = release
 
     @classmethod
     def from_bytes(cls, data: bytes) -> ClinGenValidity:
@@ -86,18 +86,26 @@ class ClinGenValidity:
         by_hgnc: dict[str, list[dict[str, str]]] = {}
         for row in rows:
             by_hgnc.setdefault(row[_HGNC_COL].upper(), []).append(row)
-        return cls(by_hgnc, (file_created,))
+        return cls(by_hgnc, file_created)
 
-    def lookup(self, hgnc_id: str) -> ClinGenValidityResult | None:
-        """Return every validity curation the gene carries, or ``None`` if it carries none.
+    def lookup(self, hgnc_id: str) -> reference_table.Lookup[ClinGenValidityResult]:
+        """Read the table for one gene: every validity curation it carries, at the table's release.
 
         Args:
             hgnc_id: HGNC id (``HGNC:nnnn``, case-insensitive).
+
+        Returns:
+            The lookup, holding nothing where the table carries no curation of the gene.
 
         Raises:
             ValueError: If a row carries a classification outside the curated vocabulary (a stale
                 classification set, not a silent miss).
         """
+        return reference_table.Lookup(
+            held=self._held(hgnc_id), source=SOURCE, dataset_versions=(self._release,), query=hgnc_id
+        )
+
+    def _held(self, hgnc_id: str) -> ClinGenValidityResult | None:
         rows = self._by_hgnc.get(hgnc_id.upper())
         if not rows:
             return None
@@ -113,11 +121,4 @@ class ClinGenValidity:
                     classification_date=row[_CLASSIFICATION_DATE_COL],
                 )
             )
-        return ClinGenValidityResult(
-            gene_symbol=rows[0][_SYMBOL_COL],
-            curations=curations,
-            raw={'rows': rows},
-            source=_SOURCE,
-            dataset_versions=self._dataset_versions,
-            query=hgnc_id,
-        )
+        return ClinGenValidityResult(gene_symbol=rows[0][_SYMBOL_COL], curations=curations, raw={'rows': rows})

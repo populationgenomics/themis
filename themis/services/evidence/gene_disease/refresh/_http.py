@@ -20,7 +20,12 @@ _BACKOFF_BASE_SECONDS = 2.0
 
 
 async def request_with_retry(
-    client: httpx2.AsyncClient, method: str, url: str, *, headers: dict[str, str] | None = None
+    client: httpx2.AsyncClient,
+    method: str,
+    url: str,
+    *,
+    headers: dict[str, str] | None = None,
+    follow_redirects: bool | None = None,
 ) -> httpx2.Response:
     """Issue ``method url`` on ``client``, retrying 429/5xx and transient transport errors.
 
@@ -33,6 +38,8 @@ async def request_with_retry(
         method: The HTTP method (``GET``).
         url: The absolute request URL.
         headers: Optional request headers (e.g. ``If-None-Match``).
+        follow_redirects: Whether a redirect of this request is followed; ``None`` leaves that to
+            ``client``'s own setting. Without it a 3xx is returned like any other status.
 
     Returns:
         The first non-retryable response, or the response of the final attempt once the retry
@@ -41,12 +48,13 @@ async def request_with_retry(
     Raises:
         httpx2.TransportError: If every attempt fails with a transient transport error.
     """
+    redirects = httpx2.USE_CLIENT_DEFAULT if follow_redirects is None else follow_redirects
     for attempt in range(_MAX_ATTEMPTS - 1):
         try:
-            response = await client.request(method, url, headers=headers)
+            response = await client.request(method, url, headers=headers, follow_redirects=redirects)
             if response.status_code not in _RETRY_STATUS:
                 return response
         except httpx2.TransportError:
             pass  # a connect/read/protocol blip: retry on the same backoff, don't abort the run
         await asyncio.sleep(_BACKOFF_BASE_SECONDS * 2**attempt)
-    return await client.request(method, url, headers=headers)
+    return await client.request(method, url, headers=headers, follow_redirects=redirects)

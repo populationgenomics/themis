@@ -93,10 +93,12 @@ deposit tool re-runs over it and rebuilds whatever the bucket lost
 The **resources** bucket, `gs://cpg-themis-<env>-resources`, holds the reference data the Project's services and
 pipelines share: public upstream mirrors and the artifacts derived from them. One dataset per top-level prefix
 (`gs://<bucket>/<dataset>/...`) — `gene-disease/` for the dumps the weekly refresh job writes and the evidence service
-loads at startup — each with its own provenance and its own writer, who alone holds `objectAdmin` on the bucket. It is
-unversioned with soft delete at the GCS default: every object is re-derivable from a pinned upstream, so the cost of
-losing one is a re-run. Autoclass tiers to Nearline rather than Archive, because a cold read is on a service cold start
-or a fresh pipeline machine, where Archive retrieval fees would land on the critical path.
+loads at startup, `panelapp-australia/` for the PanelApp Australia snapshots the same job writes — each with its own
+provenance and its own writer, who alone holds `objectAdmin` on the bucket. It is unversioned with soft delete at the
+GCS default: nearly every object is re-derivable from a pinned upstream, so the cost of losing one is a re-run. The
+weekly PanelApp Australia snapshots are the exception: PanelApp serves its current state only, so a snapshot of an
+earlier week cannot be crawled again. Autoclass tiers to Nearline rather than Archive, because a cold read is on a
+service cold start or a fresh pipeline machine, where Archive retrieval fees would land on the critical path.
 
 The litcache **scratch** bucket, `gs://cpg-themis-<env>-litcache-scratch`, is the seed ingestion's working space:
 Dataflow's staging and temp files for every run, and a staged rehearsal's copied seed and output

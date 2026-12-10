@@ -17,7 +17,7 @@ from themis.rpc import gene_disease_pb2, gene_disease_pb2_grpc
 from themis.services.evidence.gene_disease import backend as gene_disease_backend
 from themis.services.evidence.gene_disease import servicer as servicer_mod
 from themis.services.evidence.tests import authz
-from themis.services.evidence.upstreams import clingen_dosage, clingen_validity, gencc, hgnc, panelapp
+from themis.services.evidence.upstreams import clingen_dosage, clingen_validity, gencc, hgnc
 
 
 def _backend(
@@ -28,21 +28,27 @@ def _backend(
 
 _FIXTURE_VAR = 'THEMIS_GENE_DISEASE_FIXTURE'
 _HGNC_RELEASE = '2026-01-01'
+# What a seeded answer states of the three reference tables, as every answer of the rpc does.
+_TABLE_RELEASES = [
+    {'source': 'ClinGen Gene Validity', 'dataset_versions': ['2026-01-01']},
+    {'source': 'GenCC', 'dataset_versions': ['2026-01-01']},
+    {'source': 'ClinGen Dosage Sensitivity', 'dataset_versions': ['2026-01-01']},
+]
 
 
 def _seeded_with_one_gene() -> gene_disease_backend.GeneDiseaseBackend:
     """The fixture adapter as an operator seeds it, through the seed document's own checks."""
-    seed = {'describe_gene': {'HGNC:1100': {'gene_symbol': 'SEEDED1', 'coverage': 'GENE_COVERAGE_ABSENT'}}}
+    seeded = {'gene_symbol': 'SEEDED1', 'coverage': 'GENE_COVERAGE_ABSENT', 'provenance': _TABLE_RELEASES}
+    seed = {'describe_gene': {'HGNC:1100': seeded}}
     return gene_disease_backend.fixture_backend_from_json(json.dumps(seed), var_name=_FIXTURE_VAR)
 
 
 def _live_with_one_gene() -> gene_disease_backend.GeneDiseaseBackend:
     """The live adapter over an HGNC set naming one gene, which no reference table curates."""
     tables = gene_disease_backend.ReferenceTables(
-        validity=clingen_validity.ClinGenValidity({}, ()),
-        dosage=clingen_dosage.ClinGenDosage({}, ()),
-        gencc=gencc.GenCC({}, ()),
-        panelapp=panelapp.PanelAppTable({}, '', ()),
+        validity=clingen_validity.ClinGenValidity({}, '2026-01-01'),
+        dosage=clingen_dosage.ClinGenDosage({}, '2026-01-01'),
+        gencc=gencc.GenCC({}, '2026-01-01'),
         hgnc=hgnc.HgncCompleteSet({'HGNC:1100': hgnc.ApprovedGene('APPROVED1', ())}, _HGNC_RELEASE),
     )
     return gene_disease_backend.LiveBackend(tables)
@@ -80,9 +86,58 @@ def test_gene_disease_is_keyed_by_hgnc_id() -> None:
 )
 def test_a_fixture_seed_that_names_no_gene_is_rejected(seeded: dict[str, str]) -> None:
     # The contract never answers with an empty gene_symbol, and the seed is the fixture's only source of one.
-    seed = {'describe_gene': {'HGNC:1100': seeded}}
+    seed = {'describe_gene': {'HGNC:1100': {**seeded, 'provenance': _TABLE_RELEASES}}}
     with pytest.raises(
         SystemExit, match=f"{_FIXTURE_VAR} section 'describe_gene' entry 'HGNC:1100' has no gene_symbol"
+    ):
+        gene_disease_backend.fixture_backend_from_json(json.dumps(seed), var_name=_FIXTURE_VAR)
+
+
+@pytest.mark.parametrize(
+    'provenance',
+    [
+        [],
+        [
+            {'source': 'ClinGen Gene Validity', 'dataset_versions': ['2026-03-03']},
+            {'source': 'ClinGen Dosage Sensitivity', 'dataset_versions': ['2026-04-04']},
+        ],
+        [
+            {'source': 'ClinGen Gene Validity', 'dataset_versions': ['2026-03-03']},
+            {'source': 'GenCC'},
+            {'source': 'ClinGen Dosage Sensitivity', 'dataset_versions': ['2026-04-04']},
+        ],
+        [
+            {'source': 'ClinGen Gene Validity', 'dataset_versions': ['2026-03-03']},
+            {'source': 'GenCC', 'dataset_versions': ['']},
+            {'source': 'ClinGen Dosage Sensitivity', 'dataset_versions': ['2026-04-04']},
+        ],
+        [
+            {'source': 'ClinGen Gene Validity', 'dataset_versions': ['2026-03-03']},
+            {'source': 'GenCC', 'dataset_versions': [' ']},
+            {'source': 'ClinGen Dosage Sensitivity', 'dataset_versions': ['2026-04-04']},
+        ],
+        [
+            {'source': 'ClinGen Gene Validity', 'dataset_versions': ['2026-03-03']},
+            {'source': 'GenCC', 'dataset_versions': ['2026-02-02', ' ']},
+            {'source': 'ClinGen Dosage Sensitivity', 'dataset_versions': ['2026-04-04']},
+        ],
+    ],
+    ids=[
+        'no_provenance',
+        'table_left_out',
+        'table_without_a_release',
+        'table_with_an_empty_release',
+        'table_with_a_release_of_one_space',
+        'table_with_a_blank_release_beside_a_stated_one',
+    ],
+)
+def test_a_fixture_seed_that_leaves_out_a_reference_tables_release_is_rejected(
+    provenance: list[dict[str, object]],
+) -> None:
+    # The contract states each table's release for every gene, and the seed is the fixture's only source of them.
+    seed = {'describe_gene': {'HGNC:1100': {'gene_symbol': 'SEEDED1', 'provenance': provenance}}}
+    with pytest.raises(
+        SystemExit, match=f"{_FIXTURE_VAR} section 'describe_gene' entry 'HGNC:1100' states no release of .*'GenCC'"
     ):
         gene_disease_backend.fixture_backend_from_json(json.dumps(seed), var_name=_FIXTURE_VAR)
 

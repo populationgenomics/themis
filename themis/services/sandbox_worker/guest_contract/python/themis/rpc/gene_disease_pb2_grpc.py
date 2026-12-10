@@ -45,7 +45,7 @@ class GeneDiseaseServicer:
     """Missing associated documentation comment in .proto file."""
 
     def DescribeGene(self, request, context):
-        """ClinGen validity/dosage + GenCC + PanelApp AU, keyed by HGNC id.
+        """ClinGen validity/dosage + GenCC, keyed by HGNC id.
         Lists every gene-disease record curated for the gene, on every disease term: one element per
         (source, MONDO term, the source's mode term) a curator asserts, with its label, its mode term
         verbatim, its mechanism narratives, its source, and each assertion the source states for it —
@@ -55,8 +55,7 @@ class GeneDiseaseServicer:
         the analyst's call (SM21), and the gate reads the validity of that entity, not the gene's (SM18).
         A gene the tables do not carry and a gene they carry with no validity assertion are distinct
         answers (`coverage`). The mode term and the mechanism narratives are per record, the
-        classification and the date per assertion; the haploinsufficiency score, the gain-of-function
-        veto and PanelApp's mode of inheritance are per gene.
+        classification and the date per assertion; the haploinsufficiency score is per gene.
         `gene_symbol` names the gene the answer is for and
         `previous_symbols` lists the symbols HGNC approved for it earlier that name no other gene.
         Check the symbol of the gene meant against both, since an id that names another gene answers

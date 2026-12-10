@@ -1,7 +1,7 @@
 """Test doubles for the worker's path to a Project's dataset.
 
 Storage is `fake_storage`'s stand-in for the JSON API, which the worker's own client reads: `put_objects` and
-`put_reference` fill it with the objects of a seeded dataset and of the reference genome, and `reading` serves it
+`put_reference` fill it with the objects of a seeded dataset and of the reference data, and `reading` serves it
 for a block. The auth service is a servicer that answers as a test tells it, or the real one over a token store a
 test states, and the sample metadata service is the real one behind its gate over a seeded fixture registry, all on
 loopback: the worker's clients meet real statuses. Every id and location is invented, and the toy dataset is the
@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
+import datetime
 import queue
 from collections.abc import Iterator, Mapping
 from typing import override
@@ -23,6 +24,7 @@ import grpc.aio
 from themis.clients.auth import interceptor as interceptor_mod
 from themis.clients.auth import session as session_mod
 from themis.common import authored_status
+from themis.reference_data import panelapp_australia_snapshot
 from themis.rpc import auth_pb2, auth_pb2_grpc, sample_metadata_pb2_grpc
 from themis.services.auth import acl_holder
 from themis.services.auth import servicer as auth_servicer_mod
@@ -43,7 +45,18 @@ STORAGE = TEMPLATE.storage_of(harness.PROJECT)
 RESOURCES_BUCKET = 'example-resources'
 REFERENCE = reference_genome.BROAD_HG38
 # The guest paths of the reference genome's two files.
-REFERENCE_GUEST_PATHS = [REFERENCE.guest_fasta, REFERENCE.guest_index]
+GENOME_GUEST_PATHS = [REFERENCE.guest_fasta, REFERENCE.guest_index]
+# The stamp of the one snapshot of PanelApp Australia that `put_reference` puts.
+SNAPSHOT_STAMP = panelapp_australia_snapshot.stamp(datetime.datetime(2024, 11, 18, 1, 42, tzinfo=datetime.UTC))
+# The guest paths of that snapshot's three files.
+SNAPSHOT_GUEST_PATHS = [
+    panelapp_australia_snapshot.guest_path(file_name) for file_name in panelapp_australia_snapshot.file_names()
+]
+# The guest paths of the reference data that every session reads.
+REFERENCE_GUEST_PATHS = [*GENOME_GUEST_PATHS, *SNAPSHOT_GUEST_PATHS]
+# What the reference data costs a session's start in requests to storage: one for the bucket, one that lists
+# the snapshots, and one for each file.
+REFERENCE_REQUESTS = 2 + len(REFERENCE_GUEST_PATHS)
 # A loopback port nothing listens on.
 UNREACHABLE = '127.0.0.1:1'
 # gRPC waits a second and more between two attempts to connect; a channel with these waits a tenth of one.
@@ -67,8 +80,27 @@ def put_objects(storage: fake_storage.FakeStorage, dataset: Mapping[str, object]
 
 
 def put_reference(storage: fake_storage.FakeStorage) -> None:
-    """Put the reference genome's two objects into the resources bucket, as the mirror holds them."""
+    """Put the reference data into the resources bucket, as the deployment's jobs leave it.
+
+    The reference genome's two objects are there as the mirror holds them, and one snapshot of PanelApp Australia
+    as the refresh job writes one, stamped `SNAPSHOT_STAMP`. Each object holds its own name.
+    """
     for name in (REFERENCE.fasta_object, REFERENCE.index_object):
+        storage.put(RESOURCES_BUCKET, name, name.encode())
+    put_snapshot(storage, SNAPSHOT_STAMP)
+
+
+def snapshot_objects(stamp: str) -> list[str]:
+    """The names of the three objects of the snapshot of PanelApp Australia stamped `stamp`, the manifest last."""
+    return [
+        panelapp_australia_snapshot.object_name(stamp, file_name)
+        for file_name in panelapp_australia_snapshot.file_names()
+    ]
+
+
+def put_snapshot(storage: fake_storage.FakeStorage, stamp: str) -> None:
+    """Put a whole snapshot of PanelApp Australia stamped `stamp` into the resources bucket."""
+    for name in snapshot_objects(stamp):
         storage.put(RESOURCES_BUCKET, name, name.encode())
 
 

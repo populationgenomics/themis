@@ -98,7 +98,7 @@ sandbox session                                   the execution, from the self-t
   sandbox.list_file_locations                     the call to sample metadata for the session's files
   sandbox.check_dataset_files                     one request to storage per file
   sandbox.probe_resources_bucket                  one request that shows the resources bucket can be read
-  sandbox.check_reference_files                   one request to storage per file of the reference data
+  sandbox.check_reference_files                   the snapshot listing, then one request per reference file
   sandbox.start_file_channel                      the file channel's process started, until it says that it serves
   sandbox.self_test_port_forward                  the self-test again, for the sandbox with the file channel's port
   sandbox.prove_file_channel                      one launch with the file channel's port, which reads one file

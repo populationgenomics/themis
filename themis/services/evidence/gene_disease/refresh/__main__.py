@@ -1,8 +1,9 @@
 """Weekly gene-disease reference refresh (``python -m themis.services.evidence.gene_disease.refresh``).
 
-Reads ``THEMIS_RESOURCES_BUCKET`` (fail-loud if unset), then fetches the GenCC / ClinGen / PanelApp
-upstreams and writes the four reference dumps to that bucket's gene-disease dataset. A Cloud Scheduler
-trigger runs the Cloud Run Job weekly (infra).
+Reads ``THEMIS_RESOURCES_BUCKET`` (fail-loud if unset), then fetches the GenCC and ClinGen downloads
+and writes them as the reference dumps of that bucket's gene-disease dataset, and writes a snapshot of
+all of PanelApp Australia under ``panelapp-australia/``. A Cloud Scheduler trigger runs the Cloud Run
+Job weekly (infra).
 """
 
 from __future__ import annotations
@@ -37,7 +38,15 @@ async def _run() -> None:
             report = await job.run(store, client=client)
     for outcome in report.raw_outcomes:
         _logger.info('refreshed %s: %s', outcome.object_name, 'written' if outcome.changed else 'unchanged (304)')
-    _logger.info('wrote %s with %d genes', report.panelapp_object, report.panelapp_gene_count)
+    snapshot = report.snapshot
+    _logger.info(
+        'wrote the snapshot %s with %d panels, %d entries and %d reviews; the reviews of %d gene entries are unknown',
+        snapshot.prefix,
+        snapshot.panel_count,
+        snapshot.entry_count,
+        snapshot.review_count,
+        snapshot.unknown_review_count,
+    )
 
 
 def main() -> None:

@@ -48,31 +48,31 @@ def _table() -> clingen_dosage.ClinGenDosage:
     ],
 )
 def test_haploinsufficiency_score_mapping(hgnc_id: str, expected: int) -> None:
-    result = _table().lookup(hgnc_id)
+    result = _table().lookup(hgnc_id).held
     assert result is not None
     assert result.haploinsufficiency_score == expected
 
 
 def test_provenance_and_query() -> None:
-    result = _table().lookup('HGNC:1100')  # BRCA1
-    assert result is not None
-    assert result.gene_symbol == 'BRCA1'
-    assert result.source == 'ClinGen Dosage Sensitivity'
-    assert result.dataset_versions == ('2026-07-24',)
-    assert result.query == 'HGNC:1100'
-    assert isinstance(result.raw['row'], dict)
+    lookup = _table().lookup('HGNC:1100')  # BRCA1
+    assert lookup.held is not None
+    assert lookup.held.gene_symbol == 'BRCA1'
+    assert lookup.source == 'ClinGen Dosage Sensitivity'
+    assert lookup.dataset_versions == ('2026-07-24',)
+    assert lookup.query == 'HGNC:1100'
+    assert isinstance(lookup.held.raw['row'], dict)
 
 
-def test_absent_gene_is_none_distinct_from_score_zero() -> None:
+def test_absent_gene_holds_nothing_distinct_from_score_zero() -> None:
     table = _table()
-    assert table.lookup('HGNC:404040') is None  # absent
-    zero = table.lookup('HGNC:20')  # AARS1: present, scored 0
+    assert table.lookup('HGNC:404040').held is None  # absent
+    zero = table.lookup('HGNC:20').held  # AARS1: present, scored 0
     assert zero is not None
     assert zero.haploinsufficiency_score == 0
 
 
 def test_case_insensitive() -> None:
-    result = _table().lookup('hgnc:1100')
+    result = _table().lookup('hgnc:1100').held
     assert result is not None
     assert result.gene_symbol == 'BRCA1'
     assert result.haploinsufficiency_score == 3
@@ -81,6 +81,14 @@ def test_case_insensitive() -> None:
 def test_missing_header_raises_value_error() -> None:
     with pytest.raises(ValueError, match='FILE CREATED'):
         clingen_dosage.ClinGenDosage.from_bytes(b'"junk"\n"row"\n')
+
+
+@pytest.mark.parametrize('line', ['FILE CREATED:', 'FILE CREATED: '])
+def test_a_download_whose_file_created_line_states_no_date_fails_the_load(line: str) -> None:
+    # The date is the release that every answer of DescribeGene states for the table.
+    body = _csv().replace(b'FILE CREATED: 2026-07-24', line.encode())
+    with pytest.raises(ValueError, match='gene-dosage download states no date on its FILE CREATED line'):
+        clingen_dosage.ClinGenDosage.from_bytes(body)
 
 
 @pytest.mark.parametrize('symbol', ['', ' '])

@@ -24,7 +24,10 @@ def _is_separator(row: list[str]) -> bool:
 def _file_created(rows: list[list[str]], download: str) -> str:
     for row in rows:
         if row and row[0].startswith(_FILE_CREATED_PREFIX):
-            return row[0][len(_FILE_CREATED_PREFIX) :].strip()
+            created = row[0][len(_FILE_CREATED_PREFIX) :].strip()
+            if not created:
+                raise ValueError(f'ClinGen {download} download states no date on its FILE CREATED line')
+            return created
     raise ValueError(f'ClinGen {download} download has no FILE CREATED line')
 
 
@@ -50,8 +53,9 @@ def parse(text: str, *, download: str) -> tuple[list[dict[str, str]], str]:
 
     Raises:
         ValueError: If the ``FILE CREATED`` line or the ``GENE SYMBOL`` header is
-            absent (an unexpected download shape, not a silent miss), or if a data row
-            has more or fewer fields than the header or records a blank gene symbol.
+            absent (an unexpected download shape, not a silent miss), if the
+            ``FILE CREATED`` line states no date, or if a data row has more or fewer
+            fields than the header or records a blank gene symbol.
     """
     reader = csv.reader(io.StringIO(text))
     # A quoted field can span lines: the number recorded is the row's last line.

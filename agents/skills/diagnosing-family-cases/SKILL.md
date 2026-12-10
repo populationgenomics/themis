@@ -65,6 +65,8 @@ says so.
   widgets.update('assets/case.binpb', lambda committed: case_overview_pb2.CaseOverview(phenotype_summary=summary))
   ```
 
+- `candidate_diagnoses.fill` sets the ids of a `CandidateDiagnoses` and fills in its facts, as its docstring describes
+  (`python3 -c 'from themis.agent import candidate_diagnoses; print(candidate_diagnoses.__doc__)'`).
 - The working document is `/workspace/working_document.md`. It draws the two records where a line reads
   `::embed[assets/case.binpb]` and nothing else, and the next `::embed[assets/candidates.binpb]` and nothing else.
 - Write the candidates record as soon as you hold one candidate that a curator should look at, write it again whenever

@@ -24,18 +24,13 @@ from themis.services.evidence.gene_disease import backend as gene_disease_backen
 from themis.services.evidence.gene_disease import interface
 from themis.services.evidence.gene_disease import servicer as servicer_mod
 from themis.services.evidence.tests import authz
-from themis.services.evidence.upstreams import (
-    clingen_dosage,
-    clingen_validity,
-    destinations,
-    gencc,
-    hgnc,
-    panelapp,
-)
+from themis.services.evidence.upstreams import clingen_dosage, clingen_validity, destinations, gencc, hgnc
 from tools.resources import manifest
 
 _FIXTURES = pathlib.Path(__file__).resolve().parents[2] / 'upstreams' / 'tests' / 'fixtures'
 _HGNC_VERSION = '2026-01-01'
+# The release of each table in a test that asserts on no release.
+_TABLE_RELEASE = '2026-01-01'
 # The ids the tests query. The default HGNC set approves each, as the deployed set does for a curated gene.
 _APPROVED = {'HGNC:1100': 'BRCA1', 'HGNC:2': 'GENE2', 'HGNC:3': 'GENE3', 'HGNC:9': 'GENE9'}
 # A set holding none of those ids: the state of a gene the tables carry before the pinned set does.
@@ -54,15 +49,13 @@ def _tables(
     validity: clingen_validity.ClinGenValidity | None = None,
     dosage: clingen_dosage.ClinGenDosage | None = None,
     gencc_table: gencc.GenCC | None = None,
-    panelapp_table: panelapp.PanelAppTable | None = None,
     hgnc_set: hgnc.HgncCompleteSet | None = None,
 ) -> gene_disease_backend.ReferenceTables:
     """The reference tables, each empty unless a seeded one is supplied, under an HGNC set."""
     return gene_disease_backend.ReferenceTables(
-        validity=validity or clingen_validity.ClinGenValidity({}, ()),
-        dosage=dosage or clingen_dosage.ClinGenDosage({}, ()),
-        gencc=gencc_table or gencc.GenCC({}, ()),
-        panelapp=panelapp_table or panelapp.PanelAppTable({}, '', ()),
+        validity=validity or clingen_validity.ClinGenValidity({}, _TABLE_RELEASE),
+        dosage=dosage or clingen_dosage.ClinGenDosage({}, _TABLE_RELEASE),
+        gencc=gencc_table or gencc.GenCC({}, _TABLE_RELEASE),
         hgnc=hgnc_set if hgnc_set is not None else _hgnc_set(_APPROVED),
     )
 
@@ -93,7 +86,13 @@ def _assertions(entity: gene_disease_pb2.CuratedEntity) -> list[tuple[str, str]]
 
 
 def _validity_table(
-    hgnc_id: str, classification: str, moi: str, *, mondo_id: str = _CURATED_TERM, gene_symbol: str = 'GENE'
+    hgnc_id: str,
+    classification: str,
+    moi: str,
+    *,
+    mondo_id: str = _CURATED_TERM,
+    gene_symbol: str = 'GENE',
+    release: str = _TABLE_RELEASE,
 ) -> clingen_validity.ClinGenValidity:
     row = {
         'GENE SYMBOL': gene_symbol,
@@ -104,7 +103,7 @@ def _validity_table(
         'CLASSIFICATION': classification,
         'CLASSIFICATION DATE': '2020-01-01T00:00:00.000Z',
     }
-    return clingen_validity.ClinGenValidity({hgnc_id.upper(): [row]}, ('2026-01-01',))
+    return clingen_validity.ClinGenValidity({hgnc_id.upper(): [row]}, release)
 
 
 def _gencc_table(
@@ -116,6 +115,7 @@ def _gencc_table(
     moi_curie: str = 'HP:0000006',
     moi_title: str = 'Autosomal dominant',
     gene_symbol: str = 'GENE',
+    release: str = _TABLE_RELEASE,
 ) -> gencc.GenCC:
     row = {
         'gene_curie': hgnc_id,
@@ -128,35 +128,14 @@ def _gencc_table(
         'submitter_title': 'ClinGen',
         'submitted_as_date': '2020-01-01 00:00:00',
         'submitted_as_notes': notes,
-        'submitted_run_date': '2026-01-01',
+        'submitted_run_date': release,
     }
-    return gencc.GenCC({hgnc_id.upper(): [row]}, ('2026-01-01',))
+    return gencc.GenCC({hgnc_id.upper(): [row]}, release)
 
 
 def _dosage_table(hgnc_id: str, label: str, *, gene_symbol: str = 'GENE') -> clingen_dosage.ClinGenDosage:
     row = {'GENE SYMBOL': gene_symbol, 'HGNC ID': hgnc_id, 'HAPLOINSUFFICIENCY': label}
-    return clingen_dosage.ClinGenDosage({hgnc_id.upper(): row}, ('2026-01-01',))
-
-
-def _panelapp_table(
-    hgnc_id: str,
-    *,
-    max_confidence: int,
-    moi: str = '',
-    mode_of_pathogenicity: str = '',
-    evaluations: tuple[str, ...] = (),
-    entries: list[dict[str, object]] | None = None,
-    gene_symbol: str = 'GENE',
-) -> panelapp.PanelAppTable:
-    entry = {
-        'gene_symbol': gene_symbol,
-        'max_confidence': max_confidence,
-        'mode_of_inheritance': moi,
-        'mode_of_pathogenicity': mode_of_pathogenicity,
-        'evaluations': list(evaluations),
-        'entries': entries if entries is not None else [{'confidence_level': str(max_confidence), 'publications': []}],
-    }
-    return panelapp.PanelAppTable({hgnc_id.upper(): entry}, 'Mendeliome, Incidentalome', ('2026-01-01',))
+    return clingen_dosage.ClinGenDosage({hgnc_id.upper(): row}, _TABLE_RELEASE)
 
 
 def _reference_blobs() -> dict[str, bytes]:
@@ -165,7 +144,6 @@ def _reference_blobs() -> dict[str, bytes]:
         gene_disease_backend._GENCC_OBJECT: (_FIXTURES / 'gencc.tsv').read_bytes(),
         gene_disease_backend._VALIDITY_OBJECT: (_FIXTURES / 'clingen_validity.csv').read_bytes(),
         gene_disease_backend._DOSAGE_OBJECT: (_FIXTURES / 'clingen_dosage.csv').read_bytes(),
-        gene_disease_backend._PANELAPP_OBJECT: (_FIXTURES / 'panelapp.json').read_bytes(),
         gene_disease_backend._HGNC_OBJECT: (_FIXTURES / 'hgnc_complete_set.tsv').read_bytes(),
     }
 
@@ -193,7 +171,6 @@ def test_gene_disease_returns_every_curated_entity_unreduced() -> None:
             validity=_validity_table('HGNC:1100', 'Moderate', 'AD'),
             gencc_table=_gencc_table('HGNC:1100', 'Strong'),
             dosage=_dosage_table('HGNC:1100', 'Sufficient Evidence for Haploinsufficiency'),
-            panelapp_table=_panelapp_table('HGNC:1100', max_confidence=3, moi='BIALLELIC'),
         ),
         gene_disease_pb2.DescribeGeneRequest(hgnc_id='HGNC:1100'),
     )
@@ -203,15 +180,12 @@ def test_gene_disease_returns_every_curated_entity_unreduced() -> None:
     ]
     assert resp.coverage == gene_disease_pb2.GENE_COVERAGE_CURATED
     assert resp.gene_scoped.haploinsufficiency_score == 3
-    assert resp.gene_scoped.mode_of_inheritance == 'BIALLELIC'
-    assert resp.raw['panelapp_max_confidence'] == 3
     assert resp.gene_symbol == 'BRCA1'
     assert [p.source for p in resp.provenance] == [
         'HGNC',
         'ClinGen Gene Validity',
         'GenCC',
         'ClinGen Dosage Sensitivity',
-        'PanelApp Australia',
     ]
 
 
@@ -235,7 +209,7 @@ def _validity_rows(
         }
         for (mondo_id, moi, classification), date in zip(curations, stated, strict=True)
     ]
-    return clingen_validity.ClinGenValidity({hgnc_id.upper(): rows}, ('2026-01-01',))
+    return clingen_validity.ClinGenValidity({hgnc_id.upper(): rows}, _TABLE_RELEASE)
 
 
 def _gencc_rows(
@@ -258,13 +232,13 @@ def _gencc_rows(
             'submitter_title': submitter,
             'submitted_as_date': date,
             'submitted_as_notes': notes,
-            'submitted_run_date': '2026-01-01',
+            'submitted_run_date': _TABLE_RELEASE,
         }
         for (mondo_id, moi_curie, moi_title, submitter, classification, notes), date in zip(
             rows_spec, stated, strict=True
         )
     ]
-    return gencc.GenCC({hgnc_id.upper(): rows}, ('2026-01-01',))
+    return gencc.GenCC({hgnc_id.upper(): rows}, _TABLE_RELEASE)
 
 
 def test_gene_disease_returns_the_records_on_every_term_the_gene_is_curated_under() -> None:
@@ -407,15 +381,52 @@ def test_gene_disease_tells_an_absent_gene_from_one_with_no_validity_assertion()
     assert not absent.gene_scoped.sources_holding_the_gene
     assert not absent.gene_scoped.HasField('haploinsufficiency_score')
     assert absent.raw.fields['clingen_dosage'].WhichOneof('kind') == 'null_value'
-    assert [p.source for p in absent.provenance] == ['HGNC']
 
     held = _describe(
-        _tables(panelapp_table=_panelapp_table('HGNC:9', max_confidence=3, moi='MONOALLELIC')),
+        _tables(dosage=_dosage_table('HGNC:9', 'Sufficient Evidence for Haploinsufficiency')),
         gene_disease_pb2.DescribeGeneRequest(hgnc_id='HGNC:9'),
     )
     assert held.coverage == gene_disease_pb2.GENE_COVERAGE_NO_VALIDITY_ASSERTION
     assert not held.entities
-    assert held.gene_scoped.sources_holding_the_gene == ['PanelApp Australia']
+    assert held.gene_scoped.sources_holding_the_gene == ['ClinGen Dosage Sensitivity']
+
+
+def test_gene_disease_states_the_release_of_a_table_that_does_not_carry_the_gene() -> None:
+    resp = _describe(
+        gene_disease_backend.ReferenceTables(
+            validity=_validity_table('HGNC:2', 'Definitive', 'AD', release='2026-03-03'),
+            gencc=_gencc_table('HGNC:1100', 'Strong', release='2026-02-02'),
+            dosage=clingen_dosage.ClinGenDosage({}, '2026-04-04'),
+            hgnc=hgnc.HgncCompleteSet({'HGNC:1100': hgnc.ApprovedGene('BRCA1', ())}, '2026-01-01'),
+        ),
+        gene_disease_pb2.DescribeGeneRequest(hgnc_id='HGNC:1100'),
+    )
+    assert resp.gene_scoped.sources_holding_the_gene == ['GenCC']
+    assert [(p.source, list(p.dataset_versions), p.query) for p in resp.provenance] == [
+        ('HGNC', ['2026-01-01'], 'HGNC:1100'),
+        ('ClinGen Gene Validity', ['2026-03-03'], 'HGNC:1100'),
+        ('GenCC', ['2026-02-02'], 'HGNC:1100'),
+        ('ClinGen Dosage Sensitivity', ['2026-04-04'], 'HGNC:1100'),
+    ]
+
+
+def test_gene_disease_states_every_tables_release_for_a_gene_no_table_carries() -> None:
+    resp = _describe(
+        gene_disease_backend.ReferenceTables(
+            validity=clingen_validity.ClinGenValidity({}, '2026-03-03'),
+            gencc=gencc.GenCC({}, '2026-02-02'),
+            dosage=clingen_dosage.ClinGenDosage({}, '2026-04-04'),
+            hgnc=hgnc.HgncCompleteSet({'HGNC:404040': hgnc.ApprovedGene('UNCURATED1', ())}, '2026-01-01'),
+        ),
+        gene_disease_pb2.DescribeGeneRequest(hgnc_id='HGNC:404040'),
+    )
+    assert resp.coverage == gene_disease_pb2.GENE_COVERAGE_ABSENT
+    assert [(p.source, list(p.dataset_versions)) for p in resp.provenance] == [
+        ('HGNC', ['2026-01-01']),
+        ('ClinGen Gene Validity', ['2026-03-03']),
+        ('GenCC', ['2026-02-02']),
+        ('ClinGen Dosage Sensitivity', ['2026-04-04']),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -433,12 +444,8 @@ def test_gene_disease_tells_an_absent_gene_from_one_with_no_validity_assertion()
             dosage=_dosage_table('HGNC:1100', 'No Evidence for Haploinsufficiency', gene_symbol='TABLE1'),
             hgnc_set=_hgnc_set(_ANOTHER_GENE),
         ),
-        _tables(
-            panelapp_table=_panelapp_table('HGNC:1100', max_confidence=3, gene_symbol='TABLE1'),
-            hgnc_set=_hgnc_set(_ANOTHER_GENE),
-        ),
     ],
-    ids=['clingen_validity', 'gencc', 'clingen_dosage', 'panelapp'],
+    ids=['clingen_validity', 'gencc', 'clingen_dosage'],
 )
 def test_gene_disease_names_a_gene_the_hgnc_set_lacks_from_whichever_table_carries_it(
     tables: gene_disease_backend.ReferenceTables,
@@ -459,7 +466,7 @@ def test_gene_disease_names_an_uncurated_gene_from_the_hgnc_set() -> None:
     )
     assert resp.coverage == gene_disease_pb2.GENE_COVERAGE_ABSENT
     assert resp.gene_symbol == 'UNCURATED1'
-    assert [(p.source, list(p.dataset_versions)) for p in resp.provenance] == [('HGNC', [_HGNC_VERSION])]
+    assert [list(p.dataset_versions) for p in resp.provenance if p.source == 'HGNC'] == [[_HGNC_VERSION]]
 
 
 def test_gene_disease_answers_a_renamed_gene_under_its_approved_symbol_with_its_previous_ones() -> None:
@@ -471,7 +478,7 @@ def test_gene_disease_answers_a_renamed_gene_under_its_approved_symbol_with_its_
     assert resp.gene_symbol == 'CURRENT1'
     assert resp.previous_symbols == ['FORMER1', 'FORMER0']
     assert resp.coverage == gene_disease_pb2.GENE_COVERAGE_CURATED
-    assert {p.source for p in resp.provenance} == {'HGNC', 'ClinGen Gene Validity'}
+    assert 'HGNC' in [p.source for p in resp.provenance]
     rows = resp.raw.fields['clingen_validity'].struct_value.fields['rows'].list_value.values
     assert rows[0].struct_value.fields['GENE SYMBOL'].string_value == 'FORMER1'
 
@@ -508,20 +515,21 @@ def test_gene_disease_reads_an_id_hgnc_holds_unapproved_as_one_the_set_lacks() -
         gene_disease_pb2.DescribeGeneRequest(hgnc_id='HGNC:2'),
     )
     assert held.gene_symbol == 'GENE'
-    assert [p.source for p in held.provenance] == ['ClinGen Dosage Sensitivity']
+    assert 'HGNC' not in [p.source for p in held.provenance]
 
 
 def test_gene_disease_takes_the_first_table_symbol_where_two_spell_it_differently() -> None:
     resp = _describe(
         _tables(
             validity=_validity_table('HGNC:1100', 'Definitive', 'AD', gene_symbol='CURRENT1'),
-            panelapp_table=_panelapp_table('HGNC:1100', max_confidence=3, gene_symbol='FORMER1'),
+            dosage=_dosage_table('HGNC:1100', 'No Evidence for Haploinsufficiency', gene_symbol='FORMER1'),
             hgnc_set=_hgnc_set(_ANOTHER_GENE),
         ),
         gene_disease_pb2.DescribeGeneRequest(hgnc_id='HGNC:1100'),
     )
     assert resp.gene_symbol == 'CURRENT1'
-    assert resp.raw.fields['panelapp'].struct_value.fields['gene_symbol'].string_value == 'FORMER1'
+    row = resp.raw.fields['clingen_dosage'].struct_value.fields['row'].struct_value
+    assert row.fields['GENE SYMBOL'].string_value == 'FORMER1'
 
 
 def test_gene_disease_dosage_zero_is_present_not_absent() -> None:
@@ -533,48 +541,15 @@ def test_gene_disease_dosage_zero_is_present_not_absent() -> None:
     assert resp.gene_scoped.haploinsufficiency_score == 0
 
 
-def test_gene_disease_panelapp_green_is_not_a_curated_entity() -> None:
+def test_gene_disease_carries_a_mechanism_narrative_on_the_entity_it_was_filed_under() -> None:
     resp = _describe(
-        _tables(
-            panelapp_table=_panelapp_table(
-                'HGNC:9', max_confidence=3, moi='MONOALLELIC', mode_of_pathogenicity='gain-of-function'
-            )
-        ),
-        gene_disease_pb2.DescribeGeneRequest(hgnc_id='HGNC:9'),
-    )
-    assert not resp.entities
-    assert resp.raw['panelapp_max_confidence'] == 3
-    assert resp.gene_scoped.mode_of_inheritance == 'MONOALLELIC'
-    assert resp.gene_scoped.mode_of_pathogenicity == 'gain-of-function'
-    assert [p.source for p in resp.provenance] == ['HGNC', 'PanelApp Australia']
-
-
-def test_gene_disease_scopes_mechanism_statements_to_what_they_are_about() -> None:
-    resp = _describe(
-        _tables(
-            gencc_table=_gencc_table('HGNC:1100', 'Definitive', notes='loss-of-function mechanism'),
-            panelapp_table=_panelapp_table(
-                'HGNC:1100',
-                max_confidence=3,
-                evaluations=('green: LoF', 'expert review'),
-                entries=[{'confidence_level': '3', 'publications': ['111', '222']}],
-            ),
-        ),
+        _tables(gencc_table=_gencc_table('HGNC:1100', 'Definitive', notes='loss-of-function mechanism')),
         gene_disease_pb2.DescribeGeneRequest(hgnc_id='HGNC:1100'),
     )
     entity_statements = [s for entity in resp.entities for s in entity.mechanism_statements]
     assert [(s.source, s.context, s.text) for s in entity_statements] == [
         ('GenCC', 'condition', 'loss-of-function mechanism')
     ]
-    panel_statements = resp.gene_scoped.mechanism_statements
-    assert [s.text for s in panel_statements] == ['green: LoF', 'expert review']
-    assert all(s.source == 'PanelApp Australia' for s in panel_statements)
-    assert all(s.context == 'Mendeliome, Incidentalome' for s in panel_statements)
-    panelapp_raw = resp.raw.fields['panelapp'].struct_value
-    assert 'entries' in panelapp_raw.fields
-    first_entry = panelapp_raw.fields['entries'].list_value.values[0].struct_value
-    publications = [value.string_value for value in first_entry.fields['publications'].list_value.values]
-    assert publications == ['111', '222']
 
 
 def test_gene_disease_answers_a_gene_carrying_a_mode_outside_the_framework() -> None:
@@ -620,7 +595,6 @@ def test_gene_disease_is_served_from_the_reference_dumps(
     assert {e.source for e in resp.entities} == {'ClinGen Gene Validity', 'GenCC'}
     assert all(e.mondo_id.startswith('MONDO:') for e in resp.entities)
     assert all(e.assertions for e in resp.entities)
-    assert resp.gene_scoped.mechanism_statements
 
 
 def test_create_fetches_the_resources_bucket_once(

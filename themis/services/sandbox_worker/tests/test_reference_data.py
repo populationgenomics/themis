@@ -1,7 +1,7 @@
 """The reference data of a session: what each resource is asked, and how the files it names become the map's.
 
-The resources here are stand-ins that a case states. The reference genome, the one resource the worker serves, has
-its own tests (`test_reference_genome.py`).
+The resources here are stand-ins that a case states. Each resource the worker serves has its own tests: the
+reference genome (`test_reference_genome.py`) and the snapshot of PanelApp Australia (`test_panelapp_australia.py`).
 """
 
 from __future__ import annotations
@@ -57,7 +57,7 @@ def _file(resource_id: str, name: str) -> reference_data.ReferenceFile:
 
 @pytest.fixture
 def storage() -> fake_storage.FakeStorage:
-    """Storage whose resources bucket holds the genome's two objects."""
+    """Storage whose resources bucket holds the reference data, the genome's two objects among it."""
     held = fake_storage.FakeStorage()
     dataset_fakes.put_reference(held)
     return held

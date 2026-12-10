@@ -2,7 +2,7 @@
 
 The full-text store is the source of truth for the literature-evidence layer —
 one GCS directory per paper (`docs/design/literature-evidence-layer.md`).
-The resources bucket holds the re-derivable reference data the Project shares.
+The resources bucket holds the reference data the Project shares, nearly all of it re-derivable.
 See `infra/README.md` (Storage) for each bucket's policy and naming.
 """
 
@@ -87,10 +87,12 @@ def resources_bucket(
     upstream mirrors and the artifacts derived from them — laid out one dataset per top-level
     prefix (`gs://<bucket>/<dataset>/...`), each dataset carrying its own provenance. Writes are
     granted at bucket level — each dataset has one writing job by convention, not by IAM: the
-    writers are this deployment's own automation and every object is re-derivable, so a misdirected
-    write is a bug to fix, not a boundary to defend. Its name carries the deployment's project, so
-    dev and prod never read each other's data. Unversioned: re-derivable objects need no history,
-    and the GCS-default soft delete covers an accidental deletion.
+    writers are this deployment's own automation and nearly every object is re-derivable, so a
+    misdirected write is a bug to fix, not a boundary to defend. Its name carries the deployment's
+    project, so dev and prod never read each other's data. Unversioned: re-derivable objects need
+    no history, and the GCS-default soft delete covers an accidental deletion. The exception is the
+    weekly PanelApp Australia snapshots under `panelapp-australia/`, which cannot be re-derived
+    because PanelApp serves its current state only.
     """
     return gcp.storage.Bucket(
         'themis-resources',

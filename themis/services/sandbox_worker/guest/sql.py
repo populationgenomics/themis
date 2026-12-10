@@ -35,6 +35,12 @@ statement.
 - ``connect`` names every table of every set, or it raises ``AnnotationTablesError``, which states the fault, and
   leaves no engine open. ``connect(name_tables=False)`` then opens the same engine with no view, for a query that
   reads a file by its address.
+- Where the session's files hold the PanelApp Australia snapshot, its two tables are the views
+  ``panelapp_australia.panels`` and ``panelapp_australia.entries``, and
+  ``/workspace/skills/reading-panelapp-australia/SKILL.md`` says what they do not show. In a session without the
+  snapshot, the schema ``panelapp_australia`` does not exist. Where ``connect`` cannot make one of the two views, it
+  raises ``PanelAppAustraliaTablesError``, which states the file, and leaves no engine open.
+  ``connect(name_tables=False)`` has no view of the snapshot either.
 """
 
 # Guest-side: shipped into the guest rootfs as `themis.agent.sql`. Why the limits, the lock and the views are as they
@@ -55,11 +61,12 @@ import re
 import shutil
 import tempfile
 import threading
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 
 import duckdb
 
 from themis.family_data import guest_paths
+from themis.reference_data import panelapp_australia_snapshot
 
 THREADS = 4
 # The engine reads both units as decimal: 2 * 10**9 bytes, reported as 1.8 GiB, and 10**9, reported as 953.6 MiB.
@@ -84,6 +91,10 @@ FILE_NAMES = '/files'
 # The port of the guest's loopback interface that the worker serves the file channel on. The worker states it for
 # itself (`file_channel.GUEST_PORT`), and no guest module imports the worker's.
 FILES_PORT = 7375
+
+# The schema that holds the views of the PanelApp Australia snapshot's tables. No set's schema has this name:
+# `schema_name` starts each of those with `family_`.
+PANELAPP_AUSTRALIA_SCHEMA = 'panelapp_australia'
 
 _DATA_ROOT = pathlib.PurePosixPath(guest_paths.ROOT)
 # How long the channel may leave a read of the names or of a manifest without an answer.
@@ -112,6 +123,19 @@ class AnnotationTablesError(Exception):
         )
 
 
+class PanelAppAustraliaTablesError(Exception):
+    """``connect`` cannot name a table of the PanelApp Australia snapshot. The message states the table's file."""
+
+    def __init__(self, fault: str, *, base: str) -> None:
+        super().__init__(
+            f'{fault}. connect() names both tables of the snapshot or leaves no engine open, and the '
+            "session's files are the same for the whole of a run: the fault lies in the snapshot that the "
+            f'deployment holds and stays for this run. {_WITHOUT_NAMES} opens the engine inside the same limits '
+            "with no table named, of the snapshot or of a family's set, and a query there reads a file by its "
+            f"address, which is {base} followed by the file's name."
+        )
+
+
 class _AnswerTooLargeError(OSError):
     """The file channel holds more under a name than ``_CHANNEL_ANSWER_LIMIT_BYTES``. The message states the name."""
 
@@ -132,18 +156,24 @@ def connect(*, name_tables: bool = True) -> duckdb.DuckDBPyConnection:
     the session has exactly one set, the same views exist under their plain names as well, so
     ``SELECT ... FROM variants`` reads that set's table. Where it has several sets, no plain name exists and
     ``SHOW TABLES`` lists nothing, so list the tables of every schema with ``SHOW ALL TABLES``. Where it has no
-    set, there is no view.
+    set, there is no view of an annotation table.
+
+    Where the session's files hold the PanelApp Australia snapshot, each of its two tables is a view over the
+    address of the table's file, ``panels`` and ``entries`` in the schema ``PANELAPP_AUSTRALIA_SCHEMA``, with any
+    number of sets and with none.
 
     Args:
         name_tables: With ``False``, the database has the same limits and the same locked configuration, and
             ``connect`` reads no manifest and makes no view, which leaves a query to read a file by its address
-            after ``AnnotationTablesError``. A process's database is opened with the names or without them, so
-            once it is open, a call that asks for the other raises ``RuntimeError``.
+            after ``AnnotationTablesError`` or ``PanelAppAustraliaTablesError``. A process's database is opened
+            with the names or without them, so once it is open, a call that asks for the other raises
+            ``RuntimeError``.
 
     Raises:
         OSError: ``SPILL_DIRECTORY`` cannot be created, emptied or written to, ``ENGINE_LOCK_DIRECTORY`` cannot
             be opened or locked, or the file channel does not give the names of the session's files or a set's
-            manifest, or gives a list of names that is too large or is not ASCII text. No database is opened.
+            manifest, gives a list of names that is too large or is not ASCII text, or lists the file of one
+            table of the PanelApp Australia snapshot without the file of the other. No database is opened.
         RuntimeError: Another process in the sandbox holds the engine, this process is a fork of the one that
             opened the database, or this process opened its database with the other value of ``name_tables``.
             No database is opened.
@@ -152,6 +182,8 @@ def connect(*, name_tables: bool = True) -> duckdb.DuckDBPyConnection:
             name, gives a name that a query would have to quote, that the engine has a view of its own under or
             that another entry gives, or names a file that is not among the set's files or is not Parquet. No
             database stays open.
+        PanelAppAustraliaTablesError: The engine cannot make a view over the file of a table of the PanelApp
+            Australia snapshot, as over one that is not Parquet. No database stays open.
         duckdb.IOException: The engine could not load the extension or read the file of a table. No database
             stays open.
     """
@@ -198,6 +230,31 @@ def manifests() -> dict[str, dict[str, object]]:
             )
         documents[_set_schema(directory, file_set_id)] = document
     return documents
+
+
+def panelapp_australia_manifest() -> dict[str, object] | None:
+    """The ``manifest.json`` of the PanelApp Australia snapshot, as JSON; ``None`` in a session without the snapshot.
+
+    Raises:
+        OSError: The file channel does not give the names of the session's files or the manifest, or gives a
+            manifest that is too large.
+        PanelAppAustraliaTablesError: The manifest is not a JSON object.
+    """
+    channel = _FileChannel(FILES_PORT)
+    manifest = panelapp_australia_snapshot.guest_path(panelapp_australia_snapshot.MANIFEST_FILE_NAME)
+    if manifest not in _session_file_names(channel):
+        return None
+    try:
+        document = json.loads(channel.read(manifest))
+    except (RecursionError, ValueError) as error:
+        raise PanelAppAustraliaTablesError(
+            f'the manifest {manifest} of the PanelApp Australia snapshot is not JSON ({error})', base=channel.base
+        ) from error
+    if not isinstance(document, dict):
+        raise PanelAppAustraliaTablesError(
+            f'the manifest {manifest} of the PanelApp Australia snapshot is not a JSON object', base=channel.base
+        )
+    return document
 
 
 def _in_a_name(path_safe_id: str) -> str:
@@ -370,17 +427,17 @@ class _TableSet:
     tables: tuple[_Table, ...]
 
 
-def _session_table_sets(channel: _FileChannel) -> list[_TableSet]:
-    """Every set of annotation tables among the session's files, read from its manifest.
+def _session_table_sets(channel: _FileChannel, names: Sequence[str]) -> list[_TableSet]:
+    """Every set of annotation tables among the session's files, which have the ``names``, read from its manifest.
 
     Raises:
         AnnotationTablesError: A set lies in a directory that is no family's, has no manifest, or has a manifest
             that is too large, is not JSON, lists no table or has an entry that does not name a table and a file
             of the set, or two sets would share a schema.
-        OSError: The channel does not give the names of the session's files or a manifest.
+        OSError: The channel does not give a manifest.
     """
     sets: list[_TableSet] = []
-    for (directory, file_set_id), file_names in sorted(_files_by_set(_session_file_names(channel)).items()):
+    for (directory, file_set_id), file_names in sorted(_files_by_set(names).items()):
         schema = _set_schema(directory, file_set_id)
         sets.append(_TableSet(schema, directory, _manifest_tables(channel, directory, file_names)))
     by_schema: dict[str, _TableSet] = {}
@@ -595,6 +652,63 @@ def _name_table(
             ) from error
 
 
+def _panelapp_australia_files(names: Collection[str]) -> dict[str, str]:
+    """The file of each table of the PanelApp Australia snapshot, by the table's name, where ``names`` hold it.
+
+    Returns:
+        The guest path of each of the snapshot's two tables, or nothing for a session without the snapshot.
+
+    Raises:
+        OSError: ``names`` hold the file of one table and not the file of the other, where the worker serves a
+            snapshot whole or not at all.
+    """
+    files = {
+        table: panelapp_australia_snapshot.guest_path(panelapp_australia_snapshot.table_file_name(table))
+        for table in panelapp_australia_snapshot.TABLES
+    }
+    listed = {table: file for table, file in files.items() if file in names}
+    if listed and len(listed) != len(files):
+        missing = ', '.join(sorted(set(files.values()) - set(listed.values())))
+        raise OSError(
+            f'the file channel lists {", ".join(sorted(listed.values()))} of the PanelApp Australia snapshot and '
+            f'not {missing}, and a session has the whole snapshot or none of it'
+        )
+    return listed
+
+
+def _name_panelapp_australia(engine: duckdb.DuckDBPyConnection, base: str, files: Mapping[str, str]) -> None:
+    """Make each table of the PanelApp Australia snapshot a view over the address of its file, in the snapshot's schema.
+
+    Args:
+        engine: The database's connection.
+        base: The address a file's name follows.
+        files: The guest path of each table's file, by the table's name; nothing makes no schema.
+
+    Raises:
+        PanelAppAustraliaTablesError: The engine cannot make a view over a table's file, as over one that is not
+            Parquet.
+        duckdb.IOException: The engine could not read a table's file.
+    """
+    if not files:
+        return
+    engine.execute(f'CREATE SCHEMA {PANELAPP_AUSTRALIA_SCHEMA}')
+    for table, file in files.items():
+        address = f'{base}{file}'.replace("'", "''")
+        try:
+            engine.execute(
+                f"CREATE VIEW {PANELAPP_AUSTRALIA_SCHEMA}.{table} AS SELECT * FROM read_parquet('{address}')"  # noqa: S608 - names of the snapshot's own module
+            )
+        except duckdb.IOException:
+            raise
+        except duckdb.Error as error:
+            reason = str(error).splitlines()[0]
+            raise PanelAppAustraliaTablesError(
+                f'table {table!r} of the PanelApp Australia snapshot has the file {file}, over which the engine '
+                f'cannot make a view ({reason})',
+                base=base,
+            ) from error
+
+
 def _read_through_the_channel(engine: duckdb.DuckDBPyConnection) -> None:
     """Have ``engine`` read a file at an HTTP address, on no more connections than ``FILE_CHANNEL_CONNECTIONS``.
 
@@ -619,7 +733,9 @@ def _open(*, name_tables: bool) -> duckdb.DuckDBPyConnection:
     # Every launch of a session's commands has the channel. Where nothing answers at its address, the read of the
     # names fails here, and without names the first query that reads a file fails in the engine.
     channel = _FileChannel(FILES_PORT)
-    table_sets = _session_table_sets(channel) if name_tables else []
+    names = _session_file_names(channel) if name_tables else []
+    table_sets = _session_table_sets(channel, names)
+    snapshot_files = _panelapp_australia_files(frozenset(names))
     SPILL_DIRECTORY.mkdir(parents=True, exist_ok=True)
     for left_behind in SPILL_DIRECTORY.iterdir():  # by a holder that was killed: one that exits removes its own
         if left_behind.is_dir() and not left_behind.is_symlink():
@@ -648,6 +764,7 @@ def _open(*, name_tables: bool) -> duckdb.DuckDBPyConnection:
         engine.execute("SET GLOBAL lambda_syntax = 'ENABLE_SINGLE_ARROW'")
         _read_through_the_channel(engine)
         _name_tables(engine, channel.base, table_sets)  # with the cache on: a view's making reads a footer
+        _name_panelapp_australia(engine, channel.base, snapshot_files)
         engine.execute('SET lock_configuration = true')  # last: it refuses every later SET, these included
     except BaseException:
         engine.close()

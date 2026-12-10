@@ -67,6 +67,18 @@ the workflow, which applies the migrations. Every step checks its own result fir
 stopped. The tool refuses a stack the deploy workflow has already updated, which is every environment past its first
 bring-up.
 
+The evidence service and the sandbox worker both depend on the first execution of `themis-gene-disease-refresh`, which
+otherwise runs weekly. The evidence service loads the gene-disease dumps when it starts, and fails its startup probe
+without them. The sandbox worker picks a PanelApp Australia snapshot from the resources bucket each time it starts work
+on a session, and no session can start while the bucket holds no snapshot: the worker's log then says that the bucket
+holds no snapshot of reference data `panelapp-australia`. An execution of the job succeeds only after it has written the
+dumps and a snapshot, so the tool's check for a succeeded execution covers both. In an environment whose bucket holds no
+snapshot, run the job once and wait for it:
+
+```sh
+gcloud run jobs execute themis-gene-disease-refresh --wait --region=australia-southeast1 --project=<project>
+```
+
 Before the run, every key the program reads must hold its real value except those
 [§3](#3-values-that-only-exist-after-the-first-up) lists: `preview` stops at the first `config.require*` the stack does
 not satisfy. These come from outside the repo:

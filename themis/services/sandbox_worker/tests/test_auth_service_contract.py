@@ -96,7 +96,7 @@ def test_a_stored_family_scope_maps_the_familys_files_and_its_launches_pass_the_
         served = _start(channel)
         guest, sandbox = _gated(channel)
         assert guest.run(_LAUNCH).ok
-    # The family's 27 files, and the reference genome's two with them.
+    # The family's 27 files, and the reference data with them.
     assert len(served.files) == 27 + len(dataset_fakes.REFERENCE_GUEST_PATHS)
     assert served.gate is not None
     assert sandbox.launches == 1
@@ -108,6 +108,7 @@ def test_a_stored_empty_scope_is_stated_as_one_and_maps_the_reference_data_alone
     dataset_fakes.put_reference(storage)
     with dataset_fakes.serving_auth_service(_stored(_EMPTY_SCOPE)) as channel:
         served = _start(channel, storage)
+    # The genome's two files and the three of the one snapshot of PanelApp Australia.
     assert set(served.files) == set(dataset_fakes.REFERENCE_GUEST_PATHS)
     assert served.gate is None
     assert all(f'/b/{dataset_fakes.RESOURCES_BUCKET}/' in asked.path for asked in storage.asked)

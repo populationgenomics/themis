@@ -1,12 +1,12 @@
 // gene_disease: the gene-disease validity curations of a gene as their sources state them, and the
-// gene-scoped signals, composed over ClinGen validity/dosage, GenCC and PanelApp.
+// gene-scoped signals, composed over ClinGen validity/dosage and GenCC.
 // Design: docs/design/evidence-interfaces.md.
 //
 // Modelled from:
-//   ClinGen Gene Validity, ClinGen Dosage, GenCC and PanelApp Australia (the reference tables the
-//     weekly refresh job writes): `CuratedEntity`, `ValidityAssertion`, `MechanismStatement` and
-//     `GeneScopedSignals` carry each source's own values — its classification string, its mode term,
-//     its notes, its haploinsufficiency score.
+//   ClinGen Gene Validity, ClinGen Dosage and GenCC (the reference tables the weekly refresh job
+//     writes): `CuratedEntity`, `ValidityAssertion`, `MechanismStatement` and `GeneScopedSignals`
+//     carry each source's own values — its classification string, its mode term, its notes, its
+//     haploinsufficiency score.
 //   HGNC complete set (the pinned copy in the reference mirror): `DescribeGeneResponse.gene_symbol`
 //     and `previous_symbols`.
 //   SVCv4 SM18 (the gene-disease-validity gate) and SM21 (the MDE): `GateLevel` is the ladder the gate
@@ -37,7 +37,7 @@ import type { JsonObject, Message } from "@bufbuild/protobuf";
  * Describes the file themis/rpc/gene_disease.proto.
  */
 export const file_themis_rpc_gene_disease: GenFile = /*@__PURE__*/
-  fileDesc("Ch10aGVtaXMvcnBjL2dlbmVfZGlzZWFzZS5wcm90bxIXdGhlbWlzLnJwYy5nZW5lX2Rpc2Vhc2UiSQoTRGVzY3JpYmVHZW5lUmVxdWVzdBIPCgdoZ25jX2lkGAEgASgJSgQIAhADSgQIAxAEUghtb25kb19pZFILaW5oZXJpdGFuY2Ui6QIKFERlc2NyaWJlR2VuZVJlc3BvbnNlEjgKCGVudGl0aWVzGAEgAygLMiYudGhlbWlzLnJwYy5nZW5lX2Rpc2Vhc2UuQ3VyYXRlZEVudGl0eRI/CgtnZW5lX3Njb3BlZBgDIAEoCzIqLnRoZW1pcy5ycGMuZ2VuZV9kaXNlYXNlLkdlbmVTY29wZWRTaWduYWxzEjcKCGNvdmVyYWdlGAQgASgOMiUudGhlbWlzLnJwYy5nZW5lX2Rpc2Vhc2UuR2VuZUNvdmVyYWdlEhMKC2dlbmVfc3ltYm9sGAUgASgJEhgKEHByZXZpb3VzX3N5bWJvbHMYBiADKAkSJAoDcmF3GA8gASgLMhcuZ29vZ2xlLnByb3RvYnVmLlN0cnVjdBI2Cgpwcm92ZW5hbmNlGBAgAygLMiIudGhlbWlzLmV2aWRlbmNlLm1vZGVscy5Qcm92ZW5hbmNlSgQIAhADUgpyZXNvbHV0aW9uIsQCCg1DdXJhdGVkRW50aXR5Eg4KBnNvdXJjZRgBIAEoCRIVCg1kaXNlYXNlX2xhYmVsGAIgASgJEhAKCG1vbmRvX2lkGAMgASgJEhgKEGluaGVyaXRhbmNlX3Rlcm0YBSABKAkSSQoUbWVjaGFuaXNtX3N0YXRlbWVudHMYCSADKAsyKy50aGVtaXMucnBjLmdlbmVfZGlzZWFzZS5NZWNoYW5pc21TdGF0ZW1lbnQSPgoKYXNzZXJ0aW9ucxgKIAMoCzIqLnRoZW1pcy5ycGMuZ2VuZV9kaXNlYXNlLlZhbGlkaXR5QXNzZXJ0aW9uSgQIBBAFSgQIBhAHSgQIBxAISgQICBAJUgtpbmhlcml0YW5jZVIXdmFsaWRpdHlfY2xhc3NpZmljYXRpb25SCmdhdGVfbGV2ZWxSC3N1Ym1pc3Npb25zIncKEVZhbGlkaXR5QXNzZXJ0aW9uEhEKCXN1Ym1pdHRlchgBIAEoCRIfChd2YWxpZGl0eV9jbGFzc2lmaWNhdGlvbhgCIAEoCRIWCg5hc3NlcnRpb25fZGF0ZRgDIAEoCRIWCg5tZWNoYW5pc21fbm90ZRgEIAEoCSKAAgoRR2VuZVNjb3BlZFNpZ25hbHMSJQoYaGFwbG9pbnN1ZmZpY2llbmN5X3Njb3JlGAEgASgFSACIAQESHQoVbW9kZV9vZl9wYXRob2dlbmljaXR5GAIgASgJEhsKE21vZGVfb2ZfaW5oZXJpdGFuY2UYAyABKAkSSQoUbWVjaGFuaXNtX3N0YXRlbWVudHMYBCADKAsyKy50aGVtaXMucnBjLmdlbmVfZGlzZWFzZS5NZWNoYW5pc21TdGF0ZW1lbnQSIAoYc291cmNlc19ob2xkaW5nX3RoZV9nZW5lGAUgAygJQhsKGV9oYXBsb2luc3VmZmljaWVuY3lfc2NvcmUiQwoSTWVjaGFuaXNtU3RhdGVtZW50Eg4KBnNvdXJjZRgBIAEoCRIPCgdjb250ZXh0GAIgASgJEgwKBHRleHQYAyABKAkq0AEKCUdhdGVMZXZlbBIaChZHQVRFX0xFVkVMX1VOU1BFQ0lGSUVEEAASGQoVR0FURV9MRVZFTF9ERUZJTklUSVZFEAESFQoRR0FURV9MRVZFTF9TVFJPTkcQAhIXChNHQVRFX0xFVkVMX01PREVSQVRFEAMSFgoSR0FURV9MRVZFTF9MSU1JVEVEEAQSIAocR0FURV9MRVZFTF9MRVNTX1RIQU5fTElNSVRFRBAFEiIKHkdBVEVfTEVWRUxfRElTUFVURURfT1JfUkVGVVRFRBAGKosBCgxHZW5lQ292ZXJhZ2USHQoZR0VORV9DT1ZFUkFHRV9VTlNQRUNJRklFRBAAEhkKFUdFTkVfQ09WRVJBR0VfQ1VSQVRFRBABEicKI0dFTkVfQ09WRVJBR0VfTk9fVkFMSURJVFlfQVNTRVJUSU9OEAISGAoUR0VORV9DT1ZFUkFHRV9BQlNFTlQQAzKBAQoLR2VuZURpc2Vhc2UScgoMRGVzY3JpYmVHZW5lEiwudGhlbWlzLnJwYy5nZW5lX2Rpc2Vhc2UuRGVzY3JpYmVHZW5lUmVxdWVzdBotLnRoZW1pcy5ycGMuZ2VuZV9kaXNlYXNlLkRlc2NyaWJlR2VuZVJlc3BvbnNlIgWitRgBA2IGcHJvdG8z", [file_google_protobuf_struct, file_themis_evidence_models_evidence, file_themis_rpc_sandbox_options]);
+  fileDesc("Ch10aGVtaXMvcnBjL2dlbmVfZGlzZWFzZS5wcm90bxIXdGhlbWlzLnJwYy5nZW5lX2Rpc2Vhc2UiSQoTRGVzY3JpYmVHZW5lUmVxdWVzdBIPCgdoZ25jX2lkGAEgASgJSgQIAhADSgQIAxAEUghtb25kb19pZFILaW5oZXJpdGFuY2Ui6QIKFERlc2NyaWJlR2VuZVJlc3BvbnNlEjgKCGVudGl0aWVzGAEgAygLMiYudGhlbWlzLnJwYy5nZW5lX2Rpc2Vhc2UuQ3VyYXRlZEVudGl0eRI/CgtnZW5lX3Njb3BlZBgDIAEoCzIqLnRoZW1pcy5ycGMuZ2VuZV9kaXNlYXNlLkdlbmVTY29wZWRTaWduYWxzEjcKCGNvdmVyYWdlGAQgASgOMiUudGhlbWlzLnJwYy5nZW5lX2Rpc2Vhc2UuR2VuZUNvdmVyYWdlEhMKC2dlbmVfc3ltYm9sGAUgASgJEhgKEHByZXZpb3VzX3N5bWJvbHMYBiADKAkSJAoDcmF3GA8gASgLMhcuZ29vZ2xlLnByb3RvYnVmLlN0cnVjdBI2Cgpwcm92ZW5hbmNlGBAgAygLMiIudGhlbWlzLmV2aWRlbmNlLm1vZGVscy5Qcm92ZW5hbmNlSgQIAhADUgpyZXNvbHV0aW9uIsQCCg1DdXJhdGVkRW50aXR5Eg4KBnNvdXJjZRgBIAEoCRIVCg1kaXNlYXNlX2xhYmVsGAIgASgJEhAKCG1vbmRvX2lkGAMgASgJEhgKEGluaGVyaXRhbmNlX3Rlcm0YBSABKAkSSQoUbWVjaGFuaXNtX3N0YXRlbWVudHMYCSADKAsyKy50aGVtaXMucnBjLmdlbmVfZGlzZWFzZS5NZWNoYW5pc21TdGF0ZW1lbnQSPgoKYXNzZXJ0aW9ucxgKIAMoCzIqLnRoZW1pcy5ycGMuZ2VuZV9kaXNlYXNlLlZhbGlkaXR5QXNzZXJ0aW9uSgQIBBAFSgQIBhAHSgQIBxAISgQICBAJUgtpbmhlcml0YW5jZVIXdmFsaWRpdHlfY2xhc3NpZmljYXRpb25SCmdhdGVfbGV2ZWxSC3N1Ym1pc3Npb25zIncKEVZhbGlkaXR5QXNzZXJ0aW9uEhEKCXN1Ym1pdHRlchgBIAEoCRIfChd2YWxpZGl0eV9jbGFzc2lmaWNhdGlvbhgCIAEoCRIWCg5hc3NlcnRpb25fZGF0ZRgDIAEoCRIWCg5tZWNoYW5pc21fbm90ZRgEIAEoCSLNAQoRR2VuZVNjb3BlZFNpZ25hbHMSJQoYaGFwbG9pbnN1ZmZpY2llbmN5X3Njb3JlGAEgASgFSACIAQESIAoYc291cmNlc19ob2xkaW5nX3RoZV9nZW5lGAUgAygJQhsKGV9oYXBsb2luc3VmZmljaWVuY3lfc2NvcmVKBAgCEANKBAgDEARKBAgEEAVSFW1vZGVfb2ZfcGF0aG9nZW5pY2l0eVITbW9kZV9vZl9pbmhlcml0YW5jZVIUbWVjaGFuaXNtX3N0YXRlbWVudHMiQwoSTWVjaGFuaXNtU3RhdGVtZW50Eg4KBnNvdXJjZRgBIAEoCRIPCgdjb250ZXh0GAIgASgJEgwKBHRleHQYAyABKAkq0AEKCUdhdGVMZXZlbBIaChZHQVRFX0xFVkVMX1VOU1BFQ0lGSUVEEAASGQoVR0FURV9MRVZFTF9ERUZJTklUSVZFEAESFQoRR0FURV9MRVZFTF9TVFJPTkcQAhIXChNHQVRFX0xFVkVMX01PREVSQVRFEAMSFgoSR0FURV9MRVZFTF9MSU1JVEVEEAQSIAocR0FURV9MRVZFTF9MRVNTX1RIQU5fTElNSVRFRBAFEiIKHkdBVEVfTEVWRUxfRElTUFVURURfT1JfUkVGVVRFRBAGKosBCgxHZW5lQ292ZXJhZ2USHQoZR0VORV9DT1ZFUkFHRV9VTlNQRUNJRklFRBAAEhkKFUdFTkVfQ09WRVJBR0VfQ1VSQVRFRBABEicKI0dFTkVfQ09WRVJBR0VfTk9fVkFMSURJVFlfQVNTRVJUSU9OEAISGAoUR0VORV9DT1ZFUkFHRV9BQlNFTlQQAzKBAQoLR2VuZURpc2Vhc2UScgoMRGVzY3JpYmVHZW5lEiwudGhlbWlzLnJwYy5nZW5lX2Rpc2Vhc2UuRGVzY3JpYmVHZW5lUmVxdWVzdBotLnRoZW1pcy5ycGMuZ2VuZV9kaXNlYXNlLkRlc2NyaWJlR2VuZVJlc3BvbnNlIgWitRgBA2IGcHJvdG8z", [file_google_protobuf_struct, file_themis_evidence_models_evidence, file_themis_rpc_sandbox_options]);
 
 /**
  * The gene to describe. The request names no disease, and the rpc matches none.
@@ -105,9 +105,9 @@ export type DescribeGeneResponse = Message<"themis.rpc.gene_disease.DescribeGene
    * `provenance` then carries an "HGNC" entry stating the set's version. Otherwise it is the
    * symbol the reference tables record beside the id: they are refreshed weekly and the set is
    * pinned, so a table can carry a gene the set does not hold yet. Where those tables spell it
-   * differently, it is the first's, in the order ClinGen validity, GenCC, ClinGen dosage,
-   * PanelApp. Each table's own spelling is in `raw`, and can be a previous symbol. Never empty: an
-   * id that names no gene is the rpc's NOT_FOUND.
+   * differently, it is the first's, in the order ClinGen validity, GenCC, ClinGen dosage. Each
+   * table's own spelling is in `raw`, and can be a previous symbol. Never empty: an id that names
+   * no gene is the rpc's NOT_FOUND.
    *
    * @generated from field: string gene_symbol = 5;
    */
@@ -130,14 +130,18 @@ export type DescribeGeneResponse = Message<"themis.rpc.gene_disease.DescribeGene
   previousSymbols: string[];
 
   /**
-   * the per-source rows (ClinGen, GenCC, each PanelApp panel)
+   * the per-source rows (ClinGen, GenCC)
    *
    * @generated from field: google.protobuf.Struct raw = 15;
    */
   raw?: JsonObject | undefined;
 
   /**
-   * one per contributing source
+   * One per source read for the answer. The three reference tables (ClinGen validity, GenCC, ClinGen
+   * dosage) are read for every gene, so each has an entry with its release whether or not it
+   * carries the gene: a table that carries nothing for the gene was still read at that release.
+   * `gene_scoped.sources_holding_the_gene` lists the tables that carry the gene. The "HGNC" entry
+   * is present only where the pinned complete set holds the id (see `gene_symbol`).
    *
    * @generated from field: repeated themis.evidence.models.Provenance provenance = 16;
    */
@@ -193,7 +197,6 @@ export type CuratedEntity = Message<"themis.rpc.gene_disease.CuratedEntity"> & {
 
   /**
    * The free-text mechanism narratives this entity's submitters supply (GenCC submitted_as_notes).
-   * Entity-scoped; PanelApp's panel-level comments are in gene_scoped.mechanism_statements.
    *
    * @generated from field: repeated themis.rpc.gene_disease.MechanismStatement mechanism_statements = 9;
    */
@@ -280,29 +283,6 @@ export type GeneScopedSignals = Message<"themis.rpc.gene_disease.GeneScopedSigna
   haploinsufficiencyScore?: number | undefined;
 
   /**
-   * PanelApp: populated only as a GoF/other exception flag; usually empty
-   *
-   * @generated from field: string mode_of_pathogenicity = 2;
-   */
-  modeOfPathogenicity: string;
-
-  /**
-   * PanelApp's panel-level mode ("MONOALLELIC", "BIALLELIC", …). Panel membership, not an entity's
-   * mode: each curated record states its source's in entities[].inheritance_term, and the two
-   * disagree on a gene with several MDEs.
-   *
-   * @generated from field: string mode_of_inheritance = 3;
-   */
-  modeOfInheritance: string;
-
-  /**
-   * PanelApp evaluation comments, per panel
-   *
-   * @generated from field: repeated themis.rpc.gene_disease.MechanismStatement mechanism_statements = 4;
-   */
-  mechanismStatements: MechanismStatement[];
-
-  /**
    * Which reference tables carry the gene at all, whether or not they assert validity: what separates
    * GENE_COVERAGE_NO_VALIDITY_ASSERTION from GENE_COVERAGE_ABSENT.
    *
@@ -325,21 +305,21 @@ export const GeneScopedSignalsSchema: GenMessage<GeneScopedSignals> = /*@__PURE_
  */
 export type MechanismStatement = Message<"themis.rpc.gene_disease.MechanismStatement"> & {
   /**
-   * "GenCC" on a CuratedEntity, "PanelApp Australia" on GeneScopedSignals
+   * "GenCC"
    *
    * @generated from field: string source = 1;
    */
   source: string;
 
   /**
-   * GenCC: the disease title the note was filed under; PanelApp: the panel name
+   * the disease title the note was filed under
    *
    * @generated from field: string context = 2;
    */
   context: string;
 
   /**
-   * the free-text mechanism narrative (GenCC submitted_as_notes / PanelApp evaluation comment)
+   * the free-text mechanism narrative (GenCC submitted_as_notes)
    *
    * @generated from field: string text = 3;
    */
@@ -456,7 +436,7 @@ export const GeneCoverageSchema: GenEnum<GeneCoverage> = /*@__PURE__*/
  */
 export const GeneDisease: GenService<{
   /**
-   * ClinGen validity/dosage + GenCC + PanelApp AU, keyed by HGNC id.
+   * ClinGen validity/dosage + GenCC, keyed by HGNC id.
    * Lists every gene-disease record curated for the gene, on every disease term: one element per
    * (source, MONDO term, the source's mode term) a curator asserts, with its label, its mode term
    * verbatim, its mechanism narratives, its source, and each assertion the source states for it —
@@ -466,8 +446,7 @@ export const GeneDisease: GenService<{
    * the analyst's call (SM21), and the gate reads the validity of that entity, not the gene's (SM18).
    * A gene the tables do not carry and a gene they carry with no validity assertion are distinct
    * answers (`coverage`). The mode term and the mechanism narratives are per record, the
-   * classification and the date per assertion; the haploinsufficiency score, the gain-of-function
-   * veto and PanelApp's mode of inheritance are per gene.
+   * classification and the date per assertion; the haploinsufficiency score is per gene.
    * `gene_symbol` names the gene the answer is for and
    * `previous_symbols` lists the symbols HGNC approved for it earlier that name no other gene.
    * Check the symbol of the gene meant against both, since an id that names another gene answers

@@ -2,8 +2,9 @@
 
 # Multi-stage build of the weekly gene-disease reference-refresh job. Build context is the repo ROOT
 # (deploy: `docker build -f themis/services/evidence/gene_disease/refresh.Dockerfile .`). Dependencies
-# come from the committed uv.lock via `uv sync --locked --group evidence` — httpx2 drives the upstream
-# fetches and google-cloud-storage the bucket writes (the serving deps ride along, unused by the job).
+# come from the committed uv.lock via `uv sync --locked --group gene_disease_refresh`: httpx2 drives the upstream
+# fetches, google-cloud-storage the bucket writes and duckdb the snapshot's Parquet files (the serving deps ride
+# along, unused by the job).
 # The Cloud Run Job injects THEMIS_RESOURCES_BUCKET; a missing value fails loud at startup.
 # A named stage rather than `COPY --from=<image>`: Dependabot updates images on FROM lines only.
 FROM ghcr.io/astral-sh/uv:0.13.6@sha256:af22a52f5eafef3d78e551599d405c02df61919d18028f0cea8eda93bc9986d0 AS uv
@@ -14,7 +15,7 @@ ENV PYTHONUNBUFFERED=1 \
 # its own; each image compiles its /app tree the same way after its last COPY.
 RUN python -m compileall -q /usr/local/lib/python3.13
 
-# build: install the locked evidence group into /app/.venv with a pinned uv. The root project is
+# build: install the locked gene_disease_refresh group into /app/.venv with a pinned uv. The root project is
 # virtual (no [build-system]), so uv sync installs deps only.
 FROM base AS build
 COPY --from=uv /uv /uvx /bin/
@@ -24,7 +25,7 @@ ENV UV_PYTHON_DOWNLOADS=0 \
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --locked --group evidence --python 3.13
+    uv sync --locked --group gene_disease_refresh --python 3.13
 
 FROM base AS runtime
 WORKDIR /app
@@ -37,6 +38,8 @@ ENV PATH="/app/.venv/bin:$PATH" \
 COPY themis/rpc ./themis/rpc
 COPY themis/evidence/models ./themis/evidence/models
 COPY themis/svcv4 ./themis/svcv4
+# The names the job writes a PanelApp Australia snapshot under, where the sandbox worker looks for one.
+COPY themis/reference_data/__init__.py themis/reference_data/panelapp_australia_snapshot.py ./themis/reference_data/
 COPY themis/services/evidence ./themis/services/evidence
 # -x skips the venv's site-packages, which uv compiled at install.
 RUN python -m compileall -q -x /site-packages/ /app

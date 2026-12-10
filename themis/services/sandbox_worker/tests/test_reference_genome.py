@@ -19,7 +19,7 @@ _BUCKET = dataset_fakes.RESOURCES_BUCKET
 
 @pytest.fixture
 def storage() -> fake_storage.FakeStorage:
-    """Storage whose resources bucket holds the genome's two objects."""
+    """Storage whose resources bucket holds the reference data, the genome's two objects among it."""
     held = fake_storage.FakeStorage()
     dataset_fakes.put_reference(held)
     return held

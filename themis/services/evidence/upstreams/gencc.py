@@ -4,7 +4,7 @@ The GenCC submissions export (one row per submitter assertion, columns already h
 ClinGen classification vocabulary) is parsed once from the reference-bucket dump and indexed by HGNC id
 (``gene_curie``). ``lookup`` groups a gene's submissions into the entities they assert about — one
 per (``disease_curie``, ``moi_curie``) — and returns every submitter's own assertion and mechanism
-note under each.
+note under each, at the release the export was parsed from.
 
 Nothing is reduced, across submitters or across entities. A third of GenCC's entities carry
 submitters that disagree, and which of them to rely on is the reader's judgement.
@@ -17,9 +17,10 @@ import dataclasses
 import io
 import sys
 
+from themis.services.evidence.upstreams import reference_table
 from themis.svcv4 import gene_disease_validity
 
-_SOURCE = 'GenCC'
+SOURCE = 'GenCC'
 
 _GENE_CURIE_COL = 'gene_curie'
 _GENE_SYMBOL_COL = 'gene_symbol'
@@ -94,18 +95,11 @@ class GenCCResult:
         gene_symbol: The gene symbol the gene's first submission records beside its HGNC id.
         entities: One per (disease term, mode of inheritance), in first-seen export order.
         raw: The submission rows verbatim, for the proto ``Struct``.
-        source: Provenance source label.
-        dataset_versions: The newest ``submitted_run_date`` in the export — the one release the
-            submissions rest on.
-        query: The lookup key (HGNC id).
     """
 
     gene_symbol: str
     entities: list[Entity]
     raw: dict[str, object]
-    source: str
-    dataset_versions: tuple[str, ...]
-    query: str
 
 
 def _entity(rows: list[dict[str, str]]) -> Entity:
@@ -132,15 +126,22 @@ def _entity(rows: list[dict[str, str]]) -> Entity:
 
 
 class GenCC:
-    """The GenCC submissions table: HGNC id -> its harmonised submissions.
+    """The GenCC submissions table at one release: HGNC id -> its harmonised submissions.
 
     Parsed once via :meth:`from_bytes`; ``lookup`` is a synchronous in-memory query. A gene absent
-    from the export is a ``None`` result, never a fabricated classification.
+    from the export is a lookup that holds nothing, never a fabricated classification.
     """
 
-    def __init__(self, by_hgnc: dict[str, list[dict[str, str]]], dataset_versions: tuple[str, ...]) -> None:
+    def __init__(self, by_hgnc: dict[str, list[dict[str, str]]], release: str) -> None:
+        """Hold the parsed rows and the release they were read from.
+
+        Args:
+            by_hgnc: Each gene's submission rows, keyed by its HGNC id in upper case.
+            release: The newest ``submitted_run_date`` in the export: the one release every lookup
+                rests on.
+        """
         self._by_hgnc = by_hgnc
-        self._dataset_versions = dataset_versions
+        self._release = release
 
     @classmethod
     def from_bytes(cls, data: bytes) -> GenCC:
@@ -150,8 +151,9 @@ class GenCC:
         read with the ``csv`` reader (which honours quoted multi-line fields), not by line-splitting.
 
         Raises:
-            ValueError: If the export is empty or a required column is absent, or if a submission
-                records a blank gene symbol.
+            ValueError: If the export is empty or a required column is absent, if a submission
+                records a blank gene symbol, or if no submission states a run date, which leaves
+                the export without a release.
         """
         csv.field_size_limit(sys.maxsize)  # notes are long quoted fields with embedded newlines
         reader = csv.DictReader(io.StringIO(data.decode('utf-8')), delimiter='\t')
@@ -167,18 +169,28 @@ class GenCC:
             newest_run = max(newest_run, row[_RUN_DATE_COL])
         if not by_hgnc:
             raise ValueError('GenCC export has no submission rows')
-        return cls(by_hgnc, (newest_run,))
+        if not newest_run.strip():
+            raise ValueError(f'GenCC export states no {_RUN_DATE_COL} on any submission, so nothing dates its release')
+        return cls(by_hgnc, newest_run)
 
-    def lookup(self, hgnc_id: str) -> GenCCResult | None:
-        """Return every entity the gene's submissions assert about, or ``None`` if it has none.
+    def lookup(self, hgnc_id: str) -> reference_table.Lookup[GenCCResult]:
+        """Read the export for one gene: every entity its submissions assert about, at the export's release.
 
         Args:
             hgnc_id: HGNC id (``HGNC:nnnn``, case-insensitive).
+
+        Returns:
+            The lookup, holding nothing where the export carries no submission about the gene.
 
         Raises:
             ValueError: If a row carries a classification outside the curated vocabulary (a stale
                 classification set, not a silent miss).
         """
+        return reference_table.Lookup(
+            held=self._held(hgnc_id), source=SOURCE, dataset_versions=(self._release,), query=hgnc_id
+        )
+
+    def _held(self, hgnc_id: str) -> GenCCResult | None:
         rows = self._by_hgnc.get(hgnc_id.upper())
         if not rows:
             return None
@@ -189,7 +201,4 @@ class GenCC:
             gene_symbol=rows[0][_GENE_SYMBOL_COL],
             entities=[_entity(group) for group in grouped.values()],
             raw={'rows': rows},
-            source=_SOURCE,
-            dataset_versions=self._dataset_versions,
-            query=hgnc_id,
         )

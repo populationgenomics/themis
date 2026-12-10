@@ -1,9 +1,10 @@
 """The worker's reads of Cloud Storage, made as the worker's own account.
 
-`CloudStorage` makes the three requests the worker has of storage, each one call of the JSON API: whether a bucket
-can be read at all (`require_readable`), which generation and size an object has (`pin`), and a read of a range of
-bytes of one generation of an object (`open`). A read names the generation, so it gives the bytes that generation
-has or fails: an object that was replaced since it was pinned is not read as its replacement.
+`CloudStorage` makes the four requests the worker has of storage, each a call of the JSON API: whether a bucket
+can be read at all (`require_readable`), which objects of a bucket have a name of a given form (`names`), which
+generation and size an object has (`pin`), and a read of a range of bytes of one generation of an object (`open`).
+A read names the generation, so it gives the bytes that generation has or fails: an object that was replaced since
+it was pinned is not read as its replacement.
 
 The requests go through google-auth's transport for urllib3, which attaches the account's token and renews it. The
 storage client library is not used: its download to a stream hands the body on in pieces of 8 KiB and keeps the
@@ -52,6 +53,13 @@ REQUEST_BUDGET_S = 90.0
 # How much the worker reads of an answer it has no further use for, so that the connection can carry the next
 # request. Storage's answers about an error, a bucket or an object's metadata are well under this.
 _ANSWER_REST_BYTES = 16 * 1024
+# The most names storage puts into one page of a listing, which is also what it puts there when asked for more.
+_LISTING_PAGE_NAMES = 1000
+# The most pages one listing asks for. Storage may end a page before it is full, so a listing of few names can
+# take more than one page, and a listing that storage never ends stops here.
+_LISTING_PAGES = 8
+# The most bytes the worker reads of one page: an object's name is at most 1024 bytes, written as JSON.
+_LISTING_PAGE_BYTES = 8 * 1024 * 1024
 
 _logger = logging.getLogger(__name__)
 
@@ -66,6 +74,13 @@ class ObjectNotFoundError(Exception):
 
 class StorageFaultError(Exception):
     """A request to storage failed in a way a later one might not, or the worker could not get its token for one.
+
+    The message holds no bucket and no object name.
+    """
+
+
+class ListingTooLongError(Exception):
+    """A listing matches more objects than its caller takes, or storage did not end it within the pages one asks for.
 
     The message holds no bucket and no object name.
     """
@@ -115,7 +130,8 @@ class CloudStorage:
             pool: The connections each request is made over.
             endpoint: The scheme and host of the JSON API.
             credentials: Whose token each request carries; `None` for storage that asks for none.
-            clock: The seconds that have passed, by which a request's budget is counted.
+            clock: The seconds that have passed, by which a request's budget is counted. A listing's deadline
+                is counted by `time.monotonic()` (`names`).
             sleep: Waits the given seconds before a further attempt.
         """
         self._pool = pool
@@ -152,6 +168,81 @@ class CloudStorage:
             if response.status == http.HTTPStatus.NOT_FOUND:
                 raise StorageRefusedError
             _require(response, http.HTTPStatus.OK)
+        finally:
+            _finish(response)
+
+    def names(self, bucket: str, *, prefix: str, glob: str, limit: int, deadline: float) -> list[str]:
+        """The names of the objects of `bucket` that start with `prefix` and that `glob` matches, in their order.
+
+        Storage answers a listing in pages, and each page is one request. The pages are asked for one after the
+        other until storage states no further one, so a listing costs as many requests as it has pages: one where
+        at most 1000 names match and storage fills its page. No page is asked for once `deadline` has passed. A
+        page that is under way then is not interrupted, and the listing ends when that request does.
+
+        Args:
+            bucket: The bucket to list.
+            prefix: What every name starts with, which keeps storage from matching the rest of the bucket.
+            glob: Storage's own pattern for a whole name, in which `*` stands for characters other than `/`.
+            limit: The most names the listing may come to.
+            deadline: The `time.monotonic()` reading from which the listing asks for no page. The caller's
+                checks count their deadline by that clock (`file_checks`), so the listing does too, whatever
+                clock the client was made with.
+
+        Raises:
+            ListingTooLongError: More than `limit` objects match, or storage had not ended the listing after
+                `_LISTING_PAGES` pages.
+            StorageRefusedError: Storage refuses the account, or holds no bucket under the name.
+            StorageFaultError: A request failed otherwise, or a page is too large or is no list of names.
+            TimeoutError: `deadline` passed before storage ended the listing.
+        """
+        url = f'{self._endpoint}/storage/v1/b/{_quoted(bucket)}/o'
+        names: list[str] = []
+        page_token: str | None = None
+        for _ in range(_LISTING_PAGES):
+            if time.monotonic() >= deadline:
+                raise TimeoutError('a listing had not ended by its deadline')
+            query = {
+                'prefix': prefix,
+                'matchGlob': glob,
+                # One name past the limit shows that the limit is passed, and no page has to hold more.
+                'maxResults': str(min(_LISTING_PAGE_NAMES, limit + 1 - len(names))),
+                'fields': 'items/name,nextPageToken',
+            }
+            if page_token is not None:
+                query['pageToken'] = page_token
+            page_names, page_token = self._listing_page(url, query)
+            names += page_names
+            if len(names) > limit:
+                raise ListingTooLongError(f'a listing matches more than the {limit} objects its caller takes')
+            if page_token is None:
+                return names
+        raise ListingTooLongError(f'storage had not ended a listing after {_LISTING_PAGES} pages')
+
+    def _listing_page(self, url: str, query: Mapping[str, str]) -> tuple[list[str], str | None]:
+        """One page of a listing: its names, and the token of the page after it where storage states one.
+
+        Raises:
+            StorageRefusedError: Storage refuses the account, or holds no bucket under the name.
+            StorageFaultError: The request failed otherwise, or its answer is too large or is no list of names.
+        """
+        response = self._get(url, query, {})
+        try:
+            if response.status == http.HTTPStatus.NOT_FOUND:
+                raise StorageRefusedError
+            _require(response, http.HTTPStatus.OK)
+            try:
+                body = response.read(_LISTING_PAGE_BYTES + 1)
+                if len(body) > _LISTING_PAGE_BYTES:
+                    raise StorageFaultError('storage answered a listing with a page larger than the worker reads')
+                page = json.loads(body)
+                # A page without a match has no `items`, and the last page has no `nextPageToken`.
+                names = [item['name'] for item in page.get('items', [])]
+                token = page.get('nextPageToken')
+            except (urllib3.exceptions.HTTPError, ValueError, KeyError, TypeError, AttributeError) as error:
+                raise StorageFaultError("storage's answer to a listing is no list of names") from error
+            if not all(isinstance(name, str) for name in names) or not isinstance(token, str | None):
+                raise StorageFaultError("storage's answer to a listing is no list of names")
+            return names, token
         finally:
             _finish(response)
 

@@ -39,7 +39,7 @@ Manual steps around the Pulumi-managed sandbox (self-hosted-sandbox.md). The inf
    `themis:anthropicSkillIds`, keyed by its directory:
 
    ```sh
-   for SKILL in classifying-sequence-variants diagnosing-family-cases; do
+   for SKILL in classifying-sequence-variants diagnosing-family-cases reading-panelapp-australia; do
      SKILL_ID=$(uv run --group agents python -m tools.agents create-skill "agents/skills/$SKILL")
      (cd infra && pulumi config set --stack dev --path "themis:anthropicSkillIds.$SKILL" "$SKILL_ID")
    done

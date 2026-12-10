@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 from collections.abc import Iterator
 
@@ -14,6 +15,7 @@ from themis.services.sandbox_worker.tests import dataset_fakes, fake_storage
 _STORAGE = dataset_fakes.STORAGE
 _CRAM = '/data/f-7/s-712/s-712.cram'
 _CRAI = '/data/f-7/s-712/s-712.cram.crai'
+_WAIT_S = 10  # a request that was not let go fails a test this way, never by hanging the suite
 
 
 @pytest.fixture
@@ -253,3 +255,42 @@ def test_checks_that_run_past_their_deadline_are_a_fault(
         )
     with pytest.raises(TimeoutError, match='deadline'):
         file_checks.require_readable(reads, _STORAGE.name, deadline=time.monotonic() - 1)
+
+
+def test_a_listing_abandoned_at_its_deadline_asks_for_no_further_page(
+    storage: fake_storage.FakeStorage, reads: object_storage.CloudStorage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    storage.put(_STORAGE.name, 'sets/0001/done.json')
+    storage.listing_ends = False
+    given_up = threading.Event()
+    ended = threading.Event()
+    names = object_storage.CloudStorage.names
+
+    def answer_once_given_up() -> None:
+        given_up.wait(_WAIT_S)
+
+    storage.on_request = answer_once_given_up
+
+    def watched(
+        client: object_storage.CloudStorage, bucket: str, *, prefix: str, glob: str, limit: int, deadline: float
+    ) -> list[str]:
+        try:
+            return names(client, bucket, prefix=prefix, glob=glob, limit=limit, deadline=deadline)
+        finally:
+            ended.set()
+
+    monkeypatch.setattr(object_storage.CloudStorage, 'names', watched)
+    try:
+        with pytest.raises(TimeoutError, match='deadline'):
+            file_checks.listed(
+                reads,
+                _STORAGE.name,
+                prefix='sets/',
+                glob='sets/*/done.json',
+                limit=5,
+                deadline=time.monotonic() + 0.2,
+            )
+    finally:
+        given_up.set()
+    assert ended.wait(_WAIT_S)
+    assert len(storage.asked) <= 1

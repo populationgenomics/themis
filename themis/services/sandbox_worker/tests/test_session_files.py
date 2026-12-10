@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
+import datetime
 import enum
 import functools
 import logging
@@ -21,6 +22,7 @@ from typing import override
 import grpc
 import pytest
 
+from themis.reference_data import panelapp_australia_snapshot
 from themis.rpc import auth_pb2
 from themis.services.sample_metadata import backend as backend_mod
 from themis.services.sample_metadata import fixture, metamist
@@ -30,6 +32,7 @@ from themis.services.sandbox_worker import (
     file_checks,
     launch_gate,
     object_storage,
+    panelapp_australia,
     reference_data,
     session_files,
     session_scope,
@@ -39,6 +42,13 @@ from themis.services.sandbox_worker.tests import dataset_fakes, fake_storage
 # How long a stalling service takes, well past the deadline a test gives the worker's call. A call without its
 # deadline would wait this long and then succeed.
 _STALL_S = 5.0
+# Stamps of snapshots of PanelApp Australia either side of the one `dataset_fakes.put_reference` puts.
+_AN_EARLIER_STAMP = panelapp_australia_snapshot.stamp(
+    panelapp_australia_snapshot.parse_stamp(dataset_fakes.SNAPSHOT_STAMP) - datetime.timedelta(days=7)
+)
+_A_LATER_STAMP = panelapp_australia_snapshot.stamp(
+    panelapp_australia_snapshot.parse_stamp(dataset_fakes.SNAPSHOT_STAMP) + datetime.timedelta(days=1)
+)
 
 
 class _NoAnswerBackend(harness.FilesOnlyBackend):
@@ -127,7 +137,7 @@ class _Scene:
         auth: What `ResolveSession` answers.
         dataset: The seeded dataset of Project `ds-a`.
         backend: The registry adapter; `None` builds the fixture one over `dataset`.
-        storage: Storage, holding an object for every file the toy dataset registers and the reference genome's two.
+        storage: Storage, holding an object for every file the toy dataset registers and the reference data.
         auth_reached: When the worker's channel to the auth service gets its connection.
         sample_metadata_reached: The same for the sample metadata service.
         auth_stall_s: Seconds the auth service waits before it answers.
@@ -240,7 +250,7 @@ def _start(scene: _Scene) -> _Started:
 
 
 def _dataset_files(served: session_files.SessionFiles) -> dict[str, object_storage.PinnedObject]:
-    """The dataset's part of the file map: every file but the reference genome's."""
+    """The dataset's part of the file map: every file but the reference data's."""
     return {
         guest_path: pinned
         for guest_path, pinned in served.files.items()
@@ -288,7 +298,7 @@ def test_each_file_is_mapped_at_the_generation_storage_held_when_the_execution_s
 def test_every_scopes_map_holds_the_reference_genome_under_its_fixed_names(session: auth_pb2.SessionContext) -> None:
     # The genome is no family's and no Project's, so no scope decides whether a session reads it.
     started = _start(_Scene(auth=session))
-    genome, index = (started.served.files[guest_path] for guest_path in dataset_fakes.REFERENCE_GUEST_PATHS)
+    genome, index = (started.served.files[guest_path] for guest_path in dataset_fakes.GENOME_GUEST_PATHS)
     # Each is one object of the resources bucket, under the name the mirror gives it.
     assert (genome.bucket, genome.name) == (dataset_fakes.RESOURCES_BUCKET, dataset_fakes.REFERENCE.fasta_object)
     assert (index.bucket, index.name) == (dataset_fakes.RESOURCES_BUCKET, dataset_fakes.REFERENCE.index_object)
@@ -349,13 +359,31 @@ def test_a_resources_bucket_that_refuses_the_account_is_a_fault_where_no_resourc
         _start(scene)
 
 
-def test_the_map_holds_two_objects_of_the_resources_bucket_and_nothing_else_of_it() -> None:
-    # The bucket holds every reference mirror and build of the deployment.
+def test_the_map_holds_the_objects_of_the_reference_data_and_nothing_else_of_the_resources_bucket() -> None:
+    # The bucket holds every reference mirror and build of the deployment, and every earlier snapshot.
     scene = _Scene()
     scene.storage.put(dataset_fakes.RESOURCES_BUCKET, 'reference/another/genome.fa', b'another assembly')
+    dataset_fakes.put_snapshot(scene.storage, _AN_EARLIER_STAMP)
     started = _start(scene)
     of_the_bucket = [p.name for p in started.served.files.values() if p.bucket == dataset_fakes.RESOURCES_BUCKET]
-    assert sorted(of_the_bucket) == sorted([dataset_fakes.REFERENCE.fasta_object, dataset_fakes.REFERENCE.index_object])
+    assert sorted(of_the_bucket) == sorted(
+        [
+            dataset_fakes.REFERENCE.fasta_object,
+            dataset_fakes.REFERENCE.index_object,
+            *dataset_fakes.snapshot_objects(dataset_fakes.SNAPSHOT_STAMP),
+        ]
+    )
+
+
+@pytest.mark.parametrize('scope', [('f-7',), ()], ids=['a family scope', 'the empty scope'])
+def test_every_session_reads_the_newest_snapshot_of_panelapp_that_the_bucket_holds(scope: tuple[str, ...]) -> None:
+    scene = _Scene(auth=harness.family_session(*scope))
+    dataset_fakes.put_snapshot(scene.storage, _AN_EARLIER_STAMP)
+    dataset_fakes.put_snapshot(scene.storage, _A_LATER_STAMP)
+    started = _start(scene)
+    assert set(started.served.files) - set(_dataset_files(started.served)) == set(dataset_fakes.REFERENCE_GUEST_PATHS)
+    of_the_snapshot = [started.served.files[guest_path].name for guest_path in dataset_fakes.SNAPSHOT_GUEST_PATHS]
+    assert of_the_snapshot == dataset_fakes.snapshot_objects(_A_LATER_STAMP)
 
 
 def test_the_empty_scope_maps_the_reference_data_alone_and_asks_neither_the_registry_nor_a_projects_storage(
@@ -370,8 +398,9 @@ def test_the_empty_scope_maps_the_reference_data_alone_and_asks_neither_the_regi
     assert started.served.gate is None
     assert scene.registry_asked == []
     assert scene.asked_of(dataset_fakes.STORAGE.name) == []
-    # What the start costs every session in requests to storage: one for the bucket, and one for each file.
-    assert len(scene.storage.asked) == 1 + len(dataset_fakes.REFERENCE_GUEST_PATHS)
+    # What the start costs every session in requests to storage: one for the bucket, one that lists the
+    # snapshots of PanelApp Australia, and one for each file.
+    assert len(scene.storage.asked) == dataset_fakes.REFERENCE_REQUESTS
     assert scene.asked_of(dataset_fakes.RESOURCES_BUCKET) == scene.storage.asked
     assert started.auth.calls == 1
     assert "the session's data scope names no family" in caplog.text
@@ -631,9 +660,15 @@ def _without_the_resources_bucket(scene: _Scene) -> None:
     dataset_fakes.put_objects(scene.storage, harness.toy_dataset())
 
 
+def _without_a_snapshot(scene: _Scene) -> None:
+    for name in dataset_fakes.snapshot_objects(dataset_fakes.SNAPSHOT_STAMP):
+        scene.storage.remove(dataset_fakes.RESOURCES_BUCKET, name)
+
+
 _PROJECT_STORAGE = dataset_fakes.STORAGE.name
 _RESOURCES = dataset_fakes.RESOURCES_BUCKET
 _REFERENCE = dataset_fakes.REFERENCE
+_PANELS_OBJECT, _ENTRIES_OBJECT, _MANIFEST_OBJECT = dataset_fakes.snapshot_objects(dataset_fakes.SNAPSHOT_STAMP)
 
 # Each failure at the start, with what makes it happen and the outcome it has to have.
 _FAILURES: dict[str, tuple[Callable[[_Scene], None], _Verdict | _Fault]] = {
@@ -712,6 +747,18 @@ _FAILURES: dict[str, tuple[Callable[[_Scene], None], _Verdict | _Fault]] = {
     ),
     "The resources bucket lacks the index of the reference genome's FASTA": (
         _storage(lambda storage: storage.remove(_RESOURCES, _REFERENCE.index_object)),
+        _Fault(reference_data.ReferenceFaultError),
+    ),
+    'The resources bucket holds no snapshot of PanelApp Australia': (
+        _without_a_snapshot,
+        _Fault(reference_data.ReferenceFaultError),
+    ),
+    "The resources bucket lacks a table's file of the snapshot of PanelApp Australia": (
+        _storage(lambda storage: storage.remove(_RESOURCES, _ENTRIES_OBJECT)),
+        _Fault(reference_data.ReferenceFaultError),
+    ),
+    'The resources bucket holds a manifest of PanelApp Australia under a prefix that is no stamp': (
+        _storage(lambda storage: storage.put(_RESOURCES, _MANIFEST_OBJECT.replace('T', ' '))),
         _Fault(reference_data.ReferenceFaultError),
     ),
     'The resources bucket refuses the sandbox account': (
@@ -880,18 +927,23 @@ def test_a_status_other_than_unavailable_is_the_fault_after_the_one_attempt(
 
 
 @pytest.mark.parametrize(
-    'lacking',
-    [dataset_fakes.REFERENCE.fasta_object, dataset_fakes.REFERENCE.index_object],
-    ids=['the FASTA', 'its index'],
+    ('lacking', 'resource_id'),
+    [
+        (dataset_fakes.REFERENCE.fasta_object, dataset_fakes.REFERENCE.id),
+        (dataset_fakes.REFERENCE.index_object, dataset_fakes.REFERENCE.id),
+        (_PANELS_OBJECT, panelapp_australia.SNAPSHOT.id),
+        (_ENTRIES_OBJECT, panelapp_australia.SNAPSHOT.id),
+    ],
+    ids=['the FASTA', 'its index', "the snapshot's panels", "the snapshot's entries"],
 )
-def test_a_missing_file_of_the_reference_genome_is_named_to_the_operator(lacking: str) -> None:
+def test_a_missing_file_of_the_reference_data_is_named_to_the_operator(lacking: str, resource_id: str) -> None:
     scene = _Scene()
     scene.storage.remove(_RESOURCES, lacking)
     with pytest.raises(reference_data.ReferenceFaultError, match='it exists in that storage') as fault:
         _start(scene)
-    # The object's name is the tracked manifest's, and tells whoever reads the log what the mirror lacks.
+    # The object's name tells whoever reads the log what the mirror, or the snapshot under a manifest, lacks.
     assert lacking in str(fault.value)
-    assert dataset_fakes.REFERENCE.id in str(fault.value)
+    assert repr(resource_id) in str(fault.value)
 
 
 def test_a_verdict_on_the_stored_record_repeats_nothing_the_auth_service_said() -> None:

@@ -464,8 +464,9 @@ grants.ServiceInvoker(
     target='auth',
 )
 # The weekly reference-refresh job fetches the GenCC / ClinGen / PanelApp upstreams (public) and writes the
-# reference dumps the gene_disease live backend reads. No VPC access — only public upstreams and GCS — and
-# its own SA is the only one that may replace or delete objects in the resources bucket.
+# GenCC and ClinGen dumps the gene_disease live backend reads, and a snapshot of PanelApp Australia. It has no
+# VPC access (only public upstreams and GCS), and its own SA is the only one that may replace or delete
+# objects in the resources bucket.
 gene_disease_refresh_sa = gcp.serviceaccount.Account(
     'themis-gene-disease-refresh-runtime',
     project=project,
@@ -477,8 +478,10 @@ gene_disease_refresh_alert = alerts.JobAlert(
     job_name='themis-gene-disease-refresh',
     title='the gene-disease refresh',
     meaning=(
-        'The evidence service stays on the previous GenCC, ClinGen and PanelApp dumps until a run succeeds; the next '
-        'scheduled run can be up to a week away.'
+        'No PanelApp Australia snapshot of this run is complete. Agent sessions go on reading the newest earlier '
+        'snapshot. While the bucket holds no snapshot at all, no session can start. If the run failed before it '
+        'wrote the GenCC and ClinGen dumps, which it writes first, the evidence service also stays on the previous '
+        'dumps until a run succeeds; the next scheduled run can be up to a week away.'
     ),
     steps=["Fix the cause the log names, then run it again with Execute on the Job's page."],
     max_retries=1,
@@ -492,8 +495,8 @@ gene_disease_refresh_job = gcp.cloudrunv2.Job(
     template=gcp.cloudrunv2.JobTemplateArgs(
         template=gcp.cloudrunv2.JobTemplateTemplateArgs(
             service_account=gene_disease_refresh_sa.email,
-            # The first full-Mendeliome PanelApp crawl is slow; sized well above it, not Cloud Run's short
-            # default.
+            # A run crawls all of PanelApp Australia, one request per gene entry, so the timeout is far above
+            # Cloud Run's short default.
             timeout='7200s',
             max_retries=gene_disease_refresh_alert.max_retries,
             containers=[

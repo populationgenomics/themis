@@ -61,16 +61,16 @@ def _entity(result: gencc.GenCCResult, disease_curie: str) -> gencc.Entity:
 
 
 def test_lookup_carries_the_source_stamp() -> None:
-    result = _table().lookup('HGNC:1100')
-    assert result is not None
-    assert result.gene_symbol == 'BRCA1'
-    assert result.source == 'GenCC'
-    assert result.dataset_versions  # newest submitted_run_date
-    assert result.query == 'HGNC:1100'
+    lookup = _table().lookup('HGNC:1100')
+    assert lookup.held is not None
+    assert lookup.held.gene_symbol == 'BRCA1'
+    assert lookup.source == 'GenCC'
+    assert lookup.dataset_versions == ('2026-02-22',)  # newest submitted_run_date
+    assert lookup.query == 'HGNC:1100'
 
 
 def test_every_submission_lands_on_exactly_one_entity() -> None:
-    result = _table().lookup('HGNC:1100')
+    result = _table().lookup('HGNC:1100').held
     assert result is not None
     rows = result.raw['rows']
     assert isinstance(rows, list)
@@ -80,7 +80,7 @@ def test_every_submission_lands_on_exactly_one_entity() -> None:
 
 
 def test_disagreeing_submitters_each_keep_their_own_classification() -> None:
-    result = _table().lookup('HGNC:1100')
+    result = _table().lookup('HGNC:1100').held
     assert result is not None
     entity = _entity(result, 'MONDO:0011450')  # one submitter says Definitive, another Strong
     assert {s.classification for s in entity.submissions} == {'Definitive', 'Strong'}
@@ -95,7 +95,7 @@ def test_the_same_term_under_two_modes_is_two_entities() -> None:
             _row('MONDO:1', _AR, 'Limited', 'Submitter Y'),
         )
     )
-    result = table.lookup('HGNC:9999')
+    result = table.lookup('HGNC:9999').held
     assert result is not None
     assert {(e.disease_curie, e.moi_curie, e.submissions[0].classification) for e in result.entities} == {
         ('MONDO:1', _AD, 'Definitive'),
@@ -112,7 +112,7 @@ def test_submissions_on_one_entity_stay_in_export_order_whatever_their_strength(
             _row('MONDO:1', _AD, 'Supportive', 'Submitter Z'),
         )
     )
-    result = table.lookup('HGNC:9999')
+    result = table.lookup('HGNC:9999').held
     assert result is not None
     [entity] = result.entities
     assert [(s.submitter, s.classification) for s in entity.submissions] == [
@@ -131,7 +131,7 @@ def test_a_submission_keeps_the_date_its_submitter_states_in_the_form_it_is_writ
             _row('MONDO:1', _AD, 'Supportive', 'Submitter Z', date='2021-09-14'),
         )
     )
-    result = table.lookup('HGNC:9999')
+    result = table.lookup('HGNC:9999').held
     assert result is not None
     [entity] = result.entities
     assert [(s.submitter, s.submitted_as_date) for s in entity.submissions] == [
@@ -142,7 +142,7 @@ def test_a_submission_keeps_the_date_its_submitter_states_in_the_form_it_is_writ
 
 
 def test_mechanism_notes_ride_with_the_submission_that_carries_them() -> None:
-    result = _table().lookup('HGNC:1100')
+    result = _table().lookup('HGNC:1100').held
     assert result is not None
     entity = _entity(result, 'MONDO:0700268')
     noted = [s for s in entity.submissions if s.mechanism_note]
@@ -153,12 +153,12 @@ def test_mechanism_notes_ride_with_the_submission_that_carries_them() -> None:
     assert not any(s.mechanism_note for s in _entity(result, 'MONDO:0054748').submissions)
 
 
-def test_absent_gene_is_none() -> None:
-    assert _table().lookup('HGNC:404040') is None
+def test_absent_gene_holds_nothing() -> None:
+    assert _table().lookup('HGNC:404040').held is None
 
 
 def test_case_insensitive() -> None:
-    result = _table().lookup('hgnc:1100')
+    result = _table().lookup('hgnc:1100').held
     assert result is not None
     assert result.gene_symbol == 'BRCA1'
     assert _entity(result, 'MONDO:0011450').submissions
@@ -187,6 +187,15 @@ def test_a_submission_recording_no_gene_symbol_fails_the_load(symbol: str) -> No
     row = dict(zip(_REQUIRED, _row('MONDO:1', _AD, 'Definitive', 'Ambry'), strict=True))
     row['gene_symbol'] = symbol
     with pytest.raises(ValueError, match='no gene symbol for HGNC:9999'):
+        gencc.GenCC.from_bytes(_tsv(_REQUIRED, list(row.values())))
+
+
+@pytest.mark.parametrize('run_date', ['', ' '])
+def test_an_export_whose_submissions_state_no_run_date_fails_the_load(run_date: str) -> None:
+    # The newest run date is the release that every answer of DescribeGene states for GenCC.
+    row = dict(zip(_REQUIRED, _row('MONDO:1', _AD, 'Definitive', 'Ambry'), strict=True))
+    row['submitted_run_date'] = run_date
+    with pytest.raises(ValueError, match='states no submitted_run_date on any submission'):
         gencc.GenCC.from_bytes(_tsv(_REQUIRED, list(row.values())))
 
 

@@ -1,10 +1,11 @@
 """A stand-in for Cloud Storage's JSON API on loopback, for the worker's reads of storage.
 
-`FakeStorage` answers the three requests `object_storage.CloudStorage` makes: the list that shows a bucket is
-readable, an object's metadata, and a ranged read of one generation of an object. A bucket keeps one generation of
-an object, as a bucket without versioning does, so a read that names a replaced generation finds nothing. A test
-states what the buckets hold, replaces or removes an object, and reads off what the worker asked: every request with
-its headers, and how many reads are in progress.
+`FakeStorage` answers the four requests `object_storage.CloudStorage` makes: the list that shows a bucket is
+readable, a listing of the names under a prefix that a pattern matches, an object's metadata, and a ranged read of
+one generation of an object. Of storage's pattern language it reads `*`, for characters other than `/`, and `**`,
+for any characters. A bucket keeps one generation of an object, as a bucket without versioning does, so a read that
+names a replaced generation finds nothing. A test states what the buckets hold, replaces or removes an object, and
+reads off what the worker asked: every request with its headers, and how many reads are in progress.
 
 `FakeCredentials` is an account for the requests to carry a token of, which a test can keep from being renewed.
 
@@ -103,6 +104,9 @@ class FakeStorage:
         release: Ends the wait of the reads `hold` holds.
         pace_s: Seconds a read waits after each piece of 64 KiB.
         truncate_at: A read ends its response after this many bytes of the body, short of the length it stated.
+        listing_page_names: The most names a page of a listing holds, also where the request asks for more.
+        listing_ends: Unset, every page of a listing states a page after it, as a listing that never ends does.
+        listing_states_names: Unset, a listing states each object's id where its name belongs.
     """
 
     def __init__(self) -> None:
@@ -125,6 +129,9 @@ class FakeStorage:
         self.release = threading.Event()
         self.pace_s = 0.0
         self.truncate_at: int | None = None
+        self.listing_page_names = 1000
+        self.listing_ends = True
+        self.listing_states_names = True
 
     def create_bucket(self, bucket: str) -> None:
         """Have a bucket of that name, empty until an object is put."""
@@ -203,8 +210,26 @@ class FakeStorage:
     def _list(
         self, handler: http.server.BaseHTTPRequestHandler, query: dict[str, str], headers: dict[str, str], bucket: str
     ) -> None:
-        del query, headers, bucket
-        _send_json(handler, http.HTTPStatus.OK, {'kind': 'storage#objects'})
+        del headers
+        matches = _glob(query['matchGlob']) if 'matchGlob' in query else None
+        with self._lock:
+            names = sorted(
+                name
+                for of_bucket, name in self._objects
+                if of_bucket == bucket
+                and name.startswith(query.get('prefix', ''))
+                and (matches is None or matches.fullmatch(name))
+            )
+        # A page's token is the last name of the page before it.
+        after = query.get('pageToken')
+        left = names if after is None else [name for name in names if name > after]
+        page = left[: min(int(query.get('maxResults', '1000')), self.listing_page_names)]
+        body: dict[str, object] = {'kind': 'storage#objects'}
+        if page:
+            body['items'] = [{'name' if self.listing_states_names else 'id': name} for name in page]
+        if not self.listing_ends or len(page) < len(left):
+            body['nextPageToken'] = page[-1] if page else (after or '')
+        _send_json(handler, http.HTTPStatus.OK, body)
 
     def _metadata(
         self,
@@ -279,6 +304,12 @@ class FakeStorage:
         finally:
             with self._lock:
                 self.reading -= 1
+
+
+def _glob(pattern: str) -> re.Pattern[str]:
+    """`pattern` as a regular expression over a whole object name: `**` any characters, `*` any but `/`."""
+    parts = re.split(r'(\*\*|\*)', pattern)
+    return re.compile(''.join({'**': '.*', '*': '[^/]*'}.get(part, re.escape(part)) for part in parts))
 
 
 def _peer_closed(handler: http.server.BaseHTTPRequestHandler) -> bool:

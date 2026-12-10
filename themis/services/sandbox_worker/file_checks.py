@@ -8,7 +8,8 @@ and every read of the execution is of that generation (`file_channel`).
 
 Storage is asked about an object only once its file has passed the checks that need no storage, so no object
 outside the storage of the session's Project is asked about. `pinned` is the part that asks storage, for objects
-of any bucket. The files of the reference data pass it too (`reference_data`).
+of any bucket. The files of the reference data pass it too (`reference_data`), and `listed` is how a resource of
+the reference data looks for its objects.
 """
 
 from __future__ import annotations
@@ -147,6 +148,22 @@ def require_readable(reads: object_storage.CloudStorage, bucket: str, *, deadlin
     """
     with _made([functools.partial(reads.require_readable, bucket)]) as (request,):
         _answer(request, deadline)
+
+
+def listed(
+    reads: object_storage.CloudStorage, bucket: str, *, prefix: str, glob: str, limit: int, deadline: float
+) -> list[str]:
+    """The names of the objects of `bucket` under `prefix` that `glob` matches, as `reads` lists them by `deadline`.
+
+    Raises:
+        object_storage.ListingTooLongError: More than `limit` objects match, or storage did not end the listing.
+        object_storage.StorageRefusedError: Storage refuses the account, or holds no bucket under the name.
+        object_storage.StorageFaultError: Storage could not answer.
+        TimeoutError: The listing was not done by `deadline`. It asks for no further page.
+    """
+    listing = functools.partial(reads.names, bucket, prefix=prefix, glob=glob, limit=limit, deadline=deadline)
+    with _made([listing]) as (request,):
+        return _answer(request, deadline)
 
 
 def pinned(

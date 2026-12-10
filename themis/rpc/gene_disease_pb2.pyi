@@ -91,18 +91,12 @@ class ValidityAssertion(_message.Message):
     def __init__(self, submitter: _Optional[str] = ..., validity_classification: _Optional[str] = ..., assertion_date: _Optional[str] = ..., mechanism_note: _Optional[str] = ...) -> None: ...
 
 class GeneScopedSignals(_message.Message):
-    __slots__ = ("haploinsufficiency_score", "mode_of_pathogenicity", "mode_of_inheritance", "mechanism_statements", "sources_holding_the_gene")
+    __slots__ = ("haploinsufficiency_score", "sources_holding_the_gene")
     HAPLOINSUFFICIENCY_SCORE_FIELD_NUMBER: _ClassVar[int]
-    MODE_OF_PATHOGENICITY_FIELD_NUMBER: _ClassVar[int]
-    MODE_OF_INHERITANCE_FIELD_NUMBER: _ClassVar[int]
-    MECHANISM_STATEMENTS_FIELD_NUMBER: _ClassVar[int]
     SOURCES_HOLDING_THE_GENE_FIELD_NUMBER: _ClassVar[int]
     haploinsufficiency_score: int
-    mode_of_pathogenicity: str
-    mode_of_inheritance: str
-    mechanism_statements: _containers.RepeatedCompositeFieldContainer[MechanismStatement]
     sources_holding_the_gene: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, haploinsufficiency_score: _Optional[int] = ..., mode_of_pathogenicity: _Optional[str] = ..., mode_of_inheritance: _Optional[str] = ..., mechanism_statements: _Optional[_Iterable[_Union[MechanismStatement, _Mapping]]] = ..., sources_holding_the_gene: _Optional[_Iterable[str]] = ...) -> None: ...
+    def __init__(self, haploinsufficiency_score: _Optional[int] = ..., sources_holding_the_gene: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class MechanismStatement(_message.Message):
     __slots__ = ("source", "context", "text")

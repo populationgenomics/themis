@@ -15,10 +15,14 @@ storage, on a port of this machine's loopback. The channel lists no file unless 
 (``session``). A set is served under the names the guest layout gives its files, so the helper finds it as it would
 in the guest. The engine loads its ``httpfs`` extension whenever it is opened, so a test that opens it is gated on
 the extension's file (``conftest.require_httpfs_extension``), and a test that opens none runs without it.
+
+A snapshot of PanelApp Australia is served as the refresh job writes one: its two Parquet files come from the job's
+own crawl of a stand-in for PanelApp's API and from the job's own writer, under the guest paths the worker serves.
 """
 
 from __future__ import annotations
 
+import asyncio
 import concurrent.futures
 import contextlib
 import http
@@ -36,10 +40,14 @@ import threading
 from collections.abc import Callable, Iterator, Sequence
 
 import duckdb
+import httpx2
 import pytest
 
 from themis.family_data import guest_paths
+from themis.reference_data import panelapp_australia_snapshot
 from themis.rpc import sample_metadata_pb2
+from themis.services.evidence.gene_disease.refresh.panelapp_australia import crawl, publish, tables
+from themis.services.evidence.gene_disease.tests import fake_panelapp
 from themis.services.sandbox_worker import file_channel
 from themis.services.sandbox_worker.guest import sql
 from themis.services.sandbox_worker.tests import conftest, dataset_fakes, served_files
@@ -344,6 +352,56 @@ def _put_set(
         [{'table': table, 'path': file_name} for table, file_name in file_name_of.items()]
     )
     return pathlib.PurePosixPath(in_the_guest[guest_paths.MANIFEST_FILE_NAME]).parent
+
+
+def _put_snapshot(session: _Session, scratch: pathlib.Path) -> None:
+    """Put a snapshot of PanelApp Australia among the session's files, under the guest paths the worker serves.
+
+    The snapshot is one panel with a gene that has a review of two comments, a gene without a review, a gene that
+    the panel drops during the crawl, whose reviews are unknown, and an STR.
+
+    Args:
+        session: The session whose files the snapshot joins.
+        scratch: An existing directory to write the Parquet files into.
+    """
+    api = fake_panelapp.FakePanelApp(
+        [
+            fake_panelapp.panel(
+                7,
+                'Cardiac',
+                genes=[
+                    fake_panelapp.gene('REVIEWED', 'HGNC:1'),
+                    fake_panelapp.gene('UNREVIEWED', 'HGNC:2'),
+                    fake_panelapp.gene('DROPPED', 'HGNC:3'),
+                ],
+                strs=[fake_panelapp.str_entry('HTT_CAG', 'HTT', 'HGNC:4851')],
+            )
+        ],
+        {
+            (7, 'HGNC:1'): [[fake_panelapp.review('GREEN', 'Three unrelated families.', 'Upgraded after review.')]],
+            (7, 'HGNC:2'): [[]],
+        },
+        dropped=[(7, 'HGNC:3')],
+    )
+
+    async def crawled() -> crawl.Snapshot:
+        async with httpx2.AsyncClient(transport=httpx2.MockTransport(api.handle)) as client:
+            return await crawl.crawl(client)
+
+    snapshot = asyncio.run(crawled())
+    for table, rows in ((tables.PANELS, snapshot.panels), (tables.ENTRIES, snapshot.entries)):
+        file = publish.write_parquet(table, rows, scratch)
+        session.files[panelapp_australia_snapshot.guest_path(file.name)] = file.read_bytes()
+    manifest = panelapp_australia_snapshot.guest_path(panelapp_australia_snapshot.MANIFEST_FILE_NAME)
+    session.files[manifest] = json.dumps({'crawled_at': snapshot.crawled_at.isoformat()}).encode()
+
+
+def _schemas(connection: duckdb.DuckDBPyConnection) -> set[str]:
+    """The schemas of the database that are not the engine's own."""
+    return {
+        schema
+        for (schema,) in connection.execute('SELECT schema_name FROM duckdb_schemas() WHERE NOT internal').fetchall()
+    }
 
 
 def _put_reads(session: _Session, family_id: str, sample_id: str) -> pathlib.PurePosixPath:
@@ -1010,18 +1068,173 @@ def test_a_session_with_no_annotation_tables_among_its_files_gets_a_connection_w
         assert connection.execute('SELECT 42').fetchone() == (42,)
 
 
-def test_a_session_whose_channel_lists_the_reference_data_alone_gets_a_connection_without_views(
+def test_a_session_whose_channel_lists_the_reference_genome_alone_gets_a_connection_without_views(
     session: _Session,
 ) -> None:
-    """A session whose scope lists no family has the channel all the same, and no family's file is in it."""
-    for guest_path in dataset_fakes.REFERENCE_GUEST_PATHS:
+    """A channel whose names hold no file of the snapshot and no set of tables gives a database with no table in it."""
+    for guest_path in dataset_fakes.GENOME_GUEST_PATHS:
         session.files[guest_path] = b''
     served = session.serve()
     with sql.connect() as connection:
         assert _views(connection) == set()
+        assert sql.PANELAPP_AUSTRALIA_SCHEMA not in _schemas(connection)
+        with pytest.raises(duckdb.CatalogException):
+            connection.execute(f'SELECT count(*) FROM {sql.PANELAPP_AUSTRALIA_SCHEMA}.panels')  # noqa: S608 - a constant
         assert connection.execute('SELECT 42').fetchone() == (42,)
     # The helper asked the channel for the names of the session's files, and read none of them.
     assert served.storage.media_requests() == []
+
+
+_SNAPSHOT_VIEWS = {(sql.PANELAPP_AUSTRALIA_SCHEMA, table) for table in panelapp_australia_snapshot.TABLES}
+
+
+def test_the_helpers_own_account_names_the_snapshots_views_as_it_makes_them() -> None:
+    """The agent reads the module's docstring for the names, and nothing else holds that text to the helper."""
+    assert sql.__doc__ is not None
+    for schema, table in _SNAPSHOT_VIEWS:
+        assert f'``{schema}.{table}``' in sql.__doc__
+
+
+def test_the_reference_data_alone_gives_a_view_for_each_table_of_the_panelapp_snapshot(
+    session: _Session, tmp_path: pathlib.Path
+) -> None:
+    """The channel lists what the worker serves a session of the empty scope: the genome's files and the snapshot's."""
+    for guest_path in dataset_fakes.GENOME_GUEST_PATHS:
+        session.files[guest_path] = b''
+    _put_snapshot(session, tmp_path)
+    assert set(session.files) == set(dataset_fakes.REFERENCE_GUEST_PATHS)
+    served = session.serve()
+    with sql.connect() as connection:
+        assert _views(connection) == _SNAPSHOT_VIEWS
+        panels = connection.execute('SELECT id, name FROM panelapp_australia.panels').fetchall()
+        entries = connection.execute(
+            'SELECT entity_name, entity_type, confidence_level, panel_name FROM panelapp_australia.entries'
+        ).fetchall()
+        # No view has a plain name: a family's set may have a table called the same.
+        assert connection.execute('SHOW TABLES').fetchall() == []
+    assert panels == [(7, 'Cardiac')]
+    assert sorted(entries) == [
+        ('DROPPED', 'gene', '3', 'Cardiac'),
+        ('HTT_CAG', 'str', '3', 'Cardiac'),
+        ('REVIEWED', 'gene', '3', 'Cardiac'),
+        ('UNREVIEWED', 'gene', '3', 'Cardiac'),
+    ]
+    # The helper reads no manifest of the snapshot: the two tables have fixed names.
+    manifest = panelapp_australia_snapshot.guest_path(panelapp_australia_snapshot.MANIFEST_FILE_NAME)
+    assert served.requests_for(manifest) == 0
+
+
+def test_a_query_reads_the_reviews_and_comments_nested_in_an_entry(session: _Session, tmp_path: pathlib.Path) -> None:
+    _put_snapshot(session, tmp_path)
+    session.serve()
+    with sql.connect() as connection:
+        reviews = connection.execute(
+            'SELECT entity_name, evaluations IS NULL, len(evaluations), '
+            'list_transform(evaluations, lambda review: review.rating) FROM panelapp_australia.entries'
+        ).fetchall()
+        comments = connection.execute(
+            'SELECT entity_name, review.rating, comment.user_name, comment.comment '
+            'FROM panelapp_australia.entries, unnest(evaluations) AS reviews(review), '
+            'unnest(review.comments) AS comments(comment)'
+        ).fetchall()
+    assert {name: (unknown, count, ratings) for name, unknown, count, ratings in reviews} == {
+        'REVIEWED': (False, 1, ['GREEN']),
+        'UNREVIEWED': (False, 0, []),
+        'DROPPED': (True, None, None),
+        'HTT_CAG': (True, None, None),
+    }
+    assert sorted(comments) == [
+        ('REVIEWED', 'GREEN', 'A Curator', 'Three unrelated families.'),
+        ('REVIEWED', 'GREEN', 'A Curator', 'Upgraded after review.'),
+    ]
+
+
+@pytest.mark.parametrize('sets', [1, 2], ids=['one set', 'two sets'])
+def test_the_snapshots_views_stand_beside_the_views_of_a_familys_sets_and_change_none_of_their_names(
+    session: _Session, tmp_path: pathlib.Path, sets: int
+) -> None:
+    file_set_ids = ['57', '58'][:sets]
+    for file_set_id in file_set_ids:
+        _put_set(session, 'f-7', file_set_id)
+    without_the_snapshot = dict(session.files)
+    _put_snapshot(session, tmp_path)
+    session.serve()
+    with sql.connect() as connection:
+        views = _views(connection)
+        plain = connection.execute('SHOW TABLES').fetchall()
+        assert connection.execute('SELECT count(*) FROM panelapp_australia.entries').fetchall() == [(4,)]
+        for file_set_id in file_set_ids:
+            schema = sql.schema_name(family_id='f-7', file_set_id=file_set_id)
+            assert _whole(connection, f'{schema}.variants') == _whole_table_of('f-7', file_set_id, 'variants')
+    assert views >= _SNAPSHOT_VIEWS
+    # One set alone has its tables under their plain names too, with the snapshot as without it.
+    assert sorted(plain) == ([('transcripts',), ('variants',)] if sets == 1 else [])
+    assert {view for schema, view in views if schema == _DEFAULT_SCHEMA} == (
+        {'transcripts', 'variants'} if sets == 1 else set()
+    )
+    assert set(without_the_snapshot) < set(session.files)
+
+
+def test_a_connection_without_names_has_no_view_of_the_snapshot_either(
+    session: _Session, tmp_path: pathlib.Path
+) -> None:
+    _put_snapshot(session, tmp_path)
+    served = session.serve()
+    with sql.connect(name_tables=False) as connection:
+        assert _views(connection) == set()
+        assert sql.PANELAPP_AUSTRALIA_SCHEMA not in _schemas(connection)
+        entries = panelapp_australia_snapshot.guest_path(
+            panelapp_australia_snapshot.table_file_name(panelapp_australia_snapshot.ENTRIES)
+        )
+        by_address = connection.execute(f"SELECT count(*) FROM read_parquet('{served.base}{entries}')").fetchall()  # noqa: S608 - a test's own address
+    assert by_address == [(4,)]
+
+
+@pytest.mark.parametrize('table', panelapp_australia_snapshot.TABLES)
+def test_half_a_snapshot_among_the_files_fails_the_connect_and_leaves_no_engine(
+    session: _Session, tmp_path: pathlib.Path, table: str
+) -> None:
+    """The worker serves a snapshot whole or not at all, so a list with one table's file is no list of the worker's."""
+    _put_snapshot(session, tmp_path)
+    missing = panelapp_australia_snapshot.guest_path(panelapp_australia_snapshot.table_file_name(table))
+    del session.files[missing]
+    session.serve()
+    with pytest.raises(OSError, match=f'not {re.escape(missing)}'):
+        sql.connect()
+    # A process has one engine, opened with the names or without: the failed attempt left none to refuse this one.
+    with sql.connect(name_tables=False) as connection:
+        assert _views(connection) == set()
+
+
+@pytest.mark.parametrize(
+    ('faulty', 'whole', 'rows'),
+    [
+        (panelapp_australia_snapshot.ENTRIES, panelapp_australia_snapshot.PANELS, 1),
+        (panelapp_australia_snapshot.PANELS, panelapp_australia_snapshot.ENTRIES, 4),
+    ],
+    ids=['entries', 'panels'],
+)
+def test_a_snapshot_file_that_is_not_parquet_fails_the_connect_with_an_error_that_names_the_file_and_the_way_on(
+    session: _Session, tmp_path: pathlib.Path, faulty: str, whole: str, rows: int
+) -> None:
+    """The failed attempt leaves no database, and the call the error names opens one that reads the other file."""
+    _put_set(session, 'f-7', '57')
+    _put_snapshot(session, tmp_path)
+    file = panelapp_australia_snapshot.guest_path(panelapp_australia_snapshot.table_file_name(faulty))
+    session.files[file] = b'not a Parquet file, and longer than the footer a reader looks for'
+    served = session.serve()
+    with pytest.raises(sql.PanelAppAustraliaTablesError) as caught:
+        sql.connect()
+    message = str(caught.value)
+    assert file in message
+    assert repr(faulty) in message
+    assert _WITHOUT_NAMES in message
+    assert f'{served.base} followed by' in message
+    with sql.connect(name_tables=False) as connection:
+        # As the error says: no table has a name, a family's included, and a file reads by its address.
+        assert _views(connection) == set()
+        other = panelapp_australia_snapshot.guest_path(panelapp_australia_snapshot.table_file_name(whole))
+        assert connection.execute(f"SELECT count(*) FROM read_parquet('{served.base}{other}')").fetchall() == [(rows,)]  # noqa: S608 - a test's own address
 
 
 def test_a_launch_whose_channel_does_not_answer_fails_the_connect_at_its_first_read_and_leaves_no_engine(
@@ -1485,6 +1698,31 @@ def test_a_set_without_a_manifest_among_its_files_is_refused_by_manifests(monkey
 
         with pytest.raises(sql.AnnotationTablesError, match='no manifest at /data/f-7/annotation-tables-56/manifest'):
             sql.manifests()
+
+
+def test_the_snapshots_manifest_is_given_as_json(monkeypatch: pytest.MonkeyPatch) -> None:
+    files = {'/reference/panelapp-australia/manifest.json': b'{"crawled_at": "2026-11-16T01:42:00Z"}'}
+
+    with served_files.serving(files) as served:
+        monkeypatch.setattr(sql, 'FILES_PORT', served.port)
+        manifest = sql.panelapp_australia_manifest()
+
+    assert manifest == {'crawled_at': '2026-11-16T01:42:00Z'}
+
+
+def test_a_session_without_the_snapshot_has_no_manifest_of_it() -> None:
+    assert sql.panelapp_australia_manifest() is None
+
+
+@pytest.mark.parametrize('manifest', [b'{"crawled_at": ', b'"2026-11-16T01:42:00Z"'], ids=['not-json', 'no-object'])
+def test_a_manifest_of_the_snapshot_that_is_no_json_object_is_refused_with_its_place(
+    monkeypatch: pytest.MonkeyPatch, manifest: bytes
+) -> None:
+    with served_files.serving({'/reference/panelapp-australia/manifest.json': manifest}) as served:
+        monkeypatch.setattr(sql, 'FILES_PORT', served.port)
+
+        with pytest.raises(sql.PanelAppAustraliaTablesError, match=r'/reference/panelapp-australia/manifest\.json'):
+            sql.panelapp_australia_manifest()
 
 
 def test_no_two_sets_share_a_schema_name_and_every_name_needs_no_quotes() -> None:

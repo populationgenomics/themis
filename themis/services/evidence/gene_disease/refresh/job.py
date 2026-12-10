@@ -1,10 +1,13 @@
-"""Orchestrate the weekly reference refresh: the three raw dumps plus the PanelApp dump.
+"""Orchestrate the weekly reference refresh: the raw dumps, then the PanelApp Australia snapshot.
 
-``run`` refreshes the GenCC / ClinGen-validity / ClinGen-dosage files conditionally (ETag), rebuilds
-the PanelApp dump unconditionally (PanelApp exposes no ETag), and writes all four to the gene-disease
-dataset of the resources bucket the gene_disease interface loads at startup. The object names mirror
-that loader (``themis/services/evidence/gene_disease/backend.py``) — the dumps are the parse contract
-between them.
+``run`` refreshes the GenCC / ClinGen-validity / ClinGen-dosage files conditionally (ETag) and writes
+them to the gene-disease dataset of the resources bucket, which the gene_disease interface loads at
+startup. The object names mirror that loader (``themis/services/evidence/gene_disease/backend.py``),
+and the dumps are the parse contract between the job and the loader.
+
+After the dumps, ``run`` crawls all of PanelApp Australia and writes the snapshot of the
+``panelapp_australia`` package under its own prefix of the bucket. The dumps are written first, so a
+crawl that fails leaves them refreshed.
 """
 
 from __future__ import annotations
@@ -14,9 +17,9 @@ from collections.abc import Callable
 
 import httpx2
 
-from themis.services.evidence.gene_disease.refresh import object_store, panelapp, raw_files
+from themis.services.evidence.gene_disease.refresh import object_store, raw_files
+from themis.services.evidence.gene_disease.refresh.panelapp_australia import crawl, publish
 from themis.services.evidence.upstreams import clingen_dosage, clingen_validity, gencc
-from themis.services.evidence.upstreams import panelapp as panelapp_table
 
 
 @dataclasses.dataclass(frozen=True)
@@ -26,7 +29,7 @@ class _RawSource:
     validate: Callable[[bytes], object]
 
 
-# The dataset this job owns in the shared resources bucket; every object it writes sits under it.
+# The dataset of the raw dumps in the shared resources bucket.
 _DATASET_PREFIX = 'gene-disease'
 
 # Upstream download URLs -> the raw (verbatim) bucket objects, each paired with the server loader its
@@ -50,8 +53,6 @@ _RAW_SOURCES = (
     ),
 )
 
-_PANELAPP_OBJECT = f'{_DATASET_PREFIX}/panelapp/dump.json'
-
 
 @dataclasses.dataclass(frozen=True)
 class RefreshReport:
@@ -59,34 +60,28 @@ class RefreshReport:
 
     Attributes:
         raw_outcomes: One outcome per conditionally-refreshed raw file.
-        panelapp_object: The PanelApp dump object written.
-        panelapp_gene_count: How many genes the PanelApp dump carries.
+        snapshot: The PanelApp Australia snapshot written, with its prefix and counts.
     """
 
     raw_outcomes: list[raw_files.RefreshOutcome]
-    panelapp_object: str
-    panelapp_gene_count: int
+    snapshot: publish.Published
 
 
-async def run(
-    store: object_store.ReferenceObjectStore,
-    *,
-    client: httpx2.AsyncClient,
-    refresh_date: str | None = None,
-) -> RefreshReport:
-    """Refresh all four reference dumps into the bucket ``store`` writes to.
+async def run(store: object_store.ReferenceObjectStore, *, client: httpx2.AsyncClient) -> RefreshReport:
+    """Refresh the raw reference dumps in the bucket ``store`` writes to, then write a PanelApp Australia snapshot.
 
     Args:
         store: The resources-bucket object store the dumps are written to.
         client: The caller-owned async client every upstream request rides.
-        refresh_date: Optional ISO date stamped onto the PanelApp dump; today (UTC) if omitted.
 
     Returns:
-        A report of what each raw refresh did and the PanelApp gene count written.
+        A report of what each raw refresh did and of the snapshot.
 
     Raises:
-        ValueError: If a freshly produced dump fails to parse through its server loader (a format
-            regression fails the job rather than poisoning the bucket).
+        ValueError: If a fresh download fails to parse through its server loader (a format
+            regression fails the job rather than poisoning the bucket), or a PanelApp Australia
+            record differs from the snapshot's declared columns.
+        FileExistsError: If a name of the snapshot holds other bytes than this run writes there.
     """
     raw_outcomes = [
         await raw_files.refresh_file(
@@ -94,13 +89,5 @@ async def run(
         )
         for source in _RAW_SOURCES
     ]
-    dump = await panelapp.build_dump(client, refresh_date=refresh_date)
-    serialised = panelapp.serialise_dump(dump)
-    try:
-        panelapp_table.PanelAppTable.from_bytes(serialised)
-    except ValueError as e:
-        raise ValueError(f'{_PANELAPP_OBJECT}: rebuilt dump did not parse through the server loader') from e
-    await store.write(_PANELAPP_OBJECT, serialised)
-    genes = dump['genes']
-    gene_count = len(genes) if isinstance(genes, dict) else 0
-    return RefreshReport(raw_outcomes=raw_outcomes, panelapp_object=_PANELAPP_OBJECT, panelapp_gene_count=gene_count)
+    snapshot = await publish.publish(store, await crawl.crawl(client))
+    return RefreshReport(raw_outcomes=raw_outcomes, snapshot=snapshot)

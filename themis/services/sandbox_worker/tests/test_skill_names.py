@@ -18,8 +18,11 @@ one too. A path under `/workspace` is made when a session runs, and nothing here
 A file of a session is in no file system of the guest. A text names one by its address: the port of the guest's
 loopback that the file channel is served on, followed by the file's name. So every address is held to the channel's
 constant, and the name after it to what the file channel serves: a guest path of the layout's grammar, one of the
-reference genome's two names, or the channel's own name for its list. A bare path under `/data` or under the
-reference data's root names a file that is not there, so no text has one.
+reference genome's two names, one of the three names of the PanelApp Australia snapshot, or the channel's own name
+for its list. A text may name the snapshot's directory once and its files by their bare names after it, and then
+those bare names are held to the snapshot's, as the views it names are held to the ones the SQL helper makes and a
+column to the table's declaration. A bare path under `/data` or under the reference data's root names a file that
+is not there, so no text has one.
 
 The agent's declaration is read by the same model. Its `system` is held as a skill's text is, and a module that a
 tool's description names is held as well. So is every figure in seconds that its `system` or a tool's description
@@ -44,8 +47,10 @@ import pytest
 import yaml
 
 from themis.family_data import guest_paths
+from themis.reference_data import panelapp_australia_snapshot
+from themis.services.evidence.gene_disease.refresh.panelapp_australia import tables as snapshot_tables
 from themis.services.sandbox_worker import file_channel, reference_data, reference_genome, tool
-from themis.services.sandbox_worker.guest import channel
+from themis.services.sandbox_worker.guest import channel, sql
 from themis.services.sandbox_worker.tests import skill_markdown, test_guest_rootfs
 
 _SITE_PACKAGES = '/usr/local/lib/python3.13/site-packages/'
@@ -76,6 +81,15 @@ _MODULE_IN_PROSE = re.compile(r'\bthemis(?:\.[a-z_][a-z_0-9]*)+')
 _ADDRESS = re.compile(rf'(http://[\w.-]+:\d+)({_PATH_REST})?')
 # What a text writes where a session's own id stands in a name: `<family_id>`.
 _PLACEHOLDER = re.compile(r'<\w+>')
+# The directory of the PanelApp Australia snapshot as an address names it, before the bare names of its files.
+_SNAPSHOT_DIRECTORY = f'{panelapp_australia_snapshot.GUEST_DIRECTORY}/'
+_SNAPSHOT_COLUMNS = {
+    table.name: {column.name for column in table.columns} for table in (snapshot_tables.PANELS, snapshot_tables.ENTRIES)
+}
+# A view of the snapshot, or a column of one of its tables: `panelapp_australia.entries`, `entries.evaluations`.
+_OF_THE_SNAPSHOT = re.compile(
+    rf'({re.escape(sql.PANELAPP_AUSTRALIA_SCHEMA)}|{"|".join(panelapp_australia_snapshot.TABLES)})\.(\w+)'
+)
 
 
 def _rootfs() -> dict[str, pathlib.Path]:
@@ -361,9 +375,15 @@ def _addresses(text: str) -> list[tuple[str, str]]:
 
 
 def _is_served(name: str) -> bool:
-    """Whether the file channel can serve `name`, with a sample id in the place of each `<placeholder>`."""
+    """Whether the file channel can serve `name`, with a sample id in the place of each `<placeholder>`.
+
+    The directory of the PanelApp Australia snapshot passes too. The channel serves the files in it, which a text
+    names after the directory, and `test_a_text_names_the_snapshots_files_views_and_columns_as_they_are` holds
+    those names.
+    """
     genome = reference_genome.BROAD_HG38
-    if name in (file_channel.NAMES, genome.guest_fasta, genome.guest_index):
+    snapshot = [panelapp_australia_snapshot.guest_path(name) for name in panelapp_australia_snapshot.file_names()]
+    if name in (file_channel.NAMES, genome.guest_fasta, genome.guest_index, *snapshot, _SNAPSHOT_DIRECTORY):
         return True
     try:
         guest_paths.require_guest_path(_PLACEHOLDER.sub('id-1', name))
@@ -382,7 +402,8 @@ def test_every_address_a_text_names_is_the_file_channels_and_its_name_one_the_ch
     """A text states where a session's files are read in plain words, and nothing in the image holds an address.
 
     A reader handed another port finds nothing listening, and one handed a name outside the layout is answered
-    that no such file exists. The reference genome has two names, which the worker states in one constant.
+    that no such file exists. The reference genome has two names, which the worker states in one constant, and the
+    PanelApp Australia snapshot three, which the module of the snapshot's names states.
     """
     base = f'http://127.0.0.1:{file_channel.GUEST_PORT}'
     named = {source: _addresses(text) for source, text in _texts_the_agent_reads().items()}
@@ -392,6 +413,72 @@ def test_every_address_a_text_names_is_the_file_channels_and_its_name_one_the_ch
         for source, addresses in named.items()
     }
     assert not any(astray.values()), f'addresses the file channel does not serve: {astray}'
+
+
+def _snapshot_names_astray(sentences: list[str]) -> list[str]:
+    """What `sentences` name of the PanelApp Australia snapshot that is not there, each with what is.
+
+    A sentence that names the snapshot's directory by its address has to name, as code spans, the three files in
+    it and no other file. A code span that reads as a view of the snapshot's schema has to be a view the SQL helper
+    makes, and one that reads as a column of one of the two tables has to be a column the table declares.
+    """
+    astray: list[str] = []
+    views = set(panelapp_australia_snapshot.TABLES)
+    for sentence in sentences:
+        spans = skill_markdown.spans(sentence)
+        if any(name == _SNAPSHOT_DIRECTORY for _, name in _addresses(sentence)):
+            files = {span for span in spans if guest_paths.is_file_name(span)}
+            if files != set(panelapp_australia_snapshot.file_names()):
+                astray.append(f'files {sorted(files)} in the snapshot directory, which holds other files')
+        for span in spans:
+            named = _OF_THE_SNAPSHOT.fullmatch(span)
+            # A table's file reads as a column of the table: `entries.parquet`.
+            if named is None or span in panelapp_australia_snapshot.file_names():
+                continue
+            owner, member = named.groups()
+            known = views if owner == sql.PANELAPP_AUSTRALIA_SCHEMA else _SNAPSHOT_COLUMNS[owner]
+            if member not in known:
+                astray.append(f'{span}, where {owner} has {sorted(known)}')
+    return astray
+
+
+def test_a_text_names_the_snapshots_files_views_and_columns_as_they_are() -> None:
+    """A skill tells the agent the snapshot's file names, view names and columns in plain words.
+
+    A wrong file name is answered that no such file exists, and a wrong view or column fails the agent's query.
+    """
+    sentences = {
+        skill.name: [
+            sentence for source in skill_markdown.files(skill) for sentence in skill_markdown.sentences(source)
+        ]
+        for skill in skill_markdown.SKILLS
+    }
+    named = [
+        sentence
+        for of_a_text in sentences.values()
+        for sentence in of_a_text
+        if _SNAPSHOT_DIRECTORY in sentence or sql.PANELAPP_AUSTRALIA_SCHEMA in sentence
+    ]
+    assert named, 'no text names the PanelApp Australia snapshot'
+    astray = {source: _snapshot_names_astray(of_a_text) for source, of_a_text in sentences.items()}
+    assert not any(astray.values()), f'names of the PanelApp Australia snapshot that are not there: {astray}'
+
+
+def test_a_wrong_name_of_the_snapshot_is_read_out_of_a_sentence() -> None:
+    """No text has to hold a wrong name of the snapshot, so the reading of one that does is held on these."""
+    directory = f'`http://127.0.0.1:1{_SNAPSHOT_DIRECTORY}`'
+    right = (
+        f'The files under {directory} are `panels.parquet`, `entries.parquet` and `manifest.json`, with `crawled_at`.',
+        'Query `panelapp_australia.panels` and `panelapp_australia.entries`, where `entries.evaluations` is a list.',
+    )
+    assert _snapshot_names_astray(list(right)) == []
+    wrong = (
+        f'The files under {directory} are `panels.parquet` and `manifest.json`.',
+        f'The files under {directory} are `panels.parquet`, `entries.parquet`, `genes.parquet` and `manifest.json`.',
+        'Query `panelapp_australia.genes`.',
+        'Read `entries.reviews` and `panels.rating`.',
+    )
+    assert [len(_snapshot_names_astray([sentence])) for sentence in wrong] == [1, 1, 1, 2]
 
 
 def test_no_text_names_a_file_of_a_session_as_a_path_of_the_file_system() -> None:
@@ -414,6 +501,7 @@ def test_an_address_and_a_bare_path_are_read_out_of_a_sentence() -> None:
     assert all(_is_served(name) for _, name in _addresses(text))
     assert not _is_served('/data/<family_id>/no-extension')
     assert not _is_served('/elsewhere/genome.fa')
+    assert not _is_served(f'{_SNAPSHOT_DIRECTORY}genes.parquet')
     assert _bare_session_paths(text) == ['/data/f-7/sv-41.vcf.gz', '/reference/broad-hg38/genome.fa', '/data']
 
 

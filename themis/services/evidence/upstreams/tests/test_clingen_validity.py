@@ -41,16 +41,16 @@ def _table() -> clingen_validity.ClinGenValidity:
 
 
 def test_lookup_carries_the_source_stamp() -> None:
-    result = _table().lookup('HGNC:1100')  # BRCA1
-    assert result is not None
-    assert result.gene_symbol == 'BRCA1'
-    assert result.source == 'ClinGen Gene Validity'
-    assert result.dataset_versions == ('2026-07-24',)
-    assert result.query == 'HGNC:1100'
+    lookup = _table().lookup('HGNC:1100')  # BRCA1
+    assert lookup.held is not None
+    assert lookup.held.gene_symbol == 'BRCA1'
+    assert lookup.source == 'ClinGen Gene Validity'
+    assert lookup.dataset_versions == ('2026-07-24',)
+    assert lookup.query == 'HGNC:1100'
 
 
 def test_lookup_is_case_insensitive() -> None:
-    result = _table().lookup('hgnc:1100')
+    result = _table().lookup('hgnc:1100').held
     assert result is not None
     assert result.gene_symbol == 'BRCA1'
     assert {(c.mondo_id, c.moi) for c in result.curations} == {('MONDO:0700268', 'AD'), ('MONDO:0054748', 'AR')}
@@ -92,13 +92,13 @@ def test_lookup_is_case_insensitive() -> None:
 def test_every_curated_row_is_returned_as_its_own_entity(hgnc_id: str, expected: set[tuple[str, str, str]]) -> None:
     # Each row is a (term, mode) ClinGen curates; a lookup that dropped or merged one would answer a
     # gene whose entities it had already chosen among.
-    result = _table().lookup(hgnc_id)
+    result = _table().lookup(hgnc_id).held
     assert result is not None
     assert {(c.mondo_id, c.moi, c.classification) for c in result.curations} == expected
 
 
 def test_a_curation_carries_the_entity_key_and_a_gateable_classification() -> None:
-    result = _table().lookup('HGNC:1100')
+    result = _table().lookup('HGNC:1100').held
     assert result is not None
     # BRCA1 is curated for two entities differing in both term and mode; neither shadows the other.
     assert len({(c.mondo_id, c.moi) for c in result.curations}) == len(result.curations) > 1
@@ -109,7 +109,7 @@ def test_a_curation_carries_the_entity_key_and_a_gateable_classification() -> No
 
 
 def test_a_curation_keeps_the_classification_date_clingen_states() -> None:
-    result = _table().lookup('HGNC:47')  # ABCB6
+    result = _table().lookup('HGNC:47').held  # ABCB6
     assert result is not None
     assert {(c.mondo_id, c.classification_date) for c in result.curations} >= {
         ('MONDO:0013783', '2024-04-26T18:00:00.000Z')
@@ -117,13 +117,13 @@ def test_a_curation_keeps_the_classification_date_clingen_states() -> None:
 
 
 def test_a_gene_curated_at_several_tiers_keeps_them_all() -> None:
-    result = _table().lookup('HGNC:143')  # ACTC1: Definitive + Moderate + No Known Disease Relationship
+    result = _table().lookup('HGNC:143').held  # ACTC1: Definitive + Moderate + No Known Disease Relationship
     assert result is not None
     assert len({c.classification for c in result.curations}) > 1
 
 
 def test_the_same_term_curated_under_two_modes_stays_two_entities() -> None:
-    result = _table().lookup('HGNC:118')  # ACO2: mitochondrial disease curated AD and AR
+    result = _table().lookup('HGNC:118').held  # ACO2: mitochondrial disease curated AD and AR
     assert result is not None
     by_term: dict[str, set[str]] = {}
     for curation in result.curations:
@@ -131,8 +131,8 @@ def test_the_same_term_curated_under_two_modes_stays_two_entities() -> None:
     assert any(len(modes) > 1 for modes in by_term.values())
 
 
-def test_absent_gene_is_none() -> None:
-    assert _table().lookup('HGNC:404040') is None
+def test_absent_gene_holds_nothing() -> None:
+    assert _table().lookup('HGNC:404040').held is None
 
 
 def test_a_malformed_download_names_gene_validity() -> None:

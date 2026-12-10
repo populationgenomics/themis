@@ -104,13 +104,14 @@ RUN samtools view http://127.0.0.1:1/absent.cram 2>&1 | tee /dev/stderr | grep -
 # lands. The clinvar and literature stubs reach the upstream record schemas (`clinvar_proto`, `pubmed_proto`),
 # wheels the `guest` group installs above; `themis/rpc` and `themis/evidence/models` take no `__init__.py` and resolve as namespace packages under
 # the `themis` package this stage touches into place. Then the code-mode `services`, `retry`, `display`, `fulltext`,
-# `widgets` and `sql` helpers (shipped under `themis.agent.` — the stable names the agent's prompt imports) with the
+# `widgets`, `sql` and `candidate_diagnoses` helpers (shipped under `themis.agent.` — the stable names the agent's prompt imports) with the
 # `channel` the accessors ride, the working-document linter, the SVCv4 scoring library, and the widgets library: the
 # payload stubs and the asset contract the `widgets` helper writes through and the linter reads through, with the
 # buf.validate stub protovalidate reads their rules off (the `protovalidate` wheel ships none), and the payload
 # schemas for the model to read. The `sql` helper opens DuckDB, a wheel the `guest` group installs above, and finds
 # a session's sets of annotation tables among the names the file channel lists, by the guest layout's own module,
-# which the worker checks each name against.
+# which the worker checks each name against. It finds the PanelApp Australia snapshot among them by the module of
+# the snapshot's names, under which the worker serves it.
 COPY themis/services/sandbox_worker/guest_contract/python/ /usr/local/lib/python3.13/site-packages/
 COPY themis/services/sandbox_worker/guest_contract/proto/ /usr/local/share/themis/proto/
 # A library ships as its modules and data, never as its directory: its `tests/` must not reach the guest.
@@ -123,10 +124,12 @@ COPY themis/widgets/models/*.py themis/widgets/models/*.pyi /usr/local/lib/pytho
 COPY buf/validate/validate_pb2.py buf/validate/validate_pb2.pyi /usr/local/lib/python3.13/site-packages/buf/validate/
 COPY schema/proto/themis/widgets/models/*.proto /usr/local/share/themis/widgets/
 COPY themis/family_data/__init__.py themis/family_data/guest_paths.py /usr/local/lib/python3.13/site-packages/themis/family_data/
+COPY themis/reference_data/__init__.py themis/reference_data/panelapp_australia_snapshot.py \
+    /usr/local/lib/python3.13/site-packages/themis/reference_data/
 COPY themis/services/sandbox_worker/guest/services.py themis/services/sandbox_worker/guest/channel.py \
     themis/services/sandbox_worker/guest/retry.py themis/services/sandbox_worker/guest/display.py \
     themis/services/sandbox_worker/guest/fulltext.py themis/services/sandbox_worker/guest/widgets.py \
-    themis/services/sandbox_worker/guest/sql.py \
+    themis/services/sandbox_worker/guest/sql.py themis/services/sandbox_worker/guest/candidate_diagnoses.py \
     /usr/local/lib/python3.13/site-packages/themis/agent/
 # The entry point the worker launches for each file-tool call, run by path (worker.py `_GUEST_FILE_TOOL`).
 COPY themis/services/sandbox_worker/guest/file_tool.py /usr/local/lib/python3.13/site-packages/themis/agent/
@@ -196,6 +199,8 @@ COPY themis/clients/sheaf/__init__.py themis/clients/sheaf/store.py ./themis/cli
 # The grammar the worker checks each guest path of a dataset file against before it serves the file, and the
 # template it names the storage of a Project's dataset by.
 COPY themis/family_data/__init__.py themis/family_data/guest_paths.py themis/family_data/naming_template.py ./themis/family_data/
+# The names of a PanelApp Australia snapshot, which the refresh job writes under and the worker picks one by.
+COPY themis/reference_data/__init__.py themis/reference_data/panelapp_australia_snapshot.py ./themis/reference_data/
 # sheaf whole: the mirror and the pre-receive hook git spawns, which imports it from this tree by its baked path.
 COPY themis/sheaf ./themis/sheaf
 # What the content check the hook imports by name (git_hatches.PROTECTION) reads assets with: the widgets library, its

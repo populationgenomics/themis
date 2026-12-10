@@ -34,6 +34,9 @@ system: |-
     Snippets and the response cache (`cache_dir='/workspace/scratch/cache'`) go there. Your sub-agent threads work in
     the same clone.
   - The sandbox has no credentials and no egress.
+  - A session's files hold a snapshot of PanelApp Australia as two tables: every public gene panel, each panel's
+    gene, STR and region entries with their confidence level and mode of inheritance, and the curators' reviews and
+    comments. Read `/workspace/skills/reading-panelapp-australia/SKILL.md` before you query them.
 
   ```python
   from themis.agent import services, retry, display
@@ -64,13 +67,16 @@ skills:
     directory: classifying-sequence-variants
   - type: custom
     directory: diagnosing-family-cases
+  - type: custom
+    directory: reading-panelapp-australia
 tools:
   # The prebuilt `agent_toolset_20260401`, default-deny: a tool is on only where `configs` enables it, and
-  # `tools.agents` refuses a prebuilt toolset whose default is on. In a self_hosted environment the file
-  # tools (read/write/edit/glob/grep) are worker-executed and the SDK confines them to workdir
-  # (=/workspace), so they run safely in the trusted worker. `web_search` runs on Anthropic's side and sends
-  # only a query to its search provider. Off: `bash`, the one unconfined tool, replaced by the custom
-  # `shell` below, which marshals commands into the postern sandbox; and `web_fetch`, which fetches any URL
+  # `tools.agents` refuses a prebuilt toolset whose default is on. On: the file tools
+  # (read/write/edit/glob/grep). In a self_hosted environment they are worker-executed and the SDK confines
+  # them to workdir (=/workspace), so they run safely in the trusted worker. Off: `bash`, the one unconfined
+  # tool, replaced by the custom `shell` below, which marshals commands into the postern sandbox; and both
+  # provider-side web tools (docs/design/tool-surface.md). `web_search` runs on Anthropic's side, outside
+  # every Themis service, so no restriction of a session's evidence reaches it. `web_fetch` fetches any URL
   # a tool result prints (`shell`'s included), so it is an exfiltration channel. `allowed_domains` fixes
   # only the host, so a host could be listed only if every route on it is query-only
   # (docs/design/security.md); none is.
@@ -87,8 +93,6 @@ tools:
       - name: glob
         enabled: true
       - name: grep
-        enabled: true
-      - name: web_search
         enabled: true
   # Custom `shell` runs a command inside the postern sandbox (never on the worker host), so all arbitrary
   # execution is isolated. The model-facing `intent` field is what makes the model emit a per-call label (a
