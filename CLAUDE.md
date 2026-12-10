@@ -21,6 +21,21 @@ Operating directives for Claude (and any agent) in this repo; they counteract de
   ([`docs/PRODUCT.md`](docs/PRODUCT.md) §6). It follows a prescribed method to the letter, also where the method does
   not fit. When a run goes wrong, or the agent asks for a rule, a procedure or a helper, treat that as a symptom: find
   the fact it lacked or the defect in the data, the tool or the text, and fix that.
+- **Establish a fact about a case once, when the content is written.** What a reader is shown as a fact is in the
+  record, or is an input of the Analysis that a service states (the family's members, their phenotype terms). A
+  deterministic helper that the agent calls produces what is an exact lookup or computation from stated inputs; the
+  agent states what takes judgement. Code that runs afterwards (the web app, a renderer, a harness) draws, formats and
+  checks what the record states: it never derives, ranks, matches, classifies, normalises, defaults or corrects domain
+  data, and never re-spells what the agent wrote. Plain arithmetic on fields the record states (an allele balance) is
+  computed where it is shown and not stored, so it cannot disagree with them. A view that needs a value no record states
+  is a gap in the contract: add the field and fill it when the content is written. No heuristics in code: a pattern over
+  a source's wording is a judgement, and the agent makes it better. Data that the record or its Analysis names and the
+  app fetches to draw (a track, a file, a dataset at a stated version) is stated by reference; fetching it is not
+  deriving it. Exceptions are rare, and the area's design doc names each.
+- **Deterministic code where it is always right; the agent where the question is subtle.** A helper decides what code
+  can decide correctly every time: an exact lookup, arithmetic, whether a normalised variant occurs in an indexed paper.
+  It never decides what takes nuance, such as whether a diagnosis fits a particular disease: that is the agent's
+  judgement, made with what the sources state in front of it.
 - **Push back; don't just comply.** When a design, name, or approach seems worse — including a shortcut you're asked to
   take — say so with reasoning, unprompted. The author owns the final call.
 - **Offer better alternatives with trade-offs.** When a materially better approach than the proposed one exists, present

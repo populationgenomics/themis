@@ -50,3 +50,28 @@ name an SVG with `aria-label` or hide it.
   when cut off gets `truncatedOnly`.
 - A disabled button receives no pointer events in every browser: wrap it in its own box inside the `Tooltip` and give it
   `disabled:pointer-events-none`.
+
+## Domain logic
+
+The web app draws what a record or a service states; it establishes no fact about a case. When a view needs a value that
+no record states, add the field to the record's contract and fill it when the content is written: a deterministic helper
+that the agent calls for an exact lookup or computation, the agent itself for a judgement. Never a heuristic in code.
+
+Presentation, which stays here:
+
+- layout, and the formatting of numbers, dates and units;
+- the display label of an enumerated value;
+- resolving a stored id to its label through a service (a phenotype term's name, a member's label);
+- ordering, grouping and folding rows by a field the record states;
+- arithmetic on two stated numbers for display (an allele balance from alt reads and depth);
+- how much context a view shows around what the record names (a flank, an initial zoom);
+- fetching and drawing data that the record names: a track, a file, a dataset at a stated version;
+- what depends on the viewer or the moment: whether this person may open something, whether it is available now.
+
+Not here:
+
+- deriving a domain value from other fields (an inheritance reading from the members' calls);
+- ranking or matching a source's vocabulary that the record carries as free text;
+- classifying text by a pattern, or filtering a source's values by their wording;
+- normalising, trimming or otherwise re-spelling a variant, a transcript or an id;
+- a default for what a record leaves out, or a drawing for a state the contract refuses.
