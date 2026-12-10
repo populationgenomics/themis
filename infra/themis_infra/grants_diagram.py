@@ -64,7 +64,6 @@ VIEWS = (
                 'AccountImpersonator',
                 'FederatedImpersonator',
                 'AccountUser',
-                'SelfSigner',
                 'IapAccessor',
                 'IapBackendAccessor',
             }
@@ -179,7 +178,7 @@ def _target(binding: capture.Binding, project: str) -> _Node:
     match binding.capability:
         case 'ServiceInvoker' | 'PublicService' | 'JobRunner' | 'SandboxSpawner' | 'IapAccessor':
             return _Node(_WORKLOAD, target)
-        case 'AccountImpersonator' | 'FederatedImpersonator' | 'AccountUser' | 'SelfSigner':
+        case 'AccountImpersonator' | 'FederatedImpersonator' | 'AccountUser':
             return _account_target(target, project)
         case 'IapBackendAccessor':
             return _Node(_RESOURCE, f'IAP backend {target}')

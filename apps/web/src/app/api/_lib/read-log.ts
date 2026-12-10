@@ -1,9 +1,11 @@
 import {
+  isLiteratureUnavailableError,
   isRegistryFaultError,
   isRegistryUnavailableError,
   isStorageMissingError,
   isStorageRefusedError,
   isStorageUnavailableError,
+  isWorkspaceUnavailableError,
 } from "@/server/errors";
 import { contentRange, type FilePart } from "@/server/ranged-read";
 
@@ -49,8 +51,9 @@ function write(
 /** What a line tells of `error`. Of a failure of storage: the class of the error, the status
  *  storage answered with, the code for why, and the deadline that ran out. The storage client's
  *  own error is not held by an error of ours, so nothing of it can be told. Of a failure of the
- *  registry: the class and the message, which is the answering service's own. Of any other error,
- *  which no route expects: the class, the message and the stack, as text. */
+ *  registry or of the evidence service: the class and the message, which is the answering
+ *  service's own. Of a failure of the sheaf service: the class and the status code of its answer.
+ *  Of any other error, which no route expects: the class, the message and the stack, as text. */
 function toldOf(
   error: unknown,
 ): Readonly<Record<string, string | number | undefined>> {
@@ -66,8 +69,15 @@ function toldOf(
       deadlineMs: error.fault.deadlineMs,
     };
   }
-  if (isRegistryFaultError(error) || isRegistryUnavailableError(error)) {
+  if (
+    isRegistryFaultError(error) ||
+    isRegistryUnavailableError(error) ||
+    isLiteratureUnavailableError(error)
+  ) {
     return { error: error.name, detail: error.message };
+  }
+  if (isWorkspaceUnavailableError(error)) {
+    return { error: error.name, sheafCode: error.code };
   }
   if (error instanceof Error) {
     return { error: error.name, detail: error.message, stack: error.stack };

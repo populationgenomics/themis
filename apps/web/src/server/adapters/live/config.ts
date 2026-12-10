@@ -242,19 +242,13 @@ export function loadKmsConfig(env: EnvLike = process.env): KmsConfig {
 export function loadEvidenceConfig(env: EnvLike = process.env): EvidenceConfig {
   return {
     evidenceUrl: required(env, "THEMIS_EVIDENCE_URL"),
-    corpusBucket: loadCorpusBucket(env),
+    corpusBucket: required(env, "THEMIS_FULLTEXT_BUCKET"),
   };
 }
 
 /** Read + validate the sheaf service URL. */
 export function loadSheafConfig(env: EnvLike = process.env): SheafConfig {
   return { sheafUrl: required(env, "THEMIS_SHEAF_URL") };
-}
-
-/** The corpus bucket the paper-content routes redirect into, which the page's content security
- *  policy admits (lib/csp.ts). */
-export function loadCorpusBucket(env: EnvLike = process.env): string {
-  return required(env, "THEMIS_FULLTEXT_BUCKET");
 }
 
 /** Read + validate what the family reads are served from. Only the reads routes read it, on their
@@ -283,11 +277,4 @@ export function loadResourcesBucket(env: EnvLike = process.env): string {
     );
   }
   return bucket;
-}
-
-/** Sheaf's bucket: where the sheaf service keeps every workspace repository, and so where the pack
- *  URLs it signs point. The BFF holds no role on it and names no object in it; only the content security
- *  policy reads it (lib/csp.ts). */
-export function loadSheafBucket(env: EnvLike = process.env): string {
-  return required(env, "THEMIS_SHEAF_BUCKET");
 }

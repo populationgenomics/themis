@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import http2 from "node:http2";
 import type { AddressInfo } from "node:net";
+import { inspect } from "node:util";
 import { create, fromBinary } from "@bufbuild/protobuf";
 import {
   Code,
@@ -27,10 +28,12 @@ import {
 } from "@/models/sheaf";
 import { AnalysisSchema } from "@/models/workbench";
 import {
+  isResourceNotFoundError,
   isWorkspaceDamagedError,
-  isWorkspacePackNotListedError,
   isWorkspacePublishError,
+  isWorkspaceUnavailableError,
   type WorkspacePublishFailure,
+  type WorkspaceUnavailableError,
 } from "../../errors";
 import { loadSheafConfig } from "./config";
 import { earlyAnsweringServer } from "./sheaf.test-support";
@@ -135,7 +138,7 @@ describe("the call names the Analysis", () => {
 });
 
 describe("the service's codes", () => {
-  test.each(["a read", "signing", "a publish"] as const)(
+  test.each(["a read", "a publish"] as const)(
     "DATA_LOSS on %s is damage the browser is told of",
     async (call) => {
       const damaged = () => {
@@ -143,31 +146,15 @@ describe("the service's codes", () => {
       };
       const workspace = await sheafServer({
         readRefDoc: damaged,
-        signPackUrls: damaged,
         publish: damaged,
       });
       const run = {
         "a read": () => workspace.readRefDoc(ANALYSIS, NEVER),
-        signing: () =>
-          workspace.signPackUrls(ANALYSIS, ["a".repeat(64)], NEVER),
         "a publish": () => workspace.publish(ANALYSIS, INTENT, []),
       }[call];
       expect(isWorkspaceDamagedError(await thrown(run()))).toBe(true);
     },
   );
-
-  test("NOT_FOUND on signing is a stale pack list", async () => {
-    const workspace = await sheafServer({
-      signPackUrls() {
-        throw new ConnectError("not listed", Code.NotFound);
-      },
-    });
-    expect(
-      isWorkspacePackNotListedError(
-        await thrown(workspace.signPackUrls(ANALYSIS, ["a".repeat(64)], NEVER)),
-      ),
-    ).toBe(true);
-  });
 
   test.each([
     [Code.Aborted, "raceLost"],
@@ -191,7 +178,6 @@ describe("the service's codes", () => {
   test.each([
     ["a read", Code.Unavailable],
     ["a read", Code.PermissionDenied],
-    ["signing", Code.InvalidArgument],
     ["a publish", Code.Unavailable],
   ] as const)("%s's %s stays the service's own fault", async (call, code) => {
     // Propagated untyped, so the error interceptor masks it as INTERNAL.
@@ -200,12 +186,10 @@ describe("the service's codes", () => {
     };
     const workspace = await sheafServer({
       readRefDoc: fail,
-      signPackUrls: fail,
       publish: fail,
     });
     const run = {
       "a read": () => workspace.readRefDoc(ANALYSIS, NEVER),
-      signing: () => workspace.signPackUrls(ANALYSIS, ["a".repeat(64)], NEVER),
       "a publish": () => workspace.publish(ANALYSIS, INTENT, []),
     }[call];
     const error = await thrown(run());
@@ -214,24 +198,214 @@ describe("the service's codes", () => {
   });
 });
 
+describe("the packs of a repository", () => {
+  test("are listed as the service lists them", async () => {
+    const workspace = await sheafServer({
+      listPacks: () => ({
+        packs: [
+          { packId: "a".repeat(64), size: BigInt(1_900_000) },
+          { packId: "b".repeat(64), size: BigInt(14_000) },
+        ],
+      }),
+    });
+    const { packs } = await workspace.listPacks(ANALYSIS, NEVER);
+    expect(packs.map((pack) => [pack.packId, pack.size])).toEqual([
+      ["a".repeat(64), BigInt(1_900_000)],
+      ["b".repeat(64), BigInt(14_000)],
+    ]);
+  });
+
+  test("DATA_LOSS on the listing is damage the browser is told of", async () => {
+    const workspace = await sheafServer({
+      listPacks() {
+        throw new ConnectError("a listed pack is not held", Code.DataLoss);
+      },
+    });
+    expect(
+      isWorkspaceDamagedError(
+        await thrown(workspace.listPacks(ANALYSIS, NEVER)),
+      ),
+    ).toBe(true);
+  });
+
+  test("any other failure of the listing stays the service's own fault", async () => {
+    const workspace = await sheafServer({
+      listPacks() {
+        throw new ConnectError("fault", Code.Unavailable);
+      },
+    });
+    const error = await thrown(workspace.listPacks(ANALYSIS, NEVER));
+    expect(error).toBeInstanceOf(ConnectError);
+    expect((error as ConnectError).code).toBe(Code.Unavailable);
+  });
+});
+
+describe("a pack's stream", () => {
+  const PACK = "a".repeat(64);
+  const HEAD = new Uint8Array([80, 65, 67, 75]);
+  const TAIL = new Uint8Array([0, 0, 0, 2, 7]);
+  const SERVICE_WORDS = "themis-web@tst-project.example got no answer";
+
+  /** A `FetchPack` that sends `HEAD` and then waits for its call to be cancelled, which `cancelled`
+   *  resolves on. */
+  function stallingAfterHead(): {
+    impl: Partial<ServiceImpl<typeof Sheaf>>;
+    cancelled: Promise<void>;
+  } {
+    let wasCancelled: () => void = () => {};
+    const cancelled = new Promise<void>((resolve) => {
+      wasCancelled = resolve;
+    });
+    return {
+      cancelled,
+      impl: {
+        async *fetchPack(_request, context) {
+          yield { content: HEAD };
+          await new Promise<void>((resolve) => {
+            context.signal.addEventListener("abort", () => resolve(), {
+              once: true,
+            });
+          });
+          wasCancelled();
+        },
+      },
+    };
+  }
+
+  test("is the chunks of the pack the route names, in order", async () => {
+    const asked: string[] = [];
+    const workspace = await sheafServer({
+      async *fetchPack(request) {
+        asked.push(request.packId);
+        yield { content: HEAD };
+        yield { content: TAIL };
+      },
+    });
+    const pack = await workspace.readPack(ANALYSIS, PACK, NEVER);
+    expect([...new Uint8Array(await new Response(pack).arrayBuffer())]).toEqual(
+      [80, 65, 67, 75, 0, 0, 0, 2, 7],
+    );
+    expect(asked).toEqual([PACK]);
+  });
+
+  test("of a pack the repository does not hold is not found, with no stream begun", async () => {
+    const workspace = await sheafServer({
+      // biome-ignore lint/correctness/useYield: the service refuses before its first chunk
+      async *fetchPack() {
+        throw new ConnectError("no pack", Code.NotFound);
+      },
+    });
+    expect(
+      isResourceNotFoundError(
+        await thrown(workspace.readPack(ANALYSIS, PACK, NEVER)),
+      ),
+    ).toBe(true);
+  });
+
+  test.each(["", "A".repeat(64), "a".repeat(63), "../refs.pb"])(
+    "of %p, which is no pack id, is not found and the service is not asked",
+    async (packId) => {
+      let asked = 0;
+      const workspace = await sheafServer({
+        async *fetchPack() {
+          asked += 1;
+          yield { content: HEAD };
+        },
+      });
+      expect(
+        isResourceNotFoundError(
+          await thrown(workspace.readPack(ANALYSIS, packId, NEVER)),
+        ),
+      ).toBe(true);
+      expect(asked).toBe(0);
+    },
+  );
+
+  /** What the port's error for a failed relay holds of the service's answer: its status code, and
+   *  neither the service's words nor the transport's error. */
+  function expectUnavailable(error: unknown, code: string): void {
+    expect(isWorkspaceUnavailableError(error)).toBe(true);
+    expect((error as WorkspaceUnavailableError).code).toBe(code);
+    expect(inspect(error, { depth: null })).not.toContain(SERVICE_WORDS);
+    expect((error as Error).cause).toBeUndefined();
+  }
+
+  test("that fails before its first chunk raises the port's error with the service's status code", async () => {
+    const workspace = await sheafServer({
+      // biome-ignore lint/correctness/useYield: the service fails before its first chunk
+      async *fetchPack() {
+        throw new ConnectError(SERVICE_WORDS, Code.Unavailable);
+      },
+    });
+    expectUnavailable(
+      await thrown(workspace.readPack(ANALYSIS, PACK, NEVER)),
+      "Unavailable",
+    );
+  });
+
+  test("that fails after its first chunk errors the stream already handed on with the port's error", async () => {
+    const workspace = await sheafServer({
+      async *fetchPack() {
+        yield { content: HEAD };
+        throw new ConnectError(SERVICE_WORDS, Code.Internal);
+      },
+    });
+    const pack = await workspace.readPack(ANALYSIS, PACK, NEVER);
+    expectUnavailable(
+      await thrown(new Response(pack).arrayBuffer()),
+      "Internal",
+    );
+  });
+
+  test("stops at the service when the browser's request goes", async () => {
+    const { impl, cancelled } = stallingAfterHead();
+    const workspace = await sheafServer(impl);
+    const request = new AbortController();
+    const pack = await workspace.readPack(ANALYSIS, PACK, request.signal);
+    const body = thrown(new Response(pack).arrayBuffer());
+    request.abort();
+    expect(await body).toBeInstanceOf(ConnectError);
+    await cancelled;
+  });
+
+  test("stops at the service when the stream's reader goes", async () => {
+    const { impl, cancelled } = stallingAfterHead();
+    const workspace = await sheafServer(impl);
+    const pack = await workspace.readPack(ANALYSIS, PACK, NEVER);
+    await pack.cancel();
+    await cancelled;
+  });
+
+  test("that stalls gives up at its deadline", async () => {
+    const { impl } = stallingAfterHead();
+    const workspace = await sheafServer(impl, {
+      ...SHEAF_DEADLINES_MS,
+      fetchPack: 50,
+    });
+    const pack = await workspace.readPack(ANALYSIS, PACK, NEVER);
+    expectUnavailable(
+      await thrown(new Response(pack).arrayBuffer()),
+      "DeadlineExceeded",
+    );
+  });
+});
+
 describe("a stalled service", () => {
   const SHORT: SheafDeadlines = {
+    ...SHEAF_DEADLINES_MS,
     readRefDoc: 50,
-    signPackUrls: 50,
+    listPacks: 50,
     publish: 50,
   };
 
   test.each([
     ["a read", (w: LiveWorkspace) => w.readRefDoc(ANALYSIS, NEVER)],
-    [
-      "signing",
-      (w: LiveWorkspace) => w.signPackUrls(ANALYSIS, ["a".repeat(64)], NEVER),
-    ],
+    ["a listing", (w: LiveWorkspace) => w.listPacks(ANALYSIS, NEVER)],
     ["a publish", (w: LiveWorkspace) => w.publish(ANALYSIS, INTENT, [])],
   ] as const)("%s gives up at its deadline", async (_name, call) => {
     // A read rides every Poll, so an unbounded one would hold the conversation with it.
     const workspace = await sheafServer(
-      { readRefDoc: stall, signPackUrls: stall, publish: stall },
+      { readRefDoc: stall, listPacks: stall, publish: stall },
       SHORT,
     );
     const error = await thrown(call(workspace));
@@ -242,9 +416,8 @@ describe("a stalled service", () => {
   test.each([
     ["a read", (w: LiveWorkspace, s: AbortSignal) => w.readRefDoc(ANALYSIS, s)],
     [
-      "signing",
-      (w: LiveWorkspace, s: AbortSignal) =>
-        w.signPackUrls(ANALYSIS, ["a".repeat(64)], s),
+      "a listing",
+      (w: LiveWorkspace, s: AbortSignal) => w.listPacks(ANALYSIS, s),
     ],
   ] as const)(
     "%s in flight stops when the browser's request goes",
@@ -259,7 +432,7 @@ describe("a stalled service", () => {
       };
       const workspace = await sheafServer({
         readRefDoc: stallOnceReceived,
-        signPackUrls: stallOnceReceived,
+        listPacks: stallOnceReceived,
       });
       const request = new AbortController();
       const pending = thrown(call(workspace, request.signal));
@@ -277,8 +450,9 @@ describe("a stalled bearer derivation", () => {
   // KMS answers the derivation, before the rpc is issued; the call's deadline and request cover it.
   const stalledDeriver = { deriveBearer: stall };
   const SHORT: SheafDeadlines = {
+    ...SHEAF_DEADLINES_MS,
     readRefDoc: 50,
-    signPackUrls: 50,
+    listPacks: 50,
     publish: 50,
   };
   const unreachable = (deadlines: SheafDeadlines) =>
@@ -293,10 +467,7 @@ describe("a stalled bearer derivation", () => {
 
   test.each([
     ["a read", (w: LiveWorkspace) => w.readRefDoc(ANALYSIS, NEVER)],
-    [
-      "signing",
-      (w: LiveWorkspace) => w.signPackUrls(ANALYSIS, ["a".repeat(64)], NEVER),
-    ],
+    ["a listing", (w: LiveWorkspace) => w.listPacks(ANALYSIS, NEVER)],
     ["a publish", (w: LiveWorkspace) => w.publish(ANALYSIS, INTENT, [])],
   ] as const)("holds %s no longer than its deadline", async (_name, call) => {
     const error = await thrown(call(unreachable(SHORT)));

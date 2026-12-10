@@ -8,8 +8,6 @@ import json
 import pathlib
 import queue
 import threading
-import typing
-import urllib.parse
 from collections import abc
 
 import grpc
@@ -21,12 +19,11 @@ from grpc_health.v1 import health_pb2, health_pb2_grpc
 from opentelemetry.sdk import metrics as sdk_metrics
 
 from themis import sheaf
-from themis.rpc import sandbox_options_pb2, sheaf_pb2, sheaf_pb2_grpc
+from themis.rpc import sandbox_options_pb2, sheaf_pb2_grpc
 from themis.services import sheaf as sheaf_service
 from themis.services.sheaf import __main__ as main_mod
 from themis.services.sheaf import servicer as servicer_mod
 from themis.services.sheaf.tests import conftest
-from themis.sheaf.backends import gcs
 from themis.telemetry import metrics as telemetry_metrics
 from themis.telemetry import tracing
 from themis.testing import auth as auth_fixture
@@ -36,7 +33,6 @@ _LIMIT_ENV = {
     'THEMIS_SHEAF_MAX_PUBLISH_BYTES': '1048576',
     'THEMIS_SHEAF_MAX_REFS': '256',
     'THEMIS_SHEAF_MAX_DOCUMENT_BYTES': '65536',
-    'THEMIS_SHEAF_PACK_URL_LIFETIME_SECONDS': '300',
 }
 
 
@@ -185,16 +181,7 @@ def test_the_server_enforces_each_publish_ceiling_from_the_environment(
         sheaf_pb2_grpc.SheafStub(channel).Publish(iter(messages), metadata=worker)
 
 
-class _OfflineIamSigner(gcs.IamSigner):
-    """Signs deterministically offline so V4 URL generation exercises account and lifetime wiring without IAM."""
-
-    @typing.override
-    def sign_bytes(self, message: bytes) -> bytes:
-        del message
-        return b'offline-signature'
-
-
-def test_gcs_backend_keys_repositories_at_the_bucket_root_with_configured_signing(
+def test_gcs_backend_keys_repositories_at_the_bucket_root(
     gcs_bucket: storage.Bucket,
     gcs_endpoint: str,
     monkeypatch: pytest.MonkeyPatch,
@@ -204,8 +191,6 @@ def test_gcs_backend_keys_repositories_at_the_bucket_root_with_configured_signin
     _local_env(monkeypatch, tmp_path / 'unused')
     monkeypatch.setenv('THEMIS_SHEAF_BACKEND', 'gcs')
     monkeypatch.setenv('THEMIS_SHEAF_BUCKET', gcs_bucket.name)
-    monkeypatch.setenv('THEMIS_SHEAF_SIGNING_ACCOUNT', 'themis-sheaf@example.iam.gserviceaccount.com')
-    monkeypatch.setenv('THEMIS_SHEAF_PACK_URL_LIFETIME_SECONDS', '420')
     monkeypatch.setenv(tracing.SAMPLE_RATIO_VAR, '0')
     real_client = storage.Client
     monkeypatch.setattr(
@@ -217,31 +202,22 @@ def test_gcs_backend_keys_repositories_at_the_bucket_root_with_configured_signin
             client_options={'api_endpoint': gcs_endpoint},
         ),
     )
-    monkeypatch.setattr(gcs, 'IamSigner', _OfflineIamSigner)
     monkeypatch.setattr(
         telemetry_metrics,
         'service_meter_provider',
         lambda _service: sdk_metrics.MeterProvider(shutdown_on_exit=False),
     )
     worker = (*auth_fixture.SANDBOX_JOB, *auth_fixture.claim(sandbox_options_pb2.CALLING_AS_WORKER_SESSION, 'tok'))
-    web = (*auth_fixture.WEB, *auth_fixture.claim(sandbox_options_pb2.CALLING_AS_SELF, 'tok'))
-    pack_id = sheaf.pack_id(conftest.PACK_1)
     messages = conftest.stream(
         conftest.intent(0, {conftest.REF: (None, conftest.SHA_A)}, packs=[conftest.PACK_1]),
         [conftest.PACK_1],
     )
 
     with _serving() as channel:
-        stub = sheaf_pb2_grpc.SheafStub(channel)
-        stub.Publish(iter(messages), metadata=worker)
-        signed = stub.SignPackUrls(sheaf_pb2.SignPackUrlsRequest(pack_ids=[pack_id]), metadata=web)
+        sheaf_pb2_grpc.SheafStub(channel).Publish(iter(messages), metadata=worker)
 
-    [pack] = signed.packs
-    parsed = urllib.parse.urlsplit(pack.url)
-    query = urllib.parse.parse_qs(parsed.query)
-    assert parsed.path == f'/{gcs_bucket.name}/ana-1/packs/{pack_id}.pack'
-    assert query['X-Goog-Expires'] == ['420']
-    assert query['X-Goog-Credential'][0].startswith('themis-sheaf@example.iam.gserviceaccount.com/')
+    stored = gcs_bucket.blob(f'ana-1/packs/{sheaf.pack_id(conftest.PACK_1)}.pack')
+    assert stored.download_as_bytes() == conftest.PACK_1
 
 
 def test_no_sheaf_module_constructs_a_server() -> None:
@@ -277,6 +253,8 @@ def test_gcs_backend_requires_its_bucket(monkeypatch: pytest.MonkeyPatch, tmp_pa
     _local_env(monkeypatch, tmp_path / 'sheaf')
     monkeypatch.setenv('THEMIS_SHEAF_BACKEND', 'gcs')
     monkeypatch.delenv('THEMIS_SHEAF_BUCKET', raising=False)
+    # No credentials on any machine: a storage client built before the bucket is asked for fails here.
+    monkeypatch.setenv('GOOGLE_APPLICATION_CREDENTIALS', str(tmp_path / 'no-credentials.json'))
     with pytest.raises(SystemExit, match='THEMIS_SHEAF_BUCKET'):
         asyncio.run(main_mod._serve())
 
@@ -299,29 +277,10 @@ def test_a_limit_that_is_not_a_positive_integer_is_refused(
         asyncio.run(main_mod._serve())
 
 
-def test_a_url_lifetime_past_what_a_v4_signature_carries_is_refused(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
-) -> None:
-    _local_env(monkeypatch, tmp_path / 'sheaf')
-    monkeypatch.setenv('THEMIS_SHEAF_PACK_URL_LIFETIME_SECONDS', str(7 * 24 * 60 * 60 + 1))
-    with pytest.raises(SystemExit, match='pack_url_lifetime_seconds'):
-        asyncio.run(main_mod._serve())
-
-
-def test_gcs_backend_requires_the_account_it_signs_as(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> None:
-    _local_env(monkeypatch, tmp_path / 'sheaf')
-    monkeypatch.setenv('THEMIS_SHEAF_BACKEND', 'gcs')
-    monkeypatch.setenv('THEMIS_SHEAF_BUCKET', 'a-bucket')
-    monkeypatch.delenv('THEMIS_SHEAF_SIGNING_ACCOUNT', raising=False)
-    with pytest.raises(SystemExit, match='THEMIS_SHEAF_SIGNING_ACCOUNT'):
-        asyncio.run(main_mod._serve())
-
-
 def test_the_gcs_backend_requires_a_sample_ratio(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> None:
     _local_env(monkeypatch, tmp_path / 'sheaf')
     monkeypatch.setenv('THEMIS_SHEAF_BACKEND', 'gcs')
     monkeypatch.setenv('THEMIS_SHEAF_BUCKET', 'a-bucket')
-    monkeypatch.setenv('THEMIS_SHEAF_SIGNING_ACCOUNT', 'themis-sheaf@example.iam.gserviceaccount.com')
     monkeypatch.setenv('STORAGE_EMULATOR_HOST', 'http://127.0.0.1:1')
     monkeypatch.delenv(tracing.SAMPLE_RATIO_VAR, raising=False)
     with pytest.raises(SystemExit, match=tracing.SAMPLE_RATIO_VAR):

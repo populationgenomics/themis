@@ -367,7 +367,7 @@ def backend(tmp_path: pathlib.Path) -> sheaf.LocalBackend:
 @pytest.fixture
 def gcs_backend(gcs_bucket: storage.Bucket) -> gcs.GcsBackend:
     """The real GCS backend, against the emulator."""
-    return gcs.GcsBackend(gcs_bucket, signer=None)
+    return gcs.GcsBackend(gcs_bucket)
 
 
 @pytest.fixture(params=['local', 'gcs'])

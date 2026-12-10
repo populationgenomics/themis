@@ -342,12 +342,9 @@ export class CopyService {
     analysisId: string,
     copy: WorkspaceCopy,
   ): Promise<Hydrated> {
-    const hydrated = await hydrate(
-      copy,
-      this.options.remote(analysisId),
-      { admit: (bytes) => this.residency.admit(analysisId, bytes) },
-      this.now,
-    );
+    const hydrated = await hydrate(copy, this.options.remote(analysisId), {
+      admit: (bytes) => this.residency.admit(analysisId, bytes),
+    });
     // Indexing adds to what admission counted, so the budget is checked again at the real size.
     const bytes = await copy.size();
     await this.residency.recordSize(analysisId, bytes);

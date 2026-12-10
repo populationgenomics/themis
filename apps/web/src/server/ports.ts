@@ -9,10 +9,10 @@ import type {
   ListProjectFamiliesResponse,
 } from "@/models/sample-metadata";
 import type {
+  ListPacksResponse,
   PublishIntent,
   PublishResponse,
   RefDocSnapshot,
-  SignPackUrlsResponse,
 } from "@/models/sheaf";
 import type {
   Analysis,
@@ -24,7 +24,7 @@ import type {
 } from "@/models/workbench";
 import type { SessionClinVarMask } from "./clinvar-mask";
 import type { SessionDataScope } from "./data-scope";
-import type { RangedBytes, RangedRead } from "./ranged-read";
+import type { RangedBytes, RangedRead, StoredFile } from "./ranged-read";
 
 // The server's ports — what an adapter implements. `AnalysisDataPlane` is the raw,
 // unauthorized persistence layer; `ProjectMembership` is the caller's Projects for one request.
@@ -145,44 +145,50 @@ export interface ProjectMembership {
   projects(): Project[];
 }
 
-/** A stored content object and how to serve it. Backend-neutral: the object lives in a GCS bucket
- *  (live) or the fixture's in-memory store (fixture). `mediaType` / `downloadName` come from the
- *  resolving surface and drive the egress typing the `ContentPort` applies. */
-export interface ContentObject {
-  bucket: string;
-  object: string;
-  mediaType: string;
-  downloadName?: string;
-}
-
-/** Serves a stored object to the browser. The live implementation signs a short-lived V4 read URL and
- *  answers a `302` (the bytes then flow browser↔GCS, never through the BFF); the fixture streams the
- *  seeded bytes with the egress headers. A reusable primitive, today serving the literature corpus:
- *  each content surface resolves its own objects — bounding which bucket it trusts — and hands them
- *  here. */
-export interface ContentPort {
-  serve(object: ContentObject): Promise<Response>;
-}
-
 /** Which object of a paper to fetch. Mirrors the literature proto's ResolveContent selector. */
 export type ContentSelector =
   | { kind: "markdown" }
   | { kind: "pdf" }
   | { kind: "file"; name: string };
 
+/** One object of a paper as it is stored now: what it is, and its bytes to read from anywhere in
+ *  it. A paper's markdown is its chosen rendering and its PDF the current revision, so a later
+ *  read of the same paper and selector may be of other bytes. */
+export interface PaperContent {
+  /** The media type the corpus states for the object. */
+  mediaType: string;
+  /** The name a browser saves an associated file under; undefined for a rendering, which has
+   *  none. */
+  downloadName: string | undefined;
+  /** A token for the object's bytes, of base64url characters alone: two reads that answer with the
+   *  same token answer with the same bytes. */
+  version: string;
+  /** The bytes. Nothing is read from where they are stored before a part is asked for. */
+  file: StoredFile;
+}
+
 /** The literature read surface the pane needs. Unlike the data plane it is NOT
  *  Project-scoped: a paper is a shared-corpus resource, gated on admission at the route, so routes reach it
  *  directly (no `AuthorizedBackend`). The fixture serves a seeded corpus offline; the live adapter
- *  calls the evidence gRPC service and resolves each object through an injected `ContentPort`. */
+ *  calls the evidence gRPC service, and reads an object's bytes from the corpus bucket as the web
+ *  service's own account. */
 export interface LiteraturePort {
   /** The paper's representations, default representation, and files. Raises
    *  `ResourceNotFoundError` for an unknown doc_id. */
   describePaper(docId: string): Promise<PaperInfo>;
 
-  /** Serve the selected object: resolve it to a `ContentObject` and hand it to the `ContentPort` (a
-   *  signed-URL `302` live, the seeded bytes offline). Raises `ResourceNotFoundError` for an unknown
-   *  doc_id or an object the paper lacks. */
-  serveContent(docId: string, selector: ContentSelector): Promise<Response>;
+  /** The selected object of the paper. Raises `ResourceNotFoundError` for an unknown doc_id and an
+   *  object the paper lacks; `LiteratureUnavailableError` where no answer could be had about where
+   *  the object lies; `StorageMissingError` for an object the corpus names that storage does
+   *  not hold, `StorageRefusedError` where storage refuses the read, and `StorageUnavailableError`
+   *  where it gives no usable answer. A read of the object's bytes that fails errors its stream
+   *  with one of those three. `signal` is the caller's request: the wait for storage ends when it
+   *  goes. */
+  readContent(
+    docId: string,
+    selector: ContentSelector,
+    signal: AbortSignal,
+  ): Promise<PaperContent>;
 
   /** Locate a citation's quote within a representation — code-point offsets for markdown, a page
    *  region for a PDF, or a `not_located` result when the quote is absent (a first-class outcome
@@ -195,8 +201,8 @@ export interface LiteraturePort {
 }
 
 /** An Analysis's workspace repository, as the browser's own copy of it reaches it
- *  (docs/design/workbench-workspace.md): the ref document, signed download URLs for the packs it
- *  lists, and a publish of a commit the browser built. Raw like the data plane, with NO
+ *  (docs/design/workbench-workspace.md): the ref document, the packs it lists with their sizes and
+ *  their bytes, and a publish of a commit the browser built. Raw like the data plane, with NO
  *  authorization: each method takes the analysis row `AuthorizedBackend` already authorized, and the
  *  live adapter names that Analysis to the sheaf service through a session it derives from the row.
  *
@@ -207,16 +213,6 @@ export interface WorkspaceRepository {
    *  yet. Raises `WorkspaceDamagedError` for a stored document the service cannot parse.
    *  `signal` is the caller's request: the read stops when it goes. */
   readRefDoc(analysis: Analysis, signal: AbortSignal): Promise<RefDocSnapshot>;
-
-  /** A download URL, size and expiry for each pack, in the order asked. Raises
-   *  `WorkspacePackNotListedError` when one is not listed by the current ref document, and
-   *  `WorkspaceDamagedError` for a listed pack the store does not hold or a stored document the
-   *  service cannot parse. `signal` as `readRefDoc`'s. */
-  signPackUrls(
-    analysis: Analysis,
-    packIds: readonly string[],
-    signal: AbortSignal,
-  ): Promise<SignPackUrlsResponse>;
 
   /** Publish `intent` with the bytes of each pack it declares, in declared order. Raises
    *  `WorkspacePublishError` for the four outcomes the browser acts on, and `WorkspaceDamagedError`
@@ -229,10 +225,25 @@ export interface WorkspaceRepository {
     packs: readonly Uint8Array[],
   ): Promise<PublishResponse>;
 
-  /** The bytes behind a URL `signPackUrls` minted, for a backend whose URLs point at the BFF rather
-   *  than at the bucket. Raises `ResourceNotFoundError` for a pack the repository does not hold, and
-   *  on a backend whose URLs never point here. */
-  servePack(analysis: Analysis, packId: string): Promise<Response>;
+  /** The size of every pack the current ref document lists, in its order; none for a repository
+   *  that does not exist yet. Raises `WorkspaceDamagedError` for a listed pack the store does not
+   *  hold or a stored document the service cannot parse. `signal` as `readRefDoc`'s. */
+  listPacks(
+    analysis: Analysis,
+    signal: AbortSignal,
+  ): Promise<ListPacksResponse>;
+
+  /** One pack's bytes, read from the repository as the reader takes them, so the pack is never held
+   *  whole. Raises `ResourceNotFoundError` for an id that is not a pack id and for a pack the
+   *  repository does not hold, and `WorkspaceUnavailableError` where the sheaf service gives no
+   *  usable answer. A read that fails after the first byte errors the stream with that error,
+   *  where a clean end would pass for a whole pack. `signal` is the caller's request: the read
+   *  stops when it goes, and when the stream is cancelled; what it then raises is not that error. */
+  readPack(
+    analysis: Analysis,
+    packId: string,
+    signal: AbortSignal,
+  ): Promise<ReadableStream<Uint8Array>>;
 }
 
 /** A Project's families as the site's sample registry holds them, read through the sample metadata

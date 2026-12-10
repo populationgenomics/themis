@@ -5,9 +5,9 @@ import { PublishIntentSchema, type RefDocSnapshot } from "@/models/sheaf";
 import type { AgentFile } from "@/server/adapters/fixture/workspace-seed";
 import { COLLABORATIVE_BRANCH, WorkspaceCopy } from "./copy";
 import {
-  downloadPack,
   FixtureWorkspace,
   fixtureRemote,
+  packBytes,
 } from "./fixture-remote.test-support";
 import {
   directoryStorage,
@@ -137,7 +137,7 @@ async function mirror(): Promise<string> {
   const document = snapshot.document;
   if (document === undefined) throw new Error("no document");
   for (const packId of document.packs) {
-    const bytes = await downloadPack(remote, packId);
+    const bytes = await packBytes(remote, packId);
     runGit(gitDir, ["index-pack", "--stdin"], bytes);
   }
   for (const [ref, oid] of documentRefs(document))
@@ -204,7 +204,7 @@ describe("a curator's edit", () => {
         (id) => !packsBefore.has(id),
       ) ?? [];
     expect(ours).toHaveLength(1);
-    const bytes = await downloadPack(remote, ours[0]);
+    const bytes = await packBytes(remote, ours[0]);
     const git = path.join(scratch.dir, "inspect.git");
     runGit(git, ["init", "--bare", "--quiet", git]);
     const name = gitText(git, ["index-pack", "--stdin"], bytes).split("\t")[1];
@@ -701,7 +701,7 @@ describe("a curator's edit", () => {
       (await storeDocument()).document?.packs.filter(
         (id) => !packsBefore.has(id),
       ) ?? [];
-    const bytes = await downloadPack(remote, ours[0]);
+    const bytes = await packBytes(remote, ours[0]);
     // --strict refuses a pack that names an object twice; every object it links to is in the mirror.
     runGit(git, ["index-pack", "--stdin", "--strict"], bytes);
     runGit(git, ["fsck", "--strict", "--no-dangling"]);

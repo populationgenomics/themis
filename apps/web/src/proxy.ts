@@ -118,8 +118,6 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
     // Compared inline, so the bundler folds it to a literal and no runtime environment read can
     // reach the development concessions.
     development: process.env.NODE_ENV === "development",
-    contentSources: csp.contentSources(),
-    sheafSources: csp.sheafSources(),
   };
   if (servesWorkerScripts(request.nextUrl.pathname)) {
     return servingChunk(options);

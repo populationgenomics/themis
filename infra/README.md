@@ -60,6 +60,9 @@ not a bucket). Policy:
   retrieval/early-deletion fees; the store is large and read-rarely after ingestion, so this minimises idle storage
   cost.
 
+The bucket carries no CORS rule, because no browser reads it: the web app reads a paper's objects from it and serves the
+bytes itself.
+
 Deletion is a safeguard, not a lock: `force_destroy` is False so `pulumi destroy` won't drop a non-empty bucket, but
 intentional removal — a copyright takedown, a retraction — is always available manually (`gcloud storage rm`, or
 empty-then-destroy).
@@ -69,8 +72,9 @@ versioned with the same 30-day noncurrent window, soft delete off, Autoclass to 
 The constraint is the sheaf repository it holds ([`docs/design/sheaf.md`](../docs/design/sheaf.md)): packfiles are
 written once and never rewritten, so a rule that deletes by age would remove a long-lived repository's base pack while
 the ref document still names it, whereas a noncurrent-age rule cannot touch a pack, since a pack never has a noncurrent
-generation. Nothing in that design deletes, so what accumulates sinks to Archive rather than being reclaimed. Its CORS
-rule admits `GET` from the workbench's origin, which downloads packs by URLs the sheaf service signs.
+generation. Nothing in that design deletes, so what accumulates sinks to Archive rather than being reclaimed. It carries
+no CORS rule: the workbench's browser downloads packs from the web service, which relays the sheaf service for them
+([`docs/design/workbench-workspace.md`](../docs/design/workbench-workspace.md)).
 
 The **PR review screenshot** bucket, `gs://cpg-themis-dev-pr-screenshots`, is the one exception to that private policy
 and the only bucket in the project that permits public access: GitHub renders a PR-body image through its Camo proxy,
@@ -113,8 +117,8 @@ A bucket per storage *policy*, not per dataset: the properties above — public 
 class — are bucket-level and can't be prefix-scoped, so datasets share a bucket exactly when they want the same answers
 to all of them, and the parquet/audit consumers the design anticipates want different ones. The full-text store's
 ingestion runtime holds its read/write grant in `themis_infra/ingest.py`; the readers' are in `themis_infra/evidence.py`
-(the service) and `__main__.py` (the BFF, which serves the objects it 302s to). In dev, operators use their own
-IAM-gated `gcloud` ADC.
+(the service) and `__main__.py` (the BFF, which reads a paper's objects and serves them). In dev, operators use their
+own IAM-gated `gcloud` ADC.
 
 ## Deletion guards
 

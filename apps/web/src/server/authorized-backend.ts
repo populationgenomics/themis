@@ -3,10 +3,10 @@ import type {
   ListProjectFamiliesResponse,
 } from "@/models/sample-metadata";
 import type {
+  ListPacksResponse,
   PublishIntent,
   PublishResponse,
   RefDocSnapshot,
-  SignPackUrlsResponse,
 } from "@/models/sheaf";
 import type {
   Analysis,
@@ -221,18 +221,6 @@ export class AuthorizedBackend {
     );
   }
 
-  async signWorkspacePackUrls(
-    analysisId: string,
-    packIds: readonly string[],
-    signal: AbortSignal,
-  ): Promise<SignPackUrlsResponse> {
-    return this.workspace.signPackUrls(
-      await this.authorizedAnalysis(analysisId),
-      packIds,
-      signal,
-    );
-  }
-
   /** Publish a curator's commit. Authorized as a point read is, so a non-member's bytes never reach
    *  the repository. */
   async publishWorkspace(
@@ -247,14 +235,29 @@ export class AuthorizedBackend {
     );
   }
 
-  /** The bytes behind a pack URL the backend minted to point at the BFF. */
-  async serveWorkspacePack(
+  /** The size of every pack the workspace repository's ref document lists. */
+  async listWorkspacePacks(
+    analysisId: string,
+    signal: AbortSignal,
+  ): Promise<ListPacksResponse> {
+    return this.workspace.listPacks(
+      await this.authorizedAnalysis(analysisId),
+      signal,
+    );
+  }
+
+  /** One pack of the workspace repository, as a stream of its bytes. Authorized on every call as a
+   *  point read is, so each pack a copy downloads is checked against the caller's membership as it
+   *  is asked for. */
+  async readWorkspacePack(
     analysisId: string,
     packId: string,
-  ): Promise<Response> {
-    return this.workspace.servePack(
+    signal: AbortSignal,
+  ): Promise<ReadableStream<Uint8Array>> {
+    return this.workspace.readPack(
       await this.authorizedAnalysis(analysisId),
       packId,
+      signal,
     );
   }
 

@@ -13,12 +13,11 @@ import {
 import { type Analysis, AnalysisSchema } from "@/models/workbench";
 import {
   isResourceNotFoundError,
-  isWorkspacePackNotListedError,
   isWorkspacePublishError,
   type WorkspacePublishFailure,
 } from "../../errors";
 import { branchTip, COLLABORATIVE_BRANCH } from "../../workspace";
-import { FIXTURE_LIMITS, FixtureWorkspace, packPath } from "./workspace";
+import { FIXTURE_LIMITS, FixtureWorkspace } from "./workspace";
 import {
   AGENT,
   REFLOG_REF,
@@ -91,8 +90,8 @@ async function packBytes(
   analysis: Analysis,
   packId: string,
 ): Promise<Uint8Array> {
-  const response = await workspace.servePack(analysis, packId);
-  return new Uint8Array(await response.arrayBuffer());
+  const pack = await workspace.readPack(analysis, packId, NEVER);
+  return new Uint8Array(await new Response(pack).arrayBuffer());
 }
 
 describe("a seeded repository", () => {
@@ -192,12 +191,12 @@ describe("a seeded repository", () => {
       await expect(workspace.readRefDoc(SEEDED, NEVER)).rejects.toThrow(
         REFLOG_REF,
       );
-      await expect(
-        workspace.signPackUrls(SEEDED, [firstPack], NEVER),
-      ).rejects.toThrow(REFLOG_REF);
-      await expect(workspace.servePack(SEEDED, firstPack)).rejects.toThrow(
+      await expect(workspace.listPacks(SEEDED, NEVER)).rejects.toThrow(
         REFLOG_REF,
       );
+      await expect(
+        workspace.readPack(SEEDED, firstPack, NEVER),
+      ).rejects.toThrow(REFLOG_REF);
     }
   });
 
@@ -208,31 +207,41 @@ describe("a seeded repository", () => {
   });
 });
 
-describe("signing pack URLs", () => {
-  test("names the BFF's pack route and each pack's size", async () => {
+describe("the packs of a repository", () => {
+  test("are listed in the document's order, each with the size of its bytes", async () => {
     const workspace = seeded();
     const { document } = await workspace.readRefDoc(SEEDED, NEVER);
-    const packIds = document?.packs ?? [];
-    const { packs } = await workspace.signPackUrls(SEEDED, packIds, NEVER);
-    expect(packs.map((pack) => pack.packId)).toEqual(packIds);
+    const { packs } = await workspace.listPacks(SEEDED, NEVER);
+    expect(packs.map((pack) => pack.packId)).toEqual(document?.packs ?? []);
+    expect(packs).toHaveLength(DOCUMENTS.length);
     for (const pack of packs) {
-      expect(pack.url).toBe(packPath(SEEDED.id, pack.packId));
       expect(pack.size).toBe(
         BigInt((await packBytes(workspace, SEEDED, pack.packId)).length),
       );
     }
   });
 
-  test("a pack the document does not list is a stale list", async () => {
-    const error = await seeded()
-      .signPackUrls(SEEDED, ["a".repeat(64)], NEVER)
-      .catch((e: unknown) => e);
-    expect(isWorkspacePackNotListedError(error)).toBe(true);
+  test("are none for an Analysis nothing was published for", async () => {
+    expect((await seeded().listPacks(EMPTY, NEVER)).packs).toEqual([]);
   });
 
-  test("the pack route serves only packs the document lists", async () => {
+  test("a pack the repository does not hold is not found", async () => {
     const error = await seeded()
-      .servePack(SEEDED, "a".repeat(64))
+      .readPack(SEEDED, "a".repeat(64), NEVER)
+      .catch((e: unknown) => e);
+    expect(isResourceNotFoundError(error)).toBe(true);
+  });
+
+  test("a pack of another Analysis's repository is not found", async () => {
+    const workspace = seeded();
+    workspace.seedAgentHistory(
+      EMPTY.id,
+      ["# Other\n"],
+      new Date(1_700_000_100_000),
+    );
+    const [theirs] = (await workspace.listPacks(EMPTY, NEVER)).packs;
+    const error = await workspace
+      .readPack(SEEDED, theirs.packId, NEVER)
       .catch((e: unknown) => e);
     expect(isResourceNotFoundError(error)).toBe(true);
   });

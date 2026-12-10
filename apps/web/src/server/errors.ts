@@ -86,6 +86,23 @@ export class UndecodableAnalysisError extends Error {
   }
 }
 
+/** Thrown when the sheaf service gave no usable answer to a read of a workspace repository's pack,
+ *  before the pack's first byte or partway through it: the service could not be reached, turned
+ *  the web tier away, failed, or did not answer in time. Asking again later may succeed. Maps to
+ *  503. It carries the status code of the service's answer and nothing else of it, and no cause:
+ *  the transport's error holds the call's metadata, and the service's message can name an account.
+ *  The message stays server-side. */
+export class WorkspaceUnavailableError extends Error {
+  constructor(
+    message: string,
+    /** The name of the gRPC status the service answered with, as Connect names it. */
+    readonly code: string,
+  ) {
+    super(message);
+    this.name = "WorkspaceUnavailableError";
+  }
+}
+
 /** Thrown when the sheaf service found an Analysis's workspace repository damaged: a stored ref
  *  document it cannot parse, or a pack the document lists that the store does not hold. Damage, not
  *  a fault a retry clears. Maps to Connect `DataLoss`, which the browser must not retry; the message
@@ -94,16 +111,6 @@ export class WorkspaceDamagedError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "WorkspaceDamagedError";
-  }
-}
-
-/** Thrown when a pack the browser asked to download is not one the repository's current ref document
- *  lists, so its list is stale. Maps to Connect `FailedPrecondition`: on this surface `NotFound`
- *  means an Analysis outside the caller's membership, so the sheaf service's own code cannot pass. */
-export class WorkspacePackNotListedError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "WorkspacePackNotListedError";
   }
 }
 
@@ -151,6 +158,16 @@ export class RegistryUnavailableError extends Error {
   }
 }
 
+/** Thrown when no answer could be had about where a paper's object lies: the evidence service
+ *  could not be reached, or did not answer in time. Asking again later may succeed. Maps to 503;
+ *  the message is the evidence service's own, and stays server-side. */
+export class LiteratureUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "LiteratureUnavailableError";
+  }
+}
+
 /** What an error of ours keeps of a failure of the storage client. The three errors below carry
  *  this and no cause: the client's error holds storage's whole response, and its message is
  *  storage's text, which can name an account or where an object lies. */
@@ -166,8 +183,8 @@ export interface StorageFault {
 }
 
 /** Thrown when storage holds no object where a record places a file: the registry's record of a
- *  sample's reads. A fault of that record, and none of the caller's. Maps to 404, as a file that
- *  does not exist; the message stays server-side. */
+ *  sample's reads, the corpus's record of a paper's object. A fault of that record, and none of the
+ *  caller's. Maps to 404, as a file that does not exist; the message stays server-side. */
 export class StorageMissingError extends Error {
   constructor(
     message: string,
@@ -244,16 +261,16 @@ export function isUndecodableAnalysisError(
   return named(error, "UndecodableAnalysisError");
 }
 
+export function isWorkspaceUnavailableError(
+  error: unknown,
+): error is WorkspaceUnavailableError {
+  return named(error, "WorkspaceUnavailableError");
+}
+
 export function isWorkspaceDamagedError(
   error: unknown,
 ): error is WorkspaceDamagedError {
   return named(error, "WorkspaceDamagedError");
-}
-
-export function isWorkspacePackNotListedError(
-  error: unknown,
-): error is WorkspacePackNotListedError {
-  return named(error, "WorkspacePackNotListedError");
 }
 
 export function isWorkspacePublishError(
@@ -272,6 +289,12 @@ export function isRegistryUnavailableError(
   error: unknown,
 ): error is RegistryUnavailableError {
   return named(error, "RegistryUnavailableError");
+}
+
+export function isLiteratureUnavailableError(
+  error: unknown,
+): error is LiteratureUnavailableError {
+  return named(error, "LiteratureUnavailableError");
 }
 
 export function isStorageMissingError(

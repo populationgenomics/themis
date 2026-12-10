@@ -10,7 +10,7 @@ backend wrapper that lands a competing publish inside `cas_mutable`.
 from __future__ import annotations
 
 import dataclasses
-import datetime
+import hashlib
 import pathlib
 from collections.abc import Callable
 
@@ -102,12 +102,6 @@ def test_the_web_tier_does_not_fetch_a_pack_another_analysis_stored(backend: she
         conftest.run(
             lambda stub: conftest.fetch(stub, sheaf.pack_id(PACK_2), metadata=conftest.WEB_WITH_SESSION), backend
         )
-
-
-def test_the_worker_does_not_sign_pack_urls(backend: sheaf.LocalBackend) -> None:
-    request = sheaf_pb2.SignPackUrlsRequest(pack_ids=[sheaf.pack_id(PACK_1)])
-    with pytest.raises(grpc.RpcError, check=conftest.refused(grpc.StatusCode.PERMISSION_DENIED)):
-        conftest.run(lambda stub: stub.SignPackUrls(request, metadata=conftest.WORKER), backend)
 
 
 def test_a_fetch_by_a_worker_whose_session_does_not_resolve_is_permission_denied(backend: sheaf.LocalBackend) -> None:
@@ -244,6 +238,29 @@ def test_fetch_pack_streams_the_bytes_the_document_names(backend: sheaf.LocalBac
     assert conftest.run(lambda stub: conftest.fetch(stub, sheaf.pack_id(big)), backend) == big
 
 
+@pytest.mark.parametrize(
+    'size',
+    [servicer_mod._RANGE_SIZE - 1, servicer_mod._RANGE_SIZE, 2 * servicer_mod._RANGE_SIZE + 3],
+    ids=['one byte short of a range', 'exactly one range', 'two ranges and a tail'],
+)
+def test_fetch_pack_streams_a_pack_whole_without_reading_it_whole(backend: sheaf.LocalBackend, size: int) -> None:
+    pack = hashlib.shake_256(b'a pack longer than one read').digest(size)
+    conftest.seed(backend, {REF: (None, SHA_A)}, packs=[pack])
+    ranged = conftest.RangedReadsOnly(backend)
+
+    fetched = conftest.run(lambda stub: conftest.fetch(stub, sheaf.pack_id(pack)), ranged)
+
+    assert hashlib.sha256(fetched).hexdigest() == sheaf.pack_id(pack)
+    assert ranged.longest_read <= servicer_mod._RANGE_SIZE
+
+
+def test_fetch_pack_serves_a_stored_pack_the_document_does_not_list(backend: sheaf.LocalBackend) -> None:
+    """A hydration that read the document before a compaction still fetches the packs that document listed."""
+    conftest.seed(backend, {REF: (None, SHA_A)}, packs=[PACK_1])
+    conftest.store_for(backend).put_pack(PACK_2)
+    assert conftest.run(lambda stub: conftest.fetch(stub, sheaf.pack_id(PACK_2)), backend) == PACK_2
+
+
 def test_fetch_pack_of_an_unknown_id_is_not_found(backend: sheaf.LocalBackend) -> None:
     with pytest.raises(grpc.RpcError, check=conftest.refused(grpc.StatusCode.NOT_FOUND)):
         conftest.run(lambda stub: conftest.fetch(stub, 'f' * 64), backend)
@@ -257,141 +274,72 @@ def test_fetch_pack_of_a_malformed_id_is_invalid_before_the_store_is_consulted(
         conftest.run(lambda stub: conftest.fetch(stub, pack_id), backend)
 
 
-# --- SignPackUrls ---------------------------------------------------------------------------------------
+# --- ListPacks ------------------------------------------------------------------------------------------
 
 
-def _sign(stub: sheaf_pb2_grpc.SheafStub, pack_ids: list[str]) -> sheaf_pb2.SignPackUrlsResponse:
-    request = sheaf_pb2.SignPackUrlsRequest(pack_ids=pack_ids)
-    return stub.SignPackUrls(request, metadata=conftest.WEB_WITH_SESSION)
+def _list(stub: sheaf_pb2_grpc.SheafStub) -> list[tuple[str, int]]:
+    response = stub.ListPacks(empty_pb2.Empty(), metadata=conftest.WEB_WITH_SESSION)
+    return [(pack.pack_id, pack.size) for pack in response.packs]
 
 
-def test_the_web_tier_is_signed_a_url_and_the_size_of_each_listed_pack_in_request_order(
-    backend: sheaf.LocalBackend, signing: conftest.Signing
-) -> None:
+def test_the_web_tier_is_listed_each_pack_of_the_document_with_its_size(backend: sheaf.LocalBackend) -> None:
     small, large = b'small pack', b'large pack ' * 50
     conftest.seed(backend, {REF: (None, SHA_A)}, packs=[small])
-    conftest.seed(backend, {REF: (SHA_A, SHA_B)}, packs=[large])
-    asked = [sheaf.pack_id(large), sheaf.pack_id(small)]
-    before = datetime.datetime.now(datetime.UTC)
+    published = conftest.seed(backend, {REF: (SHA_A, SHA_B)}, packs=[large])
 
-    response = conftest.run(lambda stub: _sign(stub, asked), signing)
+    listed = conftest.run(_list, backend)
 
-    assert [pack.pack_id for pack in response.packs] == asked
-    assert [pack.size for pack in response.packs] == [len(large), len(small)]
-    store = conftest.store_for(backend)
-    assert [conftest.Signing.key_of(pack.url) for pack in response.packs] == [store.pack_key(ident) for ident in asked]
-    for pack in response.packs:
-        expires = pack.expire_time.ToDatetime(datetime.UTC)
-        assert before < expires <= datetime.datetime.now(datetime.UTC) + LIMITS.pack_url_lifetime
+    assert [ident for ident, _ in listed] == list(published.packs)
+    assert dict(listed) == {sheaf.pack_id(small): 10, sheaf.pack_id(large): 550}
 
 
-def _bad_sign_requests() -> dict[str, list[str]]:
-    listed = sheaf.pack_id(PACK_1)
-    return {
-        'empty': [],
-        'over the per-call maximum': [f'{index:064x}' for index in range(servicer_mod._MAX_SIGNED_PACKS + 1)],
-        'not a pack id': [listed, 'F' * 64],
-        'a path, not an id': ['../refs.pb'],
-        'named twice': [listed, listed],
-    }
+def test_a_repository_that_does_not_exist_lists_no_packs(backend: sheaf.LocalBackend) -> None:
+    assert conftest.run(_list, backend) == []
 
 
-@pytest.mark.parametrize('pack_ids', list(_bad_sign_requests().values()), ids=list(_bad_sign_requests()))
-def test_a_malformed_signing_request_is_invalid_before_the_store_is_read(
-    backend: sheaf.LocalBackend, signing: conftest.Signing, pack_ids: list[str]
-) -> None:
-    # A document the store cannot parse: a request decided after the read would be DATA_LOSS instead.
-    published = conftest.seed(backend, {REF: (None, SHA_A)}, packs=[PACK_1])
-    backend.cas_mutable(conftest.store_for(backend).ref_key, b'not a ref document', published.generation)
-    with pytest.raises(grpc.RpcError, check=conftest.refused(grpc.StatusCode.INVALID_ARGUMENT)):
-        conftest.run(lambda stub: _sign(stub, pack_ids), signing)
-
-
-def test_the_per_call_maximum_is_signed_whole(backend: sheaf.LocalBackend, signing: conftest.Signing) -> None:
-    packs = [f'PACK-{index} '.encode() for index in range(servicer_mod._MAX_SIGNED_PACKS)]
-    conftest.seed(backend, {REF: (None, SHA_A)}, packs=packs)
-    asked = [sheaf.pack_id(pack) for pack in packs]
-    assert [pack.pack_id for pack in conftest.run(lambda stub: _sign(stub, asked), signing).packs] == asked
-
-
-def test_a_stored_pack_the_document_does_not_list_is_not_found(
-    backend: sheaf.LocalBackend, signing: conftest.Signing
-) -> None:
-    """Another Analysis's pack, or one a refused publish left behind: stored, but no reader here can name it."""
+def test_a_stored_pack_the_document_does_not_list_is_not_listed(backend: sheaf.LocalBackend) -> None:
+    """A pack a refused publish left behind is stored under the repository, and no document names it."""
     conftest.seed(backend, {REF: (None, SHA_A)}, packs=[PACK_1])
-    unlisted = conftest.store_for(backend).put_pack(PACK_2)
-    with pytest.raises(grpc.RpcError, check=conftest.refused(grpc.StatusCode.NOT_FOUND)):
-        conftest.run(lambda stub: _sign(stub, [sheaf.pack_id(PACK_1), unlisted]), signing)
+    conftest.store_for(backend).put_pack(PACK_2)
+    assert conftest.run(_list, backend) == [(sheaf.pack_id(PACK_1), len(PACK_1))]
 
 
-def test_a_full_call_of_unlisted_packs_arrives_as_not_found(signing: conftest.Signing) -> None:
-    """The refusal's message rides in a size-capped trailer, so it cannot name all 256 ids and still arrive."""
-    asked = [f'{index:064x}' for index in range(servicer_mod._MAX_SIGNED_PACKS)]
-    with pytest.raises(grpc.RpcError, check=conftest.refused(grpc.StatusCode.NOT_FOUND)) as refused:
-        conftest.run(lambda stub: _sign(stub, asked), signing)
-    assert f'{len(asked)} of the packs named' in (refused.value.details() or '')  # pyright: ignore[reportAttributeAccessIssue]
+def test_the_web_tier_is_listed_only_the_packs_of_the_session_it_names(backend: sheaf.LocalBackend) -> None:
+    other = conftest.store_for(backend, OTHER_ANALYSIS_ID)
+    updates = {REF: sheaf.RefUpdate(None, SHA_A), refdoc.REFLOG_REF: sheaf.RefUpdate(None, SHA_B)}
+    other.publish(other.read(), sheaf.Intent(ref_updates=updates, packs=[PACK_1]))
+    assert conftest.run(_list, backend) == []
 
 
-def test_a_full_call_of_listed_packs_the_store_lacks_arrives_as_data_loss(
-    backend: sheaf.LocalBackend, signing: conftest.Signing
-) -> None:
-    absent = [f'{index:064x}' for index in range(servicer_mod._MAX_SIGNED_PACKS)]
+def test_listing_packs_the_document_names_and_the_store_does_not_hold_is_data_loss(backend: sheaf.LocalBackend) -> None:
+    store = conftest.store_for(backend)
+    updates = {REF: sheaf.RefUpdate(None, SHA_A), refdoc.REFLOG_REF: sheaf.RefUpdate(None, SHA_B)}
+    store.publish(store.read(), sheaf.Intent(ref_updates=updates, stored_packs=('f' * 64,)))
+    with pytest.raises(grpc.RpcError, check=conftest.refused(grpc.StatusCode.DATA_LOSS)):
+        conftest.run(_list, backend)
+
+
+def test_listing_many_packs_the_store_does_not_hold_arrives_as_data_loss(backend: sheaf.LocalBackend) -> None:
+    """The refusal's message rides in a size-capped trailer, so it cannot name 256 ids and still arrive."""
+    absent = [f'{index:064x}' for index in range(256)]
     store = conftest.store_for(backend)
     updates = {REF: sheaf.RefUpdate(None, SHA_A), refdoc.REFLOG_REF: sheaf.RefUpdate(None, SHA_B)}
     store.publish(store.read(), sheaf.Intent(ref_updates=updates, stored_packs=tuple(absent)))
     with pytest.raises(grpc.RpcError, check=conftest.refused(grpc.StatusCode.DATA_LOSS)) as refused:
-        conftest.run(lambda stub: _sign(stub, absent), signing)
-    assert f'lists {len(absent)} packs' in (refused.value.details() or '')  # pyright: ignore[reportAttributeAccessIssue]
+        conftest.run(_list, backend)
+    assert 'lists 256 packs' in (refused.value.details() or '')  # pyright: ignore[reportAttributeAccessIssue]
 
 
-def test_every_size_comes_from_one_listing(backend: sheaf.LocalBackend) -> None:
-    packs = [f'PACK-{index} '.encode() for index in range(16)]
-    conftest.seed(backend, {REF: (None, SHA_A)}, packs=packs)
-    counting = conftest.CountingLists(backend)
-    conftest.run(lambda stub: _sign(stub, [sheaf.pack_id(pack) for pack in packs]), counting)
-    assert counting.lists == 1
-
-
-def test_packs_are_signed_concurrently(backend: sheaf.LocalBackend) -> None:
-    """Each signature is a round trip, so a full call signed one at a time would spend its URLs' lifetime waiting."""
-    conftest.seed(backend, {REF: (None, SHA_A)}, packs=[PACK_1, PACK_2])
-    meeting = conftest.MeetingSigners(backend, parties=2)
-    response = conftest.run(lambda stub: _sign(stub, [sheaf.pack_id(PACK_1), sheaf.pack_id(PACK_2)]), meeting)
-    assert len(response.packs) == 2
-
-
-def test_a_repository_that_does_not_exist_lists_no_pack_to_sign(signing: conftest.Signing) -> None:
-    with pytest.raises(grpc.RpcError, check=conftest.refused(grpc.StatusCode.NOT_FOUND)):
-        conftest.run(lambda stub: _sign(stub, [sheaf.pack_id(PACK_1)]), signing)
-
-
-def test_a_listed_pack_the_store_does_not_hold_is_data_loss(
-    backend: sheaf.LocalBackend, signing: conftest.Signing
-) -> None:
-    store = conftest.store_for(backend)
-    absent = 'f' * 64
-    updates = {REF: sheaf.RefUpdate(None, SHA_A), refdoc.REFLOG_REF: sheaf.RefUpdate(None, SHA_B)}
-    store.publish(store.read(), sheaf.Intent(ref_updates=updates, stored_packs=(absent,)))
+def test_listing_the_packs_of_a_document_this_code_did_not_write_is_data_loss(backend: sheaf.LocalBackend) -> None:
+    published = conftest.seed(backend, {REF: (None, SHA_A)}, packs=[PACK_1])
+    backend.cas_mutable(conftest.store_for(backend).ref_key, b'not a ref document', published.generation)
     with pytest.raises(grpc.RpcError, check=conftest.refused(grpc.StatusCode.DATA_LOSS)):
-        conftest.run(lambda stub: _sign(stub, [absent]), signing)
+        conftest.run(_list, backend)
 
 
-def test_a_store_that_cannot_sign_answers_unimplemented(backend: sheaf.LocalBackend) -> None:
-    """The local-directory store has no URL to issue; it says so rather than handing out one nothing serves."""
-    conftest.seed(backend, {REF: (None, SHA_A)}, packs=[PACK_1])
-    with pytest.raises(grpc.RpcError, check=conftest.refused(grpc.StatusCode.UNIMPLEMENTED)):
-        conftest.run(lambda stub: _sign(stub, [sheaf.pack_id(PACK_1)]), backend)
-
-
-def test_the_web_tier_is_signed_only_its_own_analysis_s_packs(
-    backend: sheaf.LocalBackend, signing: conftest.Signing
-) -> None:
-    other = conftest.store_for(backend, OTHER_ANALYSIS_ID)
-    other_base = other.read()
-    updates = {REF: sheaf.RefUpdate(None, SHA_A), refdoc.REFLOG_REF: sheaf.RefUpdate(None, SHA_B)}
-    other.publish(other_base, sheaf.Intent(ref_updates=updates, packs=[PACK_1]))
-    with pytest.raises(grpc.RpcError, check=conftest.refused(grpc.StatusCode.NOT_FOUND)):
-        conftest.run(lambda stub: _sign(stub, [sheaf.pack_id(PACK_1)]), signing)
+def test_the_worker_does_not_list_packs(backend: sheaf.LocalBackend) -> None:
+    with pytest.raises(grpc.RpcError, check=conftest.refused(grpc.StatusCode.PERMISSION_DENIED)):
+        conftest.run(lambda stub: stub.ListPacks(empty_pb2.Empty(), metadata=conftest.WORKER), backend)
 
 
 # --- Publish refusals --------------------------------------------------------------------------------
@@ -613,11 +561,6 @@ def test_a_document_over_the_size_ceiling_is_refused(tmp_path: pathlib.Path) -> 
 def test_limits_must_be_positive() -> None:
     with pytest.raises(ValueError, match='max_refs'):
         dataclasses.replace(LIMITS, max_refs=0)
-
-
-def test_a_url_lifetime_past_what_a_v4_signature_carries_is_refused() -> None:
-    with pytest.raises(ValueError, match='pack_url_lifetime_seconds'):
-        dataclasses.replace(LIMITS, pack_url_lifetime_seconds=servicer_mod._MAX_URL_LIFETIME_SECONDS + 1)
 
 
 # --- a moved document ---------------------------------------------------------------------------------

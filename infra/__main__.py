@@ -75,8 +75,6 @@ gcp_config = pulumi.Config('gcp')
 project = gcp_config.require('project')
 region = gcp_config.require('region')
 domain = config.require('domain')
-# The origin of the workbench's pages, which each bucket a browser reads from admits in its CORS rule.
-workbench_origin = f'https://{domain}'
 # The OAuth client IAP signs people in through (docs/runbooks/access-control.md): created by hand with an External
 # consent screen, so its id is plain config and its secret encrypted config.
 iap_oauth_client_id = config.require('iapOauthClientId')
@@ -328,8 +326,6 @@ sheaf_service = sheaf.SheafService(
     image=_image(_SHEAF_IMAGE_ENV, lambda: _live_service_image('themis-sheaf')),
     auth_url=auth_service.url,
     services_net=services_net,
-    # The workbench downloads repository packs cross-origin by URLs the sheaf service signs.
-    cors_origins=[workbench_origin],
     trace_sample_ratio=trace_sample_ratio,
     opts=pulumi.ResourceOptions(depends_on=[base]),
 )
@@ -337,9 +333,6 @@ sheaf_service = sheaf.SheafService(
 fulltext = storage.fulltext_bucket(
     project=project,
     region=region,
-    # The BFF 302s paper-content reads to signed URLs on this bucket, so the browser fetches its
-    # bytes cross-origin from the workbench; allow that origin (pdf.js / fetch read the body).
-    cors_origins=[workbench_origin],
     opts=pulumi.ResourceOptions(depends_on=[base]),
 )
 # The re-derivable reference data the Project shares, one dataset per top-level prefix: the
@@ -750,7 +743,6 @@ site = web.WebService(
     resources_bucket=resources.name,
     dataset_storage_template=dataset_storage_template,
     sheaf_url=sheaf_service.url,
-    sheaf_bucket=sheaf_service.repository_bucket,
     sample_metadata_url=sample_metadata_service.url,
     anthropic_environment_id=anthropic_environment_id,
     anthropic_agent_id=anthropic_agent_id,
@@ -825,8 +817,8 @@ grants.BucketObjectReader(
     bucket=resources.name,
     target='resources',
 )
-# The BFF relays the workbench's copy of the workspace: ReadRefDoc, SignPackUrls and Publish, each through a
-# session it derives for the Analysis (workbench-workspace.md).
+# The BFF relays the workbench's copy of the workspace: ReadRefDoc, ListPacks, FetchPack and Publish, each
+# through a session it derives for the Analysis (workbench-workspace.md).
 grants.ServiceInvoker(
     'themis-web',
     member=web_member,

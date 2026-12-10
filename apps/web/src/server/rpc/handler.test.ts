@@ -6,6 +6,7 @@ import { Code, ConnectError } from "@connectrpc/connect";
 import { createValidateInterceptor } from "@connectrpc/validate";
 import { GET as getPack } from "@/app/api/workspaces/[analysisId]/packs/[packId]/route";
 import { POLL_TIP_BUDGET_MS } from "@/lib/workspace-deadlines";
+import { packPath } from "@/lib/workspace-packs";
 import type { RefDocSnapshot } from "@/models/sheaf";
 import {
   type CreateAnalysisResponse,
@@ -31,7 +32,6 @@ import {
   RegistryUnavailableError,
   UnauthenticatedError,
   WorkspaceDamagedError,
-  WorkspacePackNotListedError,
   WorkspacePublishError,
 } from "@/server/errors";
 import { GrantedMembership } from "@/server/membership";
@@ -759,23 +759,17 @@ describe("the workspace repository surface", () => {
     },
   );
 
-  test("a signed pack URL serves the bytes its id hashes", async () => {
+  test("every pack the document lists is listed with its size, and the pack route serves the bytes its id hashes", async () => {
     const read = await call("ReadWorkspaceRefDoc", { analysisId: SEEDED });
     const packIds = (read.body as RefDocJson).document?.packs ?? [];
     expect(packIds.length).toBeGreaterThan(0);
-    const signed = await call("SignWorkspacePackUrls", {
-      analysisId: SEEDED,
-      packIds,
-    });
-    expect(signed.status).toBe(200);
-    const packs = signed.body?.packs as {
-      packId: string;
-      url: string;
-      size: string;
-    }[];
+    const listed = await call("ListWorkspacePacks", { analysisId: SEEDED });
+    expect(listed.status).toBe(200);
+    const packs = listed.body?.packs as { packId: string; size: string }[];
+    expect(packs.map((pack) => pack.packId)).toEqual(packIds);
     for (const pack of packs) {
       const response = await getPack(
-        new Request(`http://localhost${pack.url}`),
+        new Request(`http://localhost${packPath(SEEDED, pack.packId)}`),
         {
           params: Promise.resolve({ analysisId: SEEDED, packId: pack.packId }),
         },
@@ -785,16 +779,6 @@ describe("the workspace repository surface", () => {
       expect(sha256(bytes)).toBe(pack.packId);
       expect(String(bytes.length)).toBe(pack.size);
     }
-  });
-
-  test("a pack the document no longer lists is failed_precondition, not not_found", async () => {
-    // NOT_FOUND on this surface means an Analysis outside the caller's membership.
-    const { status, body } = await call("SignWorkspacePackUrls", {
-      analysisId: SEEDED,
-      packIds: ["a".repeat(64)],
-    });
-    expect(status).toBe(400);
-    expect(body?.code).toBe("failed_precondition");
   });
 
   test("a curator's publish lands, and a publish built on the tip it replaced is failed_precondition", async () => {
@@ -819,19 +803,12 @@ describe("the workspace repository surface", () => {
     // Never read as the agent being busy: the code is the same, the method is not.
   });
 
-  test.each([
-    "ReadWorkspaceRefDoc",
-    "SignWorkspacePackUrls",
-    "PublishWorkspace",
-  ])(
+  test.each(["ReadWorkspaceRefDoc", "ListWorkspacePacks", "PublishWorkspace"])(
     "%s on an analysis the caller cannot reach is not-found",
     async (method) => {
       const message = {
         ReadWorkspaceRefDoc: { analysisId: "an_never_existed" },
-        SignWorkspacePackUrls: {
-          analysisId: "an_never_existed",
-          packIds: ["a".repeat(64)],
-        },
+        ListWorkspacePacks: { analysisId: "an_never_existed" },
         PublishWorkspace: publishOn(
           "an_never_existed",
           {},
@@ -1884,12 +1861,6 @@ describe("failures reaching the client", () => {
       "data_loss",
     ],
     [
-      "a stale pack list",
-      new WorkspacePackNotListedError("not listed"),
-      400,
-      "failed_precondition",
-    ],
-    [
       "a lost race",
       new WorkspacePublishError("raceLost", "generation 9904"),
       409,
@@ -1973,7 +1944,6 @@ describe("failures reaching the client", () => {
     ["SessionBusyError", 400, "failed_precondition"],
     ["ClientInputError", 400, "invalid_argument"],
     ["WorkspaceDamagedError", 500, "data_loss"],
-    ["WorkspacePackNotListedError", 400, "failed_precondition"],
   ] as const)(
     "a %s minted by another module graph still maps by name",
     async (name, wantStatus, wantCode) => {

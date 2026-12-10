@@ -2,17 +2,15 @@ import type { UserIdentity } from "../../identity";
 import type {
   AccessPort,
   AnalysisPorts,
-  ContentPort,
   LiteraturePort,
   ProjectFamiliesPort,
   ReadsPort,
   ReferenceGenomePort,
 } from "../../ports";
 import { FIXTURE_PROJECT, FixtureAccess } from "./access";
-import { createContent as buildContent } from "./content";
 import { FixtureDataPlane } from "./data-plane";
 import { DevUserIdentity } from "./identity";
-import { FixtureLiterature, seedContentStore } from "./literature";
+import { FixtureLiterature } from "./literature";
 import {
   FixtureReads,
   FixtureReferenceGenome,
@@ -44,16 +42,9 @@ export function createAccess(): AccessPort {
   return new FixtureAccess();
 }
 
-/** The offline content port: serves the seeded corpus bytes. */
-export function createContent(): ContentPort {
-  return buildContent(seedContentStore());
-}
-
 /** The seeded offline literature corpus. */
-export function createLiterature(
-  content: ContentPort = createContent(),
-): LiteraturePort {
-  return new FixtureLiterature(content);
+export function createLiterature(): LiteraturePort {
+  return new FixtureLiterature();
 }
 
 /** The seeded offline sample registry. */

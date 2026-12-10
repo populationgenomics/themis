@@ -1,18 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { create } from "@bufbuild/protobuf";
 import { PaperInfoSchema, Representation } from "@/models/literature";
-import { ResourceNotFoundError } from "@/server/errors";
-import { createContent } from "./content";
-import {
-  DOC_XML,
-  FixtureLiterature,
-  type FixturePaper,
-  seedContentStore,
-} from "./literature";
-
-function newLiterature(): FixtureLiterature {
-  return new FixtureLiterature(createContent(seedContentStore()));
-}
+import { FixtureLiterature, type FixturePaper } from "./literature";
 
 function literatureWithMarkdown(
   docId: string,
@@ -32,30 +21,8 @@ function literatureWithMarkdown(
     files: new Map(),
     pdfRegions: new Map(),
   };
-  const corpus = new Map([[docId, paper]]);
-  return new FixtureLiterature(createContent(seedContentStore(corpus)), corpus);
+  return new FixtureLiterature(new Map([[docId, paper]]));
 }
-
-// The two adapters share the port shape: serveContent resolves the selector and the ContentPort
-// serves it. Offline that is a 200 byte body (the fixture never signs) — a 302 here would mean the
-// fixture grew a signing path it can't have. (Stream freshness is the ContentPort's job — see
-// content.test.ts.)
-describe("FixtureLiterature.serveContent", () => {
-  test("serves a resolved file's bytes with a 200, not a redirect", async () => {
-    const res = await newLiterature().serveContent(DOC_XML, {
-      kind: "file",
-      name: "figure1.png",
-    });
-    expect(res.status).toBe(200);
-    expect((await res.arrayBuffer()).byteLength).toBeGreaterThan(0);
-  });
-
-  test("an absent file is a ResourceNotFoundError (the routes' documented 404)", async () => {
-    await expect(
-      newLiterature().serveContent(DOC_XML, { kind: "file", name: "nope.png" }),
-    ).rejects.toBeInstanceOf(ResourceNotFoundError);
-  });
-});
 
 // TextOffsets is code points, not UTF-16 units (literature.proto). An astral character precedes or
 // sits inside the quote where a UTF-16 `indexOf` diverges from code-point indexing.

@@ -11,9 +11,9 @@ the objects. The first caller is the sandbox worker: its bare mirror hydrates th
 FetchPack, and its pre-receive hook publishes through Publish. The guest's git sees none of this —
 it speaks git's own protocol to the worker's mirror over the stream hatch, and the mirror is where
 git's world ends and sheaf's begins. The curator's browser is the second caller: it keeps a copy
-of the repository of its own, hydrated through ReadRefDoc and the packs SignPackUrls signs download
-URLs for, and publishes a curator's commit through Publish. The BFF relays each of those calls as
-the web tier, naming the Analysis through a session it derives for it
+of the repository of its own, hydrated through ReadRefDoc, ListPacks and FetchPack, and publishes a
+curator's commit through Publish. The BFF relays each of those calls as the web tier, naming the
+Analysis through a session it derives for it
 (docs/design/workbench-workspace.md). Every call here is scoped to one repository by the session
 it names (resolved to an Analysis; the repository is that Analysis's), so no request names a
 repository and a caller can reach only its own.
@@ -102,16 +102,6 @@ class SheafStub:
     retry. Faults, not refusals, are gRPC's ordinary codes: UNAVAILABLE or INTERNAL for a storage
     fault a caller retries.
     """
-    SignPackUrls: _grpc.UnaryUnaryMultiCallable[_sheaf_pb2.SignPackUrlsRequest, _sheaf_pb2.SignPackUrlsResponse]
-    """Signed download URLs, with sizes, for packs the current document lists, so a caller that keeps
-    its own copy of the repository downloads them from the bucket instead of streaming them through
-    this service. The signing happens here because a signed URL carries the signer's own read
-    permission, and this service is the one identity with a role on the bucket. Refusals as
-    SignPackUrlsRequest states. DATA_LOSS when the document lists a pack the store does not hold, or
-    the stored document does not parse as one this code wrote: damage, which a caller must not retry.
-    UNIMPLEMENTED when the deployment's storage backend cannot sign, as the local-directory backend
-    cannot.
-    """
 
 @_typing.type_check_only
 class SheafAsyncStub(SheafStub):
@@ -159,16 +149,6 @@ class SheafAsyncStub(SheafStub):
     when the stored document does not parse as one this code wrote: damage, which a caller must not
     retry. Faults, not refusals, are gRPC's ordinary codes: UNAVAILABLE or INTERNAL for a storage
     fault a caller retries.
-    """
-    SignPackUrls: _aio.UnaryUnaryMultiCallable[_sheaf_pb2.SignPackUrlsRequest, _sheaf_pb2.SignPackUrlsResponse]  # type: ignore[assignment]
-    """Signed download URLs, with sizes, for packs the current document lists, so a caller that keeps
-    its own copy of the repository downloads them from the bucket instead of streaming them through
-    this service. The signing happens here because a signed URL carries the signer's own read
-    permission, and this service is the one identity with a role on the bucket. Refusals as
-    SignPackUrlsRequest states. DATA_LOSS when the document lists a pack the store does not hold, or
-    the stored document does not parse as one this code wrote: damage, which a caller must not retry.
-    UNIMPLEMENTED when the deployment's storage backend cannot sign, as the local-directory backend
-    cannot.
     """
 
 class SheafServicer(metaclass=_abc_1.ABCMeta):
@@ -238,22 +218,6 @@ class SheafServicer(metaclass=_abc_1.ABCMeta):
         when the stored document does not parse as one this code wrote: damage, which a caller must not
         retry. Faults, not refusals, are gRPC's ordinary codes: UNAVAILABLE or INTERNAL for a storage
         fault a caller retries.
-        """
-
-    @_abc_1.abstractmethod
-    def SignPackUrls(
-        self,
-        request: _sheaf_pb2.SignPackUrlsRequest,
-        context: _ServicerContext,
-    ) -> _typing.Union[_sheaf_pb2.SignPackUrlsResponse, _abc.Awaitable[_sheaf_pb2.SignPackUrlsResponse]]:
-        """Signed download URLs, with sizes, for packs the current document lists, so a caller that keeps
-        its own copy of the repository downloads them from the bucket instead of streaming them through
-        this service. The signing happens here because a signed URL carries the signer's own read
-        permission, and this service is the one identity with a role on the bucket. Refusals as
-        SignPackUrlsRequest states. DATA_LOSS when the document lists a pack the store does not hold, or
-        the stored document does not parse as one this code wrote: damage, which a caller must not retry.
-        UNIMPLEMENTED when the deployment's storage backend cannot sign, as the local-directory backend
-        cannot.
         """
 
 def add_SheafServicer_to_server(servicer: SheafServicer, server: _typing.Union[_grpc.Server, _aio.Server]) -> None: ...

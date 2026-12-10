@@ -31,9 +31,7 @@ import { requireUserContext } from "./context";
 // incidental. `Analysis.session_id` rides along on `listAnalyses`; it is not a credential, since a
 // session's bearer is a KMS MAC over it and the key material never leaves KMS.
 
-// Partial: `listWorkspacePacks` is declared ahead of its handler. Connect's stand-in for a missing
-// handler runs inside the interceptor chain, so until it exists a call answers Internal.
-export const workbenchService: Partial<ServiceImpl<typeof Workbench>> = {
+export const workbenchService: ServiceImpl<typeof Workbench> = {
   async listProjects(_request, ctx) {
     const { backend } = requireUserContext(ctx);
     return { projects: await backend.listProjects() };
@@ -95,13 +93,9 @@ export const workbenchService: Partial<ServiceImpl<typeof Workbench>> = {
     return backend.readWorkspaceRefDoc(request.analysisId, ctx.signal);
   },
 
-  async signWorkspacePackUrls(request, ctx) {
+  async listWorkspacePacks(request, ctx) {
     const { backend } = requireUserContext(ctx);
-    return backend.signWorkspacePackUrls(
-      request.analysisId,
-      request.packIds,
-      ctx.signal,
-    );
+    return backend.listWorkspacePacks(request.analysisId, ctx.signal);
   },
 
   async publishWorkspace(request, ctx) {

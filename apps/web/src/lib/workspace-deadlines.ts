@@ -7,19 +7,25 @@
  *  Without one a stalled call holds its request for the service's own 30-minute timeout. */
 export interface SheafDeadlines {
   readonly readRefDoc: number;
-  readonly signPackUrls: number;
+  readonly listPacks: number;
+  readonly fetchPack: number;
   readonly publish: number;
 }
 
-export type WorkspaceCall = keyof SheafDeadlines;
+/** The calls the browser makes as rpcs, each relayed to the sheaf call of the same name. A pack's
+ *  bytes are not one: the browser downloads them from the pack route, which bounds a stalled
+ *  download itself. */
+export type WorkspaceCall = Exclude<keyof SheafDeadlines, "fetchPack">;
 
 /** The deployment's deadlines. A read fetches one small document, so 10 s: past a cold start of
- *  the service, which scales to zero. Signing is one storage listing and then one signing request
- *  per pack, eight at a time, for up to 256 packs, so 60 s. A publish is at most one 16 MiB request
- *  body sent across Google's network and stored once, so 60 s. */
+ *  the service, which scales to zero. Listing packs is the document and one storage listing, so
+ *  30 s. A pack's stream is the whole download of one pack by the browser, so it is given what the
+ *  stack gives a request of the web service: 300 s (infra/themis_infra/web.py). A publish is at
+ *  most one 16 MiB request body sent across Google's network and stored once, so 60 s. */
 export const SHEAF_DEADLINES_MS: SheafDeadlines = {
   readRefDoc: 10_000,
-  signPackUrls: 60_000,
+  listPacks: 30_000,
+  fetchPack: 300_000,
   publish: 60_000,
 };
 
@@ -34,6 +40,6 @@ const RELAY_MARGIN_MS = 10_000;
 /** The browser's deadline on each Workbench call that relays a sheaf call. */
 export const RELAY_DEADLINES_MS: Readonly<Record<WorkspaceCall, number>> = {
   readRefDoc: SHEAF_DEADLINES_MS.readRefDoc + RELAY_MARGIN_MS,
-  signPackUrls: SHEAF_DEADLINES_MS.signPackUrls + RELAY_MARGIN_MS,
+  listPacks: SHEAF_DEADLINES_MS.listPacks + RELAY_MARGIN_MS,
   publish: SHEAF_DEADLINES_MS.publish + RELAY_MARGIN_MS,
 };

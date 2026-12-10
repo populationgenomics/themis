@@ -1,20 +1,25 @@
-import type { PublishIntent, RefDocSnapshot, SignedPack } from "@/models/sheaf";
+import type {
+  PackDescriptor,
+  PublishIntent,
+  RefDocSnapshot,
+} from "@/models/sheaf";
 import { WORKSPACE_DAMAGED } from "./protocol";
 
 // What the copy needs from the outside, for one Analysis: the three Workbench rpcs that relay the
-// sheaf service, and a download of a signed URL. The SharedWorker implements it over Connect and
-// `fetch`; tests implement it over the fixture store.
+// sheaf service, and a download of one pack from the workbench's pack route. The SharedWorker
+// implements it over Connect and `fetch`; tests implement it over the fixture store.
 
 /** Each relayed call raises `WorkspaceDamagedError` when the service reports the repository
  *  damaged. */
 export interface Remote {
   readRefDoc(): Promise<RefDocSnapshot>;
-  /** Signed URLs for at most 256 packs the current document lists, in the order asked. Raises
-   *  `StalePackListError` when the document no longer lists one of them. */
-  signPackUrls(packIds: readonly string[]): Promise<SignedPack[]>;
-  /** The `size` bytes behind a signed URL, as its signing declared them. Raises `DownloadError` on
-   *  any failure, a body of any other length included. */
-  download(url: string, size: number): Promise<Uint8Array>;
+  /** Every pack the current document lists, with its size. The document may have been replaced
+   *  since the copy read it, so a pack the copy's read lists can be absent here. */
+  listPacks(): Promise<PackDescriptor[]>;
+  /** The `size` bytes of one pack, as the listing declared them. Raises `StalePackListError` when
+   *  the route holds no such pack for the caller, `DownloadDeniedError` when it denies the caller,
+   *  and `DownloadError` on any other failure, a body of any other length included. */
+  downloadPack(packId: string, size: number): Promise<Uint8Array>;
   /** Publish one commit's pack. Raises `PublishRefusedError` for the four refusals the relay passes
    *  through, `PublishFaultError` when the outcome is unknown (the response was lost, or the service
    *  faulted), and anything else as it came. */
@@ -30,7 +35,9 @@ export class WorkspaceDamagedError extends Error {
   }
 }
 
-/** The pack list a signing request named is stale: read the ref document again. */
+/** A pack the copy's read of the ref document lists is not there to fetch: missing from the
+ *  listing, or answered "not found" by the pack route. The read no longer describes the
+ *  repository, so the document is read again. */
 export class StalePackListError extends Error {
   constructor(message: string) {
     super(message);
@@ -38,6 +45,16 @@ export class StalePackListError extends Error {
   }
 }
 
+/** The pack route denied the caller, with a 401 or a 403. Asking again is denied again, so nothing
+ *  that meets it is tried again. */
+export class DownloadDeniedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "DownloadDeniedError";
+  }
+}
+
+/** A download that failed in a way another attempt can clear. */
 export class DownloadError extends Error {
   constructor(message: string, options?: ErrorOptions) {
     super(message, options);

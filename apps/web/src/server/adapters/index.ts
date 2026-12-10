@@ -2,7 +2,6 @@ import { type Backend, selectedBackend } from "../backend";
 import type {
   AccessPort,
   AnalysisPorts,
-  ContentPort,
   LiteraturePort,
   ProjectFamiliesPort,
   ReadsPort,
@@ -62,19 +61,10 @@ export function createReferenceGenome(
     : fixture.createReferenceGenome();
 }
 
-/** Build a FRESH content port — the generic GCS-object serving surface (signed-URL 302 live, seeded
- *  bytes offline), reusable by any surface that serves content off a bucket. */
-export function createContent(env: EnvLike = process.env): ContentPort {
-  return selectedBackend(env) === "live"
-    ? live.createContent()
-    : fixture.createContent();
-}
-
-/** Build a FRESH literature port — the literature read surface, gated on admission (not Project-scoped) — with
- *  the matching content port injected. Memoized by `context.ts`. */
+/** Build a FRESH literature port — the literature read surface, gated on admission (not
+ *  Project-scoped). Memoized by `context.ts`. */
 export function createLiterature(env: EnvLike = process.env): LiteraturePort {
-  const content = createContent(env);
   return selectedBackend(env) === "live"
-    ? live.createLiterature(content)
-    : fixture.createLiterature(content);
+    ? live.createLiterature()
+    : fixture.createLiterature();
 }

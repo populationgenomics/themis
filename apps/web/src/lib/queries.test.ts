@@ -11,6 +11,7 @@ import { act, createElement, useEffect } from "react";
 import { install } from "@/components/minidom.test-support";
 import { workspaceCopy } from "@/workspace-copy/client";
 import { WORKSPACE_DAMAGED } from "@/workspace-copy/protocol";
+import { DownloadDeniedError } from "@/workspace-copy/remote";
 import {
   type DocumentRead,
   resetWorkspaceReads,
@@ -230,6 +231,25 @@ describe("useWorkspaceDocument", () => {
         pinned: false,
       }),
     ).rejects.toThrow(WORKSPACE_DAMAGED);
+    expect(attempts).toBe(1);
+  });
+
+  test("never retries a download the pack route denied", async () => {
+    let attempts = 0;
+    workspaceCopy.sync = async () => {
+      attempts += 1;
+      // As the worker's failure reaches a window: an error carrying the name of the one raised.
+      throw named(new DownloadDeniedError("denied with 403").name);
+    };
+
+    await expect(
+      readWorkspaceDocument({
+        analysisId: "an_1",
+        tip: COMMIT,
+        commit: COMMIT,
+        pinned: false,
+      }),
+    ).rejects.toThrow("DownloadDeniedError");
     expect(attempts).toBe(1);
   });
 });

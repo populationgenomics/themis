@@ -17,10 +17,12 @@ import { directoryStorage, scratchDir } from "./git.test-support";
 import { HydrationError } from "./hydrate";
 import { memoryLocks } from "./locks.test-support";
 import {
+  DownloadDeniedError,
   DownloadError,
   PublishFaultError,
   PublishRefusedError,
   type Remote,
+  StalePackListError,
   WorkspaceDamagedError,
 } from "./remote";
 import type { CopyRecord } from "./residency";
@@ -116,7 +118,7 @@ describe("a DATA_LOSS answer", () => {
   const transport = createRouterTransport(({ service }) => {
     service(Workbench, {
       readWorkspaceRefDoc: damaged,
-      signWorkspacePackUrls: damaged,
+      listWorkspacePacks: damaged,
       publishWorkspace: damaged,
     });
   });
@@ -129,7 +131,7 @@ describe("a DATA_LOSS answer", () => {
 
   test.each([
     ["reading the document", () => remote.readRefDoc()],
-    ["signing", () => remote.signPackUrls(["e".repeat(64)])],
+    ["listing the packs", () => remote.listPacks()],
     [
       "publishing",
       () => remote.publish(create(PublishIntentSchema, {}), new Uint8Array()),
@@ -141,9 +143,15 @@ describe("a DATA_LOSS answer", () => {
 
 /** Deadlines a test can wait out. */
 const QUICK = {
-  rpcMs: { readRefDoc: 1_000, signPackUrls: 1_000, publish: 1_000 },
+  rpcMs: {
+    readRefDoc: 1_000,
+    listPacks: 1_000,
+    publish: 1_000,
+  },
   stallMs: 50,
 };
+
+const PACK = "e".repeat(64);
 
 /** A fetch whose body delivers `head` and then nothing, until the request is aborted. */
 function stalling(head: Uint8Array): typeof fetch {
@@ -172,7 +180,26 @@ describe("a pack download", () => {
     globalThis.fetch = (async () => response()) as unknown as typeof fetch;
   }
 
-  test("reset partway through its body is a failed download, which is signed again", async () => {
+  test("is asked of the workbench's pack route, by its Analysis and its id, with no redirect followed", async () => {
+    const asked: { url: string; init: RequestInit | undefined }[] = [];
+    globalThis.fetch = (async (url: URL | string, init?: RequestInit) => {
+      asked.push({ url: String(url), init });
+      return new Response(new Uint8Array([1, 2, 3]));
+    }) as unknown as typeof fetch;
+    const remote = connectRemote(
+      client,
+      "an_1",
+      "https://themis.example",
+      QUICK,
+    );
+    await remote.downloadPack(PACK, 3);
+    expect(asked.map((request) => request.url)).toEqual([
+      `https://themis.example/api/workspaces/an_1/packs/${PACK}`,
+    ]);
+    expect(asked[0].init?.redirect).toBe("error");
+  });
+
+  test("cut short partway through its body is a failed download", async () => {
     answering(
       () =>
         new Response(
@@ -185,25 +212,68 @@ describe("a pack download", () => {
         ),
     );
     const remote = connectRemote(client, "an_1", "http://localhost", QUICK);
-    await expect(remote.download("/pack", 4)).rejects.toBeInstanceOf(
+    await expect(remote.downloadPack(PACK, 4)).rejects.toBeInstanceOf(
       DownloadError,
     );
   });
 
-  test("answered with an error status is a failed download", async () => {
-    answering(() => new Response("gone", { status: 403 }));
+  test.each([500, 502, 503])(
+    "answered %i is a failed download",
+    async (status) => {
+      answering(() => new Response("failed", { status }));
+      const remote = connectRemote(client, "an_1", "http://localhost", QUICK);
+      await expect(remote.downloadPack(PACK, 4)).rejects.toBeInstanceOf(
+        DownloadError,
+      );
+    },
+  );
+
+  test("answered 404 is a pack that is not there to fetch", async () => {
+    answering(() => new Response("not found", { status: 404 }));
     const remote = connectRemote(client, "an_1", "http://localhost", QUICK);
-    await expect(remote.download("/pack", 4)).rejects.toBeInstanceOf(
-      DownloadError,
+    await expect(remote.downloadPack(PACK, 4)).rejects.toBeInstanceOf(
+      StalePackListError,
     );
   });
+
+  test.each([401, 403])("answered %i is a denied download", async (status) => {
+    answering(() => new Response("denied", { status }));
+    const remote = connectRemote(client, "an_1", "http://localhost", QUICK);
+    await expect(remote.downloadPack(PACK, 4)).rejects.toBeInstanceOf(
+      DownloadDeniedError,
+    );
+  });
+
+  test.each([401, 404, 500])(
+    "answered %i has its unread body cancelled",
+    async (status) => {
+      let cancelled = false;
+      answering(
+        () =>
+          new Response(
+            new ReadableStream({
+              start(controller) {
+                controller.enqueue(new Uint8Array([123, 125]));
+              },
+              cancel() {
+                cancelled = true;
+              },
+            }),
+            { status },
+          ),
+      );
+      const remote = connectRemote(client, "an_1", "http://localhost", QUICK);
+      await expect(remote.downloadPack(PACK, 4)).rejects.toBeInstanceOf(Error);
+      expect(cancelled).toBe(true);
+    },
+  );
 
   test("that never connects is a failed download", async () => {
     globalThis.fetch = (async () => {
       throw new TypeError("Failed to fetch");
     }) as unknown as typeof fetch;
     const remote = connectRemote(client, "an_1", "http://localhost", QUICK);
-    await expect(remote.download("/pack", 4)).rejects.toBeInstanceOf(
+    await expect(remote.downloadPack(PACK, 4)).rejects.toBeInstanceOf(
       DownloadError,
     );
   });
@@ -211,7 +281,7 @@ describe("a pack download", () => {
   test("delivered whole is its bytes", async () => {
     answering(() => new Response(new Uint8Array([1, 2, 3])));
     const remote = connectRemote(client, "an_1", "http://localhost", QUICK);
-    expect(await remote.download("/pack", 3)).toEqual(
+    expect(await remote.downloadPack(PACK, 3)).toEqual(
       new Uint8Array([1, 2, 3]),
     );
   });
@@ -220,11 +290,11 @@ describe("a pack download", () => {
     ["longer", 2],
     ["shorter", 5],
   ])(
-    "whose body is %s than its signing declared is a failed download",
+    "whose body is %s than its listing declared is a failed download",
     async (_case, size) => {
       answering(() => new Response(new Uint8Array([1, 2, 3])));
       const remote = connectRemote(client, "an_1", "http://localhost", QUICK);
-      await expect(remote.download("/pack", size)).rejects.toThrow(/declared/);
+      await expect(remote.downloadPack(PACK, size)).rejects.toThrow(/declared/);
     },
   );
 
@@ -232,17 +302,17 @@ describe("a pack download", () => {
     globalThis.fetch = stalling(new Uint8Array([80, 65, 67, 75]));
     const remote = connectRemote(client, "an_1", "http://localhost", QUICK);
     const started = Date.now();
-    await expect(remote.download("/pack", 8)).rejects.toThrow(/stalled/);
+    await expect(remote.downloadPack(PACK, 8)).rejects.toThrow(/stalled/);
     expect(Date.now() - started).toBeLessThan(2_000);
   });
 });
 
-describe("a hydration whose download stalls", () => {
+describe("a sync whose pack download fails", () => {
   const realFetch = globalThis.fetch;
   let scratch: ReturnType<typeof scratchDir>;
 
   beforeEach(() => {
-    scratch = scratchDir("stall");
+    scratch = scratchDir("failing-download");
   });
 
   afterEach(() => {
@@ -250,15 +320,15 @@ describe("a hydration whose download stalls", () => {
     scratch.remove();
   });
 
-  test("fails and releases the copy's lock, so the next sync runs", async () => {
+  /** A copy service over the Connect remote, whose rpcs the fixture store answers and whose pack
+   *  downloads go to `globalThis.fetch`; and the tip of the one-pack repository it syncs to. */
+  async function oneDocument() {
     const store = new FixtureWorkspace();
     store.seedAgentHistory("an_1", ["# v1\n"], new Date(1_727_163_000_000));
     const fixture = fixtureRemote(store, "an_1");
     const client = {
       readWorkspaceRefDoc: () => fixture.readRefDoc(),
-      signWorkspacePackUrls: async ({ packIds }: { packIds: string[] }) => ({
-        packs: await fixture.signPackUrls(packIds),
-      }),
+      listWorkspacePacks: async () => ({ packs: await fixture.listPacks() }),
     } as unknown as Parameters<typeof connectRemote>[0];
     const records = new Map<string, CopyRecord>();
     const copies = new CopyService({
@@ -284,18 +354,60 @@ describe("a hydration whose download stalls", () => {
     const snapshot = await fixture.readRefDoc();
     const target = snapshot.document?.refs[COLLABORATIVE_BRANCH]?.target;
     if (target?.case !== "oid") throw new Error("no tip");
+    fixture.calls.readRefDoc = 0;
+    return { copies, fixture, tip: target.value };
+  }
+
+  /** A fetch that answers every request with `status`, and how many requests it has answered. */
+  function answeringEvery(status: number): { asked: number } {
+    const answered = { asked: 0 };
+    globalThis.fetch = (async () => {
+      answered.asked += 1;
+      return new Response("no pack", { status });
+    }) as unknown as typeof fetch;
+    return answered;
+  }
+
+  test("a stall fails the sync and releases the copy's lock, so the next sync runs", async () => {
+    const { copies, fixture, tip } = await oneDocument();
 
     globalThis.fetch = stalling(new Uint8Array([80]));
-    await expect(copies.sync("an_1", target.value)).rejects.toThrow(
-      HydrationError,
-    );
+    await expect(copies.sync("an_1", tip)).rejects.toThrow(HydrationError);
 
     globalThis.fetch = (async (url: URL | string) =>
-      fixture.store.servePack(
-        fixture.analysis,
-        String(url).split("/").at(-1) ?? "",
+      new Response(
+        await fixture.store.readPack(
+          fixture.analysis,
+          String(url).split("/").at(-1) ?? "",
+          new AbortController().signal,
+        ),
       )) as unknown as typeof fetch;
-    await copies.sync("an_1", target.value);
-    expect(await copies.readDocument("an_1", target.value)).toBe("# v1\n");
+    await copies.sync("an_1", tip);
+    expect(await copies.readDocument("an_1", tip)).toBe("# v1\n");
+  });
+
+  test.each([401, 403])(
+    "a pack answered %i is asked for once, and the document is read once",
+    async (status) => {
+      const { copies, fixture, tip } = await oneDocument();
+      const answered = answeringEvery(status);
+
+      await expect(copies.sync("an_1", tip)).rejects.toBeInstanceOf(
+        DownloadDeniedError,
+      );
+
+      expect(answered.asked).toBe(1);
+      expect(fixture.calls.readRefDoc).toBe(1);
+    },
+  );
+
+  test("a pack answered 404 is asked for once for each read of the document", async () => {
+    const { copies, fixture, tip } = await oneDocument();
+    const answered = answeringEvery(404);
+
+    await expect(copies.sync("an_1", tip)).rejects.toThrow(HydrationError);
+
+    expect(fixture.calls.readRefDoc).toBeGreaterThan(1);
+    expect(answered.asked).toBe(fixture.calls.readRefDoc);
   });
 });

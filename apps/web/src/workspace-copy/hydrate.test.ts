@@ -2,17 +2,16 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { create } from "@bufbuild/protobuf";
-import { timestampFromMs } from "@bufbuild/protobuf/wkt";
-import { type RefDocSnapshot, SignedPackSchema } from "@/models/sheaf";
+import { PackDescriptorSchema, type RefDocSnapshot } from "@/models/sheaf";
 import {
   COLLABORATIVE_BRANCH,
   IncompletePackError,
   WorkspaceCopy,
 } from "./copy";
 import {
-  downloadPack,
   FixtureWorkspace,
   fixtureRemote,
+  packBytes,
 } from "./fixture-remote.test-support";
 import {
   directoryStorage,
@@ -25,9 +24,9 @@ import { decodeUtf8 } from "./git-objects";
 import { documentRefs, HydrationError, hydrate } from "./hydrate";
 import { packObjectCount, sha256Hex } from "./pack";
 import {
+  DownloadDeniedError,
   DownloadError,
   type Remote,
-  StalePackListError,
   WorkspaceDamagedError,
 } from "./remote";
 import { CopyTooLargeError, Residency } from "./residency";
@@ -135,13 +134,26 @@ describe("hydration", () => {
     expect(remote.calls.downloads.length).toBe(downloads);
   });
 
-  test("a failed download is signed afresh before it is tried again", async () => {
+  test("the sizes of every pack a copy lacks come from one listing", async () => {
+    const remote = seeded(5);
+    await hydrate(copy, remote, OPEN);
+    expect(remote.calls.downloads).toHaveLength(5);
+    expect(remote.calls.listPacks).toBe(1);
+  });
+
+  test("a copy already up to date asks for no listing", async () => {
+    const remote = seeded(3);
+    await hydrate(copy, remote, OPEN);
+    await hydrate(copy, remote, OPEN);
+    expect(remote.calls.listPacks).toBe(1);
+  });
+
+  test("a failed download is tried again", async () => {
     const remote = seeded(1);
     remote.failDownloads(1);
     await hydrate(copy, remote, OPEN);
     const [packId] = requireDocument(await remote.readRefDoc()).packs;
-    expect(remote.calls.signed.filter((id) => id === packId)).toHaveLength(2);
-    expect(remote.calls.downloads).toHaveLength(2);
+    expect(remote.calls.downloads).toEqual([packId, packId]);
   });
 
   test("a download whose bytes do not hash to the pack's id is never indexed", async () => {
@@ -165,12 +177,12 @@ describe("hydration", () => {
     // The first pack downloads; every attempt at the second fails.
     const flaky: Remote = {
       ...remote,
-      download: async (url, size) => {
+      downloadPack: async (packId, size) => {
         if (remote.calls.downloads.length >= 1) {
-          remote.calls.downloads.push(url);
+          remote.calls.downloads.push(packId);
           throw new DownloadError("offline");
         }
-        return remote.download(url, size);
+        return remote.downloadPack(packId, size);
       },
     };
     await expect(hydrate(copy, flaky, OPEN)).rejects.toThrow(HydrationError);
@@ -180,49 +192,26 @@ describe("hydration", () => {
     remote.calls.downloads.length = 0;
     await hydrate(copy, remote, OPEN);
     expect(remote.calls.downloads).toHaveLength(packs.length - 1);
-    expect(remote.calls.downloads.some((url) => url.endsWith(indexed))).toBe(
-      false,
-    );
+    expect(remote.calls.downloads).not.toContain(indexed);
     expect((await copy.indexedPacks()).size).toBe(packs.length);
   });
 
-  test("a signing that finds the repository damaged stops the hydration, with nothing signed or read again", async () => {
+  test("a listing that finds the repository damaged stops the hydration, with nothing listed or read again", async () => {
     const remote = seeded(3);
-    let signings = 0;
+    let listings = 0;
     const damaged: Remote = {
       ...remote,
-      signPackUrls: async () => {
-        signings += 1;
+      listPacks: async () => {
+        listings += 1;
         throw new WorkspaceDamagedError("a listed pack is not held");
       },
     };
     await expect(hydrate(copy, damaged, OPEN)).rejects.toBeInstanceOf(
       WorkspaceDamagedError,
     );
-    expect(signings).toBe(1);
+    expect(listings).toBe(1);
     expect(remote.calls.readRefDoc).toBe(1);
     expect(remote.calls.downloads).toHaveLength(0);
-    expect(await copy.refs()).toEqual(new Map());
-  });
-
-  test("a re-signing after a failed download that finds the repository damaged stops the hydration", async () => {
-    const remote = seeded(1);
-    remote.failDownloads(1);
-    let signings = 0;
-    const damaged: Remote = {
-      ...remote,
-      signPackUrls: async (packIds) => {
-        signings += 1;
-        if (signings > 1)
-          throw new WorkspaceDamagedError("a listed pack is not held");
-        return remote.signPackUrls(packIds);
-      },
-    };
-    await expect(hydrate(copy, damaged, OPEN)).rejects.toBeInstanceOf(
-      WorkspaceDamagedError,
-    );
-    expect(signings).toBe(2);
-    expect(remote.calls.downloads).toHaveLength(1);
     expect(await copy.refs()).toEqual(new Map());
   });
 
@@ -240,7 +229,7 @@ describe("hydration", () => {
       WorkspaceDamagedError,
     );
     expect(reads).toBe(1);
-    expect(remote.calls.signed).toHaveLength(0);
+    expect(remote.calls.listPacks).toBe(0);
   });
 
   test("a stale pack list is answered by reading the document again", async () => {
@@ -263,6 +252,50 @@ describe("hydration", () => {
     await hydrate(copy, stale, OPEN);
     expect(reads).toBe(2);
     expect((await copy.indexedPacks()).size).toBe(1);
+    expect(remote.calls.downloads).not.toContain("e".repeat(64));
+  });
+
+  test("a listed pack that is not there to download is asked for once, and the document is read again", async () => {
+    const remote = seeded(1);
+    const gone = "e".repeat(64);
+    let reads = 0;
+    // The first read of the document and the first listing both hold a pack the store does not.
+    const stale: Remote = {
+      ...remote,
+      readRefDoc: async () => {
+        const snapshot = await remote.readRefDoc();
+        reads += 1;
+        if (reads > 1) return snapshot;
+        const document = requireDocument(snapshot);
+        return { ...snapshot, document: { ...document, packs: [gone] } };
+      },
+      listPacks: async () =>
+        reads > 1
+          ? remote.listPacks()
+          : [create(PackDescriptorSchema, { packId: gone, size: BigInt(4) })],
+    };
+    await hydrate(copy, stale, OPEN);
+    expect(reads).toBe(2);
+    expect(remote.calls.downloads.filter((id) => id === gone)).toEqual([gone]);
+    expect((await copy.indexedPacks()).size).toBe(1);
+  });
+
+  test("a download the pack route denies ends the hydration, with nothing asked again", async () => {
+    const remote = seeded(1);
+    let downloads = 0;
+    const denied: Remote = {
+      ...remote,
+      downloadPack: async () => {
+        downloads += 1;
+        throw new DownloadDeniedError("a pack download was denied with 403");
+      },
+    };
+    await expect(hydrate(copy, denied, OPEN)).rejects.toBeInstanceOf(
+      DownloadDeniedError,
+    );
+    expect(downloads).toBe(1);
+    expect(remote.calls.readRefDoc).toBe(1);
+    expect(await copy.refs()).toEqual(new Map());
   });
 
   test("every ref is written only after a flush that follows the objects it names", async () => {
@@ -319,7 +352,7 @@ describe("a compaction", () => {
       runGit(
         oracle,
         ["index-pack", "--stdin"],
-        await downloadPack(remote, packId),
+        await packBytes(remote, packId),
       );
     }
     for (const [ref, oid] of documentRefs(document)) {
@@ -340,17 +373,13 @@ describe("a compaction", () => {
         generation: snapshot.generation + BigInt(1),
         document: { ...document, packs: [compactedId] },
       }),
-      signPackUrls: async (packIds) =>
-        packIds.map((packId) => {
-          if (packId !== compactedId) throw new StalePackListError(packId);
-          return create(SignedPackSchema, {
-            packId,
-            url: "compacted",
-            size: BigInt(compacted.length),
-            expireTime: timestampFromMs(Date.now() + 3_600_000),
-          });
+      listPacks: async () => [
+        create(PackDescriptorSchema, {
+          packId: compactedId,
+          size: BigInt(compacted.length),
         }),
-      download: async () => compacted,
+      ],
+      downloadPack: async () => compacted,
     };
     // A ceiling the compacted pack fits under, and the copy's old packs beside it would not.
     const residency = new Residency(

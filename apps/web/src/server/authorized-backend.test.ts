@@ -8,6 +8,8 @@ import {
   ListProjectFamiliesResponseSchema,
 } from "@/models/sample-metadata";
 import {
+  type ListPacksResponse,
+  ListPacksResponseSchema,
   type PublishIntent,
   PublishIntentSchema,
   type PublishResponse,
@@ -15,8 +17,6 @@ import {
   type RefDocSnapshot,
   RefDocSnapshotSchema,
   type RefTarget,
-  type SignPackUrlsResponse,
-  SignPackUrlsResponseSchema,
 } from "@/models/sheaf";
 import {
   type Analysis,
@@ -155,17 +155,17 @@ class FakeWorkspace implements WorkspaceRepository {
     if (this.readFailure !== null) throw this.readFailure;
     return this.snapshot;
   }
-  async signPackUrls(analysis: Analysis): Promise<SignPackUrlsResponse> {
-    this.reached.push({ method: "signPackUrls", analysisId: analysis.id });
-    return create(SignPackUrlsResponseSchema, {});
+  async listPacks(analysis: Analysis): Promise<ListPacksResponse> {
+    this.reached.push({ method: "listPacks", analysisId: analysis.id });
+    return create(ListPacksResponseSchema, {});
   }
   async publish(analysis: Analysis): Promise<PublishResponse> {
     this.reached.push({ method: "publish", analysisId: analysis.id });
     return create(PublishResponseSchema, {});
   }
-  async servePack(analysis: Analysis): Promise<Response> {
-    this.reached.push({ method: "servePack", analysisId: analysis.id });
-    return new Response();
+  async readPack(analysis: Analysis): Promise<ReadableStream<Uint8Array>> {
+    this.reached.push({ method: "readPack", analysisId: analysis.id });
+    return new Blob([]).stream();
   }
 }
 
@@ -643,12 +643,9 @@ describe("AuthorizedBackend workspace repository", () => {
     [string, (authz: AuthorizedBackend, analysisId: string) => Promise<unknown>]
   > = [
     ["readRefDoc", (authz, id) => authz.readWorkspaceRefDoc(id, NEVER)],
-    [
-      "signPackUrls",
-      (authz, id) => authz.signWorkspacePackUrls(id, ["p"], NEVER),
-    ],
+    ["listPacks", (authz, id) => authz.listWorkspacePacks(id, NEVER)],
     ["publish", (authz, id) => authz.publishWorkspace(id, INTENT, [])],
-    ["servePack", (authz, id) => authz.serveWorkspacePack(id, "p")],
+    ["readPack", (authz, id) => authz.readWorkspacePack(id, "p", NEVER)],
   ];
 
   test.each(calls)(

@@ -14,21 +14,23 @@ import {
   SHEAF_DEADLINES_MS,
   type SheafDeadlines,
 } from "@/lib/workspace-deadlines";
+import { PACK_ID } from "@/lib/workspace-packs";
 import {
+  type ListPacksResponse,
+  type PackChunk,
   type PublishIntent,
   type PublishRequestSchema,
   type PublishResponse,
   type RefDocSnapshot,
   Sheaf,
-  type SignPackUrlsResponse,
 } from "@/models/sheaf";
 import type { Analysis } from "@/models/workbench";
 import {
   ResourceNotFoundError,
   WorkspaceDamagedError,
-  WorkspacePackNotListedError,
   WorkspacePublishError,
   type WorkspacePublishFailure,
+  WorkspaceUnavailableError,
 } from "../../errors";
 import type { WorkspaceRepository } from "../../ports";
 import { tracingInterceptor } from "../../tracing/connect";
@@ -103,28 +105,6 @@ export class LiveWorkspace implements WorkspaceRepository {
     }
   }
 
-  async signPackUrls(
-    analysis: Analysis,
-    packIds: readonly string[],
-    signal: AbortSignal,
-  ): Promise<SignPackUrlsResponse> {
-    const options = await this.callingFor(
-      analysis,
-      this.deadlines.signPackUrls,
-      signal,
-    );
-    try {
-      return await this.client.signPackUrls({ packIds: [...packIds] }, options);
-    } catch (error) {
-      if (error instanceof ConnectError && error.code === Code.NotFound) {
-        throw new WorkspacePackNotListedError(
-          `${analysis.id}: ${error.rawMessage}`,
-        );
-      }
-      throw damageTyped(analysis, error);
-    }
-  }
-
   async publish(
     analysis: Analysis,
     intent: PublishIntent,
@@ -144,10 +124,70 @@ export class LiveWorkspace implements WorkspaceRepository {
     }
   }
 
-  async servePack(analysis: Analysis, packId: string): Promise<Response> {
-    throw new ResourceNotFoundError(
-      `${analysis.id}: pack ${packId} is served from the bucket, by the URL the sheaf service signed`,
+  async listPacks(
+    analysis: Analysis,
+    signal: AbortSignal,
+  ): Promise<ListPacksResponse> {
+    const options = await this.callingFor(
+      analysis,
+      this.deadlines.listPacks,
+      signal,
     );
+    try {
+      return await this.client.listPacks({}, options);
+    } catch (error) {
+      throw damageTyped(analysis, error);
+    }
+  }
+
+  async readPack(
+    analysis: Analysis,
+    packId: string,
+    signal: AbortSignal,
+  ): Promise<ReadableStream<Uint8Array>> {
+    if (!PACK_ID.test(packId)) {
+      throw new ResourceNotFoundError(
+        `${analysis.id}: ${JSON.stringify(packId)} is not a pack id`,
+      );
+    }
+    // The client's stream cannot be returned early, so a reader that goes away cancels the call
+    // through its signal.
+    const reader = new AbortController();
+    // Awaited before the stream exists, so a pack the repository does not hold is raised as one,
+    // where a failure met after the stream is handed on can only error it.
+    let chunks: AsyncIterator<PackChunk>;
+    let first: IteratorResult<PackChunk>;
+    try {
+      const options = await this.callingFor(
+        analysis,
+        this.deadlines.fetchPack,
+        AbortSignal.any([signal, reader.signal]),
+      );
+      chunks = this.client
+        .fetchPack({ packId }, options)
+        [Symbol.asyncIterator]();
+      first = await chunks.next();
+    } catch (error) {
+      if (
+        !signal.aborted &&
+        error instanceof ConnectError &&
+        error.code === Code.NotFound
+      ) {
+        throw new ResourceNotFoundError(`${analysis.id}: no pack ${packId}`);
+      }
+      throw unfetched(analysis, packId, error, signal);
+    }
+    const bytes = contents(first, chunks);
+    return new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        const next = await bytes.next().catch((error: unknown) => {
+          throw unfetched(analysis, packId, error, signal);
+        });
+        if (next.done) controller.close();
+        else controller.enqueue(next.value);
+      },
+      cancel: () => reader.abort(),
+    });
   }
 
   /** The call options naming `analysis` to the service: a self claim carrying its session bearer,
@@ -176,6 +216,34 @@ export class LiveWorkspace implements WorkspaceRepository {
       timeoutMs: remainingMs(deadline),
     };
   }
+}
+
+/** The bytes of a `FetchPack` stream from its `first` message on, one chunk at a time. */
+async function* contents(
+  first: IteratorResult<PackChunk>,
+  rest: AsyncIterator<PackChunk>,
+): AsyncGenerator<Uint8Array> {
+  for (let next = first; !next.done; next = await rest.next()) {
+    yield next.value.content;
+  }
+}
+
+/** A failure of `FetchPack` for `packId` of `analysis` as the port's error: an answer of the
+ *  service is `WorkspaceUnavailableError` with the answer's status code, and holds nothing else of
+ *  the transport's error. A call the caller abandoned, and an error that is no answer of the
+ *  service, propagate as raised. */
+function unfetched(
+  analysis: Analysis,
+  packId: string,
+  error: unknown,
+  signal: AbortSignal,
+): unknown {
+  if (signal.aborted || !(error instanceof ConnectError)) return error;
+  const code = Code[error.code];
+  return new WorkspaceUnavailableError(
+    `${analysis.id}: FetchPack of pack ${packId} was answered ${code}`,
+    code,
+  );
 }
 
 /** The damage the service's `DataLoss` reports about `analysis`'s repository; any other failure as

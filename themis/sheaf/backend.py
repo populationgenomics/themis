@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import abc
 import dataclasses
-import datetime
 from collections.abc import Iterator
 
 # An opaque version token for a mutable key. Compare it for equality and hand it back; it is
@@ -32,12 +31,14 @@ class ObjectInfo:
     size: int
 
 
-@dataclasses.dataclass(frozen=True)
-class SignedUrl:
-    """A URL that reads one immutable object, for anyone holding it, until `expire_time`."""
+def require_range(start: int, length: int) -> None:
+    """Refuse a byte range no object has: a negative start, or no bytes asked for.
 
-    url: str
-    expire_time: datetime.datetime
+    Raises:
+        ValueError: If `start` is negative or `length` is not positive.
+    """
+    if start < 0 or length <= 0:
+        raise ValueError(f'a range starts at a byte from 0 and asks for at least one, got {start} and {length}')
 
 
 class Backend(abc.ABC):
@@ -105,18 +106,19 @@ class Backend(abc.ABC):
         """
 
     @abc.abstractmethod
-    def list_immutable(self, prefix: str) -> Iterator[ObjectInfo]:
-        """Enumerate immutable objects under `prefix`."""
+    def get_immutable_range(self, key: str, start: int, length: int) -> bytes:
+        """Read up to `length` bytes of an immutable object, from byte `start`.
 
-    @abc.abstractmethod
-    def sign_immutable(self, key: str, lifetime: datetime.timedelta) -> SignedUrl:
-        """Issue a URL that GETs the immutable object at `key` for `lifetime`, as this backend's own credential.
-
-        The URL is a bearer capability: whoever holds it reads the object until it expires. Whether
-        the object exists is not checked; a URL for an absent key answers not-found when fetched.
-        `expire_time` never falls after the moment the URL stops working, so a caller that re-signs
-        by it is never late.
+        For a reader that passes an object on without holding all of it. The answer is shorter than
+        `length` exactly when the object ends inside the range, and empty when `start` is at or past
+        its end, so a reader asking range after range knows the first short answer is the last.
+        Nothing in this namespace is rewritten, so consecutive ranges read one object.
 
         Raises:
-            SigningUnsupported: If this backend has no URL to issue or no identity to sign as.
+            NotFound: If the object is absent.
+            ValueError: If `start` is negative or `length` is not positive.
         """
+
+    @abc.abstractmethod
+    def list_immutable(self, prefix: str) -> Iterator[ObjectInfo]:
+        """Enumerate immutable objects under `prefix`."""

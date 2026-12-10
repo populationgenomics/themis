@@ -11,7 +11,6 @@ import {
   isUnauthenticatedError,
   isUnmanagedSessionError,
   isWorkspaceDamagedError,
-  isWorkspacePackNotListedError,
   isWorkspacePublishError,
   type WorkspacePublishError,
   type WorkspacePublishFailure,
@@ -92,12 +91,6 @@ function toConnectError(error: unknown): ConnectError {
     return new ConnectError(
       "the workspace repository is damaged",
       Code.DataLoss,
-    );
-  }
-  if (isWorkspacePackNotListedError(error)) {
-    return new ConnectError(
-      "a pack the ref document no longer lists; read the ref document again",
-      Code.FailedPrecondition,
     );
   }
   if (isWorkspacePublishError(error)) {

@@ -11,7 +11,6 @@ local backend, and `test_gcs.py` pins that gap rather than letting a green suite
 
 from __future__ import annotations
 
-import datetime
 from concurrent import futures
 
 import pytest
@@ -89,8 +88,32 @@ def test_immutable_put_is_create_if_absent(any_backend: sheaf.Backend) -> None:
     assert info.size == 10
 
 
-def test_a_backend_with_no_identity_to_sign_as_refuses_rather_than_forging_a_url(any_backend: sheaf.Backend) -> None:
-    """The local directory has no URL to issue, and a bucket backend built without a signer no account to sign as."""
+@pytest.mark.parametrize(
+    ('start', 'length', 'expected'),
+    [
+        (0, 4, b'0123'),
+        (4, 4, b'4567'),
+        (8, 4, b'89'),
+        (10, 4, b''),
+        (25, 4, b''),
+        (0, 64, b'0123456789'),
+    ],
+    ids=['the first bytes', 'a range inside', 'a range the object ends in', 'at the end', 'past the end', 'the whole'],
+)
+def test_a_range_reads_the_bytes_it_names_and_stops_where_the_object_does(
+    any_backend: sheaf.Backend, start: int, length: int, expected: bytes
+) -> None:
     any_backend.put_immutable('p/one.pack', b'0123456789')
-    with pytest.raises(sheaf.SigningUnsupported):
-        any_backend.sign_immutable('p/one.pack', datetime.timedelta(minutes=5))
+    assert any_backend.get_immutable_range('p/one.pack', start, length) == expected
+
+
+def test_a_range_of_an_absent_object_is_not_found(any_backend: sheaf.Backend) -> None:
+    with pytest.raises(sheaf.NotFound):
+        any_backend.get_immutable_range('p/missing.pack', 0, 4)
+
+
+@pytest.mark.parametrize(('start', 'length'), [(-1, 4), (0, 0), (0, -4)])
+def test_a_range_no_object_has_is_refused(any_backend: sheaf.Backend, start: int, length: int) -> None:
+    any_backend.put_immutable('p/one.pack', b'0123456789')
+    with pytest.raises(ValueError, match='a range starts at'):
+        any_backend.get_immutable_range('p/one.pack', start, length)

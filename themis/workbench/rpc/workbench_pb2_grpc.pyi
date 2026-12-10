@@ -87,15 +87,6 @@ class WorkbenchStub:
     stored document it cannot parse, reaches the caller as DATA_LOSS, which it must not retry; every
     other upstream failure is masked as INTERNAL.
     """
-    SignWorkspacePackUrls: _grpc.UnaryUnaryMultiCallable[_workbench_pb2_1.SignWorkspacePackUrlsRequest, _sheaf_pb2.SignPackUrlsResponse]
-    """Signed download URLs and sizes for packs the Analysis's ref document lists. Relays the sheaf
-    service's SignPackUrls; each URL is a bearer capability until it expires. A pack the current
-    document no longer lists, the service's NOT_FOUND, reaches the caller as FAILED_PRECONDITION,
-    because NOT_FOUND on this surface means an Analysis outside the caller's membership: read the ref
-    document again and ask for what it lists. The service's DATA_LOSS, a listed pack the store does
-    not hold or a stored document it cannot parse, reaches the caller as DATA_LOSS, which it must not
-    retry. Every other upstream failure is masked as INTERNAL.
-    """
     ListWorkspacePacks: _grpc.UnaryUnaryMultiCallable[_workbench_pb2_1.ListWorkspacePacksRequest, _sheaf_pb2.ListPacksResponse]
     """The size of every pack the Analysis's ref document lists. Relays the sheaf service's ListPacks.
     The bytes of a pack are not an rpc's: the browser downloads each from the BFF's pack route, by
@@ -194,15 +185,6 @@ class WorkbenchAsyncStub(WorkbenchStub):
     ReadRefDoc; an unset document is a repository that does not exist yet. The service's DATA_LOSS, a
     stored document it cannot parse, reaches the caller as DATA_LOSS, which it must not retry; every
     other upstream failure is masked as INTERNAL.
-    """
-    SignWorkspacePackUrls: _aio.UnaryUnaryMultiCallable[_workbench_pb2_1.SignWorkspacePackUrlsRequest, _sheaf_pb2.SignPackUrlsResponse]  # type: ignore[assignment]
-    """Signed download URLs and sizes for packs the Analysis's ref document lists. Relays the sheaf
-    service's SignPackUrls; each URL is a bearer capability until it expires. A pack the current
-    document no longer lists, the service's NOT_FOUND, reaches the caller as FAILED_PRECONDITION,
-    because NOT_FOUND on this surface means an Analysis outside the caller's membership: read the ref
-    document again and ask for what it lists. The service's DATA_LOSS, a listed pack the store does
-    not hold or a stored document it cannot parse, reaches the caller as DATA_LOSS, which it must not
-    retry. Every other upstream failure is masked as INTERNAL.
     """
     ListWorkspacePacks: _aio.UnaryUnaryMultiCallable[_workbench_pb2_1.ListWorkspacePacksRequest, _sheaf_pb2.ListPacksResponse]  # type: ignore[assignment]
     """The size of every pack the Analysis's ref document lists. Relays the sheaf service's ListPacks.
@@ -347,21 +329,6 @@ class WorkbenchServicer(metaclass=_abc_1.ABCMeta):
         ReadRefDoc; an unset document is a repository that does not exist yet. The service's DATA_LOSS, a
         stored document it cannot parse, reaches the caller as DATA_LOSS, which it must not retry; every
         other upstream failure is masked as INTERNAL.
-        """
-
-    @_abc_1.abstractmethod
-    def SignWorkspacePackUrls(
-        self,
-        request: _workbench_pb2_1.SignWorkspacePackUrlsRequest,
-        context: _ServicerContext,
-    ) -> _typing.Union[_sheaf_pb2.SignPackUrlsResponse, _abc.Awaitable[_sheaf_pb2.SignPackUrlsResponse]]:
-        """Signed download URLs and sizes for packs the Analysis's ref document lists. Relays the sheaf
-        service's SignPackUrls; each URL is a bearer capability until it expires. A pack the current
-        document no longer lists, the service's NOT_FOUND, reaches the caller as FAILED_PRECONDITION,
-        because NOT_FOUND on this surface means an Analysis outside the caller's membership: read the ref
-        document again and ask for what it lists. The service's DATA_LOSS, a listed pack the store does
-        not hold or a stored document it cannot parse, reaches the caller as DATA_LOSS, which it must not
-        retry. Every other upstream failure is masked as INTERNAL.
         """
 
     @_abc_1.abstractmethod

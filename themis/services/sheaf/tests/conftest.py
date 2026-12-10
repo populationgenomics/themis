@@ -14,12 +14,9 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
-import datetime
 import hashlib
 import json
 import pathlib
-import threading
-import urllib.parse
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from typing import override
 
@@ -70,9 +67,7 @@ WEB_WITH_SESSION: Metadata = auth_fixture.WEB_WITH_SESSION
 NOBODY: Metadata = ()
 
 # Generous enough that every test not about a ceiling clears them.
-LIMITS = servicer_mod.Limits(
-    max_publish_bytes=1 << 22, max_refs=64, max_document_bytes=1 << 16, pack_url_lifetime_seconds=300
-)
+LIMITS = servicer_mod.Limits(max_publish_bytes=1 << 22, max_refs=64, max_document_bytes=1 << 16)
 Moves = Mapping[str, tuple[str | None, str | None]]
 
 
@@ -108,7 +103,7 @@ def serving(
     session_resolver: session_mod.SessionResolver | None = None,
 ) -> Iterator[sheaf_pb2_grpc.SheafStub]:
     """Serve `backend` behind the gate on its own thread; `session_resolver` unstated is the two-token fixture map."""
-    servicer = servicer_mod.Servicer(backend, limits)  # pyright: ignore[reportAbstractUsage]
+    servicer = servicer_mod.Servicer(backend, limits)
     with (
         in_process_grpc.serving_in_thread(
             lambda server: sheaf_pb2_grpc.add_SheafServicer_to_server(servicer, server),
@@ -253,59 +248,29 @@ class Delegating(backend_mod.Backend):
         return self.inner.get_immutable(key)
 
     @override
+    def get_immutable_range(self, key: str, start: int, length: int) -> bytes:
+        return self.inner.get_immutable_range(key, start, length)
+
+    @override
     def list_immutable(self, prefix: str) -> Iterator[backend_mod.ObjectInfo]:
         return self.inner.list_immutable(prefix)
 
-    @override
-    def sign_immutable(self, key: str, lifetime: datetime.timedelta) -> backend_mod.SignedUrl:
-        return self.inner.sign_immutable(key, lifetime)
 
-
-class Signing(Delegating):
-    """A local store that signs, standing in for a bucket's IAM signature, which has no offline form.
-
-    The URL names the key and the expiry it was issued for, so a test can tell which object a URL
-    reads without fetching it.
-    """
-
-    SCHEME = 'https://signed.invalid/'
-
-    @override
-    def sign_immutable(self, key: str, lifetime: datetime.timedelta) -> backend_mod.SignedUrl:
-        expire_time = datetime.datetime.now(datetime.UTC) + lifetime
-        query = urllib.parse.urlencode({'expires': expire_time.isoformat()})
-        return backend_mod.SignedUrl(url=f'{self.SCHEME}{urllib.parse.quote(key)}?{query}', expire_time=expire_time)
-
-    @classmethod
-    def key_of(cls, url: str) -> str:
-        """The key a URL this backend signed reads."""
-        return urllib.parse.unquote(urllib.parse.urlsplit(url).path.removeprefix('/'))
-
-
-class CountingLists(Signing):
-    """Counts listings, for the one that sizes every pack of a signing call."""
+class RangedReadsOnly(Delegating):
+    """Refuses a read of a whole immutable object, and remembers the longest range asked for."""
 
     def __init__(self, inner: backend_mod.Backend) -> None:
         super().__init__(inner)
-        self.lists = 0
+        self.longest_read = 0
 
     @override
-    def list_immutable(self, prefix: str) -> Iterator[backend_mod.ObjectInfo]:
-        self.lists += 1
-        return super().list_immutable(prefix)
-
-
-class MeetingSigners(Signing):
-    """Signs only once `parties` signatures are in flight together, so a serial signer times out instead."""
-
-    def __init__(self, inner: backend_mod.Backend, parties: int) -> None:
-        super().__init__(inner)
-        self._barrier = threading.Barrier(parties, timeout=10)
+    def get_immutable(self, key: str) -> bytes:
+        raise AssertionError(f'{key} was read whole')
 
     @override
-    def sign_immutable(self, key: str, lifetime: datetime.timedelta) -> backend_mod.SignedUrl:
-        self._barrier.wait()
-        return super().sign_immutable(key, lifetime)
+    def get_immutable_range(self, key: str, start: int, length: int) -> bytes:
+        self.longest_read = max(self.longest_read, length)
+        return super().get_immutable_range(key, start, length)
 
 
 class CountingPuts(Delegating):
@@ -339,11 +304,6 @@ class RacingCas(Delegating):
 @pytest.fixture
 def backend(tmp_path: pathlib.Path) -> sheaf.LocalBackend:
     return sheaf.LocalBackend(tmp_path / 'store')
-
-
-@pytest.fixture
-def signing(backend: sheaf.LocalBackend) -> Signing:
-    return Signing(backend)
 
 
 @dataclasses.dataclass(frozen=True)

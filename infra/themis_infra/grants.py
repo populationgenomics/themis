@@ -501,7 +501,7 @@ class AccountImpersonator(_Capability):
     """May obtain one service account's credentials, and so reach everything the account holds.
 
     Access and ID tokens, signed blobs and JWTs — all as the account, with the impersonation audit-logged
-    against the holder. An account granted this on itself gains no identity; that is `SelfSigner`.
+    against the holder.
     """
 
     def __init__(
@@ -574,43 +574,6 @@ class FederatedImpersonator(_Capability):
             service_account_id=account,
             role='roles/iam.workloadIdentityUser',
             member=member,
-            opts=self._binding(prior),
-        )
-        self.register_outputs({})
-
-
-class SelfSigner(_Capability):
-    """Signs blobs as itself through the IAM Credentials API, for keyless V4 signed URLs; confers no other identity.
-
-    The same role as `AccountImpersonator`, granted to an account on its own identity: a Cloud Run runtime
-    account has no private key, so signing a URL means asking IAM Credentials to sign as itself, and
-    `signBlob` on oneself is what that takes. Minting its own tokens is what the account already does. The
-    class takes the account and binds it to itself, so it cannot be an impersonation wearing this name.
-    """
-
-    def __init__(
-        self,
-        holder: str,
-        *,
-        account: gcp.serviceaccount.Account,
-        prior: Prior | None = None,
-        opts: pulumi.ResourceOptions | None = None,
-    ) -> None:
-        """Grant `account` token creation on itself.
-
-        Args:
-            holder: A slug for the account, for resource names.
-            account: The service account.
-            prior: Where the binding lived before it joined this capability, if it did.
-            opts: Resource options (dependency wiring).
-        """
-        name = f'{holder}-signs-as-itself'
-        super().__init__(name, opts)
-        gcp.serviceaccount.IAMMember(
-            name,
-            service_account_id=account.name,
-            role='roles/iam.serviceAccountTokenCreator',
-            member=account.member,
             opts=self._binding(prior),
         )
         self.register_outputs({})

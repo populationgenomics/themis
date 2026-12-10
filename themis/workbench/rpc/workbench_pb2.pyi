@@ -17,14 +17,6 @@ class ReadWorkspaceRefDocRequest(_message.Message):
     analysis_id: str
     def __init__(self, analysis_id: _Optional[str] = ...) -> None: ...
 
-class SignWorkspacePackUrlsRequest(_message.Message):
-    __slots__ = ("analysis_id", "pack_ids")
-    ANALYSIS_ID_FIELD_NUMBER: _ClassVar[int]
-    PACK_IDS_FIELD_NUMBER: _ClassVar[int]
-    analysis_id: str
-    pack_ids: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, analysis_id: _Optional[str] = ..., pack_ids: _Optional[_Iterable[str]] = ...) -> None: ...
-
 class ListWorkspacePacksRequest(_message.Message):
     __slots__ = ("analysis_id",)
     ANALYSIS_ID_FIELD_NUMBER: _ClassVar[int]

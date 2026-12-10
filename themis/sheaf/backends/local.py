@@ -7,7 +7,6 @@ bucket down to the history that stands in for a server-side reflog. Design:
 
 from __future__ import annotations
 
-import datetime
 import os
 import pathlib
 import tempfile
@@ -122,6 +121,22 @@ class LocalBackend(backend.Backend):
             raise errors.NotFound(key) from exc
 
     @override
+    def get_immutable_range(self, key: str, start: int, length: int) -> bytes:
+        """Read up to `length` bytes of an immutable object, from byte `start`.
+
+        Raises:
+            NotFound: If the object is absent.
+            ValueError: If `start` is negative or `length` is not positive.
+        """
+        backend.require_range(start, length)
+        try:
+            with self._immutable_path(key).open('rb') as fh:
+                fh.seek(start)
+                return fh.read(length)
+        except FileNotFoundError as exc:
+            raise errors.NotFound(key) from exc
+
+    @override
     def list_immutable(self, prefix: str) -> Iterator[backend.ObjectInfo]:
         """Enumerate immutable objects whose key starts with `prefix`."""
         for path in sorted(self._immutable.iterdir()):
@@ -131,13 +146,3 @@ class LocalBackend(backend.Backend):
             if not key.startswith(prefix):
                 continue
             yield backend.ObjectInfo(key=key, size=path.stat().st_size)
-
-    @override
-    def sign_immutable(self, key: str, lifetime: datetime.timedelta) -> backend.SignedUrl:
-        """Refuse: a directory on this host has no URL another party could fetch.
-
-        Raises:
-            SigningUnsupported: Always.
-        """
-        del lifetime
-        raise errors.SigningUnsupported(f'{key}: a local-directory store cannot sign a download URL')

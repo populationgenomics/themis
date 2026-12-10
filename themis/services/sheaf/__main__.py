@@ -4,11 +4,9 @@ Every selector is required, with no silent default. The authorizer the auth inte
 call through is ``interceptor.authorizer_from_env``'s, seeded in fixture mode from
 ``THEMIS_SHEAF_FIXTURE_CONTEXTS`` and ``THEMIS_SHEAF_FIXTURE_CALLERS``. ``THEMIS_SHEAF_BACKEND`` picks
 the store: ``gcs`` over the bucket ``THEMIS_SHEAF_BUCKET`` names, every repository's keys at its
-root under the repository's name, signing pack URLs as the service account ``THEMIS_SHEAF_SIGNING_ACCOUNT``
-names; or ``local`` over the directory ``THEMIS_SHEAF_LOCAL_ROOT`` names, which signs nothing.
+root under the repository's name; or ``local`` over the directory ``THEMIS_SHEAF_LOCAL_ROOT`` names.
 The three ceilings — ``THEMIS_SHEAF_MAX_PUBLISH_BYTES``, ``THEMIS_SHEAF_MAX_REFS``,
-``THEMIS_SHEAF_MAX_DOCUMENT_BYTES`` — and a signed pack URL's lifetime,
-``THEMIS_SHEAF_PACK_URL_LIFETIME_SECONDS``, are positive integers. The ``gcs`` backend is traced, at the
+``THEMIS_SHEAF_MAX_DOCUMENT_BYTES`` — are positive integers. The ``gcs`` backend is traced, at the
 ratio ``THEMIS_TRACE_SAMPLE_RATIO`` names (``themis/telemetry/tracing.py``), and records each call's
 duration and status as a metric; the ``local`` backend never reads the ratio, records nothing and reaches
 no cloud. On SIGTERM the server stops and both are exported before the process ends. ``PORT`` is the
@@ -45,7 +43,6 @@ _LIMIT_VARS = {
     'max_publish_bytes': 'THEMIS_SHEAF_MAX_PUBLISH_BYTES',
     'max_refs': 'THEMIS_SHEAF_MAX_REFS',
     'max_document_bytes': 'THEMIS_SHEAF_MAX_DOCUMENT_BYTES',
-    'pack_url_lifetime_seconds': 'THEMIS_SHEAF_PACK_URL_LIFETIME_SECONDS',
 }
 
 
@@ -79,9 +76,9 @@ def _gcs_backend_from_env() -> sheaf.Backend:
 
     from themis.sheaf.backends import gcs  # noqa: PLC0415
 
+    # Read first: building the client needs credentials, and a missing bucket is refused without them.
     bucket = _require('THEMIS_SHEAF_BUCKET')
-    signer = gcs.IamSigner(_require('THEMIS_SHEAF_SIGNING_ACCOUNT'))
-    return gcs.GcsBackend(storage.Client().bucket(bucket), signer=signer)
+    return gcs.GcsBackend(storage.Client().bucket(bucket))
 
 
 def install_tracing() -> None:
@@ -108,10 +105,7 @@ def build_limits() -> servicer_mod.Limits:
         if value <= 0:
             raise SystemExit(f'{var} must be a positive integer, got {raw!r}')
         values[field] = value
-    try:
-        return servicer_mod.Limits(**values)
-    except ValueError as exc:
-        raise SystemExit(f'the sheaf limits are out of range: {exc}') from exc
+    return servicer_mod.Limits(**values)
 
 
 @contextlib.asynccontextmanager
@@ -124,7 +118,7 @@ async def _running() -> abc.AsyncIterator[tuple[grpc.aio.Server, int]]:
         server = interceptor_mod.gated_server(
             authorizer, observers=[tracing.server_interceptor(), rpc_metrics.RpcMetrics(meter)]
         )
-        servicer = servicer_mod.Servicer(backend, limits)  # pyright: ignore[reportAbstractUsage]
+        servicer = servicer_mod.Servicer(backend, limits)
         sheaf_pb2_grpc.add_SheafServicer_to_server(servicer, server)
         # grpc_health ships no py.typed; `health.aio` is a runtime re-export pyright can't see.
         health_servicer = health.aio.HealthServicer()  # pyright: ignore[reportAttributeAccessIssue]

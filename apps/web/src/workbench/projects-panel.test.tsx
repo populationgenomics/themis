@@ -84,9 +84,9 @@ function installSeam(
       },
       workspace: {
         readRefDoc: () => unused("readRefDoc"),
-        signPackUrls: () => unused("signPackUrls"),
+        listPacks: () => unused("listPacks"),
         publish: () => unused("publish"),
-        servePack: () => unused("servePack"),
+        readPack: () => unused("readPack"),
       },
       documents: null,
     },

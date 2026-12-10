@@ -99,6 +99,5 @@ export function createReferenceGenome(
   );
 }
 
-export { createContent } from "./content";
 export { createIdentity } from "./identity";
 export { createLiterature } from "./literature";

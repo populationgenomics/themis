@@ -1,13 +1,10 @@
 import { create } from "@bufbuild/protobuf";
-import type { PublishIntent, SignedPack } from "@/models/sheaf";
+import type { PackDescriptor, PublishIntent } from "@/models/sheaf";
 import { type Analysis, AnalysisSchema } from "@/models/workbench";
+import { FixtureWorkspace } from "@/server/adapters/fixture/workspace";
 import {
-  FixtureWorkspace,
-  packPath,
-} from "@/server/adapters/fixture/workspace";
-import {
-  isWorkspacePackNotListedError,
   isWorkspacePublishError,
+  ResourceNotFoundError,
 } from "@/server/errors";
 import {
   DownloadError,
@@ -36,7 +33,8 @@ export interface FixtureRemote extends Remote {
   store: FixtureWorkspace;
   calls: {
     readRefDoc: number;
-    signed: string[];
+    listPacks: number;
+    /** The id of each pack a download was asked for, in order. */
     downloads: string[];
     publishes: number;
   };
@@ -60,7 +58,7 @@ export function fixtureRemote(
   });
   const calls = {
     readRefDoc: 0,
-    signed: [] as string[],
+    listPacks: 0,
     downloads: [] as string[],
     publishes: 0,
   };
@@ -88,36 +86,34 @@ export function fixtureRemote(
       calls.readRefDoc += 1;
       return store.readRefDoc(analysis, NEVER);
     },
-    async signPackUrls(packIds: readonly string[]): Promise<SignedPack[]> {
-      calls.signed.push(...packIds);
-      try {
-        return (await store.signPackUrls(analysis, packIds, NEVER)).packs;
-      } catch (error) {
-        if (isWorkspacePackNotListedError(error))
-          throw new StalePackListError(error.message);
-        throw error;
-      }
+    async listPacks(): Promise<PackDescriptor[]> {
+      calls.listPacks += 1;
+      return (await store.listPacks(analysis, NEVER)).packs;
     },
-    async download(url: string, size: number): Promise<Uint8Array> {
-      calls.downloads.push(url);
+    async downloadPack(packId: string, size: number): Promise<Uint8Array> {
+      calls.downloads.push(packId);
       if (failingDownloads > 0) {
         failingDownloads -= 1;
-        throw new DownloadError(`download of ${url} failed`);
+        throw new DownloadError(`download of pack ${packId} failed`);
       }
-      const packId = url.split("/").at(-1);
-      if (packId === undefined || url !== packPath(analysis.id, packId)) {
-        throw new Error(`not a fixture pack URL: ${url}`);
+      let pack: ReadableStream<Uint8Array>;
+      try {
+        pack = await store.readPack(analysis, packId, NEVER);
+      } catch (error) {
+        // What the pack route's "not found" is to the copy.
+        if (error instanceof ResourceNotFoundError) {
+          throw new StalePackListError(error.message);
+        }
+        throw error;
       }
-      const bytes = new Uint8Array(
-        await (await store.servePack(analysis, packId)).arrayBuffer(),
-      );
+      const bytes = new Uint8Array(await new Response(pack).arrayBuffer());
       if (corrupt) {
         corrupt = false;
         bytes[bytes.length - 1] ^= 0xff;
       }
       if (bytes.length !== size) {
         throw new DownloadError(
-          `${url} delivered ${bytes.length} of ${size} bytes`,
+          `pack ${packId} delivered ${bytes.length} of ${size} bytes`,
         );
       }
       return bytes;
@@ -146,13 +142,16 @@ export function fixtureRemote(
   };
 }
 
-/** One pack's bytes, signed and downloaded as a copy would. */
-export async function downloadPack(
+/** One pack's bytes, listed and downloaded as a copy would. */
+export async function packBytes(
   remote: Remote,
   packId: string,
 ): Promise<Uint8Array> {
-  const [signed] = await remote.signPackUrls([packId]);
-  return remote.download(signed.url, Number(signed.size));
+  const listed = (await remote.listPacks()).find(
+    (pack) => pack.packId === packId,
+  );
+  if (listed === undefined) throw new Error(`no pack ${packId} is listed`);
+  return remote.downloadPack(packId, Number(listed.size));
 }
 
 export { FixtureWorkspace };

@@ -169,7 +169,8 @@ export function useInterrupt(analysisId: string) {
 /** The failures of the browser's copy that trying again can clear: a relay call that failed, a
  *  download, a hydration the document kept moving under, a worker that stopped answering and is
  *  started again, a copy another build's worker evicted. Every other — a workspace over the copy's
- *  ceiling, a damaged repository, a document that is not UTF-8 — is definitive. */
+ *  ceiling, a damaged repository, a download the pack route denied, a document that is not UTF-8 —
+ *  is definitive. */
 const RETRYABLE_COPY_FAILURES = new Set([
   "ConnectError",
   "DownloadError",

@@ -157,11 +157,11 @@ def reserve_address(*, project: str) -> gcp.compute.GlobalAddress:
 class WebService(pulumi.ComponentResource):
     """Cloud Run web service with IAP, fronted by an external HTTPS LB.
 
-    The service answers a browser's read of a paper with a redirect to a V4 URL it signs as its own account, so
-    such a URL reaches what that account reads in the fulltext bucket. The reference genome in the resources
-    bucket and a family's aligned reads in the storage of a Project's dataset, which `dataset_storage_template`
-    names, it reads as its own account and serves itself. The program grants the account read on the two
-    buckets. The site grants it read on the dataset storage; the stack grants nothing on it.
+    The service reads stored objects as its own account and serves their bytes itself: a paper in the fulltext
+    bucket, the reference genome in the resources bucket, and a family's aligned reads in the storage of a
+    Project's dataset, which `dataset_storage_template` names. It signs no URL, so the account holds no signing
+    grant. The program grants the account read on the two buckets. The site grants it read on the dataset
+    storage; the stack grants nothing on it.
 
     Attributes:
         ip_address: The load balancer's reserved global IP. The environment's
@@ -203,7 +203,6 @@ class WebService(pulumi.ComponentResource):
         resources_bucket: pulumi.Input[str],
         dataset_storage_template: naming_templates.DatasetStorageTemplate,
         sheaf_url: pulumi.Input[str],
-        sheaf_bucket: pulumi.Input[str],
         sample_metadata_url: pulumi.Input[str],
         anthropic_environment_id: str,
         anthropic_agent_id: str,
@@ -238,15 +237,6 @@ class WebService(pulumi.ComponentResource):
         )
         self.service_account_email = service_account.email
         self.service_account_unique_id = service_account.unique_id
-
-        # The BFF 302s the paper-content routes to V4 read URLs (document-pane.md §Backend seam); the signed
-        # URL reads as the SA's bucket grants.
-        grants.SelfSigner(
-            'themis-web',
-            account=service_account,
-            prior=grants.Prior('themis-web-sign-blob', parent=self),
-            opts=child,
-        )
 
         # The SA's Cloud SQL IAM DB-user login and its connect roles; the analyses and
         # session_context write grants are applied by the migration, keyed on this login.
@@ -353,7 +343,6 @@ class WebService(pulumi.ComponentResource):
                             _env('THEMIS_RESOURCES_BUCKET', resources_bucket),
                             _env('THEMIS_DATASET_STORAGE_TEMPLATE', dataset_storage_template.template),
                             _env('THEMIS_SHEAF_URL', sheaf_url),
-                            _env('THEMIS_SHEAF_BUCKET', sheaf_bucket),
                             _env('THEMIS_SAMPLE_METADATA_URL', sample_metadata_url),
                             # The IAP-assertion audience the app verifies:
                             # /projects/<number>/locations/<region>/services/<name>.

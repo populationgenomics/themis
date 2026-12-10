@@ -1,8 +1,7 @@
 // Corpus content is third-party, so its media type decides whether a browser may render it inline.
 // Anything off this allowlist — notably a publisher-supplied `image/svg+xml` or `text/html` — is
-// served as a download (`Content-Disposition: attachment`), so it cannot execute as a document. The
-// fixture byte path sets the header directly; the live path bakes the same decision into the signed
-// URL's `response-content-disposition` override.
+// served as a download (`Content-Disposition: attachment`), so it cannot execute as a document from
+// the app's origin, which the paper routes serve it from.
 
 const INLINE_MEDIA_TYPES = new Set([
   "image/png",
@@ -20,8 +19,8 @@ export function isInlineMediaType(mediaType: string): boolean {
 
 /** The `Content-Disposition` for corpus content, or `undefined` when the media type renders inline.
  *  Off-allowlist media is forced to `attachment` so it cannot execute as a document from this origin;
- *  a `filename` names the saved file, else the browser derives it from the URL's last segment — the
- *  opaque object key on the signed-URL path, not the file's name. The name is carried in RFC 5987
+ *  a `filename` names the saved file, else the browser derives it from the URL's last segment. The
+ *  name is carried in RFC 5987
  *  `filename*` form so any byte in a third-party file name is encoded unambiguously and cannot break
  *  out of the header. */
 export function contentDisposition(

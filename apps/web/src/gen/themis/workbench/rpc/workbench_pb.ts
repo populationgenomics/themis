@@ -22,7 +22,7 @@ import type { DescribePaperRequestSchema, LocateRequestSchema, LocateResponseSch
 import { file_themis_rpc_literature } from "../../rpc/literature_pb";
 import type { DescribeProjectFamilyRequestSchema, DescribeProjectFamilyResponseSchema, ListProjectFamiliesRequestSchema, ListProjectFamiliesResponseSchema } from "../../rpc/sample_metadata_pb";
 import { file_themis_rpc_sample_metadata } from "../../rpc/sample_metadata_pb";
-import type { ListPacksResponseSchema, PublishIntent, PublishResponseSchema, RefDocSnapshotSchema, SignPackUrlsResponseSchema } from "../../rpc/sheaf_pb";
+import type { ListPacksResponseSchema, PublishIntent, PublishResponseSchema, RefDocSnapshotSchema } from "../../rpc/sheaf_pb";
 import { file_themis_rpc_sheaf } from "../../rpc/sheaf_pb";
 import type { CreateAnalysisRequestSchema, CreateAnalysisResponseSchema, InterruptRequestSchema, InterruptResponseSchema, ListAnalysesRequestSchema, ListAnalysesResponseSchema, ListProjectsRequestSchema, ListProjectsResponseSchema, PollRequestSchema, PollResponseSchema, SteerRequestSchema, SteerResponseSchema, ThreadRequestSchema, ThreadResponseSchema } from "../models/workbench_pb";
 import { file_themis_workbench_models_workbench } from "../models/workbench_pb";
@@ -32,7 +32,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file themis/workbench/rpc/workbench.proto.
  */
 export const file_themis_workbench_rpc_workbench: GenFile = /*@__PURE__*/
-  fileDesc("CiR0aGVtaXMvd29ya2JlbmNoL3JwYy93b3JrYmVuY2gucHJvdG8SFHRoZW1pcy53b3JrYmVuY2gucnBjIjoKGlJlYWRXb3Jrc3BhY2VSZWZEb2NSZXF1ZXN0EhwKC2FuYWx5c2lzX2lkGAEgASgJQge6SARyAhABInEKHFNpZ25Xb3Jrc3BhY2VQYWNrVXJsc1JlcXVlc3QSHAoLYW5hbHlzaXNfaWQYASABKAlCB7pIBHICEAESMwoIcGFja19pZHMYAiADKAlCIbpIHpIBGwgBEIACGAEiEnIQMg5eWzAtOWEtZl17NjR9JCI5ChlMaXN0V29ya3NwYWNlUGFja3NSZXF1ZXN0EhwKC2FuYWx5c2lzX2lkGAEgASgJQge6SARyAhABIrQCChdQdWJsaXNoV29ya3NwYWNlUmVxdWVzdBIcCgthbmFseXNpc19pZBgBIAEoCUIHukgEcgIQARI3CgZpbnRlbnQYAiABKAsyHy50aGVtaXMucnBjLnNoZWFmLlB1Ymxpc2hJbnRlbnRCBrpIA8gBARIeCgpwYWNrX2J5dGVzGAMgAygMQgq6SAeSAQQIARABOqEBukidARqaAQopcHVibGlzaF93b3Jrc3BhY2UucGFja19ieXRlc19tYXRjaF9pbnRlbnQSO3BhY2tfYnl0ZXMgbXVzdCBjYXJyeSBleGFjdGx5IHRoZSBwYWNrcyB0aGUgaW50ZW50IGRlY2xhcmVzGjBzaXplKHRoaXMucGFja19ieXRlcykgPT0gc2l6ZSh0aGlzLmludGVudC5wYWNrcyky1Q0KCVdvcmtiZW5jaBJ/CgxMaXN0UHJvamVjdHMSNi50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guTGlzdFByb2plY3RzUmVxdWVzdBo3LnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5MaXN0UHJvamVjdHNSZXNwb25zZRKFAQoOQ3JlYXRlQW5hbHlzaXMSOC50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guQ3JlYXRlQW5hbHlzaXNSZXF1ZXN0GjkudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLkNyZWF0ZUFuYWx5c2lzUmVzcG9uc2USfwoMTGlzdEFuYWx5c2VzEjYudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLkxpc3RBbmFseXNlc1JlcXVlc3QaNy50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guTGlzdEFuYWx5c2VzUmVzcG9uc2USZwoEUG9sbBIuLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5Qb2xsUmVxdWVzdBovLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5Qb2xsUmVzcG9uc2UScAoJR2V0VGhyZWFkEjAudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLlRocmVhZFJlcXVlc3QaMS50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guVGhyZWFkUmVzcG9uc2USagoFU3RlZXISLy50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guU3RlZXJSZXF1ZXN0GjAudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLlN0ZWVyUmVzcG9uc2USdgoJSW50ZXJydXB0EjMudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLkludGVycnVwdFJlcXVlc3QaNC50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guSW50ZXJydXB0UmVzcG9uc2USaQoTUmVhZFdvcmtzcGFjZVJlZkRvYxIwLnRoZW1pcy53b3JrYmVuY2gucnBjLlJlYWRXb3Jrc3BhY2VSZWZEb2NSZXF1ZXN0GiAudGhlbWlzLnJwYy5zaGVhZi5SZWZEb2NTbmFwc2hvdBJzChVTaWduV29ya3NwYWNlUGFja1VybHMSMi50aGVtaXMud29ya2JlbmNoLnJwYy5TaWduV29ya3NwYWNlUGFja1VybHNSZXF1ZXN0GiYudGhlbWlzLnJwYy5zaGVhZi5TaWduUGFja1VybHNSZXNwb25zZRJqChJMaXN0V29ya3NwYWNlUGFja3MSLy50aGVtaXMud29ya2JlbmNoLnJwYy5MaXN0V29ya3NwYWNlUGFja3NSZXF1ZXN0GiMudGhlbWlzLnJwYy5zaGVhZi5MaXN0UGFja3NSZXNwb25zZRJkChBQdWJsaXNoV29ya3NwYWNlEi0udGhlbWlzLndvcmtiZW5jaC5ycGMuUHVibGlzaFdvcmtzcGFjZVJlcXVlc3QaIS50aGVtaXMucnBjLnNoZWFmLlB1Ymxpc2hSZXNwb25zZRJeCg1EZXNjcmliZVBhcGVyEisudGhlbWlzLnJwYy5saXRlcmF0dXJlLkRlc2NyaWJlUGFwZXJSZXF1ZXN0GiAudGhlbWlzLnJwYy5saXRlcmF0dXJlLlBhcGVySW5mbxJVCgZMb2NhdGUSJC50aGVtaXMucnBjLmxpdGVyYXR1cmUuTG9jYXRlUmVxdWVzdBolLnRoZW1pcy5ycGMubGl0ZXJhdHVyZS5Mb2NhdGVSZXNwb25zZRKGAQoTTGlzdFByb2plY3RGYW1pbGllcxI2LnRoZW1pcy5ycGMuc2FtcGxlX21ldGFkYXRhLkxpc3RQcm9qZWN0RmFtaWxpZXNSZXF1ZXN0GjcudGhlbWlzLnJwYy5zYW1wbGVfbWV0YWRhdGEuTGlzdFByb2plY3RGYW1pbGllc1Jlc3BvbnNlEowBChVEZXNjcmliZVByb2plY3RGYW1pbHkSOC50aGVtaXMucnBjLnNhbXBsZV9tZXRhZGF0YS5EZXNjcmliZVByb2plY3RGYW1pbHlSZXF1ZXN0GjkudGhlbWlzLnJwYy5zYW1wbGVfbWV0YWRhdGEuRGVzY3JpYmVQcm9qZWN0RmFtaWx5UmVzcG9uc2ViBnByb3RvMw", [file_buf_validate_validate, file_themis_rpc_literature, file_themis_rpc_sample_metadata, file_themis_rpc_sheaf, file_themis_workbench_models_workbench]);
+  fileDesc("CiR0aGVtaXMvd29ya2JlbmNoL3JwYy93b3JrYmVuY2gucHJvdG8SFHRoZW1pcy53b3JrYmVuY2gucnBjIjoKGlJlYWRXb3Jrc3BhY2VSZWZEb2NSZXF1ZXN0EhwKC2FuYWx5c2lzX2lkGAEgASgJQge6SARyAhABIjkKGUxpc3RXb3Jrc3BhY2VQYWNrc1JlcXVlc3QSHAoLYW5hbHlzaXNfaWQYASABKAlCB7pIBHICEAEitAIKF1B1Ymxpc2hXb3Jrc3BhY2VSZXF1ZXN0EhwKC2FuYWx5c2lzX2lkGAEgASgJQge6SARyAhABEjcKBmludGVudBgCIAEoCzIfLnRoZW1pcy5ycGMuc2hlYWYuUHVibGlzaEludGVudEIGukgDyAEBEh4KCnBhY2tfYnl0ZXMYAyADKAxCCrpIB5IBBAgBEAE6oQG6SJ0BGpoBCilwdWJsaXNoX3dvcmtzcGFjZS5wYWNrX2J5dGVzX21hdGNoX2ludGVudBI7cGFja19ieXRlcyBtdXN0IGNhcnJ5IGV4YWN0bHkgdGhlIHBhY2tzIHRoZSBpbnRlbnQgZGVjbGFyZXMaMHNpemUodGhpcy5wYWNrX2J5dGVzKSA9PSBzaXplKHRoaXMuaW50ZW50LnBhY2tzKTLgDAoJV29ya2JlbmNoEn8KDExpc3RQcm9qZWN0cxI2LnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5MaXN0UHJvamVjdHNSZXF1ZXN0GjcudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLkxpc3RQcm9qZWN0c1Jlc3BvbnNlEoUBCg5DcmVhdGVBbmFseXNpcxI4LnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5DcmVhdGVBbmFseXNpc1JlcXVlc3QaOS50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guQ3JlYXRlQW5hbHlzaXNSZXNwb25zZRJ/CgxMaXN0QW5hbHlzZXMSNi50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guTGlzdEFuYWx5c2VzUmVxdWVzdBo3LnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5MaXN0QW5hbHlzZXNSZXNwb25zZRJnCgRQb2xsEi4udGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLlBvbGxSZXF1ZXN0Gi8udGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLlBvbGxSZXNwb25zZRJwCglHZXRUaHJlYWQSMC50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guVGhyZWFkUmVxdWVzdBoxLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5UaHJlYWRSZXNwb25zZRJqCgVTdGVlchIvLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5TdGVlclJlcXVlc3QaMC50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guU3RlZXJSZXNwb25zZRJ2CglJbnRlcnJ1cHQSMy50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guSW50ZXJydXB0UmVxdWVzdBo0LnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5JbnRlcnJ1cHRSZXNwb25zZRJpChNSZWFkV29ya3NwYWNlUmVmRG9jEjAudGhlbWlzLndvcmtiZW5jaC5ycGMuUmVhZFdvcmtzcGFjZVJlZkRvY1JlcXVlc3QaIC50aGVtaXMucnBjLnNoZWFmLlJlZkRvY1NuYXBzaG90EmoKEkxpc3RXb3Jrc3BhY2VQYWNrcxIvLnRoZW1pcy53b3JrYmVuY2gucnBjLkxpc3RXb3Jrc3BhY2VQYWNrc1JlcXVlc3QaIy50aGVtaXMucnBjLnNoZWFmLkxpc3RQYWNrc1Jlc3BvbnNlEmQKEFB1Ymxpc2hXb3Jrc3BhY2USLS50aGVtaXMud29ya2JlbmNoLnJwYy5QdWJsaXNoV29ya3NwYWNlUmVxdWVzdBohLnRoZW1pcy5ycGMuc2hlYWYuUHVibGlzaFJlc3BvbnNlEl4KDURlc2NyaWJlUGFwZXISKy50aGVtaXMucnBjLmxpdGVyYXR1cmUuRGVzY3JpYmVQYXBlclJlcXVlc3QaIC50aGVtaXMucnBjLmxpdGVyYXR1cmUuUGFwZXJJbmZvElUKBkxvY2F0ZRIkLnRoZW1pcy5ycGMubGl0ZXJhdHVyZS5Mb2NhdGVSZXF1ZXN0GiUudGhlbWlzLnJwYy5saXRlcmF0dXJlLkxvY2F0ZVJlc3BvbnNlEoYBChNMaXN0UHJvamVjdEZhbWlsaWVzEjYudGhlbWlzLnJwYy5zYW1wbGVfbWV0YWRhdGEuTGlzdFByb2plY3RGYW1pbGllc1JlcXVlc3QaNy50aGVtaXMucnBjLnNhbXBsZV9tZXRhZGF0YS5MaXN0UHJvamVjdEZhbWlsaWVzUmVzcG9uc2USjAEKFURlc2NyaWJlUHJvamVjdEZhbWlseRI4LnRoZW1pcy5ycGMuc2FtcGxlX21ldGFkYXRhLkRlc2NyaWJlUHJvamVjdEZhbWlseVJlcXVlc3QaOS50aGVtaXMucnBjLnNhbXBsZV9tZXRhZGF0YS5EZXNjcmliZVByb2plY3RGYW1pbHlSZXNwb25zZWIGcHJvdG8z", [file_buf_validate_validate, file_themis_rpc_literature, file_themis_rpc_sample_metadata, file_themis_rpc_sheaf, file_themis_workbench_models_workbench]);
 
 /**
  * The Analysis whose workspace repository's ref document to read, for the browser's own copy of the
@@ -55,32 +55,6 @@ export const ReadWorkspaceRefDocRequestSchema: GenMessage<ReadWorkspaceRefDocReq
   messageDesc(file_themis_workbench_rpc_workbench, 0);
 
 /**
- * The packs of the Analysis's workspace repository the browser's copy lacks, by the ids the current
- * ref document lists; refused as themis.rpc.sheaf.SignPackUrlsRequest states. A copy lacking more
- * packs than one call may name asks in batches.
- *
- * @generated from message themis.workbench.rpc.SignWorkspacePackUrlsRequest
- */
-export type SignWorkspacePackUrlsRequest = Message<"themis.workbench.rpc.SignWorkspacePackUrlsRequest"> & {
-  /**
-   * @generated from field: string analysis_id = 1;
-   */
-  analysisId: string;
-
-  /**
-   * @generated from field: repeated string pack_ids = 2;
-   */
-  packIds: string[];
-};
-
-/**
- * Describes the message themis.workbench.rpc.SignWorkspacePackUrlsRequest.
- * Use `create(SignWorkspacePackUrlsRequestSchema)` to create a new message.
- */
-export const SignWorkspacePackUrlsRequestSchema: GenMessage<SignWorkspacePackUrlsRequest> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_rpc_workbench, 1);
-
-/**
  * The Analysis whose workspace repository's packs to list, each with its size, for the browser's own
  * copy of the repository.
  *
@@ -98,7 +72,7 @@ export type ListWorkspacePacksRequest = Message<"themis.workbench.rpc.ListWorksp
  * Use `create(ListWorkspacePacksRequestSchema)` to create a new message.
  */
 export const ListWorkspacePacksRequestSchema: GenMessage<ListWorkspacePacksRequest> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_rpc_workbench, 2);
+  messageDesc(file_themis_workbench_rpc_workbench, 1);
 
 /**
  * A commit the browser built, published as one message: the BFF streams it into the sheaf service's
@@ -135,7 +109,7 @@ export type PublishWorkspaceRequest = Message<"themis.workbench.rpc.PublishWorks
  * Use `create(PublishWorkspaceRequestSchema)` to create a new message.
  */
 export const PublishWorkspaceRequestSchema: GenMessage<PublishWorkspaceRequest> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_rpc_workbench, 3);
+  messageDesc(file_themis_workbench_rpc_workbench, 2);
 
 /**
  * The workbench surface a curator reaches. Every method is scoped to the caller the BFF verified
@@ -237,22 +211,6 @@ export const Workbench: GenService<{
     methodKind: "unary";
     input: typeof ReadWorkspaceRefDocRequestSchema;
     output: typeof RefDocSnapshotSchema;
-  },
-  /**
-   * Signed download URLs and sizes for packs the Analysis's ref document lists. Relays the sheaf
-   * service's SignPackUrls; each URL is a bearer capability until it expires. A pack the current
-   * document no longer lists, the service's NOT_FOUND, reaches the caller as FAILED_PRECONDITION,
-   * because NOT_FOUND on this surface means an Analysis outside the caller's membership: read the ref
-   * document again and ask for what it lists. The service's DATA_LOSS, a listed pack the store does
-   * not hold or a stored document it cannot parse, reaches the caller as DATA_LOSS, which it must not
-   * retry. Every other upstream failure is masked as INTERNAL.
-   *
-   * @generated from rpc themis.workbench.rpc.Workbench.SignWorkspacePackUrls
-   */
-  signWorkspacePackUrls: {
-    methodKind: "unary";
-    input: typeof SignWorkspacePackUrlsRequestSchema;
-    output: typeof SignPackUrlsResponseSchema;
   },
   /**
    * The size of every pack the Analysis's ref document lists. Relays the sheaf service's ListPacks.

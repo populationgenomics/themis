@@ -69,11 +69,11 @@ async function documentAt(
     const { document } = await workspace.readRefDoc(run, NEVER);
     if (document === undefined) throw new Error(`${run.id} has no repository`);
     for (const packId of document.packs) {
-      const pack = await workspace.servePack(run, packId);
+      const pack = await workspace.readPack(run, packId, NEVER);
       runGit(
         gitDir,
         ["index-pack", "--stdin"],
-        new Uint8Array(await pack.arrayBuffer()),
+        new Uint8Array(await new Response(pack).arrayBuffer()),
       );
     }
     return gitText(gitDir, ["show", `${commit}:${WORKING_DOCUMENT_PATH}`]);

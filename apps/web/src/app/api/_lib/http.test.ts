@@ -13,9 +13,10 @@ import {
 import type { LiteraturePort } from "@/server/ports";
 import { run } from "./http";
 
-// The paper-content routes and the `run` boundary they share: happy-path bytes and egress headers
-// from the literature port, and compact `{error:{code,message}}` responses when admission or
-// content resolution throws — with internal detail masked on a 500.
+// The paper-content routes on the fixture backend and the `run` boundary they share: the seeded
+// corpus's bytes, and compact `{error:{code,message}}` responses when admission or content
+// resolution throws — with internal detail masked on a 500. What the routes answer over the live
+// adapter is in src/server/paper-routes.test.ts.
 
 const DOC_XML = "11111111-1111-4111-8111-111111111111";
 const DOC_OCR = "22222222-2222-4222-8222-222222222222";
@@ -150,7 +151,7 @@ describe("the paper-content routes", () => {
       async locate() {
         throw new Error("unreached");
       },
-      async serveContent() {
+      async readContent() {
         throw new Error("internal secret detail");
       },
     });
@@ -189,7 +190,7 @@ describe("the paper-content routes", () => {
         async locate() {
           throw new Error("unreached");
         },
-        async serveContent() {
+        async readContent() {
           throw Object.assign(new Error("detail"), { name });
         },
       });

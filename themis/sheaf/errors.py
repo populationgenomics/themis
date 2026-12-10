@@ -145,11 +145,3 @@ class CorruptRepository(SheafError):
     missing pack re-reads the document, and only an *unmoved* document makes the absence a fact about
     the store rather than about timing.
     """
-
-
-class SigningUnsupported(SheafError):
-    """The backend cannot issue a signed URL for an object.
-
-    A deployment fault, not the caller's: a local directory has no URL anyone else could fetch, and
-    a bucket backend built without a signing account has no identity to sign as.
-    """

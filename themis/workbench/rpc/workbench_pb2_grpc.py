@@ -85,11 +85,6 @@ class WorkbenchStub:
                 request_serializer=themis_dot_workbench_dot_rpc_dot_workbench__pb2.ReadWorkspaceRefDocRequest.SerializeToString,
                 response_deserializer=themis_dot_rpc_dot_sheaf__pb2.RefDocSnapshot.FromString,
                 _registered_method=True)
-        self.SignWorkspacePackUrls = channel.unary_unary(
-                '/themis.workbench.rpc.Workbench/SignWorkspacePackUrls',
-                request_serializer=themis_dot_workbench_dot_rpc_dot_workbench__pb2.SignWorkspacePackUrlsRequest.SerializeToString,
-                response_deserializer=themis_dot_rpc_dot_sheaf__pb2.SignPackUrlsResponse.FromString,
-                _registered_method=True)
         self.ListWorkspacePacks = channel.unary_unary(
                 '/themis.workbench.rpc.Workbench/ListWorkspacePacks',
                 request_serializer=themis_dot_workbench_dot_rpc_dot_workbench__pb2.ListWorkspacePacksRequest.SerializeToString,
@@ -192,19 +187,6 @@ class WorkbenchServicer:
         ReadRefDoc; an unset document is a repository that does not exist yet. The service's DATA_LOSS, a
         stored document it cannot parse, reaches the caller as DATA_LOSS, which it must not retry; every
         other upstream failure is masked as INTERNAL.
-        """
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
-    def SignWorkspacePackUrls(self, request, context):
-        """Signed download URLs and sizes for packs the Analysis's ref document lists. Relays the sheaf
-        service's SignPackUrls; each URL is a bearer capability until it expires. A pack the current
-        document no longer lists, the service's NOT_FOUND, reaches the caller as FAILED_PRECONDITION,
-        because NOT_FOUND on this surface means an Analysis outside the caller's membership: read the ref
-        document again and ask for what it lists. The service's DATA_LOSS, a listed pack the store does
-        not hold or a stored document it cannot parse, reaches the caller as DATA_LOSS, which it must not
-        retry. Every other upstream failure is masked as INTERNAL.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -331,11 +313,6 @@ def add_WorkbenchServicer_to_server(servicer, server):
                     servicer.ReadWorkspaceRefDoc,
                     request_deserializer=themis_dot_workbench_dot_rpc_dot_workbench__pb2.ReadWorkspaceRefDocRequest.FromString,
                     response_serializer=themis_dot_rpc_dot_sheaf__pb2.RefDocSnapshot.SerializeToString,
-            ),
-            'SignWorkspacePackUrls': grpc.unary_unary_rpc_method_handler(
-                    servicer.SignWorkspacePackUrls,
-                    request_deserializer=themis_dot_workbench_dot_rpc_dot_workbench__pb2.SignWorkspacePackUrlsRequest.FromString,
-                    response_serializer=themis_dot_rpc_dot_sheaf__pb2.SignPackUrlsResponse.SerializeToString,
             ),
             'ListWorkspacePacks': grpc.unary_unary_rpc_method_handler(
                     servicer.ListWorkspacePacks,
@@ -591,33 +568,6 @@ class Workbench:
             '/themis.workbench.rpc.Workbench/ReadWorkspaceRefDoc',
             themis_dot_workbench_dot_rpc_dot_workbench__pb2.ReadWorkspaceRefDocRequest.SerializeToString,
             themis_dot_rpc_dot_sheaf__pb2.RefDocSnapshot.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def SignWorkspacePackUrls(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/themis.workbench.rpc.Workbench/SignWorkspacePackUrls',
-            themis_dot_workbench_dot_rpc_dot_workbench__pb2.SignWorkspacePackUrlsRequest.SerializeToString,
-            themis_dot_rpc_dot_sheaf__pb2.SignPackUrlsResponse.FromString,
             options,
             channel_credentials,
             insecure,

@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { create, toBinary } from "@bufbuild/protobuf";
-import { timestampFromMs } from "@bufbuild/protobuf/wkt";
 import {
+  type ListPacksResponse,
+  ListPacksResponseSchema,
   type PublishIntent,
   PublishIntentSchema,
   type PublishResponse,
@@ -12,15 +13,9 @@ import {
   RefDocSnapshotSchema,
   type RefTarget,
   RefTargetSchema,
-  type SignPackUrlsResponse,
-  SignPackUrlsResponseSchema,
 } from "@/models/sheaf";
 import type { Analysis } from "@/models/workbench";
-import {
-  ResourceNotFoundError,
-  WorkspacePackNotListedError,
-  WorkspacePublishError,
-} from "../../errors";
+import { ResourceNotFoundError, WorkspacePublishError } from "../../errors";
 import type { WorkspaceRepository } from "../../ports";
 import { COLLABORATIVE_BRANCH } from "../../workspace";
 import {
@@ -38,8 +33,7 @@ import {
 // per Analysis. It decides a publish as the sheaf service does (themis/services/sheaf/servicer.py,
 // themis/sheaf/store.py) from the document alone — the refs it names, the reflog ref's presence, the
 // generation it was built against — and holds no git objects, so the checks that need them stay the
-// writer's, as they are against the service. Pack URLs point at the BFF's own pack route, which
-// serves the stored bytes, so the browser runs the same code offline as against the bucket.
+// writer's, as they are against the service.
 
 /** The service's ceilings, as the deployment sets them (infra/themis_infra/sheaf.py). */
 export const FIXTURE_LIMITS = {
@@ -48,9 +42,6 @@ export const FIXTURE_LIMITS = {
   maxDocumentBytes: 2 * 1024 * 1024,
 } as const;
 
-/** How long a pack URL is said to live. The fixture's route checks membership, not the expiry. */
-const PACK_URL_TTL_MS = 15 * 60 * 1000;
-
 const SHEAF_NAMESPACE = "refs/sheaf/";
 const BRANCH_PREFIX = "refs/heads/";
 const OBJECT_ID = /^[0-9a-f]{40}$/;
@@ -58,11 +49,6 @@ const ZERO_OID = "0".repeat(40);
 const PACK_ID = /^[0-9a-f]{64}$/;
 const ILLEGAL_IN_REF = /\.\.|[:?[\\^~ \t\n\v\f\r*]|@\{/;
 const MAX_COMPONENT_BYTES = 255 - ".lock".length;
-
-/** The route a fixture pack URL names; `app/api/workspaces/[analysisId]/packs/[packId]`. */
-export function packPath(analysisId: string, packId: string): string {
-  return `/api/workspaces/${encodeURIComponent(analysisId)}/packs/${packId}`;
-}
 
 interface Repository {
   document: RefDoc;
@@ -75,8 +61,6 @@ export class FixtureWorkspace implements WorkspaceRepository {
   /** Agent histories not yet built: `git` runs for an Analysis on its repository's first read. */
   private readonly unbuilt = new Map<string, () => SeedPublish[]>();
   private lastGeneration = BigInt(0);
-
-  constructor(private readonly nowMs: () => number = Date.now) {}
 
   /** Give `analysisId` the repository an agent that wrote `documents` in turn would have left: one
    *  publish per version, the last the branch tip. Built by `git` on the repository's first read. */
@@ -165,33 +149,6 @@ export class FixtureWorkspace implements WorkspaceRepository {
     });
   }
 
-  async signPackUrls(
-    analysis: Analysis,
-    packIds: readonly string[],
-    _signal: AbortSignal,
-  ): Promise<SignPackUrlsResponse> {
-    const repository = this.repository(analysis.id);
-    const expireTime = timestampFromMs(this.nowMs() + PACK_URL_TTL_MS);
-    return create(SignPackUrlsResponseSchema, {
-      packs: packIds.map((packId) => {
-        const bytes = repository?.document.packs.includes(packId)
-          ? repository.packs.get(packId)
-          : undefined;
-        if (bytes === undefined) {
-          throw new WorkspacePackNotListedError(
-            `${analysis.id}: the ref document lists no pack ${packId}`,
-          );
-        }
-        return {
-          packId,
-          url: packPath(analysis.id, packId),
-          size: BigInt(bytes.length),
-          expireTime,
-        };
-      }),
-    });
-  }
-
   async publish(
     analysis: Analysis,
     intent: PublishIntent,
@@ -200,22 +157,32 @@ export class FixtureWorkspace implements WorkspaceRepository {
     return this.apply(analysis.id, intent, packs);
   }
 
-  async servePack(analysis: Analysis, packId: string): Promise<Response> {
+  async listPacks(
+    analysis: Analysis,
+    _signal: AbortSignal,
+  ): Promise<ListPacksResponse> {
     const repository = this.repository(analysis.id);
-    const bytes = repository?.document.packs.includes(packId)
-      ? repository.packs.get(packId)
-      : undefined;
+    return create(ListPacksResponseSchema, {
+      packs: (repository?.document.packs ?? []).map((packId) => {
+        const bytes = repository?.packs.get(packId);
+        if (bytes === undefined) {
+          throw new Error(`${analysis.id}: no bytes for listed pack ${packId}`);
+        }
+        return { packId, size: BigInt(bytes.length) };
+      }),
+    });
+  }
+
+  async readPack(
+    analysis: Analysis,
+    packId: string,
+    _signal: AbortSignal,
+  ): Promise<ReadableStream<Uint8Array>> {
+    const bytes = this.repository(analysis.id)?.packs.get(packId);
     if (bytes === undefined) {
       throw new ResourceNotFoundError(`${analysis.id}: no pack ${packId}`);
     }
-    return new Response(new Uint8Array(bytes), {
-      headers: {
-        "content-type": "application/x-git-packed-objects",
-        "content-length": String(bytes.length),
-        "x-content-type-options": "nosniff",
-        "cache-control": "private, no-store",
-      },
-    });
+    return new Blob([new Uint8Array(bytes)]).stream();
   }
 
   private repository(analysisId: string): Repository | undefined {

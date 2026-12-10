@@ -3,8 +3,10 @@ import {
   RELAY_DEADLINES_MS,
   type WorkspaceCall,
 } from "@/lib/workspace-deadlines";
+import { packPath } from "@/lib/workspace-packs";
 import type { Workbench } from "@/models/workbench";
 import {
+  DownloadDeniedError,
   DownloadError,
   PublishFaultError,
   type PublishRefusal,
@@ -14,8 +16,9 @@ import {
   WorkspaceDamagedError,
 } from "./remote";
 
-// The copy's remote in the SharedWorker: the Workbench's workspace-repository rpcs over Connect,
-// same-origin so the browser carries the IAP cookie, and pack downloads with `fetch`.
+// The copy's remote in the SharedWorker: the Workbench's workspace-repository rpcs over Connect and
+// pack downloads with `fetch` from the workbench's pack route, both same-origin so the browser
+// carries the IAP cookie.
 
 /** The codes `PublishWorkspace` passes through as refusals, each as the design names its response. */
 const REFUSALS: ReadonlyMap<Code, PublishRefusal> = new Map([
@@ -95,25 +98,24 @@ export function connectRemote(
         throw relayFailure(error);
       }
     },
-    async signPackUrls(packIds) {
+    async listPacks() {
       try {
         return (
-          await client.signWorkspacePackUrls(
-            { analysisId, packIds: [...packIds] },
-            { timeoutMs: deadlines.rpcMs.signPackUrls },
+          await client.listWorkspacePacks(
+            { analysisId },
+            { timeoutMs: deadlines.rpcMs.listPacks },
           )
         ).packs;
       } catch (error) {
-        const connect = ConnectError.from(error);
-        if (connect.code === Code.FailedPrecondition) {
-          throw new StalePackListError(connect.rawMessage);
-        }
-        throw relayFailure(connect);
+        throw relayFailure(error);
       }
     },
-    // A signed URL is a bearer capability: fetched once, never logged, and never followed.
-    download: (url, size) =>
-      download(new URL(url, origin), size, deadlines.stallMs),
+    downloadPack: (packId, size) =>
+      download(
+        new URL(packPath(analysisId, packId), origin),
+        size,
+        deadlines.stallMs,
+      ),
     async publish(intent, pack) {
       try {
         const response = await client.publishWorkspace(
@@ -128,9 +130,25 @@ export function connectRemote(
   };
 }
 
-/** A pack's bytes, aborted as a failed download once `stallMs` pass with none arriving. Any failure
- *  — a refusal, a reset partway through the body, a stall — is a `DownloadError`, which hydration
- *  answers by signing the URL afresh. */
+/** What an answer of the pack route other than success is to the copy. "Not found" is the route's
+ *  answer for a pack the repository does not hold and for an Analysis the caller is no member of,
+ *  and neither is cleared by asking again. */
+function unsuccessful(status: number): Error {
+  if (status === 404) {
+    return new StalePackListError(
+      "the pack route holds no such pack for this caller",
+    );
+  }
+  if (status === 401 || status === 403) {
+    return new DownloadDeniedError(`a pack download was denied with ${status}`);
+  }
+  return new DownloadError(`a pack download was answered ${status}`);
+}
+
+/** A pack's bytes, aborted as a failed download once `stallMs` pass with none arriving. An answer
+ *  other than success is what `unsuccessful` makes of its status. Any other failure — a body cut
+ *  short, a stall, no connection — is a `DownloadError`, which hydration answers by downloading the
+ *  pack again. */
 async function download(
   url: URL,
   size: number,
@@ -150,9 +168,9 @@ async function download(
       signal: controller.signal,
     });
     if (!response.ok) {
-      throw new DownloadError(
-        `a pack download was answered ${response.status}`,
-      );
+      // Nothing reads this body, and a body left unread holds its connection.
+      await response.body?.cancel();
+      throw unsuccessful(response.status);
     }
     // Written into one buffer of the declared size as it arrives, so a pack is held once, not
     // once in chunks and again joined.
@@ -167,7 +185,7 @@ async function download(
         if (at + value.length > size) {
           controller.abort();
           throw new DownloadError(
-            `a pack download ran past the ${size} bytes its signing declared`,
+            `a pack download ran past the ${size} bytes its listing declared`,
           );
         }
         bytes.set(value, at);
@@ -176,12 +194,18 @@ async function download(
     }
     if (at !== size) {
       throw new DownloadError(
-        `a pack download ended at ${at} of the ${size} bytes its signing declared`,
+        `a pack download ended at ${at} of the ${size} bytes its listing declared`,
       );
     }
     return bytes;
   } catch (error) {
-    if (error instanceof DownloadError) throw error;
+    if (
+      error instanceof DownloadError ||
+      error instanceof StalePackListError ||
+      error instanceof DownloadDeniedError
+    ) {
+      throw error;
+    }
     const stalled = controller.signal.aborted;
     throw new DownloadError(
       stalled

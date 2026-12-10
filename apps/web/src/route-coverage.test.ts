@@ -276,7 +276,6 @@ const LIVE_ENV = {
   THEMIS_WEB_SERVICE_NAME: "themis-web",
   THEMIS_AUTH_URL: `https://${UNREACHABLE}`,
   THEMIS_FULLTEXT_BUCKET: "route-coverage-corpus",
-  THEMIS_SHEAF_BUCKET: "route-coverage-sheaf",
 };
 
 let origin = "";

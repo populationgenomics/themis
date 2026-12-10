@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import {
+  isLiteratureUnavailableError,
   isNotAdmittedError,
   isRegistryFaultError,
   isRegistryUnavailableError,
@@ -8,16 +9,17 @@ import {
   isStorageRefusedError,
   isStorageUnavailableError,
   isUnauthenticatedError,
+  isWorkspaceUnavailableError,
 } from "@/server/errors";
 import { logFailedRead, type ReadSubject } from "./read-log";
 
 // The error boundary shared by the routes that serve a stored object: a paper's content, a
-// sample's reads, the reference genome. `run` wraps a route body and `answeredRead` the read
-// inside it; `failureAnswer` maps a thrown value to a compact `{error:{code,message}}` with the
-// right status, and writes the failure's one line to the log. Internal detail never reaches the
-// client. Backend-agnostic: resolving and reading the object is a port's job, so this only shapes
-// what a route body *throws*. The routes catch every thrown value here, so none reaches the
-// framework, which would log it whole.
+// sample's reads, the reference genome, a workspace repository's pack. `run` wraps a route body
+// and `answeredRead` the read inside it; `failureAnswer` maps a thrown value to a compact
+// `{error:{code,message}}` with the right status, and writes the failure's one line to the log.
+// Internal detail never reaches the client. Backend-agnostic: resolving and reading the object is
+// a port's job, so this only shapes what a route body *throws*. The routes catch every thrown
+// value here, so none reaches the framework, which would log it whole.
 
 /** An error response. No cache keeps one: it is about the caller and the moment, and the good
  *  answer of a route here is a participant's data or licensed text. */
@@ -35,10 +37,11 @@ function internal(): NextResponse {
 /** Map a thrown value to a compact JSON error response. `ResourceNotFoundError` and
  *  `StorageMissingError` → 404, `UnauthenticatedError` → 401, `NotAdmittedError` → 403,
  *  `RegistryFaultError` → 409, `RegistryUnavailableError` → 503, `StorageRefusedError` → 502,
- *  `StorageUnavailableError` → 503, then a generic 500. Every message is a fixed sentence for its
- *  failure. A failure of the registry or of storage, and the 500, are written to the log as one
- *  line about `subject`: what the request reads, as far as the route knew when the value was
- *  thrown. */
+ *  `StorageUnavailableError`, `LiteratureUnavailableError` and `WorkspaceUnavailableError` → 503,
+ *  then a generic 500. Every message is a fixed sentence for its failure. A failure of the
+ *  registry, of the evidence service, of the sheaf service or of storage, and the 500, are written
+ *  to the log as one line about `subject`: what the request reads, as far as the route knew when
+ *  the value was thrown. */
 function failureAnswer(error: unknown, subject: ReadSubject): NextResponse {
   if (isResourceNotFoundError(error)) {
     return answer(404, "not_found", "resource not found");
@@ -115,6 +118,34 @@ function failureAnswer(error: unknown, subject: ReadSubject): NextResponse {
       null,
     );
     return answer(503, "storage_unavailable", "storage gave no usable answer");
+  }
+  if (isWorkspaceUnavailableError(error)) {
+    logFailedRead(
+      "ERROR",
+      "the sheaf service gave no usable answer",
+      subject,
+      error,
+      null,
+    );
+    return answer(
+      503,
+      "workspace_unavailable",
+      "the workspace repository gave no usable answer",
+    );
+  }
+  if (isLiteratureUnavailableError(error)) {
+    logFailedRead(
+      "ERROR",
+      "the evidence service gave no answer",
+      subject,
+      error,
+      null,
+    );
+    return answer(
+      503,
+      "evidence_unavailable",
+      "the evidence service gave no usable answer",
+    );
   }
   logFailedRead("ERROR", "unhandled route error", subject, error, null);
   return internal();

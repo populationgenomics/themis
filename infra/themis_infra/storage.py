@@ -15,46 +15,16 @@ import pulumi_gcp as gcp
 NONCURRENT_RETENTION_DAYS = 30
 
 
-def _ranged_read_cors(origins: list[str]) -> list[gcp.storage.BucketCorArgs]:
-    """The CORS rules of a bucket whose objects a browser reads by range, through URLs the BFF signs.
-
-    Raises:
-        ValueError: If `origins` is empty, which would leave every such read blocked by CORS.
-    """
-    if not origins:
-        raise ValueError('a bucket the browser reads requires at least one CORS origin')
-    # GET/HEAD reads only, with the Range headers a reader needs to fetch part of a large object.
-    return [
-        gcp.storage.BucketCorArgs(
-            origins=origins,
-            methods=['GET', 'HEAD'],
-            response_headers=[
-                'Content-Type',
-                'Content-Range',
-                'Content-Length',
-                'Accept-Ranges',
-                'Range',
-            ],
-            max_age_seconds=3600,
-        )
-    ]
-
-
 def fulltext_bucket(
     *,
     project: str,
     region: str,
-    cors_origins: list[str],
     opts: pulumi.ResourceOptions | None = None,
 ) -> gcp.storage.Bucket:
     """Create the full-text store bucket, returned for export and IAM grants.
 
-    `cors_origins` are the web origins allowed to read objects cross-origin: the BFF 302s
-    paper-content reads to signed URLs on this bucket, so the browser fetches the bytes directly,
-    and pdf.js / fetch read the body cross-origin.
-
-    Raises:
-        ValueError: If `cors_origins` is empty (`_ranged_read_cors`).
+    No browser reads the bucket: the web service reads a paper's objects from it and serves the bytes
+    itself, so it carries no CORS rule.
     """
     return gcp.storage.Bucket(
         'themis-fulltext',
@@ -63,7 +33,6 @@ def fulltext_bucket(
         location=region,
         uniform_bucket_level_access=True,
         public_access_prevention='enforced',
-        cors=_ranged_read_cors(cors_origins),
         # Recovery is object versioning, not soft delete: soft delete's window
         # can't be overridden, which would block a deliberate reclaim.
         versioning=gcp.storage.BucketVersioningArgs(enabled=True),

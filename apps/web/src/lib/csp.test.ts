@@ -3,19 +3,8 @@ import { createHash } from "node:crypto";
 import { getScriptNonceFromHeader } from "next/dist/server/app-render/get-script-nonce-from-header";
 import * as csp from "./csp";
 
-// The buckets alone: the policy needs no service URL, so a missing one must not fail a policy.
-const LIVE = {
-  THEMIS_BACKEND: "live",
-  THEMIS_FULLTEXT_BUCKET: "cpg-themis-dev-fulltext",
-};
-
 const nonced = (options?: Partial<csp.PolicyOptions>) =>
-  csp.policy(csp.mintNonce(), {
-    development: false,
-    contentSources: [],
-    sheafSources: [],
-    ...options,
-  });
+  csp.policy(csp.mintNonce(), { development: false, ...options });
 
 /** The sources named in one directive of a policy. */
 const directive = (policy: string, name: string): string[] => {
@@ -157,105 +146,22 @@ describe("the stylesheets igv.js adds to the document", () => {
   });
 });
 
-describe("paper content sources", () => {
-  test("the fixture backend admits nothing off-origin", () => {
-    // It streams the bytes itself rather than redirecting, so there is nothing to admit.
-    const sources = csp.contentSources({ THEMIS_BACKEND: "fixture" });
-    expect(sources).toEqual([]);
-    const policy = nonced({ contentSources: sources });
-    for (const name of ["img-src", "connect-src"]) {
-      expect(
-        directive(policy, name).filter((source) => !source.startsWith("'")),
-      ).toEqual([]);
-    }
-  });
-
-  test("the live backend admits one bucket's path, not the shared host", () => {
-    // The bare host is every GCS tenant's; script in the page could reach a bucket of its own.
-    const sources = csp.contentSources(LIVE);
-    expect(sources).toEqual([
-      `https://storage.googleapis.com/${LIVE.THEMIS_FULLTEXT_BUCKET}/`,
-    ]);
-    for (const name of ["img-src", "connect-src"]) {
-      expect(directive(nonced({ contentSources: sources }), name)).toEqual(
-        expect.arrayContaining(sources),
-      );
-    }
-  });
-
-  test("a live backend missing the bucket refuses to build a policy", () => {
-    // Rather than silently emitting a policy that blocks every paper's bytes.
-    expect(() =>
-      csp.contentSources({ ...LIVE, THEMIS_FULLTEXT_BUCKET: undefined }),
-    ).toThrow("THEMIS_FULLTEXT_BUCKET");
-  });
-
-  test("an unnamed backend refuses to build a policy", () => {
-    expect(() => csp.contentSources({})).toThrow("THEMIS_BACKEND");
-  });
+describe("where the page loads a paper's bytes from", () => {
+  test.each(["img-src", "connect-src"])(
+    "%s names the app's own origin alone",
+    (name) => {
+      // The paper routes serve a figure and a PDF themselves. A storage host named here would let
+      // script in the page read from a bucket of its own.
+      expect(directive(nonced(), name)).toEqual(["'self'"]);
+    },
+  );
 });
 
-describe("pack download sources", () => {
-  const SHEAF_LIVE = {
-    ...LIVE,
-    THEMIS_SHEAF_BUCKET: "cpg-themis-dev-sheaf-repositories",
-  };
-  const bare = (policy: string, name: string) =>
-    directive(policy, name).filter((source) => !source.startsWith("'"));
-
-  test("the fixture backend admits nothing off-origin", () => {
-    // Its pack URLs name the BFF's own pack route.
-    expect(csp.sheafSources({ THEMIS_BACKEND: "fixture" })).toEqual([]);
-  });
-
-  test("the live backend admits sheaf's bucket's path to the worker alone", () => {
-    const sources = csp.sheafSources(SHEAF_LIVE);
-    expect(sources).toEqual([
-      `https://storage.googleapis.com/${SHEAF_LIVE.THEMIS_SHEAF_BUCKET}/`,
-    ]);
-    const options = {
-      development: false,
-      contentSources: [],
-      sheafSources: sources,
-    };
-    expect(bare(csp.workerPolicy(options), "connect-src")).toEqual(sources);
-    // The page never fetches a pack; the worker holding the copy does.
-    expect(bare(csp.policy(csp.mintNonce(), options), "connect-src")).toEqual(
-      [],
-    );
-  });
-
-  test("a live backend missing the bucket refuses to build a policy", () => {
-    expect(() =>
-      csp.sheafSources({
-        ...SHEAF_LIVE,
-        THEMIS_SHEAF_BUCKET: undefined,
-      }),
-    ).toThrow("THEMIS_SHEAF_BUCKET");
-  });
-
-  test("a worker reaches everything the page does", () => {
-    // A bundled worker is page code off its thread; a narrower policy would break a fetch moved
-    // there.
-    const options = {
-      development: false,
-      contentSources: csp.contentSources(SHEAF_LIVE),
-      sheafSources: csp.sheafSources(SHEAF_LIVE),
-    };
-    const page = directive(csp.policy(csp.mintNonce(), options), "connect-src");
-    expect(directive(csp.workerPolicy(options), "connect-src")).toEqual(
-      expect.arrayContaining(page),
-    );
-  });
-
+describe("a worker's policy", () => {
   test("a worker loads script from the app's own origin, unsigned", () => {
     // `importScripts` carries no nonce, and 'strict-dynamic' would drop 'self'.
     const sources = directive(
-      csp.workerPolicy({
-        development: false,
-        contentSources: [],
-        sheafSources: [],
-      }),
+      csp.workerPolicy({ development: false }),
       "script-src",
     );
     expect(sources).toEqual(["'self'"]);
@@ -269,49 +175,34 @@ describe("pack download sources", () => {
 // (components/widgets/reads/igv.ts), and this is what refuses the request if one is made all the
 // same.
 describe("where the page and its workers may connect", () => {
-  const ENVS = {
-    fixture: { THEMIS_BACKEND: "fixture" },
-    live: { ...LIVE, THEMIS_SHEAF_BUCKET: "cpg-themis-dev-sheaf-repositories" },
-  } as const;
-  const CORPUS = `https://storage.googleapis.com/${LIVE.THEMIS_FULLTEXT_BUCKET}/`;
-  const SHEAF =
-    "https://storage.googleapis.com/cpg-themis-dev-sheaf-repositories/";
-
-  const offOrigin = (policy: string): string[] =>
-    directive(policy, "connect-src").filter((source) => source !== "'self'");
+  test.each([true, false])(
+    "with development=%p, the page and a worker reach the app's own origin alone",
+    (development) => {
+      // A bundled worker is page code off its thread, so a narrower policy would break a fetch moved
+      // there. The SharedWorker holding the workspace copies needs nothing wider: it downloads packs
+      // from the app's own origin.
+      const options = { development };
+      expect(
+        directive(csp.policy(csp.mintNonce(), options), "connect-src"),
+      ).toEqual(["'self'"]);
+      expect(directive(csp.workerPolicy(options), "connect-src")).toEqual([
+        "'self'",
+      ]);
+    },
+  );
 
   test.each([
-    ["fixture", true, [], []],
-    ["fixture", false, [], []],
-    ["live", true, [CORPUS], [CORPUS, SHEAF]],
-    ["live", false, [CORPUS], [CORPUS, SHEAF]],
-  ] as const)(
-    "on the %s backend with development=%p, only the app's own origin and its buckets' paths",
-    (backend, development, page, worker) => {
-      const options = {
-        development,
-        contentSources: csp.contentSources(ENVS[backend]),
-        sheafSources: csp.sheafSources(ENVS[backend]),
-      };
-      expect(offOrigin(csp.policy(csp.mintNonce(), options))).toEqual([
-        ...page,
-      ]);
-      expect(offOrigin(csp.workerPolicy(options))).toEqual([...worker]);
-    },
-  );
-
-  test.each(["igv.org", "raw.githubusercontent.com", "ncbi.nlm.nih.gov", "*"])(
-    "no policy names %p",
-    (host) => {
-      const options = {
-        development: false,
-        contentSources: csp.contentSources(ENVS.live),
-        sheafSources: csp.sheafSources(ENVS.live),
-      };
-      expect(csp.policy(csp.mintNonce(), options)).not.toContain(host);
-      expect(csp.workerPolicy(options)).not.toContain(host);
-    },
-  );
+    "igv.org",
+    "raw.githubusercontent.com",
+    "ncbi.nlm.nih.gov",
+    // No browser reads a bucket: papers, reads and packs all come through the app's own origin.
+    "storage.googleapis.com",
+    "*",
+  ])("no policy names %p", (host) => {
+    const options = { development: false };
+    expect(csp.policy(csp.mintNonce(), options)).not.toContain(host);
+    expect(csp.workerPolicy(options)).not.toContain(host);
+  });
 
   test("a request no directive names falls back to the app's own origin", () => {
     // Without it, a kind of request that `connect-src` does not govern would be unbounded.

@@ -1,23 +1,28 @@
 """The web service can hand a browser a ranged read of a paper, of the reference genome and of a family's aligned reads.
 
-A read of a paper it redirects to a V4 URL it signs as its own account, and the browser fetches the bytes from the
-fulltext bucket, cross-origin from the workbench, so that bucket admits the workbench's origin and the range headers.
-The reference genome and a family's reads it reads itself, as its own account, and serves from its own origin, so no
-browser reads the resources bucket or a dataset's storage. Either way a read reaches what the account reads and
-nothing more, and the service is told where the objects lie. The storage of a Project's dataset is the site's: the
-program hands the service the site's rule for naming it and grants nothing on it.
+It reads each of them itself, as its own account, and serves the bytes from its own origin, so no browser reads the
+fulltext bucket, the resources bucket or a dataset's storage, and the account signs nothing. A read reaches what the
+account reads and nothing more, and the service is told where the objects lie. The storage of a Project's dataset is
+the site's: the program hands the service the site's rule for naming it and grants nothing on it.
+
+A workspace repository's packs reach a browser through the web service too, which relays the sheaf service for them:
+the repository bucket admits no origin either, the sheaf account signs nothing, and the web service is not told
+where the bucket is.
 """
 
 from __future__ import annotations
 
 import pytest
 
-from themis_infra import capture, storage
+from themis_infra import capture
 
 _WEB = 'themis-web'
+_SHEAF = 'themis-sheaf'
+_REPOSITORIES = 'sheaf-repositories'
 _SERVICE = 'gcp:cloudrunv2/service:Service'
 _BUCKET = 'gcp:storage/bucket:Bucket'
 _STORAGE_BINDING = 'gcp:storage/'
+_SIGNING_ROLE = 'roles/iam.serviceAccountTokenCreator'
 # The names the web app reads the two settings by.
 _RESOURCES_BUCKET_ENV = 'THEMIS_RESOURCES_BUCKET'
 _DATASET_STORAGE_TEMPLATE_ENV = 'THEMIS_DATASET_STORAGE_TEMPLATE'
@@ -34,23 +39,32 @@ def _web_env(program: capture.Capture) -> dict[str, object]:
     return capture.env_values(service)
 
 
-def test_the_fulltext_bucket_admits_a_ranged_read_from_the_workbench(program: capture.Capture) -> None:
-    # The browser drops a response to another origin's page unless the bucket names that origin. A reader of part
-    # of an object sends `Range`, and reads `Content-Range` to learn which bytes it was given.
-    (rule,) = _bucket(program, 'fulltext').state['cors']
-    assert rule['origins'] == [f'https://{capture.stack_config("dev")["themis:domain"]}']
-    assert {'GET', 'HEAD'} <= set(rule['methods'])
-    assert {'Range', 'Content-Range'} <= set(rule['responseHeaders'])
+@pytest.mark.parametrize('suffix', ['fulltext', 'resources', _REPOSITORIES])
+def test_a_bucket_whose_bytes_the_web_service_serves_admits_no_origin(program: capture.Capture, suffix: str) -> None:
+    # The web service serves a paper's, the reference genome's and a repository pack's bytes from its own origin,
+    # so no page reads these buckets.
+    assert not _bucket(program, suffix).state.get('cors')
 
 
-def test_the_fulltext_bucket_is_refused_without_an_origin() -> None:
-    with pytest.raises(ValueError, match='CORS origin'):
-        storage.fulltext_bucket(project='tst-project', region='tst-region', cors_origins=[])
+@pytest.mark.parametrize('service', [_WEB, _SHEAF])
+def test_an_account_that_reads_storage_for_a_browser_creates_tokens_as_no_account(
+    program: capture.Capture, service: str
+) -> None:
+    # A signed URL is what would let a browser read storage without the service's check of each request. Signing
+    # one takes token creation on the signing account, which is the service's own where it signs as itself. The
+    # binding is found by its role, whatever capability makes it.
+    (workload,) = [w for w in program.workloads if w.kind == 'service' and w.name == service]
+    signing = [
+        (binding.capability, binding.target)
+        for binding in program.bindings
+        if binding.member == f'serviceAccount:{workload.service_account}' and binding.role == _SIGNING_ROLE
+    ]
+    assert signing == []
 
 
-def test_the_resources_bucket_admits_no_origin(program: capture.Capture) -> None:
-    # The web service serves the reference genome's bytes itself, so no page reads the bucket.
-    assert not _bucket(program, 'resources').state.get('cors')
+def test_the_web_service_is_not_handed_the_repository_bucket(program: capture.Capture) -> None:
+    # A pack reaches the web service through the sheaf service, which alone reads the bucket.
+    assert _bucket(program, _REPOSITORIES).state['name'] not in _web_env(program).values()
 
 
 def test_the_web_account_reads_the_fulltext_and_resources_buckets_and_nothing_else_the_program_holds_in_storage(

@@ -9,13 +9,22 @@ import type { StoredFile } from "../../ranged-read";
 
 // A Cloud Storage object as a file the web service reads itself, as its own account, and hands on
 // as a stream. Which bucket an object may lie in is for the adapter that names it to bound
-// (`reads.ts` pins a Project's dataset storage).
+// (`reads.ts` pins a Project's dataset storage, `literature.ts` the corpus bucket).
 
 /** One generation of an object. */
 export interface StoredObject {
   bucket: string;
   object: string;
   generation: string;
+}
+
+/** Whether an object's name is a path of plain segments: none empty, `.` or `..`. The storage
+ *  client puts the name into the path of a URL, and whatever resolved `.` and `..` there would read
+ *  an object other than the one that was checked, in the worst case one of another bucket. */
+export function hasPlainSegments(objectName: string): boolean {
+  return objectName
+    .split("/")
+    .every((segment) => segment !== "" && segment !== "." && segment !== "..");
 }
 
 /** The two calls a read makes of Cloud Storage. Each fails as the storage client does. */
@@ -161,6 +170,12 @@ function streamed(
   );
 }
 
+/** A stored file that is one generation of an object. */
+export interface StoredGeneration extends StoredFile {
+  /** The generation every read of the file is of. An object's bytes never change under one. */
+  readonly generation: string;
+}
+
 /** How long storage may take to describe an object: as long as the check of the caller may take
  *  (`GET_ACCESS_DEADLINE_MS`), which is the shortest deadline a served read already waits under. */
 export const DESCRIBE_DEADLINE_MS = 30_000;
@@ -203,7 +218,7 @@ export async function storedFile(
   object: string,
   what: string,
   wait: DescribeWait,
-): Promise<StoredFile> {
+): Promise<StoredGeneration> {
   const deadline = AbortSignal.timeout(wait.deadlineMs);
   let described: { size: number; generation: string };
   try {
@@ -226,6 +241,7 @@ export async function storedFile(
   const of = { bucket, object, generation: described.generation };
   return {
     size: described.size,
+    generation: described.generation,
     read: (start, end) => streamed(() => storage.bytes(of, start, end), what),
   };
 }

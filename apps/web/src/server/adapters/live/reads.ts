@@ -15,6 +15,7 @@ import type { DatasetStorageTemplate } from "./config";
 import { SAMPLE_METADATA_DEADLINE_MS, typed } from "./sample-metadata";
 import {
   DESCRIBE_DEADLINE_MS,
+  hasPlainSegments,
   type ObjectStorage,
   storedFile,
 } from "./stored-file";
@@ -62,15 +63,6 @@ export class LiveReads implements ReadsPort {
       read,
     );
   }
-}
-
-/** Whether an object's name is a path of plain segments: none empty, `.` or `..`. The storage
- *  client puts the name into the path of a URL, and whatever resolved `.` and `..` there would read
- *  an object other than the one that was checked, in the worst case one of another bucket. */
-function hasPlainSegments(objectName: string): boolean {
-  return objectName
-    .split("/")
-    .every((segment) => segment !== "" && segment !== "." && segment !== "..");
 }
 
 /** The name of the object at a storage location, which has to lie in the dataset storage of the

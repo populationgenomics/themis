@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { create } from "@bufbuild/protobuf";
 import {
   FileRole,
@@ -9,19 +10,17 @@ import {
 } from "@/models/literature";
 import { ResourceNotFoundError } from "../../errors";
 import type {
-  ContentObject,
-  ContentPort,
   ContentSelector,
   LiteraturePort,
+  PaperContent,
 } from "../../ports";
-import { objectKey } from "./content";
+import { storedFile } from "./stored-file";
 
 // The offline literature corpus: a couple of seeded papers with real bytes (markdown, a figure, a
 // minimal PDF, a supplementary file), so the whole pane — tabs, representation toggle, inline
 // figures, PDF rendering, supplementary download — runs with no Python service and no GCS.
-// `serveContent` resolves a selector to a `ContentObject` in the fixture store (`FIXTURE_BUCKET`) and
-// hands it to the injected `ContentPort`, exactly as the live adapter resolves a `gs://` object — the
-// port shape is identical, so no pane code changes between offline and live.
+// `readContent` answers a selector with the seeded bytes in the shape the live adapter answers with
+// a stored object, so no route or pane code changes between offline and live.
 
 const enc = new TextEncoder();
 
@@ -171,44 +170,22 @@ const CORPUS: Map<string, FixturePaper> = new Map([
   ],
 ]);
 
-// The fixture's stand-in bucket. Synthetic: no such GCS bucket exists — it only keys the offline
-// store, mirroring the `bucket/object` a live resolution yields.
-const FIXTURE_BUCKET = "fixture-corpus";
-
-const markdownObject = (docId: string): string => `${docId}/markdown.md`;
-const pdfObject = (docId: string): string => `${docId}/paper.pdf`;
-const fileObject = (docId: string, name: string): string =>
-  `${docId}/files/${name}`;
-
-/** The seeded content store the fixture `ContentPort` serves from — every rendering and file byte in
- *  `corpus`, keyed by the same `{FIXTURE_BUCKET}/object` path `resolveObject` produces. */
-export function seedContentStore(
-  corpus: ReadonlyMap<string, FixturePaper> = CORPUS,
-): Map<string, Uint8Array> {
-  const store = new Map<string, Uint8Array>();
-  for (const [docId, paper] of corpus) {
-    if (paper.markdown !== null) {
-      store.set(
-        objectKey(FIXTURE_BUCKET, markdownObject(docId)),
-        enc.encode(paper.markdown),
-      );
-    }
-    if (paper.pdf !== null) {
-      store.set(
-        objectKey(FIXTURE_BUCKET, pdfObject(docId)),
-        enc.encode(paper.pdf),
-      );
-    }
-    for (const [name, file] of paper.files) {
-      store.set(objectKey(FIXTURE_BUCKET, fileObject(docId, name)), file.bytes);
-    }
-  }
-  return store;
+/** Seeded bytes as a paper's object. Their hash is the token for them. */
+function seeded(
+  bytes: Uint8Array,
+  mediaType: string,
+  downloadName: string | undefined,
+): PaperContent {
+  return {
+    mediaType,
+    downloadName,
+    version: createHash("sha256").update(bytes).digest("base64url"),
+    file: storedFile(bytes.length, (start, end) => bytes.subarray(start, end)),
+  };
 }
 
 export class FixtureLiterature implements LiteraturePort {
   constructor(
-    private readonly content: ContentPort,
     private readonly corpus: ReadonlyMap<string, FixturePaper> = CORPUS,
   ) {}
 
@@ -216,37 +193,22 @@ export class FixtureLiterature implements LiteraturePort {
     return this.paper(docId).info;
   }
 
-  async serveContent(
+  async readContent(
     docId: string,
     selector: ContentSelector,
-  ): Promise<Response> {
-    return this.content.serve(this.resolveObject(docId, selector));
-  }
-
-  private resolveObject(
-    docId: string,
-    selector: ContentSelector,
-  ): ContentObject {
+  ): Promise<PaperContent> {
     const paper = this.paper(docId);
     switch (selector.kind) {
       case "markdown":
         if (paper.markdown === null) {
           throw new ResourceNotFoundError(`${docId} has no markdown rendering`);
         }
-        return {
-          bucket: FIXTURE_BUCKET,
-          object: markdownObject(docId),
-          mediaType: "text/markdown",
-        };
+        return seeded(enc.encode(paper.markdown), "text/markdown", undefined);
       case "pdf":
         if (paper.pdf === null) {
           throw new ResourceNotFoundError(`${docId} has no PDF`);
         }
-        return {
-          bucket: FIXTURE_BUCKET,
-          object: pdfObject(docId),
-          mediaType: "application/pdf",
-        };
+        return seeded(enc.encode(paper.pdf), "application/pdf", undefined);
       case "file": {
         const file = paper.files.get(selector.name);
         if (file === undefined) {
@@ -254,12 +216,7 @@ export class FixtureLiterature implements LiteraturePort {
             `${docId} has no file ${selector.name}`,
           );
         }
-        return {
-          bucket: FIXTURE_BUCKET,
-          object: fileObject(docId, selector.name),
-          mediaType: file.mediaType,
-          downloadName: selector.name,
-        };
+        return seeded(file.bytes, file.mediaType, selector.name);
       }
     }
   }
