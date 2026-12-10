@@ -50,6 +50,8 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 COPY --from=beam /opt/apache/beam /opt/apache/beam
 COPY themis/common /app/themis/common
 COPY themis/litcache /app/themis/litcache
+# The pinned reference builds the variant steps open (litcache/variant_reference.py).
+COPY themis/reference /app/themis/reference
 # The generated protovalidate stubs the litcache proto imports (a repo-root package).
 COPY buf /app/buf
 RUN python -m compileall -q /app

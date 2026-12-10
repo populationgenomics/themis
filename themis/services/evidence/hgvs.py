@@ -42,6 +42,9 @@ _VERSION_SUFFIX = re.compile(r'\.\d+')
 # That qualifier is part of the expression and is kept — but only where a genomic reference can
 # appear. `NM_1.2(NM_3.4):c.…` is not HGVS at all, so a transcript reference takes none.
 _TRANSCRIPT_QUALIFIER = rf'(?:\([NX][MR]_{_DIGITS}(?:\.\d+)?\))?'
+# ClinVar's protein suffix, dropped likewise: ` (p.Arg175His)`, or ` (p.(Arg175His))` where the change is the
+# predicted form, so one level of parentheses nests inside it.
+_PROTEIN_DECORATION = r'(?:\s*\(p\.(?:[^()]|\([^()]*\))*\))?'
 
 
 def _expression(reference: str, coordinates: str, change: str, *, qualifier: str = '') -> re.Pattern[str]:
@@ -50,7 +53,7 @@ def _expression(reference: str, coordinates: str, change: str, *, qualifier: str
     Groups 1 and 2 are the expression with those decorations dropped; ``qualifier`` is kept inside
     group 1 where the reference admits one.
     """
-    return re.compile(rf'({reference}{qualifier}){_GENE_DECORATION}(:[{coordinates}]\.{change})(?:\s*\(p\.[^)]*\))?')
+    return re.compile(rf'({reference}{qualifier}){_GENE_DECORATION}(:[{coordinates}]\.{change}){_PROTEIN_DECORATION}')
 
 
 # Short-form repeat notation (`c.219GCC[5]`) is HGVS both upstreams behind this form resolve, and
@@ -142,7 +145,7 @@ def accepted_hgvs(subject: str, variant: str) -> str:
             positional id are both refused, and for the same reason: neither names the assembly its
             coordinates belong to.
     """
-    matched = _HGVS.fullmatch(variant)
+    matched = _HGVS.fullmatch(variant.strip())
     if matched is None:
         raise errors.InvalidRequestError(
             f'{subject} takes an HGVS expression over a reference sequence that names its assembly — a '
@@ -205,7 +208,7 @@ _CHANGE = rf'[^\s,;:\[\]]{{1,{_MAX_CHANGE}}}'
 _CODING_SPAN = re.compile(
     rf'(?P<accession>[NX][MR]_{_DIGITS}(?:\.\d+)?){_GENE_DECORATION}:c\.'
     rf'{_COORDINATE.format(name="start")}(?:_{_COORDINATE.format(name="end")})?'
-    rf'{_CHANGE}(?:\s*\(p\.[^)]*\))?'
+    rf'{_CHANGE}{_PROTEIN_DECORATION}'
 )
 
 _REGION_BY_MARKER = {

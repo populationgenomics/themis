@@ -14,7 +14,7 @@ from themis.rpc import literature_pb2, literature_pb2_grpc
 from themis.services.evidence import deps as deps_mod
 from themis.services.evidence.literature import interface
 from themis.services.evidence.tests import authz
-from themis.testing import in_process_grpc
+from themis.testing import in_process_grpc, reference_release
 
 
 def _deps() -> deps_mod.Deps:
@@ -23,6 +23,7 @@ def _deps() -> deps_mod.Deps:
         authorizer=authz.authorizer(),
         http_client=httpx2.AsyncClient(),
         stack=contextlib.AsyncExitStack(),
+        open_release=reference_release.unused,
     )
 
 

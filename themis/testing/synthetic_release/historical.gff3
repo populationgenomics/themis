@@ -1,0 +1,9 @@
+##gff-version 3
+NC_000099.1	RefSeq	gene	311	920	.	+	.	ID=gene-TSTFWD;Dbxref=GeneID:900001,HGNC:HGNC:900001;Name=TSTFWD;description=synthetic test gene
+NC_000099.1	RefSeq	mRNA	311	920	.	+	.	ID=rna-NM_900001.1;Parent=gene-TSTFWD;transcript_id=NM_900001.1
+NC_000099.1	RefSeq	exon	311	360	.	+	.	ID=exon-NM_900001.1-1;Parent=rna-NM_900001.1
+NC_000099.1	RefSeq	exon	501	590	.	+	.	ID=exon-NM_900001.1-2;Parent=rna-NM_900001.1
+NC_000099.1	RefSeq	exon	801	920	.	+	.	ID=exon-NM_900001.1-3;Parent=rna-NM_900001.1
+NC_000099.1	RefSeq	CDS	331	360	.	+	0	ID=cds-NP_900001.1;Parent=rna-NM_900001.1;protein_id=NP_900001.1
+NC_000099.1	RefSeq	CDS	501	590	.	+	0	ID=cds-NP_900001.1;Parent=rna-NM_900001.1;protein_id=NP_900001.1
+NC_000099.1	RefSeq	CDS	801	881	.	+	0	ID=cds-NP_900001.1;Parent=rna-NM_900001.1;protein_id=NP_900001.1

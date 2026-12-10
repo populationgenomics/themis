@@ -81,7 +81,7 @@ def _register_splice(server: grpc.aio.Server) -> None:
 
 def _register_transcript(server: grpc.aio.Server) -> None:
     transcript_pb2_grpc.add_TranscriptServicer_to_server(
-        transcript_servicer.Servicer(transcript_backend.FixtureBackend({}, {})), server
+        transcript_servicer.Servicer(transcript_backend.FixtureBackend({}, {}, {})), server
     )
 
 
@@ -93,7 +93,7 @@ def _register_clinvar(server: grpc.aio.Server) -> None:
 
 def _register_variant(server: grpc.aio.Server) -> None:
     variant_pb2_grpc.add_VariantServicer_to_server(
-        variant_servicer.Servicer(variant_backend.FixtureBackend({})), server
+        variant_servicer.Servicer(variant_backend.FixtureBackend({}, {})), server
     )
 
 
@@ -129,6 +129,15 @@ async def _transcript_get_structure(*, transcript: str = _TRANSCRIPT, genome_bui
         )
 
 
+async def _transcript_get_structure_from_release(
+    *, transcript: str = _TRANSCRIPT, genome_build: str = _GENOME_BUILD
+) -> None:
+    async with authz.gated(_register_transcript) as channel:
+        await transcript_pb2_grpc.TranscriptStub(channel).GetStructureFromRelease(
+            transcript_pb2.GetStructureRequest(transcript=transcript, genome_build=genome_build),
+        )
+
+
 async def _transcript_assess_exon_relevance(*, transcript: str = _TRANSCRIPT, gene: str = _GENE) -> None:
     async with authz.gated(_register_transcript) as channel:
         await transcript_pb2_grpc.TranscriptStub(channel).AssessExonRelevance(
@@ -156,6 +165,17 @@ async def _variant_normalize(*, genome_build: str = _GENOME_BUILD) -> None:
     async with authz.gated(_register_variant) as channel:
         await variant_pb2_grpc.VariantStub(channel).Normalize(
             variant_pb2.NormalizeRequest(variant=_TRANSCRIPT_HGVS, genome_build=genome_build)
+        )
+
+
+async def _variant_locate(*, transcript: str = _TRANSCRIPT, genome_build: str = _GENOME_BUILD) -> None:
+    async with authz.gated(_register_variant) as channel:
+        await variant_pb2_grpc.VariantStub(channel).Locate(
+            variant_pb2.LocateRequest(
+                transcript=transcript,
+                genome_build=genome_build,
+                variants=[variant_pb2.VariantExpression(hgvs=_TRANSCRIPT_HGVS)],
+            )
         )
 
 
@@ -212,11 +232,23 @@ def test_every_positional_field_is_refused_where_its_upstream_would_score_it_as_
     ('rpc', 'call'),
     [
         ('GetStructure', lambda: _transcript_get_structure(transcript=_UNVERSIONED_TRANSCRIPT)),
+        (
+            'GetStructureFromRelease',
+            lambda: _transcript_get_structure_from_release(transcript=_UNVERSIONED_TRANSCRIPT),
+        ),
         ('AssessExonRelevance', lambda: _transcript_assess_exon_relevance(transcript=_UNVERSIONED_TRANSCRIPT)),
         ('PredictSkipOutcome', lambda: _splice_predict_skip_outcome(transcript=_UNVERSIONED_TRANSCRIPT)),
         ('SearchCodingSpan', lambda: _clinvar_search_coding_span(transcript=_UNVERSIONED_TRANSCRIPT)),
+        ('Locate', lambda: _variant_locate(transcript=_UNVERSIONED_TRANSCRIPT)),
     ],
-    ids=['transcript.structure', 'transcript.exon_relevance', 'splice.outcome', 'clinvar.span'],
+    ids=[
+        'transcript.structure',
+        'transcript.structure_from_release',
+        'transcript.exon_relevance',
+        'splice.outcome',
+        'clinvar.span',
+        'variant.locate',
+    ],
 )
 def test_every_rpc_keyed_on_an_exon_table_refuses_a_transcript_it_cannot_look_one_up_by(
     rpc: str, call: Callable[[], Awaitable[None]]
@@ -231,9 +263,20 @@ def test_every_rpc_keyed_on_an_exon_table_refuses_a_transcript_it_cannot_look_on
     [
         ('Normalize', lambda: _variant_normalize(genome_build=_UNALIGNED_GENOME_BUILD)),
         ('GetStructure', lambda: _transcript_get_structure(genome_build=_UNALIGNED_GENOME_BUILD)),
+        (
+            'GetStructureFromRelease',
+            lambda: _transcript_get_structure_from_release(genome_build=_UNALIGNED_GENOME_BUILD),
+        ),
         ('PredictSkipOutcome', lambda: _splice_predict_skip_outcome(genome_build=_UNALIGNED_GENOME_BUILD)),
+        ('Locate', lambda: _variant_locate(genome_build=_UNALIGNED_GENOME_BUILD)),
     ],
-    ids=['variant.normalize', 'transcript.structure', 'splice.outcome'],
+    ids=[
+        'variant.normalize',
+        'transcript.structure',
+        'transcript.structure_from_release',
+        'splice.outcome',
+        'variant.locate',
+    ],
 )
 def test_every_rpc_taking_a_genome_build_refuses_one_the_upstreams_do_not_align_to(
     rpc: str, call: Callable[[], Awaitable[None]]

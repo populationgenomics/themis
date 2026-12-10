@@ -23,7 +23,7 @@ from themis.services.evidence import deps as deps_mod
 from themis.services.evidence.clinvar import interface
 from themis.services.evidence.tests import authz
 from themis.services.evidence.upstreams import clinvar as clinvar_upstream
-from themis.testing import in_process_grpc
+from themis.testing import in_process_grpc, reference_release
 
 _FIXTURES = pathlib.Path(__file__).resolve().parents[2] / 'upstreams' / 'tests' / 'fixtures'
 _UPSTREAM_FIXTURE = json.loads((_FIXTURES / 'clinvar.json').read_bytes())
@@ -61,7 +61,9 @@ async def _deps_context(http_client: httpx2.AsyncClient | None = None) -> AsyncI
             if http_client is not None
             else await stack.enter_async_context(httpx2.AsyncClient(transport=httpx2.MockTransport(_no_network)))
         )
-        yield deps_mod.Deps(authorizer=authz.authorizer(), http_client=client, stack=stack)
+        yield deps_mod.Deps(
+            authorizer=authz.authorizer(), http_client=client, stack=stack, open_release=reference_release.unused
+        )
 
 
 @contextlib.asynccontextmanager

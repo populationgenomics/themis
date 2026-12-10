@@ -39,6 +39,11 @@ class VariantStub:
                 request_serializer=themis_dot_rpc_dot_variant__pb2.NormalizeRequest.SerializeToString,
                 response_deserializer=themis_dot_rpc_dot_variant__pb2.NormalizeResponse.FromString,
                 _registered_method=True)
+        self.Locate = channel.unary_unary(
+                '/themis.rpc.variant.Variant/Locate',
+                request_serializer=themis_dot_rpc_dot_variant__pb2.LocateRequest.SerializeToString,
+                response_deserializer=themis_dot_rpc_dot_variant__pb2.LocateResponse.FromString,
+                _registered_method=True)
 
 
 class VariantServicer:
@@ -52,6 +57,15 @@ class VariantServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def Locate(self, request, context):
+        """weaver over the pinned RefSeq release + VEP: many variants placed on one transcript, each with
+        numeric genomic and residue coordinates and its consequence there, or a reason it could not be
+        placed. One bad item does not fail the call. See LocateResponse.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_VariantServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -59,6 +73,11 @@ def add_VariantServicer_to_server(servicer, server):
                     servicer.Normalize,
                     request_deserializer=themis_dot_rpc_dot_variant__pb2.NormalizeRequest.FromString,
                     response_serializer=themis_dot_rpc_dot_variant__pb2.NormalizeResponse.SerializeToString,
+            ),
+            'Locate': grpc.unary_unary_rpc_method_handler(
+                    servicer.Locate,
+                    request_deserializer=themis_dot_rpc_dot_variant__pb2.LocateRequest.FromString,
+                    response_serializer=themis_dot_rpc_dot_variant__pb2.LocateResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -88,6 +107,33 @@ class Variant:
             '/themis.rpc.variant.Variant/Normalize',
             themis_dot_rpc_dot_variant__pb2.NormalizeRequest.SerializeToString,
             themis_dot_rpc_dot_variant__pb2.NormalizeResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def Locate(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/themis.rpc.variant.Variant/Locate',
+            themis_dot_rpc_dot_variant__pb2.LocateRequest.SerializeToString,
+            themis_dot_rpc_dot_variant__pb2.LocateResponse.FromString,
             options,
             channel_credentials,
             insecure,

@@ -70,6 +70,20 @@ class InconsistentSourcesError(_TrailerSafeError):
     """
 
 
+class NotServedError(_TrailerSafeError):
+    """A well-formed request asks for something the service's data cannot answer as asked.
+
+    A genome build whose reference release the service has not opened, a transcript version the
+    release holds but has replaced, where the answer needs a current one (VEP annotates only those),
+    a transcript whose record states no protein or no closed CDS to count c. positions from, or a
+    position in an exon whose ungapped alignment the source does not state, or on a base present on
+    only one side of the alignment, which has no coordinate on the other.
+    The servicer maps it to gRPC ``FAILED_PRECONDITION``: the request is well-formed (not
+    ``INVALID_ARGUMENT``) and names something real (not ``NOT_FOUND``); the caller has to restate it,
+    on a served build or a current version, which the message names where there is one.
+    """
+
+
 def first_failure(failures: BaseExceptionGroup[BaseException]) -> BaseException:
     """The first leaf of a task-group failure, so a concurrent leg's status stays its own.
 

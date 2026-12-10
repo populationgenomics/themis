@@ -17,6 +17,7 @@ from themis.services.evidence import deps as deps_mod
 from themis.services.evidence.splice import interface
 from themis.services.evidence.tests import authz
 from themis.services.evidence.upstreams import destinations
+from themis.testing import reference_release
 
 _FIXTURES = pathlib.Path(__file__).resolve().parents[2] / 'upstreams' / 'tests' / 'fixtures'
 _NF1_TRANSCRIPT = 'NM_001042492.3'
@@ -47,7 +48,12 @@ def _run[T](
                 timeout=httpx2.Timeout(10.0), transport=httpx2.MockTransport(handler)
             ) as http_client,
         ):
-            deps = deps_mod.Deps(authorizer=authz.authorizer(), http_client=http_client, stack=stack)
+            deps = deps_mod.Deps(
+                authorizer=authz.authorizer(),
+                http_client=http_client,
+                stack=stack,
+                open_release=reference_release.unused,
+            )
             async with authz.gated(functools.partial(interface.register, deps=deps)) as channel:
                 return await call(splice_pb2_grpc.SpliceStub(channel))
 

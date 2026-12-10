@@ -13,11 +13,13 @@ import httpx2
 from themis.evidence.models import evidence_pb2
 from themis.rpc import transcript_pb2
 from themis.services.evidence import errors, fixtures, hgvs, provenance
+from themis.services.evidence import release as release_mod
 from themis.services.evidence.upstreams import clinvar, gnomad, gtex, transcript_structure
 
 _STRUCTURE_SECTION = 'get_structure'
+_RELEASE_STRUCTURE_SECTION = 'get_structure_from_release'
 _RELEVANCE_SECTION = 'assess_exon_relevance'
-SECTIONS = frozenset({_STRUCTURE_SECTION, _RELEVANCE_SECTION})
+SECTIONS = frozenset({_STRUCTURE_SECTION, _RELEASE_STRUCTURE_SECTION, _RELEVANCE_SECTION})
 
 # AssessExonRelevance carries no genome build: gnomAD's pext regions and GTEx are GRCh38-only.
 _GRCH38 = 'GRCh38'
@@ -50,6 +52,11 @@ class TranscriptBackend(abc.ABC):
     ) -> transcript_pb2.GetStructureResponse: ...
 
     @abc.abstractmethod
+    async def get_structure_from_release(
+        self, request: transcript_pb2.GetStructureRequest
+    ) -> transcript_pb2.GetStructureResponse: ...
+
+    @abc.abstractmethod
     async def assess_exon_relevance(
         self, request: transcript_pb2.AssessExonRelevanceRequest
     ) -> transcript_pb2.AssessExonRelevanceResponse: ...
@@ -77,14 +84,24 @@ class FixtureBackend(TranscriptBackend):
     def __init__(
         self,
         get_structure: Mapping[str, transcript_pb2.GetStructureResponse],
+        get_structure_from_release: Mapping[str, transcript_pb2.GetStructureResponse],
         assess_exon_relevance: Mapping[str, transcript_pb2.AssessExonRelevanceResponse],
     ) -> None:
         self._get_structure = get_structure
+        self._get_structure_from_release = get_structure_from_release
         self._assess_exon_relevance = assess_exon_relevance
 
     @override
     async def get_structure(self, request: transcript_pb2.GetStructureRequest) -> transcript_pb2.GetStructureResponse:
         return fixtures.lookup(self._get_structure, structure_key(request), kind='transcript_structure')
+
+    @override
+    async def get_structure_from_release(
+        self, request: transcript_pb2.GetStructureRequest
+    ) -> transcript_pb2.GetStructureResponse:
+        return fixtures.lookup(
+            self._get_structure_from_release, structure_key(request), kind='release_transcript_structure'
+        )
 
     @override
     async def assess_exon_relevance(
@@ -99,15 +116,46 @@ def fixture_backend_from_json(raw: str | None, *, var_name: str) -> FixtureBacke
     seeds = fixtures.sections_from_json(raw, var_name=var_name, sections=SECTIONS)
     return FixtureBackend(
         fixtures.table(seeds, _STRUCTURE_SECTION, transcript_pb2.GetStructureResponse, var_name=var_name),
+        fixtures.table(seeds, _RELEASE_STRUCTURE_SECTION, transcript_pb2.GetStructureResponse, var_name=var_name),
         fixtures.table(seeds, _RELEVANCE_SECTION, transcript_pb2.AssessExonRelevanceResponse, var_name=var_name),
     )
 
 
-class LiveBackend(TranscriptBackend):
-    """The deployed backend, over VariantValidator, gnomAD, GTEx and NCBI ClinVar."""
+def _structure_response(
+    structure: transcript_structure.TranscriptStructureResult,
+    request: transcript_pb2.GetStructureRequest,
+    source: evidence_pb2.Provenance,
+) -> transcript_pb2.GetStructureResponse:
+    """One exon table as either structure rpc answers it, with the requested position located in it."""
+    response = transcript_pb2.GetStructureResponse(
+        transcript=structure.transcript,
+        protein=structure.protein,
+        gene=structure.gene,
+        genome_build=request.genome_build,
+        chromosome_accession=structure.chromosome_accession,
+        strand=structure.strand,
+        mane_select=structure.mane_select,
+        mane_plus_clinical=structure.mane_plus_clinical,
+        transcript_length=structure.transcript_length,
+        cds_transcript_start=structure.cds_transcript_start,
+        cds_transcript_end=structure.cds_transcript_end,
+        coding_length=structure.coding_length,
+        exons=structure.exons,
+        raw=provenance.struct(structure.raw),
+        provenance=[source],
+    )
+    located = _located_position(structure, request)
+    if located is not None:
+        response.position.CopyFrom(located)
+    return response
 
-    def __init__(self, http_client: httpx2.AsyncClient) -> None:
+
+class LiveBackend(TranscriptBackend):
+    """The deployed backend, over VariantValidator, gnomAD, GTEx and NCBI ClinVar, and the pinned RefSeq release."""
+
+    def __init__(self, http_client: httpx2.AsyncClient, release: release_mod.Release) -> None:
         self._http_client = http_client
+        self._release = release
 
     @override
     async def get_structure(self, request: transcript_pb2.GetStructureRequest) -> transcript_pb2.GetStructureResponse:
@@ -115,26 +163,15 @@ class LiveBackend(TranscriptBackend):
         structure = await transcript_structure.fetch_transcript_structure(
             request.transcript, request.genome_build, http_client=self._http_client
         )
-        response = transcript_pb2.GetStructureResponse(
-            transcript=structure.transcript,
-            gene=structure.gene,
-            genome_build=request.genome_build,
-            chromosome_accession=structure.chromosome_accession,
-            strand=structure.strand,
-            mane_select=structure.mane_select,
-            mane_plus_clinical=structure.mane_plus_clinical,
-            transcript_length=structure.transcript_length,
-            cds_transcript_start=structure.cds_transcript_start,
-            cds_transcript_end=structure.cds_transcript_end,
-            coding_length=structure.coding_length,
-            exons=structure.exons,
-            raw=provenance.struct(structure.raw),
-            provenance=[provenance.provenance(structure, at)],
-        )
-        located = _located_position(structure, request)
-        if located is not None:
-            response.position.CopyFrom(located)
-        return response
+        return _structure_response(structure, request, provenance.provenance(structure, at))
+
+    @override
+    async def get_structure_from_release(
+        self, request: transcript_pb2.GetStructureRequest
+    ) -> transcript_pb2.GetStructureResponse:
+        self._release.require_build('GetStructureFromRelease', request.genome_build)
+        structure = await asyncio.to_thread(self._release.structure, request.transcript)
+        return _structure_response(structure, request, self._release.provenance(request.transcript))
 
     @override
     async def assess_exon_relevance(

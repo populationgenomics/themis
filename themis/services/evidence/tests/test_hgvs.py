@@ -210,3 +210,19 @@ def test_both_forms_take_the_repeat_notation_clinvar_names_an_allele_under() -> 
     title = 'NM_005249.5(FOXG1):c.219GCC[5] (p.Pro80del)'  # ClinVar's preferred name at a repeat locus
     assert hgvs.accepted_hgvs('Annotate', title) == 'NM_005249.5:c.219GCC[5]'
     assert hgvs.accepted_transcript_hgvs('Normalize', title) == 'NM_005249.5:c.219GCC[5]'
+
+
+@pytest.mark.parametrize(
+    'decorated',
+    ['NM_000546.6(TP53):c.524G>A (p.Arg175His)', 'NM_000546.6(TP53):c.524G>A (p.(Arg175His))'],
+    ids=['observed-protein', 'predicted-protein'],
+)
+def test_both_forms_drop_clinvars_protein_suffix_in_either_rendering(decorated: str) -> None:
+    assert hgvs.accepted_hgvs('Annotate', decorated) == 'NM_000546.6:c.524G>A'
+    assert hgvs.accepted_transcript_hgvs('Normalize', decorated) == 'NM_000546.6:c.524G>A'
+
+
+def test_a_predicted_protein_suffix_does_not_stop_the_coding_span_being_read() -> None:
+    span = hgvs.coding_span('NM_000546.6(TP53):c.524G>A (p.(Arg175His))')
+    assert span is not None
+    assert _triple(span.start) == (clinvar_pb2.CODING_REGION_CDS, 524, 0)

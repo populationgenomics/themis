@@ -109,6 +109,9 @@ _ENTRY_POINTS: dict[str, Callable[[httpx2.AsyncClient], Awaitable[object]]] = {
         'GRCh38', _VARIANT_HGVS, 'mane', http_client=c
     ),
     'vep.fetch_vep': lambda c: vep.fetch_vep(_VARIANT_HGVS, [], 'GRCh38', http_client=c),
+    'vep.fetch_transcript_consequences': lambda c: vep.fetch_transcript_consequences(
+        ['NC_000017.11:g.31232881G>C'], _TRANSCRIPT, 'GRCh38', http_client=c
+    ),
 }
 
 # Every 4xx a caller can provoke is the source refusing the request, and reads as INVALID_ARGUMENT.
@@ -157,8 +160,16 @@ _ANSWERED_4XX: dict[str, dict[int, Callable[[object], bool]]] = {
     'litvar.entity_labels': {400: lambda answered: answered is None},
 }
 
-# No status here means "the caller's request is unacceptable" — see the design doc's taxonomy note.
-_EXEMPT = ('gnomad.fetch_gnomad', 'gnomad.fetch_gnomad_gene', 'spliceai.fetch_splice')
+# No status here means "the caller's request is unacceptable" — see the design doc's taxonomy note. VEP's
+# per-transcript consequences are asked about alleles weaver wrote, never the caller's text: a 400 makes the one
+# allele VEP cannot read that allele's rejection (asserted in test_vep.py), and the release lookup beside it
+# carries no allele, so a 4xx there is a fault of ours.
+_EXEMPT = (
+    'gnomad.fetch_gnomad',
+    'gnomad.fetch_gnomad_gene',
+    'spliceai.fetch_splice',
+    'vep.fetch_transcript_consequences',
+)
 
 
 def _adapter_modules() -> list[types.ModuleType]:

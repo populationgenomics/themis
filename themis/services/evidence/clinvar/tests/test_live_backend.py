@@ -26,6 +26,7 @@ from themis.services.evidence.tests import authz
 from themis.services.evidence.upstreams import clinvar as clinvar_upstream
 from themis.services.evidence.upstreams import destinations
 from themis.testing import auth as auth_fixture
+from themis.testing import reference_release
 
 _RETRIEVED_AT = datetime.datetime(2026, 1, 2, 3, 4, 5, tzinfo=datetime.UTC)
 
@@ -155,7 +156,12 @@ def _run[T](
                 timeout=httpx2.Timeout(10.0), transport=httpx2.MockTransport(handler)
             ) as http_client,
         ):
-            deps = deps_mod.Deps(authorizer=authz.authorizer(), http_client=http_client, stack=stack)
+            deps = deps_mod.Deps(
+                authorizer=authz.authorizer(),
+                http_client=http_client,
+                stack=stack,
+                open_release=reference_release.unused,
+            )
             register = functools.partial(interface.register, deps=deps)
             async with authz.gated(register, session=session, caller=caller) as channel:
                 return await call(clinvar_pb2_grpc.ClinVarStub(channel))

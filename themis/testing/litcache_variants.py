@@ -14,6 +14,7 @@ from weaver_data_provider.v1 import bundle_pb2
 
 from themis.litcache import produce, variant_extract, variant_reference, variant_validate
 from themis.litcache.models import variants_pb2
+from themis.reference import stores
 
 VALIDATION = variants_pb2.VariantValidationConstruction(
     weaver_version='0.0.0',
@@ -299,7 +300,7 @@ def build_references(root: pathlib.Path) -> variant_reference.References:
         bundle_pb2.ASSEMBLY_GRCH37,
     )
 
-    builds = variant_reference.Builds(
+    builds = stores.Builds(
         refseq38='refseq38',
         ensembl38='ensembl38',
         genome38='genome38',

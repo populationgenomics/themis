@@ -101,3 +101,5 @@ class EvidenceServicer:
             await authored_status.abort(context, grpc.StatusCode.INVALID_ARGUMENT, str(e))
         except errors.InconsistentSourcesError as e:
             await authored_status.abort(context, grpc.StatusCode.FAILED_PRECONDITION, str(e))
+        except errors.NotServedError as e:
+            await authored_status.abort(context, grpc.StatusCode.FAILED_PRECONDITION, str(e))

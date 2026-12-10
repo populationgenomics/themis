@@ -24,6 +24,7 @@ from themis.services.evidence.tests import authz
 from themis.services.evidence.variant import backend as variant_backend
 from themis.services.evidence.variant import servicer as servicer_mod
 from themis.testing import auth as auth_fixture
+from themis.testing import reference_release
 
 _VARIANT = 'NM_000001.1:c.10A>G'
 
@@ -86,7 +87,7 @@ def _normalize(
     caller: auth_fixture.Metadata = authz.AGENT,
 ) -> variant_pb2.NormalizeResponse:
     """`Normalize` as `caller`, over a fixture backend seeded with `seeded`, the agent's session being `session`."""
-    backend = variant_backend.FixtureBackend({_VARIANT: seeded})
+    backend = variant_backend.FixtureBackend({_VARIANT: seeded}, {})
 
     def register(server: grpc.aio.Server) -> None:
         variant_pb2_grpc.add_VariantServicer_to_server(servicer_mod.Servicer(backend), server)
@@ -244,15 +245,16 @@ def _normalize_recorded(session: auth_pb2.SessionContext) -> variant_pb2.Normali
 
     async def run() -> variant_pb2.NormalizeResponse:
         async with httpx2.AsyncClient(transport=httpx2.MockTransport(_recorded_upstreams)) as http_client:
-            backend = variant_backend.LiveBackend(http_client)
+            with reference_release.temporary() as release:
+                backend = variant_backend.LiveBackend(http_client, release)
 
-            def register(server: grpc.aio.Server) -> None:
-                variant_pb2_grpc.add_VariantServicer_to_server(servicer_mod.Servicer(backend), server)
+                def register(server: grpc.aio.Server) -> None:
+                    variant_pb2_grpc.add_VariantServicer_to_server(servicer_mod.Servicer(backend), server)
 
-            async with authz.gated(register, session=session) as channel:
-                return await variant_pb2_grpc.VariantStub(channel).Normalize(
-                    variant_pb2.NormalizeRequest(variant=_RECORDED_VARIANT, genome_build='GRCh38')
-                )
+                async with authz.gated(register, session=session) as channel:
+                    return await variant_pb2_grpc.VariantStub(channel).Normalize(
+                        variant_pb2.NormalizeRequest(variant=_RECORDED_VARIANT, genome_build='GRCh38')
+                    )
 
     return asyncio.run(run())
 

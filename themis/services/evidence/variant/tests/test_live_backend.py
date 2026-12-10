@@ -25,6 +25,7 @@ from themis.services.evidence import errors
 from themis.services.evidence.tests import authz
 from themis.services.evidence.upstreams import destinations
 from themis.services.evidence.variant import interface
+from themis.testing import reference_release
 
 _FIXTURES = pathlib.Path(__file__).resolve().parents[2] / 'upstreams' / 'tests' / 'fixtures'
 _ALLELE_FIXTURE = json.loads((_FIXTURES / 'allele_registry.json').read_bytes())
@@ -56,7 +57,13 @@ def _run[T](
             contextlib.AsyncExitStack() as stack,
             destinations.admitting_client(timeout=httpx2.Timeout(10.0), transport=transport) as http_client,
         ):
-            deps = deps_mod.Deps(authorizer=authz.authorizer(), http_client=http_client, stack=stack)
+            release = stack.enter_context(reference_release.temporary())
+            deps = deps_mod.Deps(
+                authorizer=authz.authorizer(),
+                http_client=http_client,
+                stack=stack,
+                open_release=lambda: release,
+            )
             async with authz.gated(functools.partial(interface.register, deps=deps)) as channel:
                 return await call(variant_pb2_grpc.VariantStub(channel))
 

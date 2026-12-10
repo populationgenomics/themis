@@ -170,13 +170,73 @@ ranked {
     explained_term_ids: "HP:0001250"
     gene_facts {
       gene_symbol: "TST71"
-      validity { source: "ClinGen Gene Validity" disease: "example enzyme deficiency, type 1" ontology_id: "MONDO:9999971" statements { classification: "Definitive" } inheritance: "AR" }
-      validity { source: "GenCC" disease: "example enzyme deficiency, type 1" ontology_id: "MONDO:9999971" statements { submitter: "Example Submitter A" classification: "Supportive" } inheritance: "Autosomal recessive" }
-      validity { source: "GenCC" disease: "example enzyme deficiency, type 1" ontology_id: "MONDO:9999971" statements { submitter: "Example Submitter A" classification: "Strong" } inheritance: "Autosomal recessive" }
+      hgnc { name: "example protein 71" ensembl_gene_id: "ENSG09999990071" uniprot_ids: "O0TS71" source { name: "GeneDisease.DescribeGene" versions: "HGNC: 2026-07-07" } }
+      validity { source: "ClinGen Gene Validity" disease: "example enzyme deficiency, type 1" ontology_id: "MONDO:9999971" statements { classification: "Definitive" date: "2022-03-15T16:00:00.000Z" } inheritance: "AR" }
+      validity { source: "GenCC" disease: "example enzyme deficiency, type 1" ontology_id: "MONDO:9999971" statements { submitter: "Example Submitter A" classification: "Supportive" date: "2021-09-14" } inheritance: "Autosomal recessive" }
+      validity { source: "GenCC" disease: "example enzyme deficiency, type 1" ontology_id: "MONDO:9999971" statements { submitter: "Example Submitter A" classification: "Strong" date: "2019-06-11 09:02:44" } inheritance: "Autosomal recessive" }
       validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
-      panels { panel: "Example panel 1, of metabolic disorders" confidence: CONFIDENCE_GREEN inheritance: "BIALLELIC, autosomal or pseudoautosomal" }
-      panels { panel: "Example panel 2, of genetic epilepsy" confidence: CONFIDENCE_AMBER inheritance: "BIALLELIC, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 1, of metabolic disorders" confidence: CONFIDENCE_GREEN inheritance: "BIALLELIC, autosomal or pseudoautosomal" panel_id: 912 }
+      panels { panel: "Example panel 2, of genetic epilepsy" confidence: CONFIDENCE_AMBER inheritance: "BIALLELIC, autosomal or pseudoautosomal" panel_id: 902 }
       panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
+      # The gene view of e1/d1, written by candidate_gene_view_examples.py:
+      transcript_map {
+        transcript {
+          accession: "NM_999971.1"
+          gene_symbol: "TST71"
+          protein: "NP_999971.1"
+          genome_build: "GRCh38"
+          chromosome_accession: "NC_000007.14"
+          strand: 1
+          mane_select: true
+          coding_length: 1200
+          cds_start: 61
+          exons { start: 1 end: 360 genomic { start: 2000141 end: 2000500 } runs { start: 1 genomic_start: 2000141 length: 360 } }
+          exons { start: 361 end: 600 genomic { start: 2002001 end: 2002240 } runs { start: 361 genomic_start: 2002001 length: 240 } }
+          exons { start: 601 end: 1020 genomic { start: 2004301 end: 2004720 } runs { start: 601 genomic_start: 2004301 length: 420 } }
+          exons { start: 1021 end: 1440 genomic { start: 2006001 end: 2006420 } runs { start: 1021 genomic_start: 2006001 length: 420 } }
+        }
+        tracks {
+          label: "Candidate variants"
+          variants {
+            items {
+              label: "c.100C>T"
+              genomic {
+                start: 2000300
+                end: 2000300
+              }
+              consequence: MOLECULAR_CONSEQUENCE_MISSENSE_VARIANT
+            }
+            items {
+              label: "c.101G>A"
+              genomic {
+                start: 2000301
+                end: 2000301
+              }
+              consequence: MOLECULAR_CONSEQUENCE_MISSENSE_VARIANT
+            }
+            items {
+              label: "c.812G>A"
+              genomic {
+                start: 2004500
+                end: 2004500
+              }
+              consequence: MOLECULAR_CONSEQUENCE_MISSENSE_VARIANT
+            }
+            spec {
+              method: "The diagnosis\'s sequence variants, each at the reference bases of its row in the family\'s annotation tables, with the name that the tables state for it on this transcript and the first of the consequence terms that they list for it there."
+            }
+          }
+        }
+        provenance {
+          source: "hgvs-weaver-data RefSeq store"
+          dataset_versions: "RefSeq TST_2026-01"
+          dataset_versions: "reference-stores/tst/TST_2026-01_GRCh38/0000000000000001"
+          dataset_versions: "reference-genomes/tst/TST_GRCh38/0000000000000002"
+          dataset_versions: "hgvs-weaver 0.0.1"
+          dataset_versions: "hgvs-weaver-data 0.0.2"
+        }
+      }
+      # The end of the gene view of e1/d1.
     }
   }
   phenotype_fit {

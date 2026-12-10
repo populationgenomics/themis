@@ -50,6 +50,7 @@ from themis.litcache import (
 )
 from themis.litcache import produce as produce_mod
 from themis.litcache.models import variants_pb2
+from themis.reference import stores
 from themis.services.convert_worker import handler as handler_mod
 from themis.telemetry import metrics as telemetry_metrics
 from themis.telemetry import names, request_tokens, startup, tracing
@@ -127,7 +128,7 @@ def _references(resources_bucket: str, client: storage.Client) -> variant_refere
     """Open the pinned builds of the reference stores in `resources_bucket`, their checksums read through `client`."""
     root = f'gs://{resources_bucket}'
     try:
-        return variant_reference.References(root, variant_reference.BUILDS, storage_client=client)
+        return variant_reference.References(root, stores.BUILDS, storage_client=client)
     except (FileNotFoundError, ValueError) as e:
         raise SystemExit(f'{root} lacks a pinned reference build: {e}') from e
 

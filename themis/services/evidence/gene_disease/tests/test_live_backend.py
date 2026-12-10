@@ -25,6 +25,7 @@ from themis.services.evidence.gene_disease import interface
 from themis.services.evidence.gene_disease import servicer as servicer_mod
 from themis.services.evidence.tests import authz
 from themis.services.evidence.upstreams import clingen_dosage, clingen_validity, destinations, gencc, hgnc
+from themis.testing import reference_release
 from tools.resources import manifest
 
 _FIXTURES = pathlib.Path(__file__).resolve().parents[2] / 'upstreams' / 'tests' / 'fixtures'
@@ -60,10 +61,30 @@ def _tables(
     )
 
 
-def _hgnc_set(approved: Mapping[str, str]) -> hgnc.HgncCompleteSet:
-    return hgnc.HgncCompleteSet(
-        {hgnc_id: hgnc.ApprovedGene(symbol, ()) for hgnc_id, symbol in approved.items()}, _HGNC_VERSION
+def _gene(
+    symbol: str,
+    *,
+    previous: tuple[str, ...] = (),
+    listed_previous: tuple[str, ...] = (),
+    name: str = 'a gene',
+    aliases: tuple[str, ...] = (),
+    ensembl_gene_id: str | None = None,
+    uniprot_ids: tuple[str, ...] = (),
+) -> hgnc.ApprovedGene:
+    """A gene as the HGNC set records it, with no alias or id unless one is given."""
+    return hgnc.ApprovedGene(
+        symbol=symbol,
+        name=name,
+        previous_symbols=previous,
+        listed_previous_symbols=listed_previous,
+        alias_symbols=aliases,
+        ensembl_gene_id=ensembl_gene_id,
+        uniprot_ids=uniprot_ids,
     )
+
+
+def _hgnc_set(approved: Mapping[str, str]) -> hgnc.HgncCompleteSet:
+    return hgnc.HgncCompleteSet({hgnc_id: _gene(symbol) for hgnc_id, symbol in approved.items()}, _HGNC_VERSION)
 
 
 def _describe(
@@ -397,7 +418,7 @@ def test_gene_disease_states_the_release_of_a_table_that_does_not_carry_the_gene
             validity=_validity_table('HGNC:2', 'Definitive', 'AD', release='2026-03-03'),
             gencc=_gencc_table('HGNC:1100', 'Strong', release='2026-02-02'),
             dosage=clingen_dosage.ClinGenDosage({}, '2026-04-04'),
-            hgnc=hgnc.HgncCompleteSet({'HGNC:1100': hgnc.ApprovedGene('BRCA1', ())}, '2026-01-01'),
+            hgnc=hgnc.HgncCompleteSet({'HGNC:1100': _gene('BRCA1')}, '2026-01-01'),
         ),
         gene_disease_pb2.DescribeGeneRequest(hgnc_id='HGNC:1100'),
     )
@@ -416,7 +437,7 @@ def test_gene_disease_states_every_tables_release_for_a_gene_no_table_carries() 
             validity=clingen_validity.ClinGenValidity({}, '2026-03-03'),
             gencc=gencc.GenCC({}, '2026-02-02'),
             dosage=clingen_dosage.ClinGenDosage({}, '2026-04-04'),
-            hgnc=hgnc.HgncCompleteSet({'HGNC:404040': hgnc.ApprovedGene('UNCURATED1', ())}, '2026-01-01'),
+            hgnc=hgnc.HgncCompleteSet({'HGNC:404040': _gene('UNCURATED1')}, '2026-01-01'),
         ),
         gene_disease_pb2.DescribeGeneRequest(hgnc_id='HGNC:404040'),
     )
@@ -453,6 +474,7 @@ def test_gene_disease_names_a_gene_the_hgnc_set_lacks_from_whichever_table_carri
     resp = _describe(tables, gene_disease_pb2.DescribeGeneRequest(hgnc_id='HGNC:1100'))
     assert resp.gene_symbol == 'TABLE1'
     assert not resp.previous_symbols
+    assert not resp.HasField('hgnc')
     assert 'HGNC' not in [p.source for p in resp.provenance]
 
 
@@ -470,7 +492,7 @@ def test_gene_disease_names_an_uncurated_gene_from_the_hgnc_set() -> None:
 
 
 def test_gene_disease_answers_a_renamed_gene_under_its_approved_symbol_with_its_previous_ones() -> None:
-    renamed = hgnc.HgncCompleteSet({'HGNC:1100': hgnc.ApprovedGene('CURRENT1', ('FORMER1', 'FORMER0'))}, _HGNC_VERSION)
+    renamed = hgnc.HgncCompleteSet({'HGNC:1100': _gene('CURRENT1', previous=('FORMER1', 'FORMER0'))}, _HGNC_VERSION)
     resp = _describe(
         _tables(validity=_validity_table('HGNC:1100', 'Definitive', 'AD', gene_symbol='FORMER1'), hgnc_set=renamed),
         gene_disease_pb2.DescribeGeneRequest(hgnc_id='HGNC:1100'),
@@ -481,6 +503,38 @@ def test_gene_disease_answers_a_renamed_gene_under_its_approved_symbol_with_its_
     assert 'HGNC' in [p.source for p in resp.provenance]
     rows = resp.raw.fields['clingen_validity'].struct_value.fields['rows'].list_value.values
     assert rows[0].struct_value.fields['GENE SYMBOL'].string_value == 'FORMER1'
+
+
+def test_gene_disease_carries_what_the_hgnc_set_records_of_the_gene() -> None:
+    recorded = _gene(
+        'CURRENT1',
+        previous=('FORMER1',),
+        listed_previous=('FORMER1', 'MOVED1'),
+        name='current gene 1',
+        aliases=('ALIAS1', 'ALIAS2'),
+        ensembl_gene_id='ENSG00000000101',
+        uniprot_ids=('P00101', 'Q00102'),
+    )
+    resp = _describe(
+        _tables(hgnc_set=hgnc.HgncCompleteSet({'HGNC:1100': recorded}, _HGNC_VERSION)),
+        gene_disease_pb2.DescribeGeneRequest(hgnc_id='HGNC:1100'),
+    )
+    assert resp.hgnc == gene_disease_pb2.HgncGene(
+        name='current gene 1',
+        alias_symbols=['ALIAS1', 'ALIAS2'],
+        ensembl_gene_id='ENSG00000000101',
+        uniprot_ids=['P00101', 'Q00102'],
+        previous_symbols=['FORMER1', 'MOVED1'],
+    )
+
+
+def test_gene_disease_states_no_ensembl_id_for_a_gene_the_hgnc_set_records_none_for() -> None:
+    resp = _describe(
+        _tables(hgnc_set=hgnc.HgncCompleteSet({'HGNC:1100': _gene('CURRENT1', name='current gene 1')}, _HGNC_VERSION)),
+        gene_disease_pb2.DescribeGeneRequest(hgnc_id='HGNC:1100'),
+    )
+    assert resp.hgnc.name == 'current gene 1'
+    assert resp.hgnc.ensembl_gene_id == ''
 
 
 def test_gene_disease_fails_an_id_neither_the_hgnc_set_nor_a_table_holds() -> None:
@@ -499,7 +553,9 @@ def test_gene_disease_fails_an_id_neither_the_hgnc_set_nor_a_table_holds() -> No
 
 def test_gene_disease_reads_an_id_hgnc_holds_unapproved_as_one_the_set_lacks() -> None:
     unapproved = hgnc.HgncCompleteSet.from_bytes(
-        b'hgnc_id\tsymbol\tstatus\tprev_symbol\nHGNC:1100\tBRCA1\tApproved\t\nHGNC:2\tGONE\tEntry Withdrawn\t\n',
+        b'hgnc_id\tsymbol\tname\tstatus\talias_symbol\tprev_symbol\tensembl_gene_id\tuniprot_ids\n'
+        b'HGNC:1100\tBRCA1\tBRCA1 DNA repair associated\tApproved\t\t\t\t\n'
+        b'HGNC:2\tGONE\tgone gene\tEntry Withdrawn\t\t\t\t\n',
         version=_HGNC_VERSION,
     )
     with pytest.raises(grpc.aio.AioRpcError) as caught:
@@ -582,7 +638,12 @@ def test_gene_disease_is_served_from_the_reference_dumps(
                 timeout=httpx2.Timeout(10.0), transport=httpx2.MockTransport(_no_network)
             ) as http_client,
         ):
-            deps = deps_mod.Deps(authorizer=authz.authorizer(), http_client=http_client, stack=stack)
+            deps = deps_mod.Deps(
+                authorizer=authz.authorizer(),
+                http_client=http_client,
+                stack=stack,
+                open_release=reference_release.unused,
+            )
             async with authz.gated(functools.partial(interface.register, deps=deps)) as channel:
                 return await gene_disease_pb2_grpc.GeneDiseaseStub(channel).DescribeGene(
                     gene_disease_pb2.DescribeGeneRequest(hgnc_id='HGNC:1100')
@@ -612,7 +673,12 @@ def test_create_fetches_the_resources_bucket_once(
                 timeout=httpx2.Timeout(10.0), transport=httpx2.MockTransport(_no_network)
             ) as http_client,
         ):
-            deps = deps_mod.Deps(authorizer=authz.authorizer(), http_client=http_client, stack=stack)
+            deps = deps_mod.Deps(
+                authorizer=authz.authorizer(),
+                http_client=http_client,
+                stack=stack,
+                open_release=reference_release.unused,
+            )
             async with authz.gated(functools.partial(interface.register, deps=deps)) as channel:
                 for blob in list(gcs_bucket.list_blobs()):
                     blob.delete()
@@ -643,7 +709,12 @@ def test_create_fails_when_a_reference_object_is_missing(
                 timeout=httpx2.Timeout(10.0), transport=httpx2.MockTransport(_no_network)
             ) as http_client,
         ):
-            deps = deps_mod.Deps(authorizer=authz.authorizer(), http_client=http_client, stack=stack)
+            deps = deps_mod.Deps(
+                authorizer=authz.authorizer(),
+                http_client=http_client,
+                stack=stack,
+                open_release=reference_release.unused,
+            )
             async with authz.gated(functools.partial(interface.register, deps=deps)):
                 pass
 

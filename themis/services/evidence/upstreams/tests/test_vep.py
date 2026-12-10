@@ -17,6 +17,10 @@ from themis.services.evidence import errors
 from themis.services.evidence.upstreams import vep
 
 _FIXTURE = json.loads((pathlib.Path(__file__).parent / 'fixtures' / 'vep.json').read_text())
+# A recorded POST to VEP 116's RefSeq set (`refseq=1&transcript_version=1`) for two TP53 alleles: a substitution
+# and an insertion.
+_REFSEQ_POST = json.loads((pathlib.Path(__file__).parent / 'fixtures' / 'vep_refseq_post.json').read_text())
+_SUBSTITUTION, _INSERTION = 'NC_000017.11:g.7675088C>T', 'NC_000017.11:g.7675088_7675089insA'
 _VARIANT = 'NM_001042492.3:c.3496G>C'
 _SOFTWARE_PATH = '/info/software'
 _RELEASE = 116
@@ -463,3 +467,148 @@ def test_a_malformed_transcript_consequence_is_an_error(consequences: object) ->
     payload = [{'most_severe_consequence': 'missense_variant', 'transcript_consequences': consequences}]
     with pytest.raises(ValueError, match=r'transcript_consequences|transcript consequence'):
         _fetch(lambda _: httpx2.Response(200, json=payload), [])
+
+
+# ---- consequences on one transcript ----------------------------------------------------------------
+
+
+def _molecular_name(term: str) -> str:
+    """The `MolecularConsequence` value name the proto gives a VEP term: the term upper-cased, digits spelled out."""
+    spelled = term.replace('5_prime', 'five_prime').replace('3_prime', 'three_prime')
+    return f'MOLECULAR_CONSEQUENCE_{spelled.upper()}'
+
+
+def test_every_molecular_consequence_has_exactly_one_vep_term() -> None:
+    values = set(evidence_pb2.MolecularConsequence.values()) - {evidence_pb2.MOLECULAR_CONSEQUENCE_UNSPECIFIED}
+    assert sorted(vep.MOLECULAR_CONSEQUENCES.values()) == sorted(values)
+
+
+@pytest.mark.parametrize('term', list(vep.MOLECULAR_CONSEQUENCES))
+def test_each_vep_term_maps_to_the_value_named_after_it(term: str) -> None:
+    assert evidence_pb2.MolecularConsequence.Name(vep.MOLECULAR_CONSEQUENCES[term]) == _molecular_name(term)
+
+
+def test_every_term_the_recording_states_on_a_transcript_is_mapped() -> None:
+    stated = {term for c in _FIXTURE[0]['transcript_consequences'] for term in c['consequence_terms']}
+    assert stated <= vep.MOLECULAR_CONSEQUENCES.keys()
+
+
+def test_the_most_severe_term_is_the_first_in_veps_ranking() -> None:
+    ranked = vep.most_severe_molecular_consequence(
+        ['3_prime_UTR_variant', 'splice_region_variant', 'NMD_transcript_variant']
+    )
+    assert ranked == evidence_pb2.MOLECULAR_CONSEQUENCE_SPLICE_REGION_VARIANT
+
+
+def test_a_term_outside_veps_transcript_terms_is_an_error() -> None:
+    with pytest.raises(ValueError, match='regulatory_region_variant'):
+        vep.most_severe_molecular_consequence(['missense_variant', 'regulatory_region_variant'])
+
+
+def _consequences(
+    alleles: Sequence[str], transcript: str, annotate: Callable[[httpx2.Request], httpx2.Response]
+) -> vep.TranscriptConsequences:
+    async def run() -> vep.TranscriptConsequences:
+        async with httpx2.AsyncClient(transport=_annotating(annotate)) as client:
+            return await vep.fetch_transcript_consequences(alleles, transcript, 'GRCh38', http_client=client)
+
+    return asyncio.run(run())
+
+
+def test_the_recorded_post_states_each_alleles_terms_on_the_transcript_asked_about() -> None:
+    result = _consequences(
+        [_SUBSTITUTION, _INSERTION], 'NM_000546.6', lambda _: httpx2.Response(200, json=_REFSEQ_POST)
+    )
+
+    assert result.by_version == {
+        'NM_000546.6': {_SUBSTITUTION: ('missense_variant',), _INSERTION: ('frameshift_variant',)}
+    }
+    assert result.dataset_versions == (f'VEP {_RELEASE}', 'GRCh38')
+
+
+def test_terms_on_a_version_other_than_the_one_asked_about_are_kept_under_that_version() -> None:
+    result = _consequences([_SUBSTITUTION], 'NM_000546.5', lambda _: httpx2.Response(200, json=_REFSEQ_POST[:1]))
+
+    assert list(result.by_version) == ['NM_000546.6']
+
+
+def test_an_allele_vep_states_nothing_for_on_the_transcript_is_absent() -> None:
+    result = _consequences([_SUBSTITUTION], 'NM_000001.1', lambda _: httpx2.Response(200, json=_REFSEQ_POST[:1]))
+
+    assert result.by_version == {}
+
+
+def test_the_alleles_are_posted_to_veps_refseq_set_in_batches_it_accepts() -> None:
+    posted: list[httpx2.Request] = []
+
+    def annotate(request: httpx2.Request) -> httpx2.Response:
+        posted.append(request)
+        return httpx2.Response(200, json=[])
+
+    alleles = [f'NC_000017.11:g.{1000 + i}A>G' for i in range(250)]
+    _consequences(alleles, 'NM_000546.6', annotate)
+
+    assert [r.method for r in posted] == ['POST', 'POST']
+    sent = [json.loads(r.content)['hgvs_notations'] for r in posted]
+    assert sorted(len(batch) for batch in sent) == [50, 200]
+    assert sorted(a for batch in sent for a in batch) == sorted(alleles)
+    assert all(r.url.params['refseq'] == '1' for r in posted)
+
+
+def test_a_refused_batch_is_asked_again_an_allele_at_a_time_so_one_rejection_stays_its_own() -> None:
+    unreadable = 'NC_000017.11:g.1000_1001inv'
+
+    def annotate(request: httpx2.Request) -> httpx2.Response:
+        sent = json.loads(request.content)['hgvs_notations']
+        if unreadable in sent:
+            return httpx2.Response(400, json={'error': f'Unable to parse {unreadable}'})
+        return httpx2.Response(200, json=_REFSEQ_POST[:1])
+
+    result = _consequences([_SUBSTITUTION, unreadable], 'NM_000546.6', annotate)
+
+    assert result.by_version == {'NM_000546.6': {_SUBSTITUTION: ('missense_variant',)}}
+    assert list(result.rejected) == [unreadable]
+    assert 'Unable to parse' in result.rejected[unreadable]
+
+
+@pytest.mark.parametrize('status', [403, 404, 413, 422])
+def test_a_refusal_other_than_a_400_fails_the_call_rather_than_its_alleles(status: int) -> None:
+    with pytest.raises(httpx2.HTTPStatusError):
+        _consequences(
+            ['NM_001042492.3:c.3496G>C', 'NC_000017.11:g.1000A>G'],
+            'ENST00000358273.9',
+            lambda _: httpx2.Response(status, text='forbidden'),
+        )
+
+
+def _refusing_the_first(request: httpx2.Request) -> httpx2.Response:
+    """VEP's refusal of a batch every allele of which it cannot read: it names the first."""
+    sent = json.loads(request.content)['hgvs_notations']
+    return httpx2.Response(400, json={'error': f"Unable to parse HGVS notation '{sent[0]}': region too large"})
+
+
+def test_alleles_each_refused_on_their_own_are_each_rejected_rather_than_failing_the_call() -> None:
+    first, second = 'NC_000017.11:g.1000_31000000del', 'NC_000017.11:g.40000_90000000del'
+    result = _consequences([first, second], 'NM_000546.6', _refusing_the_first)
+
+    assert result.by_version == {}
+    assert sorted(result.rejected) == [first, second]
+
+
+def test_a_request_vep_refuses_whatever_it_holds_fails_the_call_after_one_split() -> None:
+    posted: list[httpx2.Request] = []
+
+    def refuse(request: httpx2.Request) -> httpx2.Response:
+        posted.append(request)
+        return httpx2.Response(400, json={'error': 'unknown parameter'})
+
+    alleles = [f'NC_000017.11:g.{1000 + i}A>G' for i in range(200)]
+    with pytest.raises(httpx2.HTTPStatusError, match='refuses the request rather than an allele'):
+        _consequences(alleles, 'NM_000546.6', refuse)
+
+    assert len(posted) == 3
+
+
+def test_a_transient_failure_of_a_batch_fails_the_call() -> None:
+    with pytest.raises(httpx2.HTTPStatusError):
+        _consequences(['NM_001042492.3:c.3496G>C'], 'ENST00000358273.9', lambda _: httpx2.Response(503))

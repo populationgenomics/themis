@@ -22,6 +22,7 @@ from themis.services.evidence.tests import authz
 from themis.services.evidence.transcript import interface
 from themis.services.evidence.upstreams import clinvar as clinvar_upstream
 from themis.services.evidence.upstreams import destinations
+from themis.testing import reference_release
 
 _FIXTURES = pathlib.Path(__file__).resolve().parents[2] / 'upstreams' / 'tests' / 'fixtures'
 _NF1_TRANSCRIPT = 'NM_001042492.3'
@@ -108,6 +109,8 @@ def _transcript_record_json(
         'length': total_length,
         'coding_start': 1 if coding else None,
         'coding_end': total_length if coding else None,
+        # VariantValidator states the protein a coding record translates to; a non-coding one names none.
+        'translation': accession.replace('NM_', 'NP_') if coding else None,
         'annotations': {'mane_select': mane_select, 'mane_plus_clinical': False},
         'genomic_spans': {
             chromosome_accession: {
@@ -285,7 +288,13 @@ def _run[T](
                 timeout=httpx2.Timeout(10.0), transport=httpx2.MockTransport(handler)
             ) as http_client,
         ):
-            deps = deps_mod.Deps(authorizer=authz.authorizer(), http_client=http_client, stack=stack)
+            release = stack.enter_context(reference_release.temporary())
+            deps = deps_mod.Deps(
+                authorizer=authz.authorizer(),
+                http_client=http_client,
+                stack=stack,
+                open_release=lambda: release,
+            )
             async with authz.gated(functools.partial(interface.register, deps=deps)) as channel:
                 return await call(transcript_pb2_grpc.TranscriptStub(channel))
 
@@ -801,6 +810,17 @@ def test_get_structure_locates_the_requested_position(monkeypatch: pytest.Monkey
     assert resp.position.nt_to_exon_end == 1
     assert resp.provenance[0].source == 'VariantValidator gene2transcripts'
     assert resp.provenance[0].retrieved_at.seconds > 0
+
+
+def test_get_structure_names_the_protein_the_records_translation_states(monkeypatch: pytest.MonkeyPatch) -> None:
+    resp = _run(
+        monkeypatch,
+        _nf1_structure_handler,
+        lambda stub: stub.GetStructure(
+            transcript_pb2.GetStructureRequest(transcript=_NF1_TRANSCRIPT, genome_build='GRCh38')
+        ),
+    )
+    assert resp.protein == 'NP_001035957.1'
 
 
 def test_get_structure_omits_the_position_when_none_was_asked_for(monkeypatch: pytest.MonkeyPatch) -> None:

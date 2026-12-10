@@ -1,0 +1,28 @@
+##gff-version 3
+NC_000099.1	RefSeq	gene	301	920	.	+	.	ID=gene-TSTFWD;Dbxref=GeneID:900001,HGNC:HGNC:900001;Name=TSTFWD;description=synthetic test gene
+NC_000099.1	RefSeq	mRNA	301	920	.	+	.	ID=rna-NM_900001.2;Parent=gene-TSTFWD;transcript_id=NM_900001.2;tag=MANE Select
+NC_000099.1	RefSeq	exon	301	360	.	+	.	ID=exon-NM_900001.2-1;Parent=rna-NM_900001.2
+NC_000099.1	RefSeq	exon	501	590	.	+	.	ID=exon-NM_900001.2-2;Parent=rna-NM_900001.2
+NC_000099.1	RefSeq	exon	801	920	.	+	.	ID=exon-NM_900001.2-3;Parent=rna-NM_900001.2
+NC_000099.1	RefSeq	CDS	331	360	.	+	0	ID=cds-NP_900001.2;Parent=rna-NM_900001.2;protein_id=NP_900001.2
+NC_000099.1	RefSeq	CDS	501	590	.	+	0	ID=cds-NP_900001.2;Parent=rna-NM_900001.2;protein_id=NP_900001.2
+NC_000099.1	RefSeq	CDS	801	881	.	+	0	ID=cds-NP_900001.2;Parent=rna-NM_900001.2;protein_id=NP_900001.2
+NC_000099.1	RefSeq	gene	2301	2950	.	-	.	ID=gene-TSTREV;Dbxref=GeneID:900002,HGNC:HGNC:900002;Name=TSTREV;description=synthetic test gene
+NC_000099.1	RefSeq	mRNA	2301	2950	.	-	.	ID=rna-NM_900002.1;Parent=gene-TSTREV;transcript_id=NM_900002.1
+NC_000099.1	RefSeq	exon	2901	2950	.	-	.	ID=exon-NM_900002.1-1;Parent=rna-NM_900002.1
+NC_000099.1	RefSeq	exon	2601	2700	.	-	.	ID=exon-NM_900002.1-2;Parent=rna-NM_900002.1
+NC_000099.1	RefSeq	exon	2301	2420	.	-	.	ID=exon-NM_900002.1-3;Parent=rna-NM_900002.1
+NC_000099.1	RefSeq	CDS	2328	2420	.	-	0	ID=cds-NP_900002.1;Parent=rna-NM_900002.1;protein_id=NP_900002.1
+NC_000099.1	RefSeq	CDS	2601	2690	.	-	0	ID=cds-NP_900002.1;Parent=rna-NM_900002.1;protein_id=NP_900002.1
+NC_000099.1	RefSeq	gene	1001	1183	.	+	.	ID=gene-TSTGAPF;Dbxref=GeneID:900011,HGNC:HGNC:900011;Name=TSTGAPF;description=synthetic test gene
+NC_000099.1	RefSeq	mRNA	1001	1183	.	+	.	ID=rna-NM_900011.1;Parent=gene-TSTGAPF;transcript_id=NM_900011.1
+NC_000099.1	RefSeq	exon	1001	1052	.	+	.	ID=exon-NM_900011.1-1;Parent=rna-NM_900011.1
+NC_000099.1	RefSeq	exon	1101	1183	.	+	.	ID=exon-NM_900011.1-2;Parent=rna-NM_900011.1
+NC_000099.1	RefSeq	CDS	1025	1052	.	+	0	ID=cds-NP_900011.1;Parent=rna-NM_900011.1;protein_id=NP_900011.1
+NC_000099.1	RefSeq	CDS	1101	1163	.	+	0	ID=cds-NP_900011.1;Parent=rna-NM_900011.1;protein_id=NP_900011.1
+NC_000099.1	RefSeq	gene	1501	1752	.	-	.	ID=gene-TSTGAPR;Dbxref=GeneID:900012,HGNC:HGNC:900012;Name=TSTGAPR;description=synthetic test gene
+NC_000099.1	RefSeq	mRNA	1501	1752	.	-	.	ID=rna-NM_900012.1;Parent=gene-TSTGAPR;transcript_id=NM_900012.1
+NC_000099.1	RefSeq	exon	1701	1752	.	-	.	ID=exon-NM_900012.1-1;Parent=rna-NM_900012.1
+NC_000099.1	RefSeq	exon	1501	1583	.	-	.	ID=exon-NM_900012.1-2;Parent=rna-NM_900012.1
+NC_000099.1	RefSeq	CDS	1701	1728	.	-	0	ID=cds-NP_900012.1;Parent=rna-NM_900012.1;protein_id=NP_900012.1
+NC_000099.1	RefSeq	CDS	1521	1583	.	-	0	ID=cds-NP_900012.1;Parent=rna-NM_900012.1;protein_id=NP_900012.1

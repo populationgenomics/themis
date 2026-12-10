@@ -19,9 +19,12 @@ from themis.services.evidence.transcript import servicer as servicer_mod
 def _backend(
     get_structure: Mapping[str, transcript_pb2.GetStructureResponse] | None = None,
     assess_exon_relevance: Mapping[str, transcript_pb2.AssessExonRelevanceResponse] | None = None,
+    get_structure_from_release: Mapping[str, transcript_pb2.GetStructureResponse] | None = None,
 ) -> transcript_backend.FixtureBackend:
     return transcript_backend.FixtureBackend(
-        {} if get_structure is None else get_structure, {} if assess_exon_relevance is None else assess_exon_relevance
+        {} if get_structure is None else get_structure,
+        {} if get_structure_from_release is None else get_structure_from_release,
+        {} if assess_exon_relevance is None else assess_exon_relevance,
     )
 
 

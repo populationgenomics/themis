@@ -22,6 +22,14 @@ class Servicer(transcript_pb2_grpc.TranscriptServicer, serving.EvidenceServicer)
         return await self._response_or_abort(context, 'GetStructure', self._get_structure(request))
 
     @override
+    async def GetStructureFromRelease(
+        self, request: transcript_pb2.GetStructureRequest, context: grpc.aio.ServicerContext
+    ) -> transcript_pb2.GetStructureResponse:
+        return await self._response_or_abort(
+            context, 'GetStructureFromRelease', self._get_structure_from_release(request)
+        )
+
+    @override
     async def AssessExonRelevance(
         self, request: transcript_pb2.AssessExonRelevanceRequest, context: grpc.aio.ServicerContext
     ) -> transcript_pb2.AssessExonRelevanceResponse:
@@ -31,6 +39,13 @@ class Servicer(transcript_pb2_grpc.TranscriptServicer, serving.EvidenceServicer)
         requests.require_transcript('GetStructure', request.transcript)
         requests.require_genome_build('GetStructure', request.genome_build)
         return await self._backend.get_structure(request)
+
+    async def _get_structure_from_release(
+        self, request: transcript_pb2.GetStructureRequest
+    ) -> transcript_pb2.GetStructureResponse:
+        requests.require_transcript('GetStructureFromRelease', request.transcript)
+        requests.require_genome_build('GetStructureFromRelease', request.genome_build)
+        return await self._backend.get_structure_from_release(request)
 
     async def _assess_exon_relevance(
         self, request: transcript_pb2.AssessExonRelevanceRequest

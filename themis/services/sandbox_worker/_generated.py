@@ -27,6 +27,8 @@ GUEST_METHODS = frozenset(
         '/themis.rpc.splice.Splice/PredictSkipOutcome',
         '/themis.rpc.transcript.Transcript/AssessExonRelevance',
         '/themis.rpc.transcript.Transcript/GetStructure',
+        '/themis.rpc.transcript.Transcript/GetStructureFromRelease',
+        '/themis.rpc.variant.Variant/Locate',
         '/themis.rpc.variant.Variant/Normalize',
         '/themis.rpc.vep.Vep/Annotate',
     }

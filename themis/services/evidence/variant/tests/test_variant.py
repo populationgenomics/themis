@@ -16,8 +16,11 @@ from themis.services.evidence.variant import backend as variant_backend
 from themis.services.evidence.variant import servicer as servicer_mod
 
 
-def _backend(normalize: Mapping[str, variant_pb2.NormalizeResponse] | None = None) -> variant_backend.FixtureBackend:
-    return variant_backend.FixtureBackend({} if normalize is None else normalize)
+def _backend(
+    normalize: Mapping[str, variant_pb2.NormalizeResponse] | None = None,
+    locate: Mapping[str, variant_pb2.LocateResponse] | None = None,
+) -> variant_backend.FixtureBackend:
+    return variant_backend.FixtureBackend({} if normalize is None else normalize, {} if locate is None else locate)
 
 
 @contextlib.asynccontextmanager
@@ -39,6 +42,41 @@ def test_resolve_is_keyed_by_variant() -> None:
             )
 
     assert asyncio.run(run()).caid == 'CA123'
+
+
+def test_locate_is_keyed_by_target_build_and_every_item_in_order() -> None:
+    key = '["NM_000546.6", "GRCh38", [["hgvs", "NM_000546.6:c.524G>A"], ["hgvs", "NP_000537.3:p.Arg175His"]]]'
+    tables = _backend(locate={key: variant_pb2.LocateResponse(protein='NP_000537.3')})
+    request = variant_pb2.LocateRequest(
+        transcript='NM_000546.6',
+        genome_build='GRCh38',
+        variants=[
+            variant_pb2.VariantExpression(hgvs='NM_000546.6:c.524G>A'),
+            variant_pb2.VariantExpression(hgvs='NP_000537.3:p.Arg175His'),
+        ],
+    )
+
+    async def run() -> variant_pb2.LocateResponse:
+        async with _serving(tables) as stub:
+            return await stub.Locate(request)
+
+    assert asyncio.run(run()).protein == 'NP_000537.3'
+
+
+def test_an_unseeded_locate_is_not_found() -> None:
+    request = variant_pb2.LocateRequest(
+        transcript='NM_000546.6',
+        genome_build='GRCh38',
+        variants=[variant_pb2.VariantExpression(hgvs='NM_000546.6:c.524G>A')],
+    )
+
+    async def run() -> None:
+        async with _serving(_backend()) as stub:
+            await stub.Locate(request)
+
+    with pytest.raises(grpc.aio.AioRpcError) as caught:
+        asyncio.run(run())
+    assert caught.value.code() == grpc.StatusCode.NOT_FOUND
 
 
 @pytest.mark.parametrize(

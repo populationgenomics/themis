@@ -49,7 +49,20 @@ def _live_with_one_gene() -> gene_disease_backend.GeneDiseaseBackend:
         validity=clingen_validity.ClinGenValidity({}, '2026-01-01'),
         dosage=clingen_dosage.ClinGenDosage({}, '2026-01-01'),
         gencc=gencc.GenCC({}, '2026-01-01'),
-        hgnc=hgnc.HgncCompleteSet({'HGNC:1100': hgnc.ApprovedGene('APPROVED1', ())}, _HGNC_RELEASE),
+        hgnc=hgnc.HgncCompleteSet(
+            {
+                'HGNC:1100': hgnc.ApprovedGene(
+                    symbol='APPROVED1',
+                    name='approved gene 1',
+                    previous_symbols=(),
+                    listed_previous_symbols=(),
+                    alias_symbols=(),
+                    ensembl_gene_id=None,
+                    uniprot_ids=(),
+                )
+            },
+            _HGNC_RELEASE,
+        ),
     )
     return gene_disease_backend.LiveBackend(tables)
 

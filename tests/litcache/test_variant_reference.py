@@ -14,11 +14,10 @@ from weaver_data_provider import store as store_mod
 from weaver_data_provider import testing
 
 from themis.litcache import variant_reference, variant_validate
+from themis.reference import stores
 
 # Every store on the one synthetic store and genome, each under the root as a build path names it.
-_BUILDS = variant_reference.Builds(
-    refseq38='store', ensembl38='store', genome38='genome', refseq37='store', genome37='genome'
-)
+_BUILDS = stores.Builds(refseq38='store', ensembl38='store', genome38='genome', refseq37='store', genome37='genome')
 
 
 @pytest.fixture
@@ -94,13 +93,13 @@ def test_a_former_symbol_printed_in_any_case_names_the_gene_it_now_is(references
 def test_a_missing_build_fails_to_open(tmp_path: pathlib.Path) -> None:
     testing.build(tmp_path)
     with pytest.raises(FileNotFoundError):
-        variant_reference.References(str(tmp_path), variant_reference.BUILDS)
+        variant_reference.References(str(tmp_path), stores.BUILDS)
 
 
 def test_a_bucket_root_without_a_storage_client_is_refused() -> None:
     # Handed no client, hgvs-weaver-data builds one for each checksum it reads.
     with pytest.raises(ValueError, match='storage client'):
-        variant_reference.References('gs://themis-absent', variant_reference.BUILDS)
+        variant_reference.References('gs://themis-absent', stores.BUILDS)
 
 
 def test_every_open_is_handed_the_one_storage_client(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:

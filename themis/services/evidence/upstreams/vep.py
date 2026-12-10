@@ -487,3 +487,238 @@ async def fetch_vep(
         query=str(response.request.url),
         predictors=requested,
     )
+
+
+# ---- consequences on one transcript, for many genomic alleles -------------------------------------
+
+# Every term VEP assigns to a transcript, most severe first, in its consequence table's order, each mapped to the
+# `MolecularConsequence` value named after it. VEP's other terms describe regulatory regions, motifs or no feature,
+# and never appear on a transcript consequence.
+MOLECULAR_CONSEQUENCES: Mapping[str, evidence_pb2.MolecularConsequence] = {
+    'transcript_ablation': evidence_pb2.MOLECULAR_CONSEQUENCE_TRANSCRIPT_ABLATION,
+    'splice_acceptor_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_SPLICE_ACCEPTOR_VARIANT,
+    'splice_donor_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_SPLICE_DONOR_VARIANT,
+    'stop_gained': evidence_pb2.MOLECULAR_CONSEQUENCE_STOP_GAINED,
+    'frameshift_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_FRAMESHIFT_VARIANT,
+    'stop_lost': evidence_pb2.MOLECULAR_CONSEQUENCE_STOP_LOST,
+    'start_lost': evidence_pb2.MOLECULAR_CONSEQUENCE_START_LOST,
+    'transcript_amplification': evidence_pb2.MOLECULAR_CONSEQUENCE_TRANSCRIPT_AMPLIFICATION,
+    'feature_elongation': evidence_pb2.MOLECULAR_CONSEQUENCE_FEATURE_ELONGATION,
+    'feature_truncation': evidence_pb2.MOLECULAR_CONSEQUENCE_FEATURE_TRUNCATION,
+    'inframe_insertion': evidence_pb2.MOLECULAR_CONSEQUENCE_INFRAME_INSERTION,
+    'inframe_deletion': evidence_pb2.MOLECULAR_CONSEQUENCE_INFRAME_DELETION,
+    'missense_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_MISSENSE_VARIANT,
+    'protein_altering_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_PROTEIN_ALTERING_VARIANT,
+    'splice_donor_5th_base_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_SPLICE_DONOR_5TH_BASE_VARIANT,
+    'splice_region_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_SPLICE_REGION_VARIANT,
+    'splice_donor_region_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_SPLICE_DONOR_REGION_VARIANT,
+    'splice_polypyrimidine_tract_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_SPLICE_POLYPYRIMIDINE_TRACT_VARIANT,
+    'incomplete_terminal_codon_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_INCOMPLETE_TERMINAL_CODON_VARIANT,
+    'start_retained_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_START_RETAINED_VARIANT,
+    'stop_retained_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_STOP_RETAINED_VARIANT,
+    'synonymous_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_SYNONYMOUS_VARIANT,
+    'coding_sequence_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_CODING_SEQUENCE_VARIANT,
+    'mature_miRNA_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_MATURE_MIRNA_VARIANT,
+    '5_prime_UTR_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_FIVE_PRIME_UTR_VARIANT,
+    '3_prime_UTR_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_THREE_PRIME_UTR_VARIANT,
+    'non_coding_transcript_exon_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_NON_CODING_TRANSCRIPT_EXON_VARIANT,
+    'intron_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_INTRON_VARIANT,
+    'NMD_transcript_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_NMD_TRANSCRIPT_VARIANT,
+    'non_coding_transcript_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_NON_CODING_TRANSCRIPT_VARIANT,
+    'coding_transcript_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_CODING_TRANSCRIPT_VARIANT,
+    'upstream_gene_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_UPSTREAM_GENE_VARIANT,
+    'downstream_gene_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_DOWNSTREAM_GENE_VARIANT,
+}
+_SEVERITY = {term: rank for rank, term in enumerate(MOLECULAR_CONSEQUENCES)}
+
+# Alleles per POST: Ensembl caps a VEP POST body at 300 notations.
+_BATCH = 200
+# Requests one call has in flight at VEP, halved batches included. This bounds concurrency, not rate: Ensembl
+# answers past 15 requests a second per address with 429, which fails the call as retryable.
+_IN_FLIGHT = 4
+
+
+def most_severe_molecular_consequence(terms: Sequence[str]) -> evidence_pb2.MolecularConsequence:
+    """The most severe of the terms VEP states on one transcript, by VEP's ranking.
+
+    Raises:
+        ValueError: If `terms` is empty, or names a term outside VEP's transcript terms — one VEP has added since
+            `MOLECULAR_CONSEQUENCES` was written, which belongs there rather than guessed at.
+    """
+    if not terms:
+        raise ValueError('no consequence terms to rank')
+    unknown = sorted(set(terms) - _SEVERITY.keys())
+    if unknown:
+        raise ValueError(f'VEP stated transcript consequence terms this service has no value for: {unknown}')
+    return MOLECULAR_CONSEQUENCES[min(terms, key=_SEVERITY.__getitem__)]
+
+
+@dataclasses.dataclass(frozen=True)
+class TranscriptConsequences:
+    """What VEP states for many alleles on one transcript accession, in whichever versions of it VEP annotates.
+
+    Attributes:
+        by_version: Each version of the accession VEP stated terms on, to each allele as it was sent, to those
+            terms. VEP's release need not hold the version asked about, so a reader checks which it got. An allele
+            VEP stated nothing for is absent, and a version it stated nothing on.
+        rejected: Each allele VEP refused on its own, to VEP's stated reason.
+        source: Provenance source label.
+        dataset_versions: The VEP release and the assembly, e.g. ``("VEP 116", "GRCh38")``.
+        query: What was asked: the endpoint, its options, how many alleles, and the transcript.
+    """
+
+    by_version: Mapping[str, Mapping[str, tuple[str, ...]]]
+    rejected: Mapping[str, str]
+    source: str
+    dataset_versions: tuple[str, ...]
+    query: str
+
+
+def _refused(response: httpx2.Response) -> bool:
+    """Whether VEP refused what a batch says: a 400, which an allele it cannot read is answered with.
+
+    Any other 4xx is about the request (403, 413, a parameter) and stays the call's failure.
+    """
+    return response.status_code == httpx2.codes.BAD_REQUEST
+
+
+def _terms_on(annotation: object, accession: str) -> tuple[str, dict[str, tuple[str, ...]]]:
+    """One annotation's input, and the terms it states on each version of the unversioned `accession`.
+
+    Every transcript consequence is read, so a malformed one on another transcript still fails.
+
+    Raises:
+        ValueError: If the annotation is not an object naming its input, or a transcript consequence is malformed.
+    """
+    if not isinstance(annotation, Mapping):
+        raise ValueError(f'VEP returned a {type(annotation).__name__} annotation, expected an object')
+    stated = annotation.get('input')
+    if not isinstance(stated, str):
+        raise ValueError('VEP returned an annotation naming no input')
+    consequences = annotation.get('transcript_consequences', [])
+    if not isinstance(consequences, list):
+        raise ValueError(f'VEP returned a {type(consequences).__name__} for transcript_consequences, expected a list')
+    terms: dict[str, list[str]] = {}
+    for consequence in consequences:
+        if not isinstance(consequence, Mapping):
+            raise ValueError(f'VEP returned a {type(consequence).__name__} transcript consequence, expected an object')
+        named = consequence.get('consequence_terms')
+        if not isinstance(named, list) or not all(isinstance(term, str) for term in named):
+            raise ValueError(f'VEP returned a transcript consequence for {stated!r} without a list of terms')
+        transcript = consequence.get('transcript_id')
+        if isinstance(transcript, str) and transcript.partition('.')[0] == accession:
+            on = terms.setdefault(transcript, [])
+            on.extend(term for term in named if term not in on)
+    return stated, {transcript: tuple(named) for transcript, named in terms.items() if named}
+
+
+def parse_transcript_consequences(payload: object, accession: str) -> dict[str, dict[str, tuple[str, ...]]]:
+    """Each version of the unversioned `accession` VEP stated terms on, to each annotated allele's terms there.
+
+    From one VEP POST response; an allele with no terms on any version is left out.
+
+    Raises:
+        ValueError: If the payload is not a list of annotation objects, or one is malformed.
+    """
+    if not isinstance(payload, list):
+        raise ValueError(f'VEP returned a {type(payload).__name__}, expected a list of annotations')
+    out: dict[str, dict[str, tuple[str, ...]]] = {}
+    for annotation in payload:
+        stated, on_versions = _terms_on(annotation, accession)
+        for transcript, terms in on_versions.items():
+            out.setdefault(transcript, {})[stated] = terms
+    return out
+
+
+async def fetch_transcript_consequences(
+    alleles: Sequence[str], transcript: str, genome_build: str, *, http_client: httpx2.AsyncClient
+) -> TranscriptConsequences:
+    """Ask VEP for many genomic alleles' consequences on one RefSeq transcript, in batches it accepts.
+
+    Args:
+        alleles: HGVS expressions VEP annotates, each on a chromosome of `genome_build`.
+        transcript: The versioned RefSeq accession whose consequences are read. Terms on every version of it are
+            kept, since VEP's RefSeq set (`refseq=1`) holds the versions of its own release.
+        genome_build: `GRCh38` (default host) or `GRCh37` (the `grch37` host).
+        http_client: The async HTTP client (caller owns its lifecycle).
+
+    Returns:
+        The terms VEP states on each version of the transcript, per allele. A batch VEP refuses with a 400 is
+        halved and both halves asked again, so one allele it cannot read is that allele's rejection rather than the
+        whole call's; every allele refused on its own is each one's rejection, however many there are.
+
+    Raises:
+        httpx2.HTTPStatusError: If VEP answers a batch with any non-2xx but a 400 (a 429 or 5xx is retryable, any
+            other a fault of this service's), refuses both halves of a refused batch in the batch's own words (the
+            request, not an allele, is at fault), or answers `/info/software` with any non-2xx.
+        ValueError: If a response is malformed, or `/info/software` names no release.
+    """
+    host = _host(genome_build)
+    url = f'{host}/vep/human/hgvs'
+    params: dict[str, str | int] = {'refseq': 1, 'transcript_version': 1}
+    headers = {'Content-Type': 'application/json', 'Accept': 'application/json'}
+    accession = transcript.partition('.')[0]
+    by_version: dict[str, dict[str, tuple[str, ...]]] = {}
+    rejected: dict[str, str] = {}
+
+    in_flight = asyncio.Semaphore(_IN_FLIGHT)
+
+    async def post(batch: Sequence[str]) -> httpx2.Response:
+        async with in_flight:
+            return await http_client.post(url, params=params, headers=headers, json={'hgvs_notations': list(batch)})
+
+    async def ask(batch: Sequence[str]) -> None:
+        await settle(batch, await post(batch))
+
+    async def split(batch: Sequence[str], refusal: httpx2.Response) -> None:
+        half = len(batch) // 2
+        first, second = batch[:half], batch[half:]
+        answers = await asyncio.gather(post(first), post(second))
+        why = errors.explanation(refusal)
+        # VEP refuses a batch naming its first allele it cannot read, which lies in only one half; both halves
+        # refused in the same words as the whole is a refusal of the request itself, however it is split.
+        if all(_refused(answer) and errors.explanation(answer) == why for answer in answers):
+            raise errors.UpstreamStatusError(
+                f'{_SOURCE} refused {len(batch)} alleles on {transcript} and both halves of them alike, so it '
+                f'refuses the request rather than an allele: {why}',
+                request=refusal.request,
+                response=refusal,
+                upstream=_SOURCE,
+            )
+        async with asyncio.TaskGroup() as halves:
+            halves.create_task(settle(first, answers[0]))
+            halves.create_task(settle(second, answers[1]))
+
+    async def settle(batch: Sequence[str], response: httpx2.Response) -> None:
+        if response.is_success:
+            for version, terms in parse_transcript_consequences(response.json(), accession).items():
+                by_version.setdefault(version, {}).update(terms)
+        elif not _refused(response):
+            # Never a refusal of the caller's: the alleles are weaver's, and a 400 is read as one above.
+            raise errors.UpstreamStatusError(
+                f'{_SOURCE} returned {response.status_code} for {len(batch)} alleles on {transcript}: '
+                f'{errors.explanation(response)}',
+                request=response.request,
+                response=response,
+                upstream=_SOURCE,
+            )
+        elif len(batch) == 1:
+            rejected[batch[0]] = f'{response.status_code}: {errors.explanation(response)}'
+        else:
+            await split(batch, response)
+
+    try:
+        async with asyncio.TaskGroup() as group:
+            software = group.create_task(http_client.get(f'{host}/info/software', headers=headers))
+            for i in range(0, len(alleles), _BATCH):
+                group.create_task(ask(alleles[i : i + _BATCH]))
+    except BaseExceptionGroup as failures:
+        raise errors.first_failure(failures) from failures
+    software.result().raise_for_status()
+    return TranscriptConsequences(
+        by_version=by_version,
+        rejected=rejected,
+        source=_SOURCE,
+        dataset_versions=_dataset_versions(software.result().json(), genome_build),
+        query=f'POST {url}?refseq=1&transcript_version=1: {len(alleles)} alleles on {transcript}',
+    )

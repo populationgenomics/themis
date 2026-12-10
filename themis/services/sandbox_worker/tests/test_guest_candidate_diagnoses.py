@@ -1,8 +1,9 @@
 """The guest's candidate-diagnoses helper: a record in, the record with its ids and facts out.
 
 Every behaviour test drives ``fill`` as a session does. The family's tables are Parquet files served through the
-worker's file channel and read through the guest's SQL engine (``served_files``), and the rpc goes through the
-real hatch to the evidence service's own servicer (``evidence_hatch``), over the answers a test seeds.
+worker's file channel and read through the guest's SQL engine (``served_files``), and the rpcs go through the
+real hatch to the evidence service's own servicers (``evidence_hatch``), over the answers a test seeds: those of
+``GeneDisease.DescribeGene``, and the exon tables that ``Transcript.GetStructureFromRelease`` answers with.
 
 The tables hold the columns the helper reads and no other, each with the type the annotation pipeline's column
 contract gives it (``annotation_tables_fixture``), so a read of any other column fails every test here. The PanelApp
@@ -22,6 +23,7 @@ import pathlib
 import re
 import subprocess
 import tempfile
+import threading
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from typing import cast, override
 
@@ -32,18 +34,25 @@ import pytest
 from buf.validate import validate_pb2
 from themis.evidence.models import evidence_pb2
 from themis.reference_data import panelapp_australia_snapshot
-from themis.rpc import gene_disease_pb2
+from themis.rpc import gene_disease_pb2, transcript_pb2
 from themis.services.evidence import errors
 from themis.services.evidence.gene_disease import backend as gene_disease_backend
 from themis.services.evidence.gene_disease.refresh.panelapp_australia import crawl, declared, publish
 from themis.services.evidence.gene_disease.refresh.panelapp_australia import tables as panelapp_tables
 from themis.services.evidence.gene_disease.tests import fake_panelapp
-from themis.services.evidence.upstreams import clingen_validity, gencc
+from themis.services.evidence.transcript import backend as transcript_backend
+from themis.services.evidence.upstreams import clingen_validity, gencc, hgnc
+from themis.services.evidence.upstreams import vep as vep_upstream
 from themis.services.sandbox_worker.guest import candidate_diagnoses, sql, widgets
-from themis.services.sandbox_worker.tests import annotation_tables_fixture, evidence_hatch, served_files
+from themis.services.sandbox_worker.tests import (
+    annotation_tables_fixture,
+    candidate_gene_view_examples,
+    evidence_hatch,
+    served_files,
+)
 from themis.svcv4 import predictor_policy
 from themis.widgets import asset
-from themis.widgets.models import candidate_diagnoses_pb2
+from themis.widgets.models import candidate_diagnoses_pb2, transcript_map_pb2
 
 Record = candidate_diagnoses_pb2.CandidateDiagnoses
 Gap = Record.Gap
@@ -95,13 +104,23 @@ def test_a_column_the_helper_reads_of_the_panelapp_snapshot_is_one_the_refresh_j
 
 def test_the_module_docstring_states_the_time_the_helper_gives_the_services() -> None:
     assert candidate_diagnoses.__doc__ is not None
-    stated = f'The rpcs of one call have {candidate_diagnoses.GENE_LOOKUPS_BUDGET_S:g} seconds between them'
+    genes, maps = candidate_diagnoses.GENE_LOOKUPS_BUDGET_S, candidate_diagnoses.TRANSCRIPT_MAP_LOOKUPS_BUDGET_S
+    stated = (
+        f'calls of one ``fill`` have {genes:g} seconds between them, and the\n'
+        f'  ``Transcript.GetStructureFromRelease`` calls have the {maps:g} seconds after those. Each rpc is given what '
+        f'is left of\n  its {candidate_diagnoses.RPC_TIMEOUT_S:g} seconds as its time limit.'
+    )
     assert stated in candidate_diagnoses.__doc__
 
 
 def test_the_validity_sources_the_helper_names_are_those_the_evidence_service_answers_under() -> None:
     """The helper cannot import the service. Under another name a source's release would be looked for in vain."""
     assert set(candidate_diagnoses._VALIDITY_SOURCES) == {clingen_validity.SOURCE, gencc.SOURCE}
+
+
+def test_the_hgnc_source_the_helper_names_is_the_one_the_evidence_service_answers_under() -> None:
+    """Under another name the set's release would be looked for in vain."""
+    assert candidate_diagnoses._HGNC_SOURCE == hgnc.SOURCE
 
 
 def test_the_chromosome_lengths_that_the_helper_gives_are_those_of_the_records_rule() -> None:
@@ -178,8 +197,39 @@ class _GeneDisease(gene_disease_backend.GeneDiseaseBackend):
         return await self._seeded.describe_gene(request)
 
 
+class _Transcripts(transcript_backend.TranscriptBackend):
+    """The service's fixture backend over the exon tables a test seeds, which records every request.
+
+    Attributes:
+        asked: The transcript of each request for an exon table of the release.
+    """
+
+    def __init__(self, tables: Sequence[transcript_pb2.GetStructureResponse] = ()) -> None:
+        self._seeded = transcript_backend.FixtureBackend(
+            {}, {f'{table.transcript}:{table.genome_build}': table for table in tables}, {}
+        )
+        self.asked: list[str] = []
+
+    @override
+    async def get_structure(self, request: transcript_pb2.GetStructureRequest) -> transcript_pb2.GetStructureResponse:
+        return await self._seeded.get_structure(request)
+
+    @override
+    async def get_structure_from_release(
+        self, request: transcript_pb2.GetStructureRequest
+    ) -> transcript_pb2.GetStructureResponse:
+        self.asked.append(request.transcript)
+        return await self._seeded.get_structure_from_release(request)
+
+    @override
+    async def assess_exon_relevance(
+        self, request: transcript_pb2.AssessExonRelevanceRequest
+    ) -> transcript_pb2.AssessExonRelevanceResponse:
+        return await self._seeded.assess_exon_relevance(request)
+
+
 class _Session:
-    """The files of one session and the service, as a test sets them up before it calls ``fill``."""
+    """The files of one session and the services, as a test sets them up before it calls ``fill``."""
 
     def __init__(self, scratch: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
         self.files: dict[str, bytes] = {}
@@ -201,6 +251,7 @@ class _Session:
         omitted_columns: Sequence[str] = (),
         source_versions: Sequence[tuple[str, str, str]] = (),
         gnomad_joint_archive: str = 'joint-archive.zip',
+        joined_files: Sequence[tuple[str, str]] = annotation_tables_fixture.JOINED_FILES,
         schema_version: str = annotation_tables_fixture.TABLES_VERSION,
     ) -> None:
         """Put a set of the family's annotation tables among the session's files.
@@ -219,6 +270,7 @@ class _Session:
             omitted_columns: The columns of ``variants`` that the manifest lists as left out.
             source_versions: The versions that the manifest says the annotation pinned.
             gnomad_joint_archive: The file name the manifest gives the archive of gnomAD's joint values.
+            joined_files: The files that the manifest lists as joined, each a source and a file name.
             schema_version: The tables' version in the manifest.
         """
         rows = {'variants': variants, 'transcripts': transcripts, **({} if sv is None else {'sv': sv})}
@@ -239,6 +291,7 @@ class _Session:
             tables=list(rows),
             source_versions=source_versions,
             gnomad_joint_archive=gnomad_joint_archive,
+            joined_files=joined_files,
             omitted_columns=omitted_columns,
             schema_version=schema_version,
             not_sequenced=not_sequenced,
@@ -281,11 +334,19 @@ class _Session:
         self.files[manifest] = json.dumps({'crawled_at': crawled_at}).encode()
 
     @contextlib.contextmanager
-    def serving(self, *, gene_disease: gene_disease_backend.GeneDiseaseBackend | None = None) -> Iterator[None]:
-        """Serve the files and the gene-disease service for the block; a service that is not given answers nothing."""
+    def serving(
+        self,
+        *,
+        gene_disease: gene_disease_backend.GeneDiseaseBackend | None = None,
+        transcripts: transcript_backend.TranscriptBackend | None = None,
+    ) -> Iterator[None]:
+        """Serve the files and the two services for the block; a service that is not given answers nothing."""
         with (
             served_files.serving(self.files) as served,
-            evidence_hatch.serving(_GeneDisease({}) if gene_disease is None else gene_disease) as socket,
+            evidence_hatch.serving(
+                _GeneDisease({}) if gene_disease is None else gene_disease,
+                _Transcripts() if transcripts is None else transcripts,
+            ) as socket,
         ):
             self._monkeypatch.setattr(sql, 'FILES_PORT', served.port)
             self._monkeypatch.setenv('POSTERN_HATCH', socket)
@@ -296,9 +357,10 @@ class _Session:
         record: Record,
         *,
         gene_disease: gene_disease_backend.GeneDiseaseBackend | None = None,
+        transcripts: transcript_backend.TranscriptBackend | None = None,
         tables: str | None = None,
     ) -> Record:
-        with self.serving(gene_disease=gene_disease):
+        with self.serving(gene_disease=gene_disease, transcripts=transcripts):
             return candidate_diagnoses.fill(record, tables=tables)
 
     def fill_under(self, policy: predictor_policy.Policy, record: Record) -> Record:
@@ -578,6 +640,8 @@ def test_a_heterozygous_variant_of_a_trio_has_every_block_filled_from_its_source
                 'revel': 0.71,
                 'alphamissense_max': 0.62,
                 'spliceai_max': 0.04,
+                # Each constraint value is a sum of powers of two, which the tables' 32-bit columns hold exactly.
+                'genomic_constraint_z': 2.75,
                 'clinvar_accession': 'VCV000999901',
                 'clinvar_classification': 'Uncertain significance',
                 'clinvar_stars': 1,
@@ -589,7 +653,13 @@ def test_a_heterozygous_variant_of_a_trio_has_every_block_filled_from_its_source
         ],
         transcripts=[
             _on_refseq(consequences=['missense_variant', 'splice_region_variant']),
-            _on_ensembl(alphamissense_pathogenicity=0.95, alphamissense_is_isoform=False),
+            _on_ensembl(
+                alphamissense_pathogenicity=0.95,
+                alphamissense_is_isoform=False,
+                mcr_oe=0.375,
+                mcr_high_coverage=True,
+                mpc=1.5,
+            ),
         ],
         source_versions=[
             ('Ensembl', 'GeneModels', '115'),
@@ -602,6 +672,11 @@ def test_a_heterozygous_variant_of_a_trio_has_every_block_filled_from_its_source
             ('clinvar', 'SmallVariant', '20260928'),
         ],
         gnomad_joint_archive='gnomad-joint-test.zip',
+        joined_files=[
+            ('mcr', 'regional-missense-test.tsv'),
+            ('mpc', 'mpc-test.tsv.bgz'),
+            ('genomic_constraint', 'genomic-constraint-test.txt.gz'),
+        ],
         schema_version='0.5.1',
     )
 
@@ -709,6 +784,19 @@ def test_a_heterozygous_variant_of_a_trio_has_every_block_filled_from_its_source
             review_stars=1,
             conditions=['Invented syndrome', 'not provided'],
             source=Record.Source(name='variants', versions=['clinvar SmallVariant: 20260928']),
+        ),
+        constraint=Record.Constraint(
+            regional_missense=Record.Constraint.RegionalMissense(observed_expected=0.375, high_coverage=True),
+            mpc=1.5,
+            genomic_z=2.75,
+            source=Record.Source(
+                name='variants, transcripts',
+                versions=[
+                    'genomic_constraint: file genomic-constraint-test.txt.gz',
+                    'mcr: file regional-missense-test.tsv',
+                    'mpc: file mpc-test.tsv.bgz',
+                ],
+            ),
         ),
     )
 
@@ -1090,7 +1178,15 @@ def test_a_line_of_a_genes_gaps_is_printed_on_stderr_with_the_gene_and_the_block
 
     session.fill(_record(_diagnosis(_snv(), hgnc_id='HGNC:99909')), gene_disease=_GeneDiseaseOutOfTime())
 
-    assert 'HGNC:99909: validity: GeneDisease.DescribeGene gave no answer (DEADLINE_EXCEEDED).' in _reported(capsys)
+    assert any(
+        re.fullmatch(
+            r'HGNC:99909: validity: GeneDisease\.DescribeGene failed with DEADLINE_EXCEEDED \d+\.\d seconds after '
+            r'`fill` began the call, to which it had given \d+\.\d seconds\. The time limit that ended it is the '
+            r"service's own\.",
+            line,
+        )
+        for line in _reported(capsys)
+    )
 
 
 def test_a_line_of_a_variant_in_a_diagnosis_of_a_gene_names_the_gene_and_the_transcript_that_the_variant_names(
@@ -1107,10 +1203,10 @@ def test_a_line_of_a_variant_in_a_diagnosis_of_a_gene_names_the_gene_and_the_tra
 def _put_facts_without_a_gap(session: _Session) -> None:
     """Put tables and a snapshot under which ``chr2-1234567-C-T`` in HGNC:99901 lacks nothing that they give."""
     synonymous = _gene(99901, 'TSTA', mane_select_consequence='synonymous_variant')
-    session.put_set(
-        [_row('chr2-1234567-C-T', revel=0.71, gnomad_joint_ac=5, genes=[synonymous])],
-        transcripts=[_on_refseq(consequences=['synonymous_variant'])],
+    stated = _row(
+        'chr2-1234567-C-T', revel=0.71, gnomad_joint_ac=5, hgvsg='NC_000002.12:g.1234567C>T', genes=[synonymous]
     )
+    session.put_set([stated], transcripts=[_on_refseq(consequences=['synonymous_variant'])])
     session.put_snapshot([fake_panelapp.panel(7, 'Alpha disorders', genes=[])], crawled_at='2026-11-16T01:42:00Z')
 
 
@@ -1123,10 +1219,13 @@ def test_a_line_of_a_gene_that_diagnoses_of_two_diseases_name_is_printed_once_wi
         _diagnosis(_snv(), hgnc_id='HGNC:99901', ontology_id='MONDO:9999902'),
     )
 
-    session.fill(record, gene_disease=_GeneDiseaseOutOfTime())
+    transcripts = _Transcripts([_exon_table('NM_999901.1')])
+    session.fill(record, gene_disease=_GeneDiseaseOutOfTime(), transcripts=transcripts)
 
     _failure, *of_gaps = _reported(capsys)
-    assert of_gaps == ['HGNC:99901: validity: GeneDisease.DescribeGene gave no answer (DEADLINE_EXCEEDED).']
+    assert [line.partition(' DEADLINE_EXCEEDED ')[0] for line in of_gaps] == [
+        'HGNC:99901: validity: GeneDisease.DescribeGene failed with'
+    ]
 
 
 def test_an_answer_that_the_service_holds_no_gene_under_an_id_is_printed_on_stderr_as_the_line_of_the_gap_alone(
@@ -1134,8 +1233,9 @@ def test_an_answer_that_the_service_holds_no_gene_under_an_id_is_printed_on_stde
 ) -> None:
     _put_facts_without_a_gap(session)
     gene_disease = _GeneDiseaseWithoutTheGene('no gene under HGNC:99901: release 2026-07-07 approves no symbol for it')
+    transcripts = _Transcripts([_exon_table('NM_999901.1')])
 
-    session.fill(_record(_diagnosis(_snv(), hgnc_id='HGNC:99901')), gene_disease=gene_disease)
+    session.fill(_record(_diagnosis(_snv(), hgnc_id='HGNC:99901')), gene_disease=gene_disease, transcripts=transcripts)
 
     assert _reported(capsys) == [
         'HGNC:99901: validity: GeneDisease.DescribeGene answers NOT_FOUND: no gene under HGNC:99901: release '
@@ -1147,12 +1247,14 @@ def test_an_rpc_that_fails_for_now_is_printed_on_stderr_with_its_status_before_t
     session: _Session, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _put_facts_without_a_gap(session)
+    transcripts = _Transcripts([_exon_table('NM_999901.1')])
+    record = _record(_diagnosis(_snv(), hgnc_id='HGNC:99901'))
 
-    session.fill(_record(_diagnosis(_snv(), hgnc_id='HGNC:99901')), gene_disease=_GeneDiseaseOutOfTime())
+    session.fill(record, gene_disease=_GeneDiseaseOutOfTime(), transcripts=transcripts)
 
     failure, gap = _reported(capsys)
     assert failure.startswith('GeneDisease.DescribeGene failed: DEADLINE_EXCEEDED: ')
-    assert gap == 'HGNC:99901: validity: GeneDisease.DescribeGene gave no answer (DEADLINE_EXCEEDED).'
+    assert gap.startswith('HGNC:99901: validity: GeneDisease.DescribeGene failed with DEADLINE_EXCEEDED ')
 
 
 def test_a_line_that_two_diagnoses_give_alike_is_printed_once(
@@ -3522,6 +3624,259 @@ def test_a_variant_that_no_source_scores_has_a_gap_for_its_scores(session: _Sess
     assert 'tables hold no' in line
 
 
+def test_a_named_ensembl_transcript_has_the_regional_constraint_and_the_mpc_score_of_its_own_row(
+    session: _Session,
+) -> None:
+    """The gene's canonical Ensembl row states other values, which are not taken."""
+    session.put_set(
+        [_missense_row(hgnc_id=99901)],
+        transcripts=[
+            _on_refseq(),
+            _on_ensembl(mcr_oe=0.375, mcr_high_coverage=True, mpc=1.5),
+            _on_transcript('ENST00000999907.1', source='Ensembl', mcr_oe=0.75, mcr_high_coverage=True, mpc=0.5),
+        ],
+    )
+
+    filled = session.fill(_record(_diagnosis(_naming('ENST00000999907.1'), hgnc_id='HGNC:99901')))
+
+    constraint = _facts(filled).constraint
+    assert (constraint.regional_missense.observed_expected, constraint.mpc) == (0.75, 0.5)
+
+
+@pytest.mark.parametrize(
+    ('variant', 'hgnc_id'),
+    [
+        pytest.param(_naming('NM_999903.2'), 'HGNC:99901', id='a-refseq-transcript-that-is-not-mane-select'),
+        pytest.param(_snv(), '', id='a-diagnosis-without-a-gene'),
+    ],
+)
+def test_a_variant_without_a_row_that_scores_its_transcript_has_the_genomic_constraint_alone_under_variants(
+    session: _Session, variant: Record.Variant, hgnc_id: str
+) -> None:
+    """The gene's canonical Ensembl row states a regional constraint and an MPC score, which are not taken."""
+    session.put_set(
+        [_missense_row(hgnc_id=99901, genomic_constraint_z=2.75)],
+        transcripts=[
+            _on_refseq(),
+            _on_ensembl(mcr_oe=0.375, mcr_high_coverage=True, mpc=1.5),
+            _on_transcript('NM_999903.2', source='RefSeq', protein_pos='134/666', amino_acids='S/L'),
+        ],
+        joined_files=[('mcr', 'regional.tsv'), ('mpc', 'mpc.tsv'), ('genomic_constraint', 'genomic.txt')],
+    )
+
+    filled = session.fill(_record(_diagnosis(variant, hgnc_id=hgnc_id)))
+
+    assert _facts(filled).constraint == Record.Constraint(
+        genomic_z=2.75, source=Record.Source(name='variants', versions=['genomic_constraint: file genomic.txt'])
+    )
+
+
+@pytest.mark.parametrize(
+    'transcripts',
+    [
+        pytest.param(
+            [_on_refseq(), _on_ensembl(is_canonical=False, mcr_oe=0.375, mpc=1.5)],
+            id='an-ensembl-row-that-is-not-canonical',
+        ),
+        pytest.param(
+            [_on_refseq(), _on_ensembl(hgnc_id=99909, mcr_oe=0.375, mpc=1.5)], id='the-canonical-row-of-another-gene'
+        ),
+        pytest.param(
+            [
+                _on_refseq(),
+                _on_ensembl('ENST00000999901.1', mcr_oe=0.375, mpc=1.5),
+                _on_ensembl('ENST00000999902.1', mcr_oe=0.375, mpc=1.5),
+            ],
+            id='two-canonical-ensembl-rows',
+        ),
+    ],
+)
+def test_a_mane_select_refseq_transcript_that_no_one_canonical_ensembl_row_scores_has_the_genomic_constraint_alone(
+    session: _Session, transcripts: list[dict[str, object]]
+) -> None:
+    session.put_set([_missense_row(hgnc_id=99901, genomic_constraint_z=2.75)], transcripts=transcripts)
+
+    constraint = _facts(session.fill(_record(_diagnosis(_snv(), hgnc_id='HGNC:99901')))).constraint
+
+    assert (constraint.genomic_z, constraint.HasField('regional_missense'), constraint.HasField('mpc')) == (
+        2.75,
+        False,
+        False,
+    )
+
+
+@pytest.mark.parametrize(
+    ('genomic_z', 'mcr_oe', 'mpc', 'tables', 'files'),
+    [
+        pytest.param(
+            2.75,
+            0.375,
+            1.5,
+            'variants, transcripts',
+            ['genomic_constraint: file genomic.txt', 'mcr: file regional.tsv', 'mpc: file mpc.tsv'],
+            id='all-three-values',
+        ),
+        pytest.param(None, 0.375, 1.5, 'transcripts', ['mcr: file regional.tsv', 'mpc: file mpc.tsv'], id='no-z-score'),
+        pytest.param(
+            2.75, None, None, 'variants', ['genomic_constraint: file genomic.txt'], id='neither-ratio-nor-mpc'
+        ),
+        pytest.param(None, 0.375, None, 'transcripts', ['mcr: file regional.tsv'], id='the-ratio-alone'),
+        pytest.param(None, None, 1.5, 'transcripts', ['mpc: file mpc.tsv'], id='the-mpc-alone'),
+    ],
+)
+def test_the_source_of_a_constraint_block_names_the_tables_and_the_files_of_the_values_written_and_no_other(
+    session: _Session, genomic_z: float | None, mcr_oe: float | None, mpc: float | None, tables: str, files: list[str]
+) -> None:
+    session.put_set(
+        [_missense_row(hgnc_id=99901, genomic_constraint_z=genomic_z)],
+        transcripts=[_on_refseq(), _on_ensembl(mcr_oe=mcr_oe, mpc=mpc)],
+        joined_files=[('mcr', 'regional.tsv'), ('mpc', 'mpc.tsv'), ('genomic_constraint', 'genomic.txt')],
+    )
+
+    constraint = _facts(session.fill(_record(_diagnosis(_snv(), hgnc_id='HGNC:99901')))).constraint
+
+    assert constraint.source == Record.Source(name=tables, versions=files)
+
+
+@pytest.mark.parametrize(
+    ('genomic_z', 'mcr_oe', 'mpc', 'field'),
+    [
+        pytest.param(float('nan'), 0.375, 1.5, r'constraint\.genomic_z', id='genomic-z-score'),
+        pytest.param(2.75, float('nan'), 1.5, r'constraint\.regional_missense\.observed_expected', id='regional-ratio'),
+        pytest.param(2.75, 0.375, float('nan'), r'constraint\.mpc', id='mpc-score'),
+    ],
+)
+def test_a_constraint_value_of_the_tables_that_is_not_a_number_is_refused_before_any_service_is_asked(
+    session: _Session, genomic_z: float, mcr_oe: float, mpc: float, field: str
+) -> None:
+    session.put_set(
+        [_missense_row(hgnc_id=99901, genomic_constraint_z=genomic_z)],
+        transcripts=[_on_refseq(), _on_ensembl(mcr_oe=mcr_oe, mpc=mpc)],
+    )
+    gene_disease = _GeneDisease({'HGNC:99901': _gene_answer('TSTA', [])})
+
+    with pytest.raises(
+        candidate_diagnoses.TablesError,
+        match=rf"^the family's tables hold a value in the scores of chr2:1234567 C>T that .*{field}",
+    ):
+        session.fill(_record(_diagnosis(_snv(), hgnc_id='HGNC:99901')), gene_disease=gene_disease)
+    assert gene_disease.asked == []
+
+
+def test_a_constraint_value_that_the_tables_leave_null_is_unset(session: _Session) -> None:
+    session.put_set(
+        [_missense_row(hgnc_id=99901, genomic_constraint_z=None)],
+        transcripts=[_on_refseq(), _on_ensembl(mcr_oe=None, mpc=1.5)],
+    )
+
+    constraint = _facts(session.fill(_record(_diagnosis(_snv(), hgnc_id='HGNC:99901')))).constraint
+
+    assert [field.name for field, _ in constraint.ListFields()] == ['mpc', 'source']
+
+
+def test_a_regional_missense_ratio_of_zero_is_a_ratio_that_the_tables_state(session: _Session) -> None:
+    session.put_set(
+        [_missense_row(hgnc_id=99901)], transcripts=[_on_refseq(), _on_ensembl(mcr_oe=0.0, mcr_high_coverage=None)]
+    )
+
+    region = _facts(session.fill(_record(_diagnosis(_snv(), hgnc_id='HGNC:99901')))).constraint.regional_missense
+
+    assert (region.HasField('observed_expected'), region.observed_expected) == (True, 0.0)
+
+
+def test_a_variant_for_which_the_tables_state_no_constraint_value_has_no_constraint(session: _Session) -> None:
+    session.put_set(
+        [_missense_row(hgnc_id=99901, genomic_constraint_z=None)],
+        transcripts=[_on_refseq(), _on_ensembl(mcr_oe=None, mcr_high_coverage=None, mpc=None)],
+    )
+
+    facts = _facts(session.fill(_record(_diagnosis(_snv(), hgnc_id='HGNC:99901'))))
+
+    assert not facts.HasField('constraint')
+
+
+@pytest.mark.parametrize(
+    ('in_the_tables', 'stated'),
+    [(True, (True, True)), (False, (True, False)), (None, (False, False))],
+    ids=['high', 'not-high', 'not-stated'],
+)
+def test_the_coverage_of_a_region_of_missense_constraint_is_what_the_tables_state_beside_its_ratio(
+    session: _Session, in_the_tables: bool | None, stated: tuple[bool, bool]
+) -> None:
+    session.put_set(
+        [_missense_row(hgnc_id=99901)],
+        transcripts=[_on_refseq(), _on_ensembl(mcr_oe=0.375, mcr_high_coverage=in_the_tables)],
+    )
+
+    region = _facts(session.fill(_record(_diagnosis(_snv(), hgnc_id='HGNC:99901')))).constraint.regional_missense
+
+    assert (region.HasField('high_coverage'), region.high_coverage) == stated
+
+
+def test_the_coverage_of_a_region_whose_ratio_the_tables_do_not_state_is_not_written(session: _Session) -> None:
+    session.put_set(
+        [_missense_row(hgnc_id=99901)],
+        transcripts=[_on_refseq(), _on_ensembl(mcr_oe=None, mcr_high_coverage=True, mpc=1.5)],
+    )
+
+    constraint = _facts(session.fill(_record(_diagnosis(_snv(), hgnc_id='HGNC:99901')))).constraint
+
+    assert (constraint.mpc, constraint.HasField('regional_missense')) == (1.5, False)
+
+
+def test_a_dataset_that_the_manifest_lists_two_joined_files_of_is_named_with_each_in_the_manifests_order(
+    session: _Session,
+) -> None:
+    session.put_set(
+        [_missense_row(hgnc_id=99901, genomic_constraint_z=2.75)],
+        joined_files=[
+            ('genomic_constraint', 'windows-b.txt'),
+            ('mpc', 'mpc.tsv'),
+            ('genomic_constraint', 'windows-a.txt'),
+            ('mcr', 'regional.tsv'),
+        ],
+    )
+
+    constraint = _facts(session.fill(_record(_diagnosis(_snv())))).constraint
+
+    assert list(constraint.source.versions) == [
+        'genomic_constraint: file windows-b.txt',
+        'genomic_constraint: file windows-a.txt',
+    ]
+
+
+def test_a_manifest_that_lists_no_joined_file_of_a_dataset_that_is_read_is_refused_with_the_dataset_named(
+    session: _Session,
+) -> None:
+    session.put_set(
+        [_row('chr2-1234567-C-T')], joined_files=[('mcr', 'regional.tsv'), ('genomic_constraint', 'genomic.txt')]
+    )
+
+    with pytest.raises(
+        candidate_diagnoses.TablesError,
+        match=(
+            r'the manifest of family_FAM_d0417_tables_fs_d1 lists no file of mpc under joined_files.* '
+            r'It lists files of: genomic_constraint, mcr$'
+        ),
+    ):
+        session.fill(_record(_diagnosis(_snv())))
+
+
+def test_a_manifest_that_gives_a_joined_file_an_empty_name_is_refused_with_its_dataset_named(
+    session: _Session,
+) -> None:
+    session.put_set(
+        [_row('chr2-1234567-C-T')],
+        joined_files=[('mcr', ''), ('mpc', 'mpc.tsv'), ('genomic_constraint', 'genomic.txt')],
+    )
+
+    with pytest.raises(
+        candidate_diagnoses.TablesError,
+        match=r'family_FAM_d0417_tables_fs_d1 has an empty string under file.* the file of mcr$',
+    ):
+        session.fill(_record(_diagnosis(_snv())))
+
+
 def test_a_gene_is_not_asked_about_once_the_time_for_the_genes_has_passed(
     session: _Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -3620,7 +3975,16 @@ def test_a_gene_has_the_validity_curations_of_describe_gene_with_every_statement
         validity_source=Record.Source(
             name='GeneDisease.DescribeGene', versions=['ClinGen Gene Validity: 2026-11-30', 'GenCC: 2026-11-28']
         ),
-        gaps=[Gap(block=Gap.BLOCK_PANELS, reason='The Analysis has no snapshot of PanelApp Australia.')],
+        gaps=[
+            Gap(block=Gap.BLOCK_PANELS, reason='The Analysis has no snapshot of PanelApp Australia.'),
+            Gap(
+                block=Gap.BLOCK_TRANSCRIPT_MAP,
+                reason=(
+                    'No map is drawn: the facts of chr2:1234567 C>T hold no annotation on a transcript of '
+                    'HGNC:99901, and the line on its annotation says why.'
+                ),
+            ),
+        ],
     )
 
 
@@ -3719,6 +4083,81 @@ def test_the_curations_of_a_gene_stand_by_source_then_disease_label_whatever_the
     ]
 
 
+def test_a_gene_has_the_hgnc_record_that_describe_gene_states_under_the_sets_release(session: _Session) -> None:
+    session.put_set()
+    answer = gene_disease_pb2.DescribeGeneResponse(
+        gene_symbol='TSTA',
+        previous_symbols=['TSTOLD1'],
+        hgnc=gene_disease_pb2.HgncGene(
+            name='invented gene A',
+            alias_symbols=['TSTALIAS1'],
+            ensembl_gene_id='ENSG09999999901',
+            uniprot_ids=['O0TST1', 'O0TST2'],
+            previous_symbols=['TSTOLD1', 'TSTMOVED1'],
+        ),
+        provenance=[evidence_pb2.Provenance(source='HGNC', dataset_versions=['2026-10-01']), *_releases()],
+    )
+    gene_disease = _GeneDisease({'HGNC:99901': answer})
+
+    evidence = _gene_facts(session.fill(_record(_diagnosis(_snv(), hgnc_id='HGNC:99901')), gene_disease=gene_disease))
+
+    # Every previous symbol HGNC lists, those that confirm no id among them.
+    assert evidence.hgnc == Record.HgncGene(
+        name='invented gene A',
+        previous_symbols=['TSTOLD1', 'TSTMOVED1'],
+        alias_symbols=['TSTALIAS1'],
+        ensembl_gene_id='ENSG09999999901',
+        uniprot_ids=['O0TST1', 'O0TST2'],
+        source=Record.Source(name='GeneDisease.DescribeGene', versions=['HGNC: 2026-10-01']),
+    )
+
+
+def test_a_gene_that_describe_gene_states_no_hgnc_record_for_has_none(session: _Session) -> None:
+    session.put_set()
+    gene_disease = _GeneDisease({'HGNC:99901': _gene_answer('TSTA', [_curated()])})
+
+    evidence = _gene_facts(session.fill(_record(_diagnosis(_snv(), hgnc_id='HGNC:99901')), gene_disease=gene_disease))
+
+    assert (evidence.HasField('hgnc'), len(evidence.validity)) == (False, 1)
+
+
+def test_an_hgnc_record_without_the_release_of_the_set_stops_the_fill(session: _Session) -> None:
+    session.put_set()
+    answer = gene_disease_pb2.DescribeGeneResponse(
+        gene_symbol='TSTA', hgnc=gene_disease_pb2.HgncGene(name='invented gene A'), provenance=_releases()
+    )
+    gene_disease = _GeneDisease({'HGNC:99901': answer})
+
+    with pytest.raises(candidate_diagnoses.ServiceError, match='states no release of HGNC'):
+        session.fill(_record(_diagnosis(_snv(), hgnc_id='HGNC:99901')), gene_disease=gene_disease)
+
+
+def test_a_release_of_the_hgnc_set_without_a_record_of_the_gene_stops_the_fill(session: _Session) -> None:
+    """As an answer of a service that predates the record reads: the gene is in the set, and its record is not."""
+    session.put_set()
+    answer = gene_disease_pb2.DescribeGeneResponse(
+        gene_symbol='TSTA',
+        provenance=[evidence_pb2.Provenance(source='HGNC', dataset_versions=['2026-10-01']), *_releases()],
+    )
+    gene_disease = _GeneDisease({'HGNC:99901': answer})
+
+    with pytest.raises(candidate_diagnoses.ServiceError, match='states a release of HGNC and no record of the gene'):
+        session.fill(_record(_diagnosis(_snv(), hgnc_id='HGNC:99901')), gene_disease=gene_disease)
+
+
+def test_an_hgnc_record_with_an_id_the_record_has_no_form_for_stops_the_fill(session: _Session) -> None:
+    session.put_set()
+    answer = gene_disease_pb2.DescribeGeneResponse(
+        gene_symbol='TSTA',
+        hgnc=gene_disease_pb2.HgncGene(name='invented gene A', ensembl_gene_id='ENSG09999999901.2'),
+        provenance=[evidence_pb2.Provenance(source='HGNC', dataset_versions=['2026-10-01']), *_releases()],
+    )
+    gene_disease = _GeneDisease({'HGNC:99901': answer})
+
+    with pytest.raises(candidate_diagnoses.ServiceError, match='ensembl_gene_id'):
+        session.fill(_record(_diagnosis(_snv(), hgnc_id='HGNC:99901')), gene_disease=gene_disease)
+
+
 def _validity_gap(evidence: Record.GeneFacts) -> tuple[list[Record.Validity], list[str]]:
     return list(evidence.validity), [gap.reason for gap in evidence.gaps if gap.block == Gap.BLOCK_VALIDITY]
 
@@ -3747,6 +4186,7 @@ def test_the_validity_source_names_no_source_that_curates_no_validity(session: _
     answer = gene_disease_pb2.DescribeGeneResponse(
         gene_symbol='TSTA',
         entities=[],
+        hgnc=gene_disease_pb2.HgncGene(name='invented gene A'),
         provenance=[
             evidence_pb2.Provenance(source='HGNC', dataset_versions=['2026-10-01']),
             evidence_pb2.Provenance(source='ClinGen Gene Validity', dataset_versions=['2026-11-30']),
@@ -3799,7 +4239,9 @@ def test_an_answer_of_describe_gene_without_the_release_of_a_validity_source_sto
         session.fill(_record(_diagnosis(_snv(), hgnc_id='HGNC:99901')), gene_disease=gene_disease)
 
 
-def test_a_gene_that_describe_gene_is_out_of_time_for_has_a_gap_with_the_status(session: _Session) -> None:
+def test_a_gene_that_describe_gene_is_out_of_time_for_has_a_line_that_names_the_time_limit_as_the_services(
+    session: _Session,
+) -> None:
     session.put_set()
 
     filled = session.fill(_record(_diagnosis(_snv(), hgnc_id='HGNC:99901')), gene_disease=_GeneDiseaseOutOfTime())
@@ -3807,7 +4249,36 @@ def test_a_gene_that_describe_gene_is_out_of_time_for_has_a_gap_with_the_status(
     evidence = _gene_facts(filled)
     validity, [reason] = _validity_gap(evidence)
     assert (validity, evidence.HasField('validity_source')) == ([], False)
-    assert reason == 'GeneDisease.DescribeGene gave no answer (DEADLINE_EXCEEDED).'
+    assert re.fullmatch(
+        r'GeneDisease\.DescribeGene failed with DEADLINE_EXCEEDED \d+\.\d seconds after `fill` began the call, to '
+        r"which it had given \d+\.\d seconds\. The time limit that ended it is the service's own\.",
+        reason,
+    )
+
+
+class _GeneDiseaseWithAFault(gene_disease_backend.GeneDiseaseBackend):
+    """A backend whose every answer the servicer reports as UNKNOWN, which the retry reissues while it has time."""
+
+    @override
+    async def describe_gene(
+        self, request: gene_disease_pb2.DescribeGeneRequest
+    ) -> gene_disease_pb2.DescribeGeneResponse:
+        raise RuntimeError(f'a scripted fault for {request.hgnc_id}')
+
+
+def test_a_gene_whose_lookup_fails_for_now_has_a_line_with_the_status_of_its_last_attempt_and_the_time_it_took(
+    session: _Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The retry waits a second before its second attempt, which the one second of the genes does not leave."""
+    monkeypatch.setattr(candidate_diagnoses, 'GENE_LOOKUPS_BUDGET_S', 1.0)
+    session.put_set()
+
+    filled = session.fill(_record(_diagnosis(_snv(), hgnc_id='HGNC:99901')), gene_disease=_GeneDiseaseWithAFault())
+
+    _, [reason] = _validity_gap(_gene_facts(filled))
+    assert re.match(
+        r'GeneDisease\.DescribeGene gave no answer in \d\.\d seconds: its last attempt failed with UNKNOWN: ', reason
+    )
 
 
 def test_a_gene_that_describe_gene_answers_not_found_for_has_a_line_with_the_status_and_the_services_text(
@@ -3891,7 +4362,8 @@ def test_a_diagnosis_without_a_gene_gets_no_gene_facts(session: _Session) -> Non
     assert not filled.ranked[0].diagnoses[0].HasField('gene_facts')
 
 
-def test_a_gene_that_diagnoses_of_two_diseases_name_has_the_same_facts_in_each(session: _Session) -> None:
+def test_a_gene_that_diagnoses_of_two_diseases_name_has_the_same_curations_in_each(session: _Session) -> None:
+    """The map and its line are the diagnosis's own, so the facts of the two differ in that block alone."""
     session.put_set()
     gene_disease = _GeneDisease({'HGNC:99901': _gene_answer('TSTA', [_curated('MONDO:9999901')])})
     record = _record(
@@ -3903,7 +4375,12 @@ def test_a_gene_that_diagnoses_of_two_diseases_name_has_the_same_facts_in_each(s
 
     first, second = (entry.diagnoses[0].gene_facts for entry in filled.ranked)
     assert (first.gene_symbol, [curation.ontology_id for curation in first.validity]) == ('TSTA', ['MONDO:9999901'])
-    assert second == first
+    assert (second.gene_symbol, list(second.validity), second.validity_source, list(second.panels)) == (
+        first.gene_symbol,
+        list(first.validity),
+        first.validity_source,
+        list(first.panels),
+    )
 
 
 def test_a_variant_that_two_diagnoses_name_with_one_gene_has_its_facts_in_each(session: _Session) -> None:
@@ -3990,7 +4467,7 @@ def _panel_entry(symbol: str, hgnc_id: str, *, confidence_level: str, mode_of_in
     }
 
 
-def test_a_gene_has_the_panels_that_list_it_as_a_gene_ordered_by_their_names(session: _Session) -> None:
+def test_a_gene_has_the_panels_that_list_it_as_a_gene_ordered_by_their_names_with_their_ids(session: _Session) -> None:
     session.put_set()
     session.put_snapshot(
         [
@@ -4027,9 +4504,13 @@ def test_a_gene_has_the_panels_that_list_it_as_a_gene_ordered_by_their_names(ses
                 panel='Alpha disorders',
                 confidence=Record.PanelEntry.CONFIDENCE_GREEN,
                 inheritance='BIALLELIC, autosomal or pseudoautosomal',
+                panel_id=7,
             ),
             Record.PanelEntry(
-                panel='Zeta disorders', confidence=Record.PanelEntry.CONFIDENCE_AMBER, inheritance='Unknown'
+                panel='Zeta disorders',
+                confidence=Record.PanelEntry.CONFIDENCE_AMBER,
+                inheritance='Unknown',
+                panel_id=9,
             ),
         ],
         Record.Source(name='panelapp_australia.entries', versions=['PanelApp Australia: crawled 2026-11-16T01:42:00Z']),
@@ -4271,6 +4752,27 @@ def test_a_column_that_a_table_lacks_is_named_before_any_service_is_asked(sessio
     assert gene_disease.asked == []
 
 
+@pytest.mark.parametrize(
+    ('column', 'named'),
+    [
+        ('genomic_constraint_z', r'variants\.genomic_constraint_z \(float32\)'),
+        ('mcr_oe', r'transcripts\.mcr_oe \(float32\)'),
+        ('mcr_high_coverage', r'transcripts\.mcr_high_coverage \(bool\)'),
+        ('mpc', r'transcripts\.mpc \(float32\)'),
+    ],
+)
+def test_tables_without_a_constraint_column_are_refused_with_the_column_named(
+    session: _Session, column: str, named: str
+) -> None:
+    session.put_set([_missense_row()], without=[column])
+
+    with pytest.raises(
+        candidate_diagnoses.TablesError,
+        match=rf'lack a column that is read.*: family_FAM_d0417_tables_fs_d1\.{named}$',
+    ):
+        session.fill(_record(_diagnosis(_snv())))
+
+
 def test_a_score_column_held_as_a_32_bit_float_is_refused_with_the_type_that_is_read(session: _Session) -> None:
     # Read as a 32-bit float, 0.9894 would reach the record as 0.9894000291824341.
     session.put_set([_row('chr2-1234567-C-T', revel=0.9894)], retyped={'revel': 'FLOAT'})
@@ -4320,6 +4822,7 @@ def test_a_session_without_annotation_tables_is_refused(session: _Session) -> No
         ('members', 'no list under members'),
         ('annotation', 'no list under annotation.source_versions'),
         ('gnomad_joint', 'no str under gnomad_joint.archive'),
+        ('joined_files', 'no list under joined_files'),
         ('omitted_columns', 'no list under omitted_columns'),
     ],
 )
@@ -4398,6 +4901,7 @@ def _stated_record() -> Record:
     diagnosis = _diagnosis(_snv(id='variant-a'), id='diagnosis-a', hgnc_id='HGNC:99901')
     diagnosis.ontology_id = 'MONDO:9999901'
     diagnosis.variant_evidence.CopyFrom(Record.Rating(level=Record.STRENGTH_MODERATE, reason='One missense change.'))
+    diagnosis.segregation.CopyFrom(Record.Rating(level=Record.STRENGTH_WEAK, reason='An affected sibling lacks it.'))
     diagnosis.explained_term_ids.append('HP:0000001')
     return Record(
         outcome=Record.OUTCOME_POSSIBLE_CANDIDATE,
@@ -4454,6 +4958,835 @@ def test_a_record_that_breaks_a_rule_of_its_schema_is_refused_before_anything_is
 def test_a_gene_id_of_another_form_than_hgncs_is_refused_by_the_records_rule_before_anything_is_read() -> None:
     with pytest.raises(protovalidate.ValidationError, match='hgnc_id'):
         candidate_diagnoses.fill(_record(_diagnosis(_snv(), hgnc_id='TSTA')))
+
+
+Map = transcript_map_pb2.TranscriptMap
+# The reference sequence that `_GENOMIC` states `chr2-1234567-C-T` on.
+_CHROMOSOME = 'NC_000002.12'
+_MAP_METHOD = (
+    "The diagnosis's sequence variants, each at the reference bases of its row in the family's annotation tables, "
+    'with the name that the tables state for it on this transcript and the first of the consequence terms that '
+    'they list for it there.'
+)
+
+
+def _exon_table(
+    transcript: str = 'NM_999901.1',
+    *,
+    exons: Sequence[tuple[int, int]] = ((1234001, 1235000),),
+    strand: int = 1,
+    chromosome: str = _CHROMOSOME,
+) -> transcript_pb2.GetStructureResponse:
+    """The release's exon table of ``transcript``, which codes from its first base to its last.
+
+    Args:
+        transcript: The accession.
+        exons: The first and the last genomic base of each exon, in transcript order; one exon around
+            ``chr2:1234567`` where nothing else is given.
+        strand: 1 or -1.
+        chromosome: The accession of the sequence that the genomic bases are on.
+    """
+    table = transcript_pb2.GetStructureResponse(
+        transcript=transcript,
+        gene='TSTA',
+        protein='NP_999901.1',
+        genome_build='GRCh38',
+        chromosome_accession=chromosome,
+        strand=strand,
+        cds_transcript_start=1,
+        provenance=[evidence_pb2.Provenance(source='An invented release', dataset_versions=['TST_1'])],
+    )
+    transcribed = 0
+    for number, (first, last) in enumerate(exons, start=1):
+        length = last - first + 1
+        table.exons.add(
+            number=number,
+            genomic_start=first,
+            genomic_end=last,
+            transcript_start=transcribed + 1,
+            transcript_end=transcribed + length,
+            blocks=[transcript_pb2.AlignedBlock(transcript_start=transcribed + 1, genomic_start=first, length=length)],
+        )
+        transcribed += length
+    table.transcript_length = table.coding_length = table.cds_transcript_end = transcribed
+    return table
+
+
+def _map_gap(facts: Record.GeneFacts) -> tuple[bool, list[str]]:
+    """Whether the facts hold a map, and the reason of each line of their gaps for it."""
+    return facts.HasField('transcript_map'), [gap.reason for gap in facts.gaps if gap.block == Gap.BLOCK_TRANSCRIPT_MAP]
+
+
+def _on_the_map(facts: Record.GeneFacts) -> list[tuple[str, int, int]]:
+    """The label and the genomic span of each variant on the one track of the facts' map."""
+    [track] = facts.transcript_map.tracks
+    return [(variant.label, variant.genomic.start, variant.genomic.end) for variant in track.variants.items]
+
+
+def _on_the_mane_select(variant_id: str, genomic: str | None, **on_transcript: object) -> dict[str, object]:
+    """The row of ``variant_id``, stated as ``genomic``, on the MANE Select transcript NM_999901.1 of HGNC:99901."""
+    return {**_row(variant_id), 'hgvsg': genomic, 'genes': [_gene(99901, 'TSTA', **on_transcript)]}
+
+
+def _listing(variant_id: str, *consequences: str) -> dict[str, object]:
+    """The row of ``transcripts`` for ``variant_id`` on NM_999901.1, which lists ``consequences`` in this order."""
+    return _on_refseq(pos=int(variant_id.split('-')[1]), variant_id=variant_id, consequences=list(consequences))
+
+
+def test_the_helpers_consequence_terms_are_those_the_evidence_service_reads_of_vep() -> None:
+    """The helper cannot import the service. A term that only one of the two knew would be drawn by one alone."""
+    assert candidate_diagnoses._MAP_CONSEQUENCES == vep_upstream.MOLECULAR_CONSEQUENCES
+
+
+def test_a_diagnosis_has_the_map_of_its_variants_transcript_with_the_variant_as_the_tables_state_it(
+    session: _Session,
+) -> None:
+    session.put_set(
+        [
+            _on_the_mane_select(
+                'chr2-1234567-C-T',
+                'NC_000002.12:g.1234567C>T',
+                mane_select_transcript_id='NM_999901.1',
+                mane_select_hgvsc='NM_999901.1:c.401C>T',
+            )
+        ],
+        transcripts=[_listing('chr2-1234567-C-T', 'missense_variant')],
+    )
+    transcripts = _Transcripts([_exon_table('NM_999901.1', exons=[(1234001, 1235000)], chromosome='NC_000002.12')])
+    record = _record(_diagnosis(_snv(1234567, ref='C', alt='T'), hgnc_id='HGNC:99901'))
+
+    facts = _gene_facts(session.fill(record, transcripts=transcripts))
+
+    drawn = facts.transcript_map
+    assert (_map_gap(facts)[1], drawn.transcript.accession, list(drawn.tracks), transcripts.asked) == (
+        [],
+        'NM_999901.1',
+        [
+            Map.Track(
+                label='Candidate variants',
+                variants=Map.Variants(
+                    items=[
+                        Map.Variant(
+                            label='c.401C>T',
+                            genomic=evidence_pb2.GenomicSpan(start=1234567, end=1234567),
+                            consequence=evidence_pb2.MOLECULAR_CONSEQUENCE_MISSENSE_VARIANT,
+                        )
+                    ],
+                    spec=Map.CustomSpec(method=_MAP_METHOD),
+                ),
+            )
+        ],
+        ['NM_999901.1'],
+    )
+
+
+@pytest.mark.parametrize(
+    ('ref', 'alt', 'span'),
+    [
+        pytest.param('C', 'T', (1234567, 1234567), id='one base for another'),
+        pytest.param('CAGT', 'C', (1234567, 1234570), id='a deletion, with the base before it'),
+        pytest.param('C', 'CAGT', (1234567, 1234567), id='an insertion, at the base before it'),
+    ],
+)
+def test_a_variant_is_on_the_map_at_the_bases_from_its_position_to_the_end_of_its_reference_allele(
+    session: _Session, ref: str, alt: str, span: tuple[int, int]
+) -> None:
+    session.put_set(
+        [_on_the_mane_select(f'chr2-1234567-{ref}-{alt}', 'NC_000002.12:g.1234567')],
+        transcripts=[_listing(f'chr2-1234567-{ref}-{alt}', 'missense_variant')],
+    )
+    transcripts = _Transcripts([_exon_table(exons=[(1234001, 1235000)], chromosome='NC_000002.12')])
+    record = _record(_diagnosis(_snv(1234567, ref=ref, alt=alt), hgnc_id='HGNC:99901'))
+
+    facts = _gene_facts(session.fill(record, transcripts=transcripts))
+
+    assert [(start, end) for _, start, end in _on_the_map(facts)] == [span]
+
+
+@pytest.mark.parametrize(
+    ('terms', 'drawn_as'),
+    [
+        pytest.param(
+            ['splice_donor_variant', 'intron_variant'],
+            evidence_pb2.MOLECULAR_CONSEQUENCE_SPLICE_DONOR_VARIANT,
+            id='two terms',
+        ),
+        pytest.param(['5_prime_UTR_variant'], evidence_pb2.MOLECULAR_CONSEQUENCE_FIVE_PRIME_UTR_VARIANT, id='one term'),
+        pytest.param(
+            ['intron_variant', 'splice_region_variant', 'a_term_that_no_map_draws'],
+            evidence_pb2.MOLECULAR_CONSEQUENCE_INTRON_VARIANT,
+            id='three terms, the last of them none that a map draws',
+        ),
+    ],
+)
+def test_a_variant_on_the_map_has_the_first_of_the_consequence_terms_that_its_annotation_states(
+    session: _Session, terms: list[str], drawn_as: evidence_pb2.MolecularConsequence
+) -> None:
+    session.put_set(
+        [_on_the_mane_select('chr2-1234567-C-T', _GENOMIC)], transcripts=[_listing('chr2-1234567-C-T', *terms)]
+    )
+    record = _record(_diagnosis(_snv(), hgnc_id='HGNC:99901'))
+
+    filled = session.fill(record, transcripts=_Transcripts([_exon_table()]))
+
+    [track] = _gene_facts(filled).transcript_map.tracks
+    assert (
+        list(_facts(filled).annotation.consequences),
+        [variant.consequence for variant in track.variants.items],
+    ) == (terms, [drawn_as])
+
+
+def test_a_variant_whose_annotation_states_no_coding_name_is_labelled_with_its_protein_name(
+    session: _Session,
+) -> None:
+    session.put_set(
+        [
+            _on_the_mane_select(
+                'chr2-1234567-C-T', _GENOMIC, mane_select_hgvsc=None, mane_select_hgvsp='NP_999901.1:p.(Ser134Leu)'
+            )
+        ],
+        transcripts=[_listing('chr2-1234567-C-T', 'missense_variant')],
+    )
+    record = _record(_diagnosis(_snv(), hgnc_id='HGNC:99901'))
+
+    facts = _gene_facts(session.fill(record, transcripts=_Transcripts([_exon_table()])))
+
+    assert [label for label, _, _ in _on_the_map(facts)] == ['p.(Ser134Leu)']
+
+
+def test_the_map_of_a_diagnosis_holds_each_of_its_sequence_variants_and_no_variant_of_another_diagnosis(
+    session: _Session,
+) -> None:
+    session.put_set(
+        [
+            _on_the_mane_select(
+                'chr2-1234100-A-G', 'NC_000002.12:g.1234100A>G', mane_select_hgvsc='NM_999901.1:c.100A>G'
+            ),
+            _on_the_mane_select(
+                'chr2-1234200-T-C', 'NC_000002.12:g.1234200T>C', mane_select_hgvsc='NM_999901.1:c.200T>C'
+            ),
+            _on_the_mane_select(
+                'chr2-1234300-G-A', 'NC_000002.12:g.1234300G>A', mane_select_hgvsc='NM_999901.1:c.300G>A'
+            ),
+        ],
+        transcripts=[
+            _listing('chr2-1234100-A-G', 'missense_variant'),
+            _listing('chr2-1234200-T-C', 'missense_variant'),
+            _listing('chr2-1234300-G-A', 'missense_variant'),
+        ],
+    )
+    transcripts = _Transcripts([_exon_table(exons=[(1234001, 1235000)], chromosome='NC_000002.12')])
+    recessive = _diagnosis(
+        _snv(1234100, ref='A', alt='G'),
+        _snv(1234200, ref='T', alt='C'),
+        hgnc_id='HGNC:99901',
+        disease='Invented syndrome 1',
+        inheritance=Record.CandidateDiagnosis.INHERITANCE_AUTOSOMAL_RECESSIVE,
+        phase=Phase.PHASE_TRANS,
+    )
+    dominant = _diagnosis(_snv(1234300, ref='G', alt='A'), hgnc_id='HGNC:99901', disease='Invented syndrome 2')
+
+    filled = session.fill(_record(recessive, dominant), transcripts=transcripts)
+
+    assert (
+        [_on_the_map(entry.diagnoses[0].gene_facts) for entry in filled.ranked],
+        transcripts.asked,
+    ) == (
+        [[('c.100A>G', 1234100, 1234100), ('c.200T>C', 1234200, 1234200)], [('c.300G>A', 1234300, 1234300)]],
+        ['NM_999901.1'],
+    )
+
+
+def test_a_first_consequence_that_is_no_term_a_map_draws_is_a_line_and_no_map_and_the_exon_table_is_not_asked_for(
+    session: _Session,
+) -> None:
+    session.put_set(
+        [_on_the_mane_select('chr2-1234567-C-T', _GENOMIC)],
+        transcripts=[_listing('chr2-1234567-C-T', 'missense_variant&intron_variant', 'intron_variant')],
+    )
+    transcripts = _Transcripts([_exon_table()])
+    record = _record(_diagnosis(_snv(), hgnc_id='HGNC:99901'))
+
+    facts = _gene_facts(session.fill(record, transcripts=transcripts))
+
+    assert (_map_gap(facts), transcripts.asked) == (
+        (
+            False,
+            [
+                "No map is drawn: the first consequence term that the family's tables state of chr2:1234567 C>T on "
+                "NM_999901.1 is 'missense_variant&intron_variant', which is none of the consequence terms that a "
+                'map has a colour for.'
+            ],
+        ),
+        [],
+    )
+
+
+def test_a_variant_whose_annotation_holds_no_consequence_term_leaves_its_diagnosis_without_a_map(
+    session: _Session,
+) -> None:
+    """``variants`` states one term for the MANE Select transcript, which the annotation does not hold."""
+    session.put_set(
+        [_on_the_mane_select('chr2-1234567-C-T', _GENOMIC, mane_select_consequence='missense_variant')], transcripts=[]
+    )
+    record = _record(_diagnosis(_snv(), hgnc_id='HGNC:99901'))
+
+    facts = _gene_facts(session.fill(record, transcripts=_Transcripts([_exon_table()])))
+
+    assert _map_gap(facts) == (
+        False,
+        [
+            'No map is drawn: the annotation of chr2:1234567 C>T holds no consequence term on NM_999901.1, and a '
+            'map draws a variant in the colour of one.'
+        ],
+    )
+
+
+def test_a_variant_whose_annotation_states_no_name_on_its_transcript_leaves_its_diagnosis_without_a_map(
+    session: _Session,
+) -> None:
+    session.put_set(
+        [_on_the_mane_select('chr2-1234567-C-T', _GENOMIC, mane_select_hgvsc=None, mane_select_hgvsp=None)],
+        transcripts=[_listing('chr2-1234567-C-T', 'missense_variant')],
+    )
+    record = _record(_diagnosis(_snv(), hgnc_id='HGNC:99901'))
+
+    facts = _gene_facts(session.fill(record, transcripts=_Transcripts([_exon_table()])))
+
+    assert _map_gap(facts) == (
+        False,
+        ["No map is drawn: the family's tables state no name of chr2:1234567 C>T on NM_999901.1 to label it with."],
+    )
+
+
+def test_a_name_longer_than_a_label_of_a_map_leaves_the_diagnosis_without_a_map(session: _Session) -> None:
+    inserted = 'ACGT' * 50
+    session.put_set(
+        [_on_the_mane_select('chr2-1234567-C-T', _GENOMIC, mane_select_hgvsc=f'NM_999901.1:c.401_402ins{inserted}')],
+        transcripts=[_listing('chr2-1234567-C-T', 'missense_variant')],
+    )
+    record = _record(_diagnosis(_snv(), hgnc_id='HGNC:99901'))
+
+    facts = _gene_facts(session.fill(record, transcripts=_Transcripts([_exon_table()])))
+
+    assert _map_gap(facts) == (
+        False,
+        [
+            "No map is drawn: the name that the family's tables state of chr2:1234567 C>T on NM_999901.1 has 212 "
+            'characters without its accession, and a label of a map holds 200.'
+        ],
+    )
+
+
+def test_variants_of_a_diagnosis_that_are_annotated_on_two_transcripts_have_no_map_and_no_exon_table_is_asked_for(
+    session: _Session,
+) -> None:
+    session.put_set(
+        [
+            _missense_row(),
+            {**_row('chr2-1234600-T-C'), 'hgvsg': 'NC_000002.12:g.1234600T>C', 'genes': [_gene(99901, 'TSTA')]},
+        ],
+        transcripts=[
+            _listing('chr2-1234567-C-T', 'missense_variant'),
+            {
+                **_on_transcript('NM_999902.3', source='RefSeq', consequences=['intron_variant']),
+                'pos': 1234600,
+                'variant_id': 'chr2-1234600-T-C',
+            },
+        ],
+    )
+    transcripts = _Transcripts([_exon_table('NM_999901.1'), _exon_table('NM_999902.3')])
+    on_another = _snv(1234600, ref='T', alt='C')
+    on_another.transcript.CopyFrom(Record.TranscriptChoice(accession='NM_999902.3', reason='An invented reason.'))
+    recessive = _diagnosis(
+        _snv(),
+        on_another,
+        hgnc_id='HGNC:99901',
+        inheritance=Record.CandidateDiagnosis.INHERITANCE_AUTOSOMAL_RECESSIVE,
+        phase=Phase.PHASE_TRANS,
+    )
+
+    facts = _gene_facts(session.fill(_record(recessive), transcripts=transcripts))
+
+    assert (_map_gap(facts), transcripts.asked) == (
+        (
+            False,
+            [
+                "No map is drawn: the diagnosis's variants are annotated on 2 transcripts (NM_999901.1, NM_999902.3), "
+                'and a map is of one transcript.'
+            ],
+        ),
+        [],
+    )
+
+
+def test_a_variant_that_is_annotated_on_an_ensembl_transcript_leaves_its_diagnosis_without_a_map(
+    session: _Session,
+) -> None:
+    session.put_set(
+        [_missense_row()],
+        transcripts=[_on_transcript('ENST00000999911.3', source='Ensembl', consequences=['missense_variant'])],
+    )
+    transcripts = _Transcripts([_exon_table()])
+    record = _record(_diagnosis(_naming('ENST00000999911.3'), hgnc_id='HGNC:99901'))
+
+    facts = _gene_facts(session.fill(record, transcripts=transcripts))
+
+    assert (_map_gap(facts), transcripts.asked) == (
+        (
+            False,
+            [
+                "No map is drawn: the diagnosis's variants are annotated on ENST00000999911.3, and a map is drawn on "
+                'a RefSeq transcript whose accession starts with NM_.'
+            ],
+        ),
+        [],
+    )
+
+
+def test_a_variant_without_a_row_leaves_its_diagnosis_without_a_map_of_its_other_variant(session: _Session) -> None:
+    session.put_set([_missense_row()], transcripts=[_listing('chr2-1234567-C-T', 'missense_variant')])
+    recessive = _diagnosis(
+        _snv(),
+        _snv(1234600, ref='T', alt='C'),
+        hgnc_id='HGNC:99901',
+        inheritance=Record.CandidateDiagnosis.INHERITANCE_AUTOSOMAL_RECESSIVE,
+        phase=Phase.PHASE_TRANS,
+    )
+
+    facts = _gene_facts(session.fill(_record(recessive), transcripts=_Transcripts([_exon_table()])))
+
+    assert _map_gap(facts) == (
+        False,
+        [
+            'No map is drawn: the facts of chr2:1234600 T>C hold no annotation on a transcript of HGNC:99901, and '
+            'the line on its annotation says why.'
+        ],
+    )
+
+
+def test_a_transcript_that_the_release_does_not_hold_is_a_line_with_the_rpc_and_its_answer(session: _Session) -> None:
+    session.put_set([_missense_row()], transcripts=[_listing('chr2-1234567-C-T', 'missense_variant')])
+    holding_another = _Transcripts([_exon_table('NM_999902.3')])
+    record = _record(_diagnosis(_snv(), hgnc_id='HGNC:99901'))
+
+    facts = _gene_facts(session.fill(record, transcripts=holding_another))
+
+    has_map, [reason] = _map_gap(facts)
+    assert not has_map
+    assert reason.startswith(
+        'No map is drawn: Transcript.GetStructureFromRelease answered NOT_FOUND about NM_999901.1: '
+    )
+
+
+class _TranscriptsOfARelease(_Transcripts):
+    """A backend that answers, as a release does, that it places a transcript on no chromosome."""
+
+    @override
+    async def get_structure_from_release(
+        self, request: transcript_pb2.GetStructureRequest
+    ) -> transcript_pb2.GetStructureResponse:
+        raise errors.NotServedError(f'a scripted answer that the release places {request.transcript} nowhere')
+
+
+def test_a_transcript_that_the_release_cannot_serve_is_a_line_with_the_services_words(session: _Session) -> None:
+    session.put_set([_missense_row()], transcripts=[_listing('chr2-1234567-C-T', 'missense_variant')])
+    record = _record(_diagnosis(_snv(), hgnc_id='HGNC:99901'))
+
+    facts = _gene_facts(session.fill(record, transcripts=_TranscriptsOfARelease()))
+
+    has_map, [reason] = _map_gap(facts)
+    assert not has_map
+    assert reason.startswith(
+        'No map is drawn: Transcript.GetStructureFromRelease answered FAILED_PRECONDITION about NM_999901.1: '
+    )
+    assert 'a scripted answer that the release places NM_999901.1 nowhere' in reason
+
+
+def test_an_exon_table_with_a_value_that_a_map_has_no_form_for_stops_the_fill_with_the_rpc_named(
+    session: _Session,
+) -> None:
+    """A gene symbol of 65 characters, where a map takes 64."""
+    session.put_set([_missense_row()], transcripts=[_listing('chr2-1234567-C-T', 'missense_variant')])
+    table = _exon_table()
+    table.gene = 'T' * 65
+    record = _record(_diagnosis(_snv(), hgnc_id='HGNC:99901'))
+
+    with pytest.raises(
+        candidate_diagnoses.ServiceError,
+        match=(
+            r"^Transcript\.GetStructureFromRelease's answer states a value of NM_999901\.1 that the transcript map "
+            r'of HGNC:99901 has no form for: '
+        ),
+    ):
+        session.fill(record, transcripts=_Transcripts([table]))
+
+
+def test_a_variant_that_the_tables_state_on_another_sequence_than_the_transcripts_has_no_map(
+    session: _Session,
+) -> None:
+    session.put_set(
+        [_missense_row(hgvsg='NC_000002.12:g.1234567C>T')],
+        transcripts=[_listing('chr2-1234567-C-T', 'missense_variant')],
+    )
+    on_another_sequence = _Transcripts([_exon_table(chromosome='NC_000099.1')])
+    record = _record(_diagnosis(_snv(), hgnc_id='HGNC:99901'))
+
+    facts = _gene_facts(session.fill(record, transcripts=on_another_sequence))
+
+    assert _map_gap(facts) == (
+        False,
+        [
+            "No map is drawn: the family's tables state chr2:1234567 C>T as NC_000002.12:g.1234567C>T, and the "
+            'reference release aligns NM_999901.1 to NC_000099.1.'
+        ],
+    )
+
+
+def test_a_variant_whose_row_states_no_genomic_name_leaves_its_diagnosis_without_a_map(session: _Session) -> None:
+    session.put_set([_missense_row(hgvsg=None)], transcripts=[_listing('chr2-1234567-C-T', 'missense_variant')])
+    record = _record(_diagnosis(_snv(), hgnc_id='HGNC:99901'))
+
+    facts = _gene_facts(session.fill(record, transcripts=_Transcripts([_exon_table()])))
+
+    assert _map_gap(facts) == (
+        False,
+        [
+            "No map is drawn: the family's tables state no genomic HGVS name of chr2:1234567 C>T, so nothing states "
+            'the reference sequence that its position is on.'
+        ],
+    )
+
+
+def test_a_variant_that_lies_outside_its_transcript_on_the_chromosome_leaves_its_diagnosis_without_a_map(
+    session: _Session,
+) -> None:
+    session.put_set([_missense_row()], transcripts=[_listing('chr2-1234567-C-T', 'missense_variant')])
+    downstream = _Transcripts([_exon_table(exons=[(1240001, 1240500), (1241001, 1241600)])])
+    record = _record(_diagnosis(_snv(1234567), hgnc_id='HGNC:99901'))
+
+    facts = _gene_facts(session.fill(record, transcripts=downstream))
+
+    assert _map_gap(facts) == (
+        False,
+        [
+            'No map is drawn: chr2:1234567 C>T lies outside NM_999901.1, which the reference release aligns to the '
+            'bases 1240001 to 1241600 of NC_000002.12.'
+        ],
+    )
+
+
+def test_a_diagnosis_whose_only_variant_is_structural_has_no_map(session: _Session) -> None:
+    session.put_set(sv=[])
+
+    facts = _gene_facts(session.fill(_record(_diagnosis(_deletion(), hgnc_id='HGNC:99901'))))
+
+    assert _map_gap(facts) == (
+        False,
+        [
+            'No map is drawn: the diagnosis holds no sequence variant, and no source of this block covers a '
+            'structural variant.'
+        ],
+    )
+
+
+def test_a_diagnosis_whose_only_variant_is_a_uniparental_disomy_has_no_map(session: _Session) -> None:
+    session.put_set()
+    imprinted = _diagnosis(_disomy(), hgnc_id='HGNC:99901', inheritance=Record.CandidateDiagnosis.INHERITANCE_IMPRINTED)
+
+    facts = _gene_facts(session.fill(_record(imprinted)))
+
+    assert _map_gap(facts) == (
+        False,
+        [
+            'No map is drawn: the diagnosis holds no sequence variant, and no source of this block covers a '
+            'uniparental disomy.'
+        ],
+    )
+
+
+def test_a_structural_variant_beside_a_sequence_variant_is_left_off_the_map_with_a_line(session: _Session) -> None:
+    session.put_set([_missense_row()], transcripts=[_listing('chr2-1234567-C-T', 'missense_variant')], sv=[])
+    recessive = _diagnosis(
+        _snv(),
+        _deletion(),
+        hgnc_id='HGNC:99901',
+        inheritance=Record.CandidateDiagnosis.INHERITANCE_AUTOSOMAL_RECESSIVE,
+        phase=Phase.PHASE_UNKNOWN,
+    )
+
+    facts = _gene_facts(session.fill(_record(recessive), transcripts=_Transcripts([_exon_table()])))
+
+    assert (_on_the_map(facts), _map_gap(facts)[1]) == (
+        [('c.401C>T', 1234567, 1234567)],
+        ['The map lacks chr10:5000001 N><DEL> to 5012000: no source of this block covers a structural variant.'],
+    )
+
+
+def test_an_exon_table_without_an_alignment_stops_the_fill_with_the_rpc_named(session: _Session) -> None:
+    session.put_set([_missense_row()], transcripts=[_listing('chr2-1234567-C-T', 'missense_variant')])
+    table = _exon_table()
+    table.exons[0].ClearField('blocks')
+    record = _record(_diagnosis(_snv(), hgnc_id='HGNC:99901'))
+
+    with pytest.raises(
+        candidate_diagnoses.ServiceError,
+        match=r"^Transcript\.GetStructureFromRelease's answer for NM_999901\.1 breaks the rpc's contract: ",
+    ):
+        session.fill(record, transcripts=_Transcripts([table]))
+
+
+def test_a_map_with_a_rule_that_cannot_be_evaluated_stops_the_fill_and_is_no_line_of_the_record(
+    session: _Session,
+) -> None:
+    """An exon aligned in 10,001 runs: the rule that walks an exon's runs ends at its 10,000th step."""
+    session.put_set([_missense_row()], transcripts=[_listing('chr2-1234567-C-T', 'missense_variant')])
+    table = _exon_table(exons=[(1220001, 1260004)])
+    del table.exons[0].blocks[:]
+    for run in range(10_001):
+        table.exons[0].blocks.add(transcript_start=1 + 4 * run, genomic_start=1220001 + 4 * run, length=2)
+    record = _record(_diagnosis(_snv(), hgnc_id='HGNC:99901'))
+
+    with pytest.raises(protovalidate.EvaluationError):
+        session.fill(record, transcripts=_Transcripts([table]))
+
+
+def test_a_deletion_in_an_intron_of_a_minus_strand_transcript_of_363_exons_is_on_the_map_under_the_tables_name(
+    session: _Session,
+) -> None:
+    """Four bases of a repeat in the intron before exon 130, which starts at n.15481 and ends at g.771000.
+
+    The tables name the deletion by the copy of the repeat that lies last along the transcript, and its row starts
+    at the base before that copy on the chromosome. The repeat's last copy on the chromosome lies four bases
+    further from the exon, which is where the tables' genomic name places it.
+    """
+    session.put_set(
+        [
+            _on_the_mane_select(
+                'chr2-771016-CAAAA-C',
+                'NC_000002.12:g.771021_771024del',
+                mane_select_transcript_id='NM_999901.1',
+                mane_select_hgvsc='NM_999901.1:c.15481-20_15481-17del',
+                mane_select_hgvsp=None,
+            )
+        ],
+        transcripts=[_listing('chr2-771016-CAAAA-C', 'intron_variant')],
+    )
+    every_thousand_bases = [(900_000 - 1000 * before - 119, 900_000 - 1000 * before) for before in range(363)]
+    transcripts = _Transcripts(
+        [_exon_table('NM_999901.1', exons=every_thousand_bases, strand=-1, chromosome='NC_000002.12')]
+    )
+    gene_disease = _GeneDisease({'HGNC:99901': _gene_answer('TSTA', [])})
+    record = _record(_diagnosis(_snv(771016, ref='CAAAA', alt='C'), hgnc_id='HGNC:99901'))
+
+    facts = _gene_facts(session.fill(record, gene_disease=gene_disease, transcripts=transcripts))
+
+    drawn = facts.transcript_map.transcript
+    assert (_map_gap(facts)[1], len(drawn.exons), drawn.strand, _on_the_map(facts)) == (
+        [],
+        363,
+        -1,
+        [('c.15481-20_15481-17del', 771016, 771020)],
+    )
+    # The hatch of these tests serves no other rpc than these two, so a call of another would have failed the fill.
+    assert (transcripts.asked, gene_disease.asked) == (['NM_999901.1'], ['HGNC:99901'])
+
+
+def test_no_exon_table_is_asked_for_once_the_time_for_the_maps_has_passed_and_the_gene_is_still_asked_about(
+    session: _Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(candidate_diagnoses, 'TRANSCRIPT_MAP_LOOKUPS_BUDGET_S', 0.0)
+    session.put_set([_missense_row()], transcripts=[_listing('chr2-1234567-C-T', 'missense_variant')])
+    gene_disease = _GeneDisease({'HGNC:99901': _gene_answer('TSTA', [])})
+    transcripts = _Transcripts([_exon_table()])
+    record = _record(_diagnosis(_snv(), hgnc_id='HGNC:99901'))
+
+    filled = session.fill(record, gene_disease=gene_disease, transcripts=transcripts)
+
+    assert (_map_gap(_gene_facts(filled)), transcripts.asked, gene_disease.asked) == (
+        (
+            False,
+            [
+                'No map is drawn: Transcript.GetStructureFromRelease was not asked, because the 0 seconds that the '
+                '`Transcript.GetStructureFromRelease` calls of one `fill` have between them had passed.'
+            ],
+        ),
+        [],
+        ['HGNC:99901'],
+    )
+
+
+class _TranscriptsThatDoNotAnswer(_Transcripts):
+    """Holds every exon table back until the test releases it, after as many failures as the test scripts.
+
+    Attributes:
+        released: Set by the test once ``fill`` has returned.
+    """
+
+    def __init__(self, *, failures_first: int = 0) -> None:
+        super().__init__()
+        self.released = threading.Event()
+        self._failures_left = failures_first
+
+    @override
+    async def get_structure_from_release(
+        self, request: transcript_pb2.GetStructureRequest
+    ) -> transcript_pb2.GetStructureResponse:
+        if self._failures_left:
+            self._failures_left -= 1
+            raise RuntimeError('a scripted fault')
+        await asyncio.to_thread(self.released.wait, 30)
+        return await super().get_structure_from_release(request)
+
+
+def test_an_exon_table_that_does_not_arrive_is_a_line_that_names_the_rpc_and_the_time_limit_as_the_helpers_own(
+    session: _Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(candidate_diagnoses, 'TRANSCRIPT_MAP_LOOKUPS_BUDGET_S', 1.0)
+    session.put_set([_missense_row()], transcripts=[_listing('chr2-1234567-C-T', 'missense_variant')])
+    transcripts = _TranscriptsThatDoNotAnswer()
+    record = _record(_diagnosis(_snv(), hgnc_id='HGNC:99901'))
+
+    with session.serving(transcripts=transcripts):
+        try:
+            filled = candidate_diagnoses.fill(record)
+        finally:
+            transcripts.released.set()
+
+    has_map, [reason] = _map_gap(_gene_facts(filled))
+    assert not has_map
+    assert re.fullmatch(
+        r'No map is drawn: Transcript\.GetStructureFromRelease gave no answer within \d\.\d seconds, the time limit '
+        r'that `fill` itself set for the call\.',
+        reason,
+    )
+
+
+def test_a_time_limit_that_ends_a_second_attempt_is_a_line_that_also_states_the_status_of_the_first(
+    session: _Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The retry waits a second after the first failure, so the maps get more than that."""
+    monkeypatch.setattr(candidate_diagnoses, 'TRANSCRIPT_MAP_LOOKUPS_BUDGET_S', 2.5)
+    session.put_set([_missense_row()], transcripts=[_listing('chr2-1234567-C-T', 'missense_variant')])
+    transcripts = _TranscriptsThatDoNotAnswer(failures_first=1)
+    record = _record(_diagnosis(_snv(), hgnc_id='HGNC:99901'))
+
+    with session.serving(transcripts=transcripts):
+        try:
+            filled = candidate_diagnoses.fill(record)
+        finally:
+            transcripts.released.set()
+
+    _, [reason] = _map_gap(_gene_facts(filled))
+    assert re.fullmatch(
+        r'No map is drawn: Transcript\.GetStructureFromRelease gave no answer within \d\.\d seconds, the time limit '
+        r'that `fill` itself set for the call\. An earlier attempt of the call had failed with UNKNOWN\.',
+        reason,
+    )
+
+
+class _TranscriptsUnavailableAndThenOutOfTime(_Transcripts):
+    """Reports the first request for an exon table as UNAVAILABLE and every later one as DEADLINE_EXCEEDED."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._failed_once = False
+
+    @override
+    async def get_structure_from_release(
+        self, request: transcript_pb2.GetStructureRequest
+    ) -> transcript_pb2.GetStructureResponse:
+        if self._failed_once:
+            raise TimeoutError(f'a scripted timeout for {request.transcript}')
+        self._failed_once = True
+        raise httpx2.ConnectError('refused', request=httpx2.Request('GET', 'https://an-invented-upstream.invalid/'))
+
+
+def test_a_deadline_of_the_services_after_a_failed_attempt_is_a_line_with_that_attempts_status_and_no_text_of_a_service(
+    session: _Session,
+) -> None:
+    session.put_set([_missense_row()], transcripts=[_listing('chr2-1234567-C-T', 'missense_variant')])
+    record = _record(_diagnosis(_snv(), hgnc_id='HGNC:99901'))
+
+    filled = session.fill(record, transcripts=_TranscriptsUnavailableAndThenOutOfTime())
+
+    _, [reason] = _map_gap(_gene_facts(filled))
+    assert re.fullmatch(
+        r'No map is drawn: Transcript\.GetStructureFromRelease failed with DEADLINE_EXCEEDED \d\.\d seconds after '
+        r'`fill` began the call, to which it had given \d\d\.\d seconds\. The time limit that ended it is the '
+        r"service's own\. An earlier attempt of the call had failed with UNAVAILABLE\.",
+        reason,
+    ), reason
+
+
+def test_the_words_of_an_earlier_attempt_are_printed_on_stderr_before_the_failure_that_ended_the_call(
+    session: _Session, capsys: pytest.CaptureFixture[str]
+) -> None:
+    session.put_set([_missense_row()], transcripts=[_listing('chr2-1234567-C-T', 'missense_variant')])
+    record = _record(_diagnosis(_snv(), hgnc_id='HGNC:99901'))
+
+    session.fill(record, transcripts=_TranscriptsUnavailableAndThenOutOfTime())
+
+    earlier, last = [line for line in _reported(capsys) if line.startswith('Transcript.GetStructureFromRelease failed')]
+    assert earlier == (
+        'Transcript.GetStructureFromRelease failed: UNAVAILABLE: GetStructureFromRelease: the connection to '
+        'an-invented-upstream.invalid failed (ConnectError); a failed connection is usually transient.'
+    )
+    assert last.startswith('Transcript.GetStructureFromRelease failed: DEADLINE_EXCEEDED: ')
+
+
+# 60 words of nine characters each: twice the 300 characters that a line of `gaps` once held.
+_MANY_WORDS = ' '.join(['scripted.'] * 60)
+
+
+class _TranscriptsOfAReleaseInManyWords(_Transcripts):
+    """A backend whose answer that it cannot serve a transcript is ``_MANY_WORDS``."""
+
+    @override
+    async def get_structure_from_release(
+        self, request: transcript_pb2.GetStructureRequest
+    ) -> transcript_pb2.GetStructureResponse:
+        raise errors.NotServedError(_MANY_WORDS)
+
+
+def test_the_words_of_a_service_are_written_whole_in_a_line_at_whatever_length(session: _Session) -> None:
+    session.put_set([_missense_row()], transcripts=[_listing('chr2-1234567-C-T', 'missense_variant')])
+    record = _record(_diagnosis(_snv(), hgnc_id='HGNC:99901'))
+
+    facts = _gene_facts(session.fill(record, transcripts=_TranscriptsOfAReleaseInManyWords()))
+
+    _, [reason] = _map_gap(facts)
+    assert reason == (
+        'No map is drawn: Transcript.GetStructureFromRelease answered FAILED_PRECONDITION about NM_999901.1: '
+        f'{_MANY_WORDS}'
+    )
+
+
+def test_with_a_cache_directory_a_refill_writes_the_same_map_and_asks_for_no_exon_table_again(
+    session: _Session, tmp_path: pathlib.Path
+) -> None:
+    session.put_set([_missense_row()], transcripts=[_listing('chr2-1234567-C-T', 'missense_variant')])
+    transcripts = _Transcripts([_exon_table()])
+    record = _record(_diagnosis(_snv(), hgnc_id='HGNC:99901'))
+    cache = tmp_path / 'cache'
+
+    with session.serving(transcripts=transcripts):
+        first = candidate_diagnoses.fill(record, cache_dir=cache)
+        second = candidate_diagnoses.fill(first, cache_dir=cache)
+
+    assert _gene_facts(first).HasField('transcript_map')
+    assert (second.SerializeToString(deterministic=True), transcripts.asked) == (
+        first.SerializeToString(deterministic=True),
+        ['NM_999901.1'],
+    )
+
+
+def test_the_gene_views_of_the_widget_browsers_examples_are_what_their_generator_writes() -> None:
+    """An example's gene view is the helper's map of the example's variants: after a change, the generator is rerun."""
+    written = candidate_gene_view_examples.written()
+
+    committed = {name: (candidate_gene_view_examples.DIRECTORY / name).read_text('utf-8') for name in written}
+    assert committed == written
 
 
 _ASSET = 'assets/candidates.binpb'

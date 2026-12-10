@@ -263,6 +263,11 @@ outline and add no sections. What the outline does not say:
   restructure or reword a reviewed checklist only when the work calls for it, and never reuse an id for another item.
   A merge that takes in the user's edits is refused: `git pull` rebases, and when the asset conflicts, resolve it
   with `update` and `git rebase --continue`.
+- **A transcript map** (`transcript_map_pb2.TranscriptMap`, schema `/usr/local/share/themis/widgets/transcript_map.proto`)
+  draws one RefSeq transcript's exons with labelled lanes of variants, genomic regions and protein regions. Build it
+  with `transcript_map.build` (`from themis.agent import transcript_map`; its docstring states the arguments and the
+  failures) rather than typing coordinates into the message: it fills every coordinate and consequence from the
+  reference release and VEP. Write the result with `widgets.write`.
 
 ## Review before you finish
 

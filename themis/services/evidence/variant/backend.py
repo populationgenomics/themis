@@ -5,6 +5,7 @@ from __future__ import annotations
 import abc
 import asyncio
 import itertools
+import json
 from collections.abc import Mapping, Sequence
 from typing import cast, override
 
@@ -13,45 +14,82 @@ import httpx2
 from themis.evidence.models import evidence_pb2
 from themis.rpc import variant_pb2
 from themis.services.evidence import errors, fixtures, hgvs, provenance
+from themis.services.evidence import release as release_mod
 from themis.services.evidence.upstreams import allele_registry, variant_validator, vep
+from themis.services.evidence.variant import locate as locate_mod
 
-_SECTION = 'normalize'
-SECTIONS = frozenset({_SECTION})
+_NORMALIZE_SECTION = 'normalize'
+_LOCATE_SECTION = 'locate'
+SECTIONS = frozenset({_NORMALIZE_SECTION, _LOCATE_SECTION})
 
 
 class VariantBackend(abc.ABC):
-    """The canonicalisation port: the seeded or resolved variant, or `errors.UnknownVariantError`."""
+    """The variant port: canonicalisation, and placing variants on a transcript."""
 
     @abc.abstractmethod
     async def normalize(self, request: variant_pb2.NormalizeRequest) -> variant_pb2.NormalizeResponse: ...
 
+    @abc.abstractmethod
+    async def locate(self, request: variant_pb2.LocateRequest) -> variant_pb2.LocateResponse: ...
+
+
+def locate_key(request: variant_pb2.LocateRequest) -> str:
+    """The fixture key for one Locate call: a JSON array of the target, the build, and each item as written.
+
+    JSON, since an HGVS expression or a VRS allele can hold any separator a joined string would use. An item is a
+    `[form, text]` pair, so an HGVS item and a VRS item of the same text are different keys.
+    """
+    items = [
+        [form, item.hgvs if form == 'hgvs' else item.vrs_allele_json]
+        for item in request.variants
+        if (form := item.WhichOneof('expression')) is not None
+    ]
+    return json.dumps([request.transcript, request.genome_build, items])
+
 
 class FixtureBackend(VariantBackend):
-    """In-memory backend answering from a seeded `{variant: normalized}` table."""
+    """In-memory backend answering from the seeded per-rpc tables."""
 
-    def __init__(self, normalize: Mapping[str, variant_pb2.NormalizeResponse]) -> None:
+    def __init__(
+        self,
+        normalize: Mapping[str, variant_pb2.NormalizeResponse],
+        locate: Mapping[str, variant_pb2.LocateResponse],
+    ) -> None:
         self._normalize = normalize
+        self._locate = locate
 
     @override
     async def normalize(self, request: variant_pb2.NormalizeRequest) -> variant_pb2.NormalizeResponse:
         return fixtures.lookup(self._normalize, request.variant, kind='variant')
 
+    @override
+    async def locate(self, request: variant_pb2.LocateRequest) -> variant_pb2.LocateResponse:
+        return fixtures.lookup(self._locate, locate_key(request), kind='locate')
+
 
 def fixture_backend_from_json(raw: str | None, *, var_name: str) -> FixtureBackend:
     """Build the offline backend from its fixture var, or `SystemExit`."""
     seeds = fixtures.sections_from_json(raw, var_name=var_name, sections=SECTIONS)
-    return FixtureBackend(fixtures.table(seeds, _SECTION, variant_pb2.NormalizeResponse, var_name=var_name))
+    return FixtureBackend(
+        fixtures.table(seeds, _NORMALIZE_SECTION, variant_pb2.NormalizeResponse, var_name=var_name),
+        fixtures.table(seeds, _LOCATE_SECTION, variant_pb2.LocateResponse, var_name=var_name),
+    )
 
 
 class LiveBackend(VariantBackend):
-    """The deployed backend, chaining the Allele Registry, VariantValidator and VEP.
+    """The deployed backend: Allele Registry, VariantValidator and VEP for Normalize; the release and VEP for Locate.
 
-    The VEP leg parses the whole annotation (`vep.parse_vep`), transcripts included, so an upstream
+    Normalize's VEP leg parses the whole annotation (`vep.parse_vep`), transcripts included, so an upstream
     shape change fails `Normalize` loudly rather than only the rpcs that read the transcripts.
     """
 
-    def __init__(self, http_client: httpx2.AsyncClient) -> None:
+    def __init__(self, http_client: httpx2.AsyncClient, release: release_mod.Release) -> None:
         self._http_client = http_client
+        self._release = release
+
+    @override
+    async def locate(self, request: variant_pb2.LocateRequest) -> variant_pb2.LocateResponse:
+        return await locate_mod.locate(request, self._release, self._http_client)
 
     @override
     async def normalize(self, request: variant_pb2.NormalizeRequest) -> variant_pb2.NormalizeResponse:

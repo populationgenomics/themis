@@ -57,6 +57,13 @@ class TranscriptStub:
     where a supplied position sits in it (exon or intron, and its distance to each boundary).
     See GetStructureResponse.
     """
+    GetStructureFromRelease: _grpc.UnaryUnaryMultiCallable[_transcript_pb2.GetStructureRequest, _transcript_pb2.GetStructureResponse]
+    """The same table from the pinned RefSeq release the evidence service holds, rather than a live
+    VariantValidator call: the answer for a given release never changes, and versions the release
+    has replaced are answered too. The positions Variant.Locate reports are on this table. Only the
+    builds whose release the service has opened are answered; any other fails with
+    FAILED_PRECONDITION. See GetStructureResponse.
+    """
     AssessExonRelevance: _grpc.UnaryUnaryMultiCallable[_transcript_pb2.AssessExonRelevanceRequest, _transcript_pb2.AssessExonRelevanceResponse]
     """GTEx + gnomAD pext/constraint + ClinVar density + VariantValidator (the exon table, and the
     gene's transcript inventory against the assessed exon) -> the exon axis of the mechanism x
@@ -70,6 +77,13 @@ class TranscriptAsyncStub(TranscriptStub):
     """VariantValidator transcript alignment: the exon table in genomic / n. / c. coordinates, plus
     where a supplied position sits in it (exon or intron, and its distance to each boundary).
     See GetStructureResponse.
+    """
+    GetStructureFromRelease: _aio.UnaryUnaryMultiCallable[_transcript_pb2.GetStructureRequest, _transcript_pb2.GetStructureResponse]  # type: ignore[assignment]
+    """The same table from the pinned RefSeq release the evidence service holds, rather than a live
+    VariantValidator call: the answer for a given release never changes, and versions the release
+    has replaced are answered too. The positions Variant.Locate reports are on this table. Only the
+    builds whose release the service has opened are answered; any other fails with
+    FAILED_PRECONDITION. See GetStructureResponse.
     """
     AssessExonRelevance: _aio.UnaryUnaryMultiCallable[_transcript_pb2.AssessExonRelevanceRequest, _transcript_pb2.AssessExonRelevanceResponse]  # type: ignore[assignment]
     """GTEx + gnomAD pext/constraint + ClinVar density + VariantValidator (the exon table, and the
@@ -87,6 +101,19 @@ class TranscriptServicer(metaclass=_abc_1.ABCMeta):
         """VariantValidator transcript alignment: the exon table in genomic / n. / c. coordinates, plus
         where a supplied position sits in it (exon or intron, and its distance to each boundary).
         See GetStructureResponse.
+        """
+
+    @_abc_1.abstractmethod
+    def GetStructureFromRelease(
+        self,
+        request: _transcript_pb2.GetStructureRequest,
+        context: _ServicerContext,
+    ) -> _typing.Union[_transcript_pb2.GetStructureResponse, _abc.Awaitable[_transcript_pb2.GetStructureResponse]]:
+        """The same table from the pinned RefSeq release the evidence service holds, rather than a live
+        VariantValidator call: the answer for a given release never changes, and versions the release
+        has replaced are answered too. The positions Variant.Locate reports are on this table. Only the
+        builds whose release the service has opened are answered; any other fails with
+        FAILED_PRECONDITION. See GetStructureResponse.
         """
 
     @_abc_1.abstractmethod

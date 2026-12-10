@@ -1,0 +1,36 @@
+LOCUS       NM_900001  270 bp    mRNA    linear   PRI 01-JAN-2000
+DEFINITION  synthetic test transcript.
+ACCESSION   NM_900001
+VERSION     NM_900001.2
+FEATURES             Location/Qualifiers
+     CDS             31..231
+                     /codon_start=1
+                     /protein_id="NP_900001.2"
+//
+LOCUS       NM_900002  270 bp    mRNA    linear   PRI 01-JAN-2000
+DEFINITION  synthetic test transcript.
+ACCESSION   NM_900002
+VERSION     NM_900002.1
+FEATURES             Location/Qualifiers
+     CDS             61..243
+                     /codon_start=1
+                     /protein_id="NP_900002.1"
+//
+LOCUS       NM_900011  130 bp    mRNA    linear   PRI 01-JAN-2000
+DEFINITION  synthetic test transcript.
+ACCESSION   NM_900011
+VERSION     NM_900011.1
+FEATURES             Location/Qualifiers
+     CDS             21..110
+                     /codon_start=1
+                     /protein_id="NP_900011.1"
+//
+LOCUS       NM_900012  130 bp    mRNA    linear   PRI 01-JAN-2000
+DEFINITION  synthetic test transcript.
+ACCESSION   NM_900012
+VERSION     NM_900012.1
+FEATURES             Location/Qualifiers
+     CDS             21..110
+                     /codon_start=1
+                     /protein_id="NP_900012.1"
+//

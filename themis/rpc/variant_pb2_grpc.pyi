@@ -51,6 +51,11 @@ class VariantStub:
     """Canonicalise the variant, project transcripts, set the routing consequence — the join
     key every other interface's facts hang on. ClinGen Allele Registry + VariantValidator + VEP.
     """
+    Locate: _grpc.UnaryUnaryMultiCallable[_variant_pb2.LocateRequest, _variant_pb2.LocateResponse]
+    """weaver over the pinned RefSeq release + VEP: many variants placed on one transcript, each with
+    numeric genomic and residue coordinates and its consequence there, or a reason it could not be
+    placed. One bad item does not fail the call. See LocateResponse.
+    """
 
 @_typing.type_check_only
 class VariantAsyncStub(VariantStub):
@@ -58,6 +63,11 @@ class VariantAsyncStub(VariantStub):
     Normalize: _aio.UnaryUnaryMultiCallable[_variant_pb2.NormalizeRequest, _variant_pb2.NormalizeResponse]  # type: ignore[assignment]
     """Canonicalise the variant, project transcripts, set the routing consequence — the join
     key every other interface's facts hang on. ClinGen Allele Registry + VariantValidator + VEP.
+    """
+    Locate: _aio.UnaryUnaryMultiCallable[_variant_pb2.LocateRequest, _variant_pb2.LocateResponse]  # type: ignore[assignment]
+    """weaver over the pinned RefSeq release + VEP: many variants placed on one transcript, each with
+    numeric genomic and residue coordinates and its consequence there, or a reason it could not be
+    placed. One bad item does not fail the call. See LocateResponse.
     """
 
 class VariantServicer(metaclass=_abc_1.ABCMeta):
@@ -69,6 +79,17 @@ class VariantServicer(metaclass=_abc_1.ABCMeta):
     ) -> _typing.Union[_variant_pb2.NormalizeResponse, _abc.Awaitable[_variant_pb2.NormalizeResponse]]:
         """Canonicalise the variant, project transcripts, set the routing consequence — the join
         key every other interface's facts hang on. ClinGen Allele Registry + VariantValidator + VEP.
+        """
+
+    @_abc_1.abstractmethod
+    def Locate(
+        self,
+        request: _variant_pb2.LocateRequest,
+        context: _ServicerContext,
+    ) -> _typing.Union[_variant_pb2.LocateResponse, _abc.Awaitable[_variant_pb2.LocateResponse]]:
+        """weaver over the pinned RefSeq release + VEP: many variants placed on one transcript, each with
+        numeric genomic and residue coordinates and its consequence there, or a reason it could not be
+        placed. One bad item does not fail the call. See LocateResponse.
         """
 
 def add_VariantServicer_to_server(servicer: VariantServicer, server: _typing.Union[_grpc.Server, _aio.Server]) -> None: ...

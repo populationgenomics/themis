@@ -223,4 +223,10 @@ service Variant {
   rpc Normalize(NormalizeRequest) returns (NormalizeResponse) {
     option (themis.rpc.admits_caller) = CALLER_AGENT;
   }
+  // weaver over the pinned RefSeq release + VEP: many variants placed on one transcript, each with
+  // numeric genomic and residue coordinates and its consequence there, or a reason it could not be
+  // placed. One bad item does not fail the call. See LocateResponse.
+  rpc Locate(LocateRequest) returns (LocateResponse) {
+    option (themis.rpc.admits_caller) = CALLER_AGENT;
+  }
 }

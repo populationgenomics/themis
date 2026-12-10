@@ -54,6 +54,7 @@ _COLUMNS: Mapping[str, Mapping[str, str]] = {
         'revel': 'DOUBLE',
         'alphamissense_max': 'DOUBLE',
         'spliceai_max': 'DOUBLE',
+        'genomic_constraint_z': 'FLOAT',
         'clinvar_accession': 'VARCHAR',
         'clinvar_classification': 'VARCHAR',
         'clinvar_stars': 'TINYINT',
@@ -74,6 +75,9 @@ _COLUMNS: Mapping[str, Mapping[str, str]] = {
         'amino_acids': 'VARCHAR',
         'alphamissense_pathogenicity': 'DOUBLE',
         'alphamissense_is_isoform': 'BOOLEAN',
+        'mcr_oe': 'FLOAT',
+        'mcr_high_coverage': 'BOOLEAN',
+        'mpc': 'FLOAT',
     },
     'sv': {
         'chrom': 'VARCHAR',
@@ -82,6 +86,12 @@ _COLUMNS: Mapping[str, Mapping[str, str]] = {
         'sv_type': 'VARCHAR',
     },
 }
+# A file of each source that the helper's constraint values are joined from, under names of the fixture's own.
+JOINED_FILES = (
+    ('mcr', 'regional-missense.tsv'),
+    ('mpc', 'mpc.tsv.bgz'),
+    ('genomic_constraint', 'genomic-constraint.txt.gz'),
+)
 _MEMBER_COLUMN: Mapping[str, str] = {
     'variants': 'STRUCT(gt VARCHAR, carries BOOLEAN, zygosity VARCHAR, gq INTEGER, dp INTEGER, ad_alt INTEGER)',
     'sv': 'STRUCT(gt VARCHAR, carries BOOLEAN, zygosity VARCHAR, gq INTEGER)',
@@ -143,6 +153,7 @@ def manifest(
     tables: Sequence[str],
     source_versions: Sequence[tuple[str, str, str]] = (),
     gnomad_joint_archive: str = 'joint-archive.zip',
+    joined_files: Sequence[tuple[str, str]] = JOINED_FILES,
     omitted_columns: Sequence[str] = (),
     schema_version: str = TABLES_VERSION,
     not_sequenced: Sequence[str] = (),
@@ -155,6 +166,7 @@ def manifest(
         source_versions: The versions the annotation's run config pinned, each a source, an annotation type and
             a version.
         gnomad_joint_archive: The file name of the archive of gnomAD's joint values.
+        joined_files: The files that the run joined columns from, each a source and a file name.
         omitted_columns: The columns of ``variants`` that the run left out.
         schema_version: The tables' version.
         not_sequenced: The sample name of each member of the pedigree that has no column.
@@ -171,6 +183,7 @@ def manifest(
                 ]
             },
             'gnomad_joint': {'archive': gnomad_joint_archive},
+            'joined_files': [{'source': source, 'file': file} for source, file in joined_files],
             'omitted_columns': list(omitted_columns),
         }
     ).encode()

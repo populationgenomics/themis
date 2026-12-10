@@ -234,15 +234,28 @@ def test_a_gapped_exon_alignment_refuses_to_project_a_genomic_position() -> None
         _exon_entries(record)[25]['cigar'] = '100=1I1D81='
 
     result = _parsed(_mutated(gap), 'NM_001042492.3')
-    with pytest.raises(ValueError, match='not an ungapped match'):
+    with pytest.raises(errors.NotServedError, match='states no ungapped alignment'):
         transcript_structure.position_in_transcript(result, genomic_position=31232800)
     # The c. route reads the upstream's own transcript coordinates, so the gap does not affect it.
     assert transcript_structure.position_in_transcript(result, cds_position=3496).exon == 26
 
 
+def test_a_mismatch_in_an_exon_alignment_still_projects_a_genomic_position() -> None:
+    """A mismatch keeps base for base, so it projects as a whole-exon match does."""
+
+    def mismatch(record: _Record) -> None:
+        _exon_entries(record)[25]['cigar'] = '100=1X81='
+
+    matched = transcript_structure.position_in_transcript(_nf1(), genomic_position=31232800)
+    mismatched = transcript_structure.position_in_transcript(
+        _parsed(_mutated(mismatch), 'NM_001042492.3'), genomic_position=31232800
+    )
+    assert mismatched == matched
+
+
 @pytest.mark.parametrize(
     ('key', 'match'),
-    [('annotations', 'no annotations object'), ('length', 'length')],
+    [('annotations', 'no annotations object'), ('length', 'length'), ('translation', 'states no translation')],
 )
 def test_a_transcript_field_a_derived_answer_depends_on_is_required(key: str, match: str) -> None:
     """A swallowed MANE flag downgrades exon relevance to "Few"; a swallowed length breaks the tiling check."""

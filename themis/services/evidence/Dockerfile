@@ -25,6 +25,12 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --group evidence --python 3.13
 
 FROM base AS runtime
+# bagz's GCS plugin (hgvs-weaver-data's gcs extra) loads libcurl at import, and native libcurl looks for its CA
+# bundle at the RHEL path, which Debian does not populate.
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libcurl4 \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /etc/pki/tls/certs \
+    && ln -s /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt
 WORKDIR /app
 COPY --from=build /app/.venv /app/.venv
 # No backend is baked in: each interface requires its own backend selector (and, for a
@@ -42,6 +48,8 @@ COPY themis/evidence/models ./themis/evidence/models
 COPY buf ./buf
 COPY themis/common ./themis/common
 COPY themis/litcache ./themis/litcache
+# The pinned reference builds Variant.Locate and Transcript.GetStructureFromRelease open.
+COPY themis/reference ./themis/reference
 # The session client every interface but literature authorizes through. `themis.clients.id_token` is a
 # module of that namespace package, not a package, so it copies as a file.
 COPY themis/clients/auth ./themis/clients/auth
@@ -57,6 +65,8 @@ RUN python -m compileall -q -x /site-packages/ /app
 # Import the entrypoint at build time: a module the COPY set misses is otherwise only found when the
 # deployed revision crash-loops, since nothing else imports the image's own tree.
 RUN python -c 'import themis.services.evidence.__main__'
+# bagz only logs a plugin that fails to load, so a missing native library would surface as an unregistered gs://.
+RUN python -c 'import importlib.metadata as m; [e.load() for e in m.entry_points(group="bagz.plugins")]'
 # Serve unprivileged (defense-in-depth): the venv + copied trees are read-only at runtime.
 RUN useradd --system --uid 10001 app
 USER app

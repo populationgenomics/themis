@@ -16,8 +16,12 @@ The endpoint carries no version metadata of its own, so the service's ``/hello/`
 VariantValidator, VVDB, and VVTA alignment-database versions) is fetched alongside and stamped as
 ``dataset_versions``: an exon table is only reproducible against the alignment release it came from.
 
-Genomic<->transcript projection is linear within an exon, which holds only for an ungapped alignment.
-An exon whose cigar is anything but a whole-exon match raises rather than projecting through the gap.
+Genomic<->transcript projection runs through each exon's ungapped runs. This adapter reads a run from an ungapped
+cigar alone, so a position inside an exon whose cigar carries an insertion or a deletion is not projected.
+
+The table and the queries over it (`TranscriptStructureResult`, `exon`, `tiling`, `position_in_transcript`,
+`genomic_span_of_cds_range`) are not VariantValidator's alone: the pinned release's transcript bundles fill the same
+table (`themis/services/evidence/release.py`), so both structure rpcs answer through one derivation.
 """
 
 from __future__ import annotations
@@ -41,8 +45,8 @@ _TIMEOUT_SECONDS = 60.0
 _VERSION_KEYS = ('variantvalidator_version', 'vvdb_version', 'vvta_version')
 # The endpoint's two annotation sets, in the order an inventory reports them.
 _ANNOTATION_SETS = ('refseq', 'ensembl')
-# A whole-exon match, e.g. "182=". Anything else carries an alignment indel.
-_UNGAPPED_CIGAR = re.compile(r'\d+=')
+# Matches and mismatches only, e.g. "182=" or "90=1X91=". An I or a D is an alignment indel.
+_UNGAPPED_CIGAR = re.compile(r'(?:\d+[=X])+')
 
 
 @dataclasses.dataclass(frozen=True)
@@ -51,6 +55,7 @@ class TranscriptStructureResult:
 
     Attributes:
         transcript: The versioned RefSeq accession the table is for.
+        protein: The versioned RefSeq protein accession the transcript encodes.
         gene: The HGNC gene symbol.
         chromosome_accession: The RefSeq genomic accession the exon coordinates are on
             (e.g. ``NC_000017.11``).
@@ -61,10 +66,10 @@ class TranscriptStructureResult:
         cds_transcript_start: The n. position of ``c.1``.
         cds_transcript_end: The n. position of the termination codon's last base.
         exons: One `Exon` per exon, in transcript order.
-        exon_cigars: Exon number -> the alignment cigar. Only an ungapped exon projects a genomic
-            coordinate linearly onto the transcript, and a balanced indel pair leaves the two spans
-            the same length, so the cigar is what says whether it does.
-        raw: The VariantValidator transcript record verbatim, for the proto `Struct`.
+        exon_blocks: Exon number -> the exon's alignment as ungapped runs, which positions are projected
+            through. An exon absent from it has no ungapped alignment its source states.
+        raw: The record the table was read from, for the proto `Struct`: VariantValidator's transcript record
+            verbatim, or the release's transcript bundle.
         source: Provenance source label.
         dataset_versions: The VariantValidator, VVDB and VVTA versions behind the alignment, one
             element each.
@@ -72,6 +77,7 @@ class TranscriptStructureResult:
     """
 
     transcript: str
+    protein: str
     gene: str
     chromosome_accession: str
     strand: int
@@ -81,7 +87,7 @@ class TranscriptStructureResult:
     cds_transcript_start: int
     cds_transcript_end: int
     exons: list[transcript_pb2.Exon]
-    exon_cigars: Mapping[int, str]
+    exon_blocks: Mapping[int, Sequence[transcript_pb2.AlignedBlock]]
     raw: dict[str, object]
     source: str
     dataset_versions: tuple[str, ...]
@@ -100,17 +106,36 @@ def _int(entry: Mapping[str, object], key: str, *, context: str) -> int:
     return value
 
 
-def _exon(entry: Mapping[str, object], *, cds_start: int, cds_end: int) -> transcript_pb2.Exon:
-    transcript_start = _int(entry, 'transcript_start', context='exon')
-    transcript_end = _int(entry, 'transcript_end', context='exon')
-    genomic_start = _int(entry, 'genomic_start', context='exon')
-    genomic_end = _int(entry, 'genomic_end', context='exon')
+def exon(
+    *,
+    number: int,
+    genomic_start: int,
+    genomic_end: int,
+    transcript_start: int,
+    transcript_end: int,
+    cds_start: int,
+    cds_end: int,
+) -> transcript_pb2.Exon:
+    """One exon of the table, with its c. span, coding length and skip frame derived from the CDS bounds.
+
+    Args:
+        number: The exon's 1-based number in transcript order.
+        genomic_start: Its lowest genomic coordinate, 1-based.
+        genomic_end: Its highest, 1-based inclusive.
+        transcript_start: Its first n. position.
+        transcript_end: Its last n. position.
+        cds_start: The n. position of c.1.
+        cds_end: The n. position of the termination codon's last base.
+
+    Raises:
+        ValueError: If the genomic span descends.
+    """
     if genomic_end < genomic_start:
-        raise ValueError(f'VariantValidator exon span {genomic_start}-{genomic_end} descends')
+        raise ValueError(f'exon {number} genomic span {genomic_start}-{genomic_end} descends')
     coding_first = max(transcript_start, cds_start)
     coding_last = min(transcript_end, cds_end)
-    exon = transcript_pb2.Exon(
-        number=_int(entry, 'exon_number', context='exon'),
+    derived = transcript_pb2.Exon(
+        number=number,
         genomic_start=genomic_start,
         genomic_end=genomic_end,
         transcript_start=transcript_start,
@@ -118,11 +143,23 @@ def _exon(entry: Mapping[str, object], *, cds_start: int, cds_end: int) -> trans
         length=transcript_end - transcript_start + 1,
         coding_length=max(0, coding_last - coding_first + 1),
     )
-    exon.frame_shift_if_skipped = exon.coding_length % 3
-    if exon.coding_length:
-        exon.cds_start = coding_first - cds_start + 1
-        exon.cds_end = coding_last - cds_start + 1
-    return exon
+    derived.frame_shift_if_skipped = derived.coding_length % 3
+    if derived.coding_length:
+        derived.cds_start = coding_first - cds_start + 1
+        derived.cds_end = coding_last - cds_start + 1
+    return derived
+
+
+def _vv_exon(entry: Mapping[str, object], *, cds_start: int, cds_end: int) -> transcript_pb2.Exon:
+    return exon(
+        number=_int(entry, 'exon_number', context='exon'),
+        genomic_start=_int(entry, 'genomic_start', context='exon'),
+        genomic_end=_int(entry, 'genomic_end', context='exon'),
+        transcript_start=_int(entry, 'transcript_start', context='exon'),
+        transcript_end=_int(entry, 'transcript_end', context='exon'),
+        cds_start=cds_start,
+        cds_end=cds_end,
+    )
 
 
 def _entry(payload: object, transcript: str) -> Mapping[str, object]:
@@ -184,7 +221,7 @@ def _exon_entries(span: Mapping[str, object], transcript: str) -> list[Mapping[s
     return ordered
 
 
-def _tiling(exons: Sequence[transcript_pb2.Exon], transcript_length: int, transcript: str) -> list[transcript_pb2.Exon]:
+def tiling(exons: Sequence[transcript_pb2.Exon], transcript_length: int, transcript: str) -> list[transcript_pb2.Exon]:
     """The exon table, checked to tile the mature transcript exactly.
 
     Every derived answer assumes it: a c. position is located by exon n. span, the aberrant
@@ -212,6 +249,14 @@ def _cds_bounds(record: Mapping[str, object], transcript: str, transcript_length
     if not 1 <= start <= end <= transcript_length:
         raise ValueError(f'{transcript} CDS n.{start}-{end} is not inside the {transcript_length} nt transcript')
     return start, end
+
+
+def _protein(record: Mapping[str, object], transcript: str) -> str:
+    """The protein the record states the transcript translates to, required: residues are numbered on it."""
+    protein = record.get('translation')
+    if not isinstance(protein, str) or not protein:
+        raise ValueError(f'VariantValidator record for {transcript!r} states no translation: {protein!r}')
+    return protein
 
 
 def _mane_flags(record: Mapping[str, object], transcript: str) -> tuple[bool, bool]:
@@ -278,9 +323,10 @@ def parse_transcript_structure(
     cds_start, cds_end = _cds_bounds(record, transcript, transcript_length)
     mane_select, mane_plus_clinical = _mane_flags(record, transcript)
     entries = _exon_entries(span, transcript)
-    exons = [_exon(exon, cds_start=cds_start, cds_end=cds_end) for exon in entries]
+    exons = [_vv_exon(entry, cds_start=cds_start, cds_end=cds_end) for entry in entries]
     return TranscriptStructureResult(
         transcript=transcript,
+        protein=_protein(record, transcript),
         gene=_gene(entry, transcript),
         chromosome_accession=accession,
         strand=_strand(span, transcript),
@@ -289,11 +335,15 @@ def parse_transcript_structure(
         transcript_length=transcript_length,
         cds_transcript_start=cds_start,
         cds_transcript_end=cds_end,
-        exons=_tiling(exons, transcript_length, transcript),
-        exon_cigars={
-            _int(entry, 'exon_number', context='exon'): cigar
-            for entry in entries
-            if isinstance(cigar := entry.get('cigar'), str)
+        exons=tiling(exons, transcript_length, transcript),
+        exon_blocks={
+            e.number: [
+                transcript_pb2.AlignedBlock(
+                    transcript_start=e.transcript_start, genomic_start=e.genomic_start, length=e.length
+                )
+            ]
+            for e, entry in zip(exons, entries, strict=True)
+            if isinstance(cigar := entry.get('cigar'), str) and _UNGAPPED_CIGAR.fullmatch(cigar) is not None
         },
         raw=dict(record),
         source=_SOURCE,
@@ -346,23 +396,38 @@ def _exonic(
     return located
 
 
-def _transcript_position_of_genomic(result: TranscriptStructureResult, exon: transcript_pb2.Exon, genomic: int) -> int:
-    """Project a genomic coordinate inside `exon` onto its n. coordinate.
+def _blocks(result: TranscriptStructureResult, exon: transcript_pb2.Exon) -> Sequence[transcript_pb2.AlignedBlock]:
+    """The exon's ungapped runs.
 
     Raises:
-        ValueError: If the exon's alignment is gapped, so the projection is not linear. A balanced
-            indel pair leaves the two spans the same length, so the cigar is the check, not the
-            lengths.
+        errors.NotServedError: If the table holds none for it: its source states no cigar for the exon, or one with
+            an insertion or a deletion, which the table does not read.
     """
-    cigar = result.exon_cigars.get(exon.number)
-    if cigar is None or _UNGAPPED_CIGAR.fullmatch(cigar) is None:
-        raise ValueError(
-            f'{result.transcript} exon {exon.number} has cigar {cigar!r}, not an ungapped match; '
-            'a genomic position inside it does not project linearly onto the transcript'
+    blocks = result.exon_blocks.get(exon.number)
+    if blocks is None:
+        raise errors.NotServedError(
+            f'{result.source} states no ungapped alignment of {result.transcript} exon {exon.number}, so no position '
+            'inside it is projected'
         )
-    if result.strand == 1:
-        return exon.transcript_start + (genomic - exon.genomic_start)
-    return exon.transcript_start + (exon.genomic_end - genomic)
+    return blocks
+
+
+def _transcript_position_of_genomic(result: TranscriptStructureResult, exon: transcript_pb2.Exon, genomic: int) -> int:
+    """Project a genomic coordinate inside `exon` onto its n. coordinate, through the exon's runs.
+
+    Raises:
+        errors.NotServedError: If the table does not read the exon's runs, or the base lies between two of them: a
+            genome base the transcript lacks, which has no n. coordinate.
+    """
+    for block in _blocks(result, exon):
+        offset = genomic - block.genomic_start
+        if 0 <= offset < block.length:
+            # On the minus strand a run's first n. base is its highest genomic one.
+            return block.transcript_start + (offset if result.strand == 1 else block.length - 1 - offset)
+    raise errors.NotServedError(
+        f'genomic position {genomic} lies in exon {exon.number} of {result.transcript} but is a genome base the '
+        'transcript lacks (a deletion in its alignment), so it has no transcript position'
+    )
 
 
 def _intronic(result: TranscriptStructureResult, genomic: int) -> transcript_pb2.TranscriptPosition:
@@ -380,10 +445,10 @@ def _intronic(result: TranscriptStructureResult, genomic: int) -> transcript_pb2
             return transcript_pb2.TranscriptPosition(
                 intron=upstream.number, nt_from_intron_start=from_start, nt_to_intron_end=to_end
             )
-    span = (result.exons[0].genomic_start, result.exons[-1].genomic_end)
+    low = min(exon.genomic_start for exon in result.exons)
+    high = max(exon.genomic_end for exon in result.exons)
     raise errors.InvalidRequestError(
-        f'genomic position {genomic} is outside {result.transcript} on {result.chromosome_accession} '
-        f'({min(span)}-{max(span)})'
+        f'genomic position {genomic} is outside {result.transcript} on {result.chromosome_accession} ({low}-{high})'
     )
 
 
@@ -406,7 +471,8 @@ def position_in_transcript(
     Raises:
         errors.InvalidRequestError: If neither or both coordinates are given, or the position lies
             outside the transcript.
-        ValueError: If a genomic position falls inside a gapped exon alignment.
+        errors.NotServedError: If a genomic position falls in an exon whose runs the table does not read, or on a
+            genome base the transcript lacks.
     """
     if cds_position is not None and genomic_position is None:
         transcript_position = _cds_to_transcript_position(result, cds_position)
@@ -420,20 +486,20 @@ def position_in_transcript(
 
 
 def _genomic_of_transcript_position(result: TranscriptStructureResult, exon: transcript_pb2.Exon, position: int) -> int:
-    """Project an n. coordinate inside `exon` onto its genomic coordinate.
+    """Project an n. coordinate inside `exon` onto its genomic coordinate, through the exon's runs.
 
     Raises:
-        ValueError: If the exon's alignment is gapped, so the projection is not linear — the mirror
-            of `_transcript_position_of_genomic`, and gapped for the same reason.
+        errors.NotServedError: If the table does not read the exon's runs, or the base lies between two of them: a
+            transcript base the genome lacks, which has no genomic coordinate.
     """
-    cigar = result.exon_cigars.get(exon.number)
-    if cigar is None or _UNGAPPED_CIGAR.fullmatch(cigar) is None:
-        raise ValueError(
-            f'{result.transcript} exon {exon.number} has cigar {cigar!r}, not an ungapped match; '
-            'a transcript position inside it does not project linearly onto the genome'
-        )
-    offset = position - exon.transcript_start
-    return exon.genomic_start + offset if result.strand == 1 else exon.genomic_end - offset
+    for block in _blocks(result, exon):
+        offset = position - block.transcript_start
+        if 0 <= offset < block.length:
+            return block.genomic_start + (offset if result.strand == 1 else block.length - 1 - offset)
+    raise errors.NotServedError(
+        f'n.{position} lies in exon {exon.number} of {result.transcript} but is a transcript base the genome lacks '
+        '(an insertion in its alignment), so it has no genomic position'
+    )
 
 
 def genomic_span_of_cds_range(result: TranscriptStructureResult, start: int, end: int) -> evidence_pb2.GenomicSpan:
@@ -456,7 +522,8 @@ def genomic_span_of_cds_range(result: TranscriptStructureResult, start: int, end
     Raises:
         errors.InvalidRequestError: If either coordinate is 0, if `end` precedes `start`, if either
             lies past the termination codon, or if either lies outside the transcript.
-        ValueError: If an endpoint falls inside a gapped exon alignment.
+        errors.NotServedError: If an endpoint falls in an exon whose runs the table does not read, or on a
+            transcript base the genome lacks.
     """
     if end < start:
         raise errors.InvalidRequestError(f'a c. range ascends: got c.{start} to c.{end}')

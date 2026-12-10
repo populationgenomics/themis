@@ -7,7 +7,8 @@ image-wide `THEMIS_AUTHORIZER_BACKEND` selects the authorizer the server is buil
 interface reads it. And the nine database-backed interfaces reach public HTTP upstreams, as does
 `literature` — its discovery half, and the ingest path that resolves an unknown id against PubMed
 or Crossref — so they share one `httpx2.AsyncClient`: a client each would be ten connection pools
-against overlapping hosts.
+against overlapping hosts. The pinned RefSeq release is the third: the variant and transcript interfaces
+both read it, and one opened copy serves both.
 
 Everything else stays the interface's own — which adapter its port builds, and the vars that
 configure it (`services.md`, "One deployment, several interfaces").
@@ -17,10 +18,12 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+from collections.abc import Callable
 
 import httpx2
 
 from themis.clients.auth import interceptor as interceptor_mod
+from themis.services.evidence import release as release_mod
 from themis.services.evidence.upstreams import destinations
 
 _FIXTURE_CONTEXTS_VAR = 'THEMIS_EVIDENCE_FIXTURE_CONTEXTS'
@@ -44,11 +47,15 @@ class Deps:
         stack: Owns whatever an interface's own adapter holds open for the server's lifetime — the
             GCS client and Cloud SQL connector `literature` builds. It unwinds once the server has
             stopped: on a Cloud Run stop, or on a startup failure.
+        open_release: Opens the pinned RefSeq release on first call and answers the same one after
+            (`release.opener_from_env`), raising `SystemExit` when it cannot. Called only by a live
+            adapter that reads the release, at registration, so a fixture deployment opens nothing.
     """
 
     authorizer: interceptor_mod.Authorizer
     http_client: httpx2.AsyncClient
     stack: contextlib.AsyncExitStack
+    open_release: Callable[[], release_mod.Release]
 
 
 async def deps_from_env(stack: contextlib.AsyncExitStack) -> Deps:
@@ -68,6 +75,7 @@ async def deps_from_env(stack: contextlib.AsyncExitStack) -> Deps:
         authorizer=_authorizer_from_env(),
         http_client=await stack.enter_async_context(destinations.admitting_client(timeout=_HTTP_TIMEOUT)),
         stack=stack,
+        open_release=release_mod.opener_from_env(stack),
     )
 
 

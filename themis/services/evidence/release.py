@@ -1,0 +1,388 @@
+"""The pinned RefSeq release the evidence service holds, and the exon table it states for a transcript.
+
+`Variant.Locate` and `Transcript.GetStructureFromRelease` read one assembly's RefSeq store and its genome
+(docs/design/reference-data.md, "Who reads it"), opened once at startup from the resources bucket at the builds
+`stores.BUILDS` pins. Every answer from it rests on that pinned build, so it never changes for a given release.
+
+Reads run on worker threads and share the store's one mapper, as the litcache variant steps share theirs: the store
+and genome lock their own caches.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import dataclasses
+import functools
+import importlib.metadata
+import logging
+import os
+import posixpath
+import re
+import time
+from collections.abc import Callable
+
+from google.cloud import storage
+from google.protobuf import json_format
+from weaver_data_provider.v1 import bundle_pb2
+
+from themis.evidence.models import evidence_pb2
+from themis.reference import stores
+from themis.rpc import transcript_pb2
+from themis.services.evidence import errors
+from themis.services.evidence.upstreams import transcript_structure
+
+_LOG = logging.getLogger(__name__)
+
+_SOURCE = 'hgvs-weaver-data RefSeq store'
+_RESOURCES_BUCKET_VAR = 'THEMIS_RESOURCES_BUCKET'
+_STRANDS = {bundle_pb2.STRAND_PLUS: 1, bundle_pb2.STRAND_MINUS: -1}
+_CHROMOSOME_PREFIX = 'NC_'  # RefSeq's chromosome accessions; a scaffold or patch is NT_ or NW_
+_CIGAR_OP = re.compile(r'(\d+)([=XID])')
+# VEP's splice_region_variant reaches this many exonic bases in from an exon's edge.
+_SPLICE_REGION_EXONIC = 3
+
+
+@dataclasses.dataclass(frozen=True)
+class CodingPlacement:
+    """What fixes a version's consequences from its first coding base to its last.
+
+    Two versions equal in it have the same CDS on the same exons and introns, and the same exonic splice-region
+    bases at each end of it, so a consequence VEP states there on one holds for the other.
+
+    Attributes:
+        chromosome: The chromosome the version is placed on.
+        exons: Each coding exon's CDS bases as its ungapped runs, (lowest genomic coordinate, length), exons and runs
+            ascending. Grouped by exon, so a gap inside one exon's alignment does not read as an intron.
+        utr_beside_cds: The UTR bases the exon holding c.1 carries before it, and the exon holding the termination
+            codon after it, each counted up to `_SPLICE_REGION_EXONIC`: where an exon edge facing an intron lies that
+            close to the CDS, the CDS bases beside it are splice region. The transcript's own ends count as far.
+        sequence: The CDS as the record states it.
+    """
+
+    chromosome: str
+    exons: tuple[tuple[tuple[int, int], ...], ...]
+    utr_beside_cds: tuple[int, int]
+    sequence: bytes
+
+
+def coding_placement_of(
+    alignment: bundle_pb2.Alignment, cds: bundle_pb2.Cds, sequence: bytes, where: str
+) -> CodingPlacement:
+    """The `CodingPlacement` of a record's alignment and closed CDS, whose bases are `sequence`.
+
+    Raises:
+        ValueError: If an exon's cigar does not consume the exon it aligns.
+    """
+    first, last = cds.start_index + 1, cds.end_index_inclusive + 1  # n.
+    exons: list[tuple[tuple[int, int], ...]] = []
+    utr = [0, 0]
+    transcript_end = max(e.transcript_end for e in alignment.exons)
+    for exon in alignment.exons:
+        runs: list[tuple[int, int]] = []
+        for block in blocks(exon, alignment.strand, where):
+            block_last = block.transcript_start + block.length - 1
+            low, high = max(block.transcript_start, first), min(block_last, last)
+            if low > high:
+                continue
+            skipped = low - block.transcript_start if alignment.strand == bundle_pb2.STRAND_PLUS else block_last - high
+            runs.append((block.genomic_start + skipped, high - low + 1))
+        if not runs:
+            continue
+        exons.append(tuple(sorted(runs)))
+        exon_first, exon_last = exon.transcript_start + 1, exon.transcript_end  # n.
+        # The transcript's own two ends face no intron, so no splice region lies beside them.
+        if exon_first <= first <= exon_last:
+            utr[0] = _SPLICE_REGION_EXONIC if exon_first == 1 else min(first - exon_first, _SPLICE_REGION_EXONIC)
+        if exon_first <= last <= exon_last:
+            utr[1] = (
+                _SPLICE_REGION_EXONIC if exon_last == transcript_end else min(exon_last - last, _SPLICE_REGION_EXONIC)
+            )
+    return CodingPlacement(
+        chromosome=alignment.chromosome,
+        exons=tuple(sorted(exons)),
+        utr_beside_cds=(utr[0], utr[1]),
+        sequence=sequence,
+    )
+
+
+class Release:
+    """One assembly's RefSeq store and genome, as the evidence rpcs read them."""
+
+    def __init__(self, opened: stores.OpenedStore, *, genome_build: str, store_path: str, genome_path: str) -> None:
+        """Hold an opened store.
+
+        Args:
+            opened: The store, its genome, and weaver's provider and mapper over them.
+            genome_build: The build the store is on, as a request names it ("GRCh38").
+            store_path: Where the store was opened from, for provenance.
+            genome_path: Where the genome was opened from, for provenance.
+        """
+        self.opened = opened
+        self.genome_build = genome_build
+        self._dataset_versions = (
+            f'RefSeq {opened.release}',
+            store_path,
+            genome_path,
+            f'hgvs-weaver {importlib.metadata.version("hgvs-weaver")}',
+            f'hgvs-weaver-data {importlib.metadata.version("hgvs-weaver-data")}',
+        )
+
+    def provenance(self, query: str) -> evidence_pb2.Provenance:
+        """The release an answer rests on: its annotation releases, the store and genome builds, and the readers.
+
+        Carries no `retrieved_at`: a pinned release answers the same whenever it is asked.
+        """
+        return evidence_pb2.Provenance(source=_SOURCE, dataset_versions=self._dataset_versions, query=query)
+
+    def require_build(self, rpc: str, genome_build: str) -> None:
+        """Hold a request to the one build this release is on.
+
+        Raises:
+            errors.NotServedError: If it names another.
+        """
+        if genome_build != self.genome_build:
+            raise errors.NotServedError(
+                f'{rpc} answers from the pinned RefSeq release on {self.genome_build} only; '
+                f'no release on {genome_build} is open'
+            )
+
+    def transcript(self, accession: str) -> tuple[bundle_pb2.GeneBundle, bundle_pb2.Transcript]:
+        """The gene bundle and transcript record of one versioned accession, from the newest shard holding it.
+
+        Blocking: reads the store.
+
+        Raises:
+            errors.UnknownVariantError: If the release holds no record of that version.
+        """
+        base, _, version = accession.partition('.')
+        # Shards run oldest release first, so the newest holding this version is last.
+        for bundle in reversed(self.opened.store.by_accession(accession)):
+            for record in bundle.transcripts:
+                if record.accession == base and str(record.version) == version:
+                    return bundle, record
+        held = self.held_versions(base)
+        detail = f'; it holds {", ".join(held)}' if held else ''
+        raise errors.UnknownVariantError(f'the RefSeq release {self.opened.release} holds no {accession}{detail}')
+
+    def coding_placement(self, accession: str) -> CodingPlacement:
+        """What fixes a version's consequences from its first coding base to its last. Blocking: reads the store.
+
+        Raises:
+            errors.UnknownVariantError: If the release holds no such version.
+            errors.NotServedError: If it places it on no one chromosome, or states no closed CDS for it.
+        """
+        bundle, record = self.transcript(accession)
+        cds = closed_cds(accession, record)
+        return coding_placement_of(
+            self.placement(accession, record),
+            cds,
+            _sequence(bundle, record)[cds.start_index : cds.end_index_inclusive + 1],
+            accession,
+        )
+
+    def placement(self, accession: str, record: bundle_pb2.Transcript) -> bundle_pb2.Alignment:
+        """The record's one placement on a chromosome of the build, which its coordinates are on.
+
+        Raises:
+            errors.NotServedError: If the release places it nowhere, only on scaffolds or patches, or on more than one
+                chromosome (as in the pseudoautosomal regions), so no one chromosome is its own.
+        """
+        if not record.alignments:
+            raise errors.NotServedError(f'the release places {accession} nowhere on {self.genome_build}')
+        chromosomal = [a for a in record.alignments if a.chromosome.startswith(_CHROMOSOME_PREFIX)]
+        if not chromosomal:
+            elsewhere = ', '.join(a.chromosome for a in record.alignments)
+            raise errors.NotServedError(f'the release places {accession} on {elsewhere} only, no chromosome')
+        if len(chromosomal) > 1:
+            both = ' and '.join(a.chromosome for a in chromosomal)
+            raise errors.NotServedError(
+                f'the release places {accession} on {both}, so no one chromosome holds its coordinates'
+            )
+        return chromosomal[0]
+
+    def _statuses(self, base: str) -> dict[int, bundle_pb2.TranscriptStatus.ValueType]:
+        """Each version of an unversioned accession the release holds, to its status in the newest shard holding it."""
+        statuses: dict[int, bundle_pb2.TranscriptStatus.ValueType] = {}
+        # Shards run oldest release first, so a later one's status overwrites an earlier one's.
+        for bundle in self.opened.store.by_accession(base):
+            for record in bundle.transcripts:
+                if record.accession == base:
+                    statuses[record.version] = record.status
+        return statuses
+
+    def held_versions(self, base: str) -> list[str]:
+        """Every version of an unversioned accession the release holds, oldest first. Blocking: reads the store."""
+        return [f'{base}.{version}' for version in sorted(self._statuses(base))]
+
+    def latest_unsuppressed(self, base: str) -> str | None:
+        """The newest version of an unversioned accession the release holds and has not suppressed, if it holds one.
+
+        Blocking: reads the store.
+        """
+        held = [v for v, status in self._statuses(base).items() if status != bundle_pb2.TRANSCRIPT_STATUS_SUPPRESSED]
+        return f'{base}.{max(held)}' if held else None
+
+    def structure(self, accession: str) -> transcript_structure.TranscriptStructureResult:
+        """The exon table of one versioned coding transcript, replaced versions included.
+
+        Blocking: reads the store.
+
+        Raises:
+            errors.UnknownVariantError: If the release holds no such version.
+            errors.NotServedError: If the release places it on no one chromosome (`placement`), or the record states no
+                CDS, or one that runs off the record, or no protein.
+            ValueError: If its exons do not tile its record.
+        """
+        bundle, record = self.transcript(accession)
+        alignment = self.placement(accession, record)
+        cds = closed_cds(accession, record)
+        cds_start, cds_end = cds.start_index + 1, cds.end_index_inclusive + 1
+        ordered = sorted(alignment.exons, key=lambda e: e.transcript_start)
+        exons = [
+            transcript_structure.exon(
+                number=number,
+                genomic_start=e.genome_start + 1,
+                genomic_end=e.genome_end_inclusive + 1,
+                transcript_start=e.transcript_start + 1,
+                transcript_end=e.transcript_end,
+                cds_start=cds_start,
+                cds_end=cds_end,
+            )
+            for number, e in enumerate(ordered, start=1)
+        ]
+        for number, (built, aligned) in enumerate(zip(exons, ordered, strict=True), start=1):
+            built.blocks.extend(blocks(aligned, alignment.strand, f'{accession} exon {number}'))
+        if not record.protein_accession:
+            raise errors.NotServedError(f'the release states no protein for {accession}')
+        length = len(_sequence(bundle, record))
+        return transcript_structure.TranscriptStructureResult(
+            transcript=accession,
+            protein=f'{record.protein_accession}.{record.protein_version}',
+            gene=bundle.gene.symbol,
+            chromosome_accession=alignment.chromosome,
+            strand=_STRANDS[alignment.strand],
+            mane_select=bundle_pb2.TAG_MANE_SELECT in record.tags,
+            mane_plus_clinical=bundle_pb2.TAG_MANE_PLUS_CLINICAL in record.tags,
+            transcript_length=length,
+            cds_transcript_start=cds_start,
+            cds_transcript_end=cds_end,
+            exons=transcript_structure.tiling(exons, length, accession),
+            exon_blocks={e.number: e.blocks for e in exons},
+            raw=json_format.MessageToDict(record),
+            source=_SOURCE,
+            dataset_versions=self._dataset_versions,
+            query=accession,
+        )
+
+
+def closed_cds(accession: str, record: bundle_pb2.Transcript) -> bundle_pb2.Cds:
+    """The record's CDS, which c. numbering is counted from.
+
+    Raises:
+        errors.NotServedError: If it states none, or an end of it runs off the record, so no c. position can be
+            counted.
+    """
+    if not record.HasField('cds'):
+        raise errors.NotServedError(f'the release states no CDS for {accession}, so it has no c. coordinates')
+    if record.cds.start_open or record.cds.end_open:
+        raise errors.NotServedError(f'the CDS of {accession} runs off its record, so its c. numbering has no anchor')
+    return record.cds
+
+
+def blocks(exon: bundle_pb2.Exon, strand: bundle_pb2.Strand, where: str) -> list[transcript_pb2.AlignedBlock]:
+    """The exon's alignment as ungapped runs, in transcript order, read from its cigar.
+
+    The cigar reads in transcript orientation: `=` and `X` advance both sequences, `I` the transcript alone and `D`
+    the genome alone. On the minus strand its first operation lands at the exon's highest genomic base and consumes
+    downward.
+
+    Raises:
+        ValueError: If the cigar does not consume exactly the exon's transcript and genomic spans.
+    """
+    runs: list[transcript_pb2.AlignedBlock] = []
+    transcript = exon.transcript_start + 1  # n., 1-based
+    low, high = exon.genome_start + 1, exon.genome_end_inclusive + 1  # the genomic bases not yet consumed
+    run_open = False  # whether the last block can absorb the next aligned operation
+    for count, op in _CIGAR_OP.findall(exon.cigar):
+        n = int(count)
+        if op in '=X':
+            genomic = low if strand == bundle_pb2.STRAND_PLUS else high - n + 1
+            if run_open:
+                last = runs[-1]
+                last.length += n
+                if strand != bundle_pb2.STRAND_PLUS:
+                    last.genomic_start = genomic
+            else:
+                runs.append(transcript_pb2.AlignedBlock(transcript_start=transcript, genomic_start=genomic, length=n))
+            run_open = True
+        else:
+            run_open = False
+        if op in '=XI':
+            transcript += n
+        if op in '=XD':
+            if strand == bundle_pb2.STRAND_PLUS:
+                low += n
+            else:
+                high -= n
+    if transcript != exon.transcript_end + 1 or low != high + 1:
+        raise ValueError(f'{where}: cigar {exon.cigar} does not consume the exon it aligns')
+    return runs
+
+
+def _sequence(bundle: bundle_pb2.GeneBundle, record: bundle_pb2.Transcript) -> bytes:
+    for sequence in bundle.sequences:
+        if sequence.digest == record.sequence_digest:
+            return sequence.residues
+    raise ValueError(f'{bundle.gene.symbol}: the bundle cites sequence {record.sequence_digest} it does not carry')
+
+
+def open_release(root: str, builds: stores.Builds, *, storage_client: storage.Client | None) -> Release:
+    """Open the RefSeq GRCh38 store and genome under `root`, logging how long it took.
+
+    Args:
+        root: A resources bucket as `gs://<bucket>`, or a local directory laid out as one.
+        builds: Which build of the store and genome to open; `stores.BUILDS` is the one Themis pins.
+        storage_client: The client a `gs://` root reads its files' checksums through; a local root reads none.
+
+    Raises:
+        ValueError: If the store or genome is missing from a `gs://` root.
+        FileNotFoundError: If either is missing from a local root.
+    """
+    genome_build = 'GRCh38'
+    started = time.monotonic()
+    genome_path = posixpath.join(root, builds.genome38)
+    store_path = posixpath.join(root, builds.refseq38)
+    genome = stores.open_genome(genome_path, storage_client)
+    opened = stores.open_store('refseq-grch38', store_path, genome, storage_client)
+    _LOG.info('opened the RefSeq %s release at %s in %.3f s', genome_build, store_path, time.monotonic() - started)
+    return Release(opened, genome_build=genome_build, store_path=builds.refseq38, genome_path=builds.genome38)
+
+
+def opener_from_env(stack: contextlib.AsyncExitStack) -> Callable[[], Release]:
+    """What opens the pinned release from `THEMIS_RESOURCES_BUCKET` on first call, and answers it after.
+
+    Only an interface whose live adapter reads the release calls it, so a fixture deployment needs no bucket.
+
+    Args:
+        stack: Closes the storage client the release reads through, once the server has stopped.
+
+    Returns:
+        A callable raising `SystemExit` when the bucket is unset or lacks the pinned builds.
+    """
+
+    @functools.cache
+    def opened() -> Release:
+        bucket = os.environ.get(_RESOURCES_BUCKET_VAR)
+        if not bucket:
+            raise SystemExit(
+                f'{_RESOURCES_BUCKET_VAR} is required for a live backend that reads the pinned RefSeq release'
+            )
+        root = f'gs://{bucket}'
+        client = storage.Client()
+        stack.callback(client.close)
+        try:
+            return open_release(root, stores.BUILDS, storage_client=client)
+        except (FileNotFoundError, ValueError) as e:
+            raise SystemExit(f'{root} lacks the pinned RefSeq release: {e}') from e
+
+    return opened

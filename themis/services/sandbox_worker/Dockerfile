@@ -104,7 +104,7 @@ RUN samtools view http://127.0.0.1:1/absent.cram 2>&1 | tee /dev/stderr | grep -
 # lands. The clinvar and literature stubs reach the upstream record schemas (`clinvar_proto`, `pubmed_proto`),
 # wheels the `guest` group installs above; `themis/rpc` and `themis/evidence/models` take no `__init__.py` and resolve as namespace packages under
 # the `themis` package this stage touches into place. Then the code-mode `services`, `retry`, `display`, `fulltext`,
-# `widgets`, `sql` and `candidate_diagnoses` helpers (shipped under `themis.agent.` — the stable names the agent's prompt imports) with the
+# `widgets`, `sql`, `candidate_diagnoses` and `transcript_map` helpers (shipped under `themis.agent.` — the stable names the agent's prompt imports) with the
 # `channel` the accessors ride, the working-document linter, the SVCv4 scoring library, and the widgets library: the
 # payload stubs and the asset contract the `widgets` helper writes through and the linter reads through, with the
 # buf.validate stub protovalidate reads their rules off (the `protovalidate` wheel ships none), and the payload
@@ -130,6 +130,7 @@ COPY themis/services/sandbox_worker/guest/services.py themis/services/sandbox_wo
     themis/services/sandbox_worker/guest/retry.py themis/services/sandbox_worker/guest/display.py \
     themis/services/sandbox_worker/guest/fulltext.py themis/services/sandbox_worker/guest/widgets.py \
     themis/services/sandbox_worker/guest/sql.py themis/services/sandbox_worker/guest/candidate_diagnoses.py \
+    themis/services/sandbox_worker/guest/transcript_map.py \
     /usr/local/lib/python3.13/site-packages/themis/agent/
 # The entry point the worker launches for each file-tool call, run by path (worker.py `_GUEST_FILE_TOOL`).
 COPY themis/services/sandbox_worker/guest/file_tool.py /usr/local/lib/python3.13/site-packages/themis/agent/

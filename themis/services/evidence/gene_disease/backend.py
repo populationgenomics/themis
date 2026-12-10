@@ -164,6 +164,7 @@ class LiveBackend(GeneDiseaseBackend):
             coverage=sources.coverage(curated),
             gene_symbol=gene_symbol,
             previous_symbols=approved.previous_symbols if approved is not None else (),
+            hgnc=_hgnc_gene(approved) if approved is not None else None,
             raw=provenance.struct(raw),
             provenance=stamped,
         )
@@ -188,6 +189,17 @@ class LiveBackend(GeneDiseaseBackend):
                 'release answers this way until a table carries the gene'
             )
         return recorded
+
+
+def _hgnc_gene(approved: hgnc.HgncResult) -> gene_disease_pb2.HgncGene:
+    """What the HGNC complete set records for an approved gene beside its symbols."""
+    return gene_disease_pb2.HgncGene(
+        name=approved.gene_name,
+        alias_symbols=approved.alias_symbols,
+        ensembl_gene_id=approved.ensembl_gene_id or '',
+        uniprot_ids=approved.uniprot_ids,
+        previous_symbols=approved.listed_previous_symbols,
+    )
 
 
 type _Lookup = (

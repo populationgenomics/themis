@@ -7,8 +7,10 @@
 # scores of the frameshift, which has a line in their place. One GenCC curation of the first gene
 # has three submitters who state three classifications. The calls of the X-linked variant are as a
 # caller can write them: the son's genotype has two alleles and the father's has one, and the
-# annotation of that variant holds three consequence terms. An invented family; the genes, the
-# diseases and the variants are invented as well, so the links to gnomAD and ClinVar lead nowhere.
+# annotation of that variant holds three consequence terms. Five variants hold gnomAD's constraint
+# values, each a different set of them, and the X-linked variant holds none. An invented family;
+# the genes, the diseases and the variants are invented as well, so the links to other sites lead
+# nowhere.
 
 ranked {
   id: "e1"
@@ -56,6 +58,12 @@ ranked {
           conditions: "Example seizure disorder, self-limited"
           source { name: "variants" versions: "clinvar SmallVariant: 20261005" }
         }
+        constraint {
+          regional_missense { observed_expected: 0.31 high_coverage: true }
+          mpc: 2.64
+          genomic_z: 3.42
+          source { name: "variants, transcripts" versions: "genomic_constraint: file genomic-constraint-example.txt.gz" versions: "mcr: file gnomad-mcr-example.tsv" versions: "mpc: file gnomad-mpc-example.tsv.bgz" }
+        }
       }
     }
     disease: "Example epilepsy syndrome 1"
@@ -73,6 +81,7 @@ ranked {
     explained_term_ids: "HP:0000252"
     gene_facts {
       gene_symbol: "TST31"
+      hgnc { name: "example sodium channel-like subunit 31" previous_symbols: "TSTSC31" alias_symbols: "ESC31" alias_symbols: "NAX31" ensembl_gene_id: "ENSG09999990031" uniprot_ids: "O0TS31" uniprot_ids: "Q0TS31" source { name: "GeneDisease.DescribeGene" versions: "HGNC: 2026-07-07" } }
       validity { source: "ClinGen Gene Validity" disease: "example epilepsy syndrome 1" ontology_id: "MONDO:9999901" statements { classification: "Definitive" date: "2022-03-15T16:00:00.000Z" } inheritance: "AD" }
       validity {
         source: "GenCC"
@@ -85,10 +94,56 @@ ranked {
       }
       validity { source: "GenCC" disease: "example seizure disorder, self-limited" ontology_id: "MONDO:9999905" statements { submitter: "Example Submitter A" classification: "Strong" date: "2020-11-23 14:20:07" } inheritance: "Autosomal dominant" }
       validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
-      panels { panel: "Example panel 1, of early-onset dementia" confidence: CONFIDENCE_RED inheritance: "Unknown" }
-      panels { panel: "Example panel 2, of genetic epilepsy" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
-      panels { panel: "Example panel 3, of intellectual disability" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 1, of early-onset dementia" confidence: CONFIDENCE_RED inheritance: "Unknown" panel_id: 901 }
+      panels { panel: "Example panel 2, of genetic epilepsy" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" panel_id: 902 }
+      panels { panel: "Example panel 3, of intellectual disability" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" panel_id: 903 }
       panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
+      # The gene view of e1/d1, written by candidate_gene_view_examples.py:
+      transcript_map {
+        transcript {
+          accession: "NM_999931.1"
+          gene_symbol: "TST31"
+          protein: "NP_999931.1"
+          genome_build: "GRCh38"
+          chromosome_accession: "NC_000005.10"
+          strand: 1
+          mane_select: true
+          coding_length: 1020
+          cds_start: 91
+          exons { start: 1 end: 180 genomic { start: 49998721 end: 49998900 } runs { start: 1 genomic_start: 49998721 length: 180 } }
+          exons { start: 181 end: 360 genomic { start: 49999321 end: 49999500 } runs { start: 181 genomic_start: 49999321 length: 180 } }
+          exons { start: 361 end: 540 genomic { start: 49999921 end: 50000100 } runs { start: 361 genomic_start: 49999921 length: 180 } }
+          exons { start: 541 end: 720 genomic { start: 50000521 end: 50000700 } runs { start: 541 genomic_start: 50000521 length: 180 } }
+          exons { start: 721 end: 900 genomic { start: 50001121 end: 50001300 } runs { start: 721 genomic_start: 50001121 length: 180 } }
+          exons { start: 901 end: 1080 genomic { start: 50001721 end: 50001900 } runs { start: 901 genomic_start: 50001721 length: 180 } }
+          exons { start: 1081 end: 1260 genomic { start: 50002321 end: 50002500 } runs { start: 1081 genomic_start: 50002321 length: 180 } }
+        }
+        tracks {
+          label: "Candidate variants"
+          variants {
+            items {
+              label: "c.500G>A"
+              genomic {
+                start: 50000000
+                end: 50000000
+              }
+              consequence: MOLECULAR_CONSEQUENCE_MISSENSE_VARIANT
+            }
+            spec {
+              method: "The diagnosis\'s sequence variants, each at the reference bases of its row in the family\'s annotation tables, with the name that the tables state for it on this transcript and the first of the consequence terms that they list for it there."
+            }
+          }
+        }
+        provenance {
+          source: "hgvs-weaver-data RefSeq store"
+          dataset_versions: "RefSeq TST_2026-01"
+          dataset_versions: "reference-stores/tst/TST_2026-01_GRCh38/0000000000000001"
+          dataset_versions: "reference-genomes/tst/TST_GRCh38/0000000000000002"
+          dataset_versions: "hgvs-weaver 0.0.1"
+          dataset_versions: "hgvs-weaver-data 0.0.2"
+        }
+      }
+      # The end of the gene view of e1/d1.
     }
   }
   diagnoses {
@@ -146,6 +201,11 @@ ranked {
           source { name: "variants" versions: "clinvar SmallVariant: 20261005" }
         }
         gaps { block: BLOCK_SCORES reason: "The family's tables hold no REVEL, AlphaMissense or SpliceAI score for this variant." }
+        constraint {
+          regional_missense { observed_expected: 0.58 high_coverage: true }
+          genomic_z: 1.07
+          source { name: "variants, transcripts" versions: "genomic_constraint: file genomic-constraint-example.txt.gz" versions: "mcr: file gnomad-mcr-example.tsv" }
+        }
       }
     }
     variants {
@@ -206,6 +266,12 @@ ranked {
           conditions: "not provided"
           source { name: "variants" versions: "clinvar SmallVariant: 20261005" }
         }
+        constraint {
+          regional_missense { observed_expected: 0.58 high_coverage: true }
+          mpc: 1.12
+          genomic_z: 0.86
+          source { name: "variants, transcripts" versions: "genomic_constraint: file genomic-constraint-example.txt.gz" versions: "mcr: file gnomad-mcr-example.tsv" versions: "mpc: file gnomad-mpc-example.tsv.bgz" }
+        }
       }
     }
     phase: PHASE_TRANS
@@ -221,10 +287,11 @@ ranked {
     explained_term_ids: "HP:0000407"
     gene_facts {
       gene_symbol: "TST32"
+      hgnc { name: "example stereocilia-associated protein 32" previous_symbols: "TSTHL32" alias_symbols: "EHL32" alias_symbols: "STRX32" ensembl_gene_id: "ENSG09999990032" uniprot_ids: "O0TS32" source { name: "GeneDisease.DescribeGene" versions: "HGNC: 2026-07-07" } }
       validity { source: "ClinGen Gene Validity" disease: "example hearing loss" ontology_id: "MONDO:9999906" statements { classification: "Definitive" date: "2018-10-30T16:00:00.000Z" } inheritance: "AR" }
       validity { source: "GenCC" disease: "example hearing loss 1" ontology_id: "MONDO:9999902" statements { submitter: "Example Submitter A" classification: "Definitive" date: "2020-11-23 14:20:07" } inheritance: "Autosomal recessive" }
       validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
-      panels { panel: "Example panel 4, of deafness" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 4, of deafness" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" panel_id: 904 }
       panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
     }
   }
@@ -291,6 +358,12 @@ ranked {
           no_record: true
           source { name: "variants" versions: "clinvar SmallVariant: 20261005" }
         }
+        constraint {
+          regional_missense { observed_expected: 0.92 high_coverage: false }
+          mpc: 0.47
+          genomic_z: -0.35
+          source { name: "variants, transcripts" versions: "genomic_constraint: file genomic-constraint-example.txt.gz" versions: "mcr: file gnomad-mcr-example.tsv" versions: "mpc: file gnomad-mpc-example.tsv.bgz" }
+        }
       }
     }
     variants {
@@ -347,10 +420,15 @@ ranked {
           no_record: true
           source { name: "variants" versions: "clinvar SmallVariant: 20261005" }
         }
+        constraint {
+          mpc: 0.83
+          genomic_z: 0.14
+          source { name: "variants, transcripts" versions: "genomic_constraint: file genomic-constraint-example.txt.gz" versions: "mpc: file gnomad-mpc-example.tsv.bgz" }
+        }
       }
     }
     phase: PHASE_TRANS
-    disease: "Example epilepsy syndrome 2"
+    disease: "Example developmental and epileptic encephalopathy with infantile spasms, progressive microcephaly, cortical visual impairment and an early-onset movement disorder, type 2"
     ontology_id: "MONDO:9999903"
     inheritance: INHERITANCE_AUTOSOMAL_RECESSIVE
     id: "d3"
@@ -364,11 +442,12 @@ ranked {
     explained_term_ids: "HP:0001263"
     gene_facts {
       gene_symbol: "TST33"
+      hgnc { name: "example kinase-like domain containing 33" previous_symbols: "TSTK33" previous_symbols: "EKD2" alias_symbols: "DEEX2" ensembl_gene_id: "ENSG09999990033" uniprot_ids: "O0TS33" uniprot_ids: "P0TS33" source { name: "GeneDisease.DescribeGene" versions: "HGNC: 2026-07-07" } }
       validity { source: "ClinGen Gene Validity" disease: "example epilepsy syndrome 2" ontology_id: "MONDO:9999903" statements { classification: "Definitive" date: "2021-07-06T16:00:00.000Z" } inheritance: "AR" }
       validity { source: "GenCC" disease: "example epilepsy syndrome 2" ontology_id: "MONDO:9999903" statements { submitter: "Example Submitter A" classification: "Strong" date: "2019-06-11 09:02:44" } inheritance: "Autosomal recessive" }
       validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
-      panels { panel: "Example panel 2, of genetic epilepsy" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
-      panels { panel: "Example panel 4, of deafness" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 2, of genetic epilepsy" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" panel_id: 902 }
+      panels { panel: "Example panel 4, of deafness" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" panel_id: 904 }
       panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
     }
   }
@@ -448,10 +527,11 @@ ranked {
     explained_term_ids: "HP:0001263"
     gene_facts {
       gene_symbol: "TST34"
+      hgnc { name: "example voltage-gated channel-like protein 34" alias_symbols: "EVC34" ensembl_gene_id: "ENSG09999990034" uniprot_ids: "O0TS34" source { name: "GeneDisease.DescribeGene" versions: "HGNC: 2026-07-07" } }
       validity { source: "ClinGen Gene Validity" disease: "example X-linked neurodevelopmental disorder" ontology_id: "MONDO:9999907" statements { classification: "Definitive" date: "2023-01-24T17:00:00.000Z" } inheritance: "XL" }
       validity { source: "GenCC" disease: "example epilepsy syndrome 3" ontology_id: "MONDO:9999904" statements { submitter: "Example Submitter A" classification: "Supportive" date: "2022-05-19" } inheritance: "X-linked recessive" }
       validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
-      panels { panel: "Example panel 2, of genetic epilepsy" confidence: CONFIDENCE_GREEN inheritance: "X-LINKED: hemizygous mutation in males, biallelic mutations in females" }
+      panels { panel: "Example panel 2, of genetic epilepsy" confidence: CONFIDENCE_GREEN inheritance: "X-LINKED: hemizygous mutation in males, biallelic mutations in females" panel_id: 902 }
       panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
     }
   }

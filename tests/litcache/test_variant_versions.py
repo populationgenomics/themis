@@ -11,6 +11,7 @@ from weaver_data_provider.v1 import bundle_pb2
 
 from themis.litcache import variant_fit, variant_reference, variant_versions
 from themis.litcache.models import variants_pb2
+from themis.reference import stores
 from themis.testing import litcache_variants
 
 # Unplaced coding transcripts whose 5' UTR grew or shrank by five bases, and a 61-residue protein series
@@ -133,7 +134,7 @@ def references(tmp_path_factory: pytest.TempPathFactory) -> variant_reference.Re
         [*existing_shards, extra_shard],
         assembly=bundle_pb2.ASSEMBLY_GRCH38,
     )
-    builds = variant_reference.Builds(
+    builds = stores.Builds(
         refseq38='refseq38',
         ensembl38='ensembl38',
         genome38='genome38',

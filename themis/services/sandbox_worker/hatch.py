@@ -218,6 +218,10 @@ class VariantForwarder(_Forwarder[variant_pb2_grpc.VariantStub], variant_pb2_grp
     ) -> variant_pb2.NormalizeResponse:
         return _forward(self._stub.Normalize, request, self._metadata, context)
 
+    @override
+    def Locate(self, request: variant_pb2.LocateRequest, context: grpc.ServicerContext) -> variant_pb2.LocateResponse:
+        return _forward(self._stub.Locate, request, self._metadata, context)
+
 
 class VepForwarder(_Forwarder[vep_pb2_grpc.VepStub], vep_pb2_grpc.VepServicer):
     """Forward the guest's allowlisted vep call to the evidence service, session-token-injected (sync)."""
@@ -288,6 +292,12 @@ class TranscriptForwarder(_Forwarder[transcript_pb2_grpc.TranscriptStub], transc
         self, request: transcript_pb2.GetStructureRequest, context: grpc.ServicerContext
     ) -> transcript_pb2.GetStructureResponse:
         return _forward(self._stub.GetStructure, request, self._metadata, context)
+
+    @override
+    def GetStructureFromRelease(
+        self, request: transcript_pb2.GetStructureRequest, context: grpc.ServicerContext
+    ) -> transcript_pb2.GetStructureResponse:
+        return _forward(self._stub.GetStructureFromRelease, request, self._metadata, context)
 
     @override
     def AssessExonRelevance(

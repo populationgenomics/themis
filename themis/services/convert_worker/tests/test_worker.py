@@ -40,6 +40,7 @@ from themis.litcache import anthropic_ocr, joblog, metadata_fields, ocr, variant
 from themis.litcache import outcome as outcome_mod
 from themis.litcache import produce as produce_mod
 from themis.litcache.models import litcache_pb2, work_pb2
+from themis.reference import stores
 from themis.services.convert_worker import __main__ as main_mod
 from themis.services.convert_worker import handler as handler_mod
 from themis.telemetry import metrics as telemetry_metrics
@@ -84,7 +85,7 @@ _RESOURCE_ENV = {
 class _References:
     """Stands in for `variant_reference.References`: what startup reads of it, and what it was opened with."""
 
-    def __init__(self, root: str, builds: variant_reference.Builds, *, storage_client: storage.Client | None) -> None:
+    def __init__(self, root: str, builds: stores.Builds, *, storage_client: storage.Client | None) -> None:
         self.root = root
         self.builds = builds
         self.storage_client = storage_client
@@ -728,7 +729,7 @@ def test_startup_opens_the_pinned_reference_builds_through_the_fulltext_buckets_
     _stub_meter_provider(monkeypatch)
     opened: list[_References] = []
 
-    def opening(root: str, builds: variant_reference.Builds, *, storage_client: storage.Client | None) -> _References:
+    def opening(root: str, builds: stores.Builds, *, storage_client: storage.Client | None) -> _References:
         opened.append(_References(root, builds, storage_client=storage_client))
         return opened[-1]
 
@@ -739,7 +740,7 @@ def test_startup_opens_the_pinned_reference_builds_through_the_fulltext_buckets_
     [client] = clients
     [references] = opened
     assert references.root == f'gs://{_RESOURCES_BUCKET}'
-    assert references.builds is variant_reference.BUILDS
+    assert references.builds is stores.BUILDS
     assert references.storage_client is client
 
 

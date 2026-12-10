@@ -1,0 +1,5 @@
+hgnc_id	symbol	name	alias_symbol	prev_symbol	ensembl_gene_id	entrez_id
+HGNC:900001	TSTFWD	synthetic test gene forward				900001
+HGNC:900002	TSTREV	synthetic test gene reverse				900002
+HGNC:900011	TSTGAPF	synthetic test gene gapped forward				900011
+HGNC:900012	TSTGAPR	synthetic test gene gapped reverse				900012

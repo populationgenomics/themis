@@ -53,6 +53,10 @@ NOT_COVERED: Mapping[str, str] = {
         'its ClinVar content is a gene-wide count of pathogenic records, which one position moves by a few at most'
     ),
     'themis.rpc.transcript.Transcript.GetStructure': 'an exon table holds nothing of ClinVar',
+    'themis.rpc.transcript.Transcript.GetStructureFromRelease': 'an exon table holds nothing of ClinVar',
+    'themis.rpc.variant.Variant.Locate': (
+        "a placement on the pinned release and VEP's consequence terms hold nothing of ClinVar"
+    ),
 }
 
 # The key of a VEP annotation that holds its block of colocated variants: ClinVar's significance and

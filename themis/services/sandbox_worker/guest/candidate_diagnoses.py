@@ -44,6 +44,10 @@ diagnosis that names a gene are written anew::
   ``transcripts`` holds a score of AlphaMissense alone, and holds it on its rows of Ensembl transcripts alone. A
   score that ``transcripts`` holds on the same row from AlphaMissense's file of isoforms is listed as
   ``PREDICTOR_ALPHAMISSENSE_ISOFORM``, without points.
+- The ``constraint`` holds gnomAD's constraint values as the tables state them: ``genomic_constraint_z`` from the
+  variant's row of ``variants``, and ``mcr_oe``, ``mcr_high_coverage`` and ``mpc`` from the row of ``transcripts``
+  that ``PREDICTOR_ALPHAMISSENSE`` is read from. Its source names the tables and the files of the values that it
+  holds. A variant with none of them has no ``constraint``.
 - A gene's validity curations are all that ``GeneDisease.DescribeGene`` holds for the gene, for whatever disease.
   The request names the gene alone, so a gene has the same curations in every diagnosis that names it, and nothing
   in them states which is about a diagnosis's disease. A curation holds every assertion that the rpc states for
@@ -54,6 +58,16 @@ diagnosis that names a gene are written anew::
   ``panelapp_australia.entries``. Where the table holds several gene entries of one panel for the gene, those that
   state the same confidence level and the same mode of inheritance are written once, and those that differ in
   either are each written. Two panels of one name are two entries.
+- A gene's ``hgnc`` is what ``GeneDisease.DescribeGene`` states that the HGNC complete set records of the gene: its
+  name, every previous symbol, its alias symbols, its Ensembl gene id and its UniProt accessions, under the set's
+  release. A gene that the service's release of the set does not hold has none.
+- The ``transcript_map`` of a diagnosis's ``gene_facts`` is a map of the one transcript that the annotations of the
+  diagnosis's sequence variants are on, where that is a RefSeq transcript whose accession starts with ``NM_``. Its
+  exons are those that ``Transcript.GetStructureFromRelease`` states for that accession. Its one track holds every
+  sequence variant of the diagnosis: each at the bases from its ``pos`` to the last base of its ``ref``, labelled
+  with the ``hgvs_c`` of its annotation without the accession, or with the ``hgvs_p`` where the annotation states
+  no ``hgvs_c``, and with the first of the ``consequences`` of its annotation. The map holds all of them or is
+  absent, and no ``<DEL>``, ``<DUP>``, ``<INV>`` or ``<UPD>`` is on it.
 - A line in ``gaps`` names a block and says why it is absent or what it lacks.
 - Every text and every list of a source is written as the source states it, at whatever length. A value of a source
   that the record has no form for stops ``fill``: a term outside a vocabulary that the record lists, a number outside
@@ -73,8 +87,10 @@ diagnosis that names a gene are written anew::
 - ``GRCH38_CHROMOSOME_LENGTHS`` holds the length of each chromosome on GRCh38 by the name that the record writes it
   with, such as ``chr15``. A ``<UPD>`` of a whole chromosome has ``pos`` 1 and that length as its ``end``.
 - It reads the tables through ``themis.agent.sql.connect()``, so it runs in the process that holds the SQL engine.
-- The rpcs of one call have 20 seconds between them. What is not answered by then is a gap, and with ``cache_dir``
-  a later call does not ask again for what an earlier one was answered.
+- The ``GeneDisease.DescribeGene`` calls of one ``fill`` have 20 seconds between them, and the
+  ``Transcript.GetStructureFromRelease`` calls have the 20 seconds after those. Each rpc is given what is left of
+  its 20 seconds as its time limit. What is not answered by then is a gap, whose line names the rpc and the limit,
+  and with ``cache_dir`` a later call does not ask again for what an earlier one was answered.
 """
 
 # Guest-side: shipped into the guest rootfs as `themis.agent.candidate_diagnoses`. `COLUMNS` names every column it
@@ -99,25 +115,79 @@ import protovalidate
 from duckdb import sqltypes
 from google.protobuf import message
 
+from themis.evidence.models import evidence_pb2
 from themis.reference_data import panelapp_australia_snapshot
 from themis.rpc import gene_disease_pb2
 from themis.svcv4 import predictor_policy, predictors, provenance
-from themis.widgets.models import candidate_diagnoses_pb2
+from themis.widgets.models import candidate_diagnoses_pb2, transcript_map_pb2
 
-from . import retry, services, sql
+from . import retry, services, sql, transcript_map
 
 Record = candidate_diagnoses_pb2.CandidateDiagnoses
 
 # The versions of the annotation tables whose columns `COLUMNS` names, each by its first two numbers: a version
 # that differs from one of these in its third number alone is read as well. Under one version the pipeline keeps
-# every column's name, type and meaning, so the check of the names finds a column that is gone or retyped, and only
-# the version tells that a column means something else.
+# every column's name, type and meaning and may add a column, so the check of the names finds a column that is
+# gone, retyped or not yet in a set, and only the version tells that a column means something else.
 TABLES_VERSIONS = frozenset({'0.5'})
 # What the rpcs of one `fill` get: the lookups of the genes between them, and one rpc with its retries. A shell
 # call ends after 110 seconds, and the tables are read before the first rpc. A gene costs one request, which the
 # service answers from the reference tables in its memory.
 GENE_LOOKUPS_BUDGET_S = 20.0
 RPC_TIMEOUT_S = 20.0
+# What the lookups of the transcript maps of one `fill` get between them, after the genes' lookups.
+TRANSCRIPT_MAP_LOOKUPS_BUDGET_S = 20.0
+
+# The lane of a diagnosis's transcript map, and how its variants were made, as the map's key shows it.
+TRANSCRIPT_MAP_TRACK = 'Candidate variants'
+TRANSCRIPT_MAP_METHOD = (
+    "The diagnosis's sequence variants, each at the reference bases of its row in the family's annotation tables, "
+    'with the name that the tables state for it on this transcript and the first of the consequence terms that '
+    'they list for it there.'
+)
+_GENOME_BUILD = 'GRCh38'
+# What the accession of a RefSeq transcript that encodes a protein starts with: the kind a map is drawn on.
+_REFSEQ_CODING = 'NM_'
+# The limits of a transcript map's contract that a value of the tables can pass: the characters of a variant's
+# label, and the variants of a track.
+_MAP_LABEL_CHARACTERS = 200
+_MAP_TRACK_VARIANTS = 2000
+# The map's member for each consequence term that Ensembl VEP assigns to a transcript, as VEP spells the term.
+_MAP_CONSEQUENCES: Mapping[str, evidence_pb2.MolecularConsequence] = {
+    'transcript_ablation': evidence_pb2.MOLECULAR_CONSEQUENCE_TRANSCRIPT_ABLATION,
+    'splice_acceptor_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_SPLICE_ACCEPTOR_VARIANT,
+    'splice_donor_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_SPLICE_DONOR_VARIANT,
+    'stop_gained': evidence_pb2.MOLECULAR_CONSEQUENCE_STOP_GAINED,
+    'frameshift_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_FRAMESHIFT_VARIANT,
+    'stop_lost': evidence_pb2.MOLECULAR_CONSEQUENCE_STOP_LOST,
+    'start_lost': evidence_pb2.MOLECULAR_CONSEQUENCE_START_LOST,
+    'transcript_amplification': evidence_pb2.MOLECULAR_CONSEQUENCE_TRANSCRIPT_AMPLIFICATION,
+    'feature_elongation': evidence_pb2.MOLECULAR_CONSEQUENCE_FEATURE_ELONGATION,
+    'feature_truncation': evidence_pb2.MOLECULAR_CONSEQUENCE_FEATURE_TRUNCATION,
+    'inframe_insertion': evidence_pb2.MOLECULAR_CONSEQUENCE_INFRAME_INSERTION,
+    'inframe_deletion': evidence_pb2.MOLECULAR_CONSEQUENCE_INFRAME_DELETION,
+    'missense_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_MISSENSE_VARIANT,
+    'protein_altering_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_PROTEIN_ALTERING_VARIANT,
+    'splice_donor_5th_base_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_SPLICE_DONOR_5TH_BASE_VARIANT,
+    'splice_region_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_SPLICE_REGION_VARIANT,
+    'splice_donor_region_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_SPLICE_DONOR_REGION_VARIANT,
+    'splice_polypyrimidine_tract_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_SPLICE_POLYPYRIMIDINE_TRACT_VARIANT,
+    'incomplete_terminal_codon_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_INCOMPLETE_TERMINAL_CODON_VARIANT,
+    'start_retained_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_START_RETAINED_VARIANT,
+    'stop_retained_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_STOP_RETAINED_VARIANT,
+    'synonymous_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_SYNONYMOUS_VARIANT,
+    'coding_sequence_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_CODING_SEQUENCE_VARIANT,
+    'mature_miRNA_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_MATURE_MIRNA_VARIANT,
+    '5_prime_UTR_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_FIVE_PRIME_UTR_VARIANT,
+    '3_prime_UTR_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_THREE_PRIME_UTR_VARIANT,
+    'non_coding_transcript_exon_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_NON_CODING_TRANSCRIPT_EXON_VARIANT,
+    'intron_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_INTRON_VARIANT,
+    'NMD_transcript_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_NMD_TRANSCRIPT_VARIANT,
+    'non_coding_transcript_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_NON_CODING_TRANSCRIPT_VARIANT,
+    'coding_transcript_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_CODING_TRANSCRIPT_VARIANT,
+    'upstream_gene_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_UPSTREAM_GENE_VARIANT,
+    'downstream_gene_variant': evidence_pb2.MOLECULAR_CONSEQUENCE_DOWNSTREAM_GENE_VARIANT,
+}
 
 VARIANTS = 'variants'
 TRANSCRIPTS = 'transcripts'
@@ -280,6 +350,11 @@ _TRANSCRIPT_SCORES: Mapping[predictors.Predictor, _TranscriptScore] = {
 _ENSEMBL = 'Ensembl'
 # The dataset that a ClinVar block reads.
 _CLINVAR_DATASET = _Dataset('clinvar', _SMALL_VARIANT)
+# The file that each constraint value is joined from, by the source that the manifest's `joined_files` names it
+# under: those of the two values on a transcript, and that of the value of `variants`.
+_REGIONAL_MISSENSE_FILE = 'mcr'
+_MPC_FILE = 'mpc'
+_GENOMIC_CONSTRAINT_FILE = 'genomic_constraint'
 
 
 def _made_without_clinvar(omitted: frozenset[str]) -> bool:
@@ -304,6 +379,8 @@ def _datasets_read(omitted: frozenset[str]) -> tuple[_Dataset, ...]:
 # The sources whose curations of validity `GeneDisease.DescribeGene` answers with, as `CuratedEntity.source`
 # and the answer's provenance name them.
 _VALIDITY_SOURCES = ('ClinGen Gene Validity', 'GenCC')
+# The source that `GeneDisease.DescribeGene` names the release of its HGNC complete set under.
+_HGNC_SOURCE = 'HGNC'
 # The record's member for each of `panelapp_australia_snapshot.CONFIDENCE_LEVELS`, the levels that the job
 # which writes a snapshot admits.
 _CONFIDENCE_LEVELS: Mapping[str, Record.PanelEntry.Confidence] = {
@@ -339,7 +416,7 @@ class TablesError(Exception):
 
 
 class ServiceError(Exception):
-    """``GeneDisease.DescribeGene`` failed in a way that states nothing about the family or the record.
+    """An rpc of ``fill`` failed in a way that states nothing about the family or the record.
 
     The service refused a request that ``fill`` built, its answer breaks the rpc's contract, or its answer states
     a value that the record has no form for. The message names the rpc and what it answered, and for such a value
@@ -353,6 +430,7 @@ _FAMILY_TABLES = (TablesError, "the family's tables hold")
 _OTHER_SOURCES: Mapping[Record.Gap.Block, tuple[type[Exception], str]] = {
     Record.Gap.BLOCK_VALIDITY: (ServiceError, "GeneDisease.DescribeGene's answer states"),
     Record.Gap.BLOCK_PANELS: (TablesError, 'the PanelApp Australia snapshot holds'),
+    Record.Gap.BLOCK_TRANSCRIPT_MAP: (ServiceError, "Transcript.GetStructureFromRelease's answer states"),
 }
 
 
@@ -409,6 +487,7 @@ COLUMNS: tuple[Column, ...] = (
     Column(VARIANTS, ('genes', 'mane_select_hgvsp'), 'string'),
     *_gnomad_columns(),
     *(Column(VARIANTS, (score,), 'float64') for score in _SCORE_COLUMNS),
+    Column(VARIANTS, ('genomic_constraint_z',), 'float32'),
     Column(VARIANTS, ('clinvar_accession',), 'string', omittable=True),
     Column(VARIANTS, ('clinvar_classification',), 'string', omittable=True),
     Column(VARIANTS, ('clinvar_stars',), 'int8', omittable=True),
@@ -433,6 +512,9 @@ COLUMNS: tuple[Column, ...] = (
     Column(TRANSCRIPTS, ('amino_acids',), 'string'),
     *(Column(TRANSCRIPTS, (scores.column,), 'float64') for scores in _TRANSCRIPT_SCORES.values()),
     *(Column(TRANSCRIPTS, (scores.of_isoform,), 'bool') for scores in _TRANSCRIPT_SCORES.values()),
+    Column(TRANSCRIPTS, ('mcr_oe',), 'float32'),
+    Column(TRANSCRIPTS, ('mcr_high_coverage',), 'bool'),
+    Column(TRANSCRIPTS, ('mpc',), 'float32'),
     Column(SV, ('chrom',), 'string'),
     Column(SV, ('pos',), 'int32'),
     Column(SV, ('end_pos',), 'int32'),
@@ -498,13 +580,14 @@ def fill(
         TablesError: The session has no set of annotation tables, has several and ``tables`` names none of them,
             the first two numbers of the set's ``manifest.schema_version`` are not among ``TABLES_VERSIONS``, the
             manifest lacks a key that is read, a manifest states an empty version, file name or time of crawl,
-            the manifest pins versions of an annotation source and none of the type that is read, a table lacks
-            a column that is read, ``variants`` holds several rows for one of the record's variants, a row of one
-            of the record's variants holds no call for a sequenced member, a call of one of them states a zygosity
-            other than ``het``, ``hom_alt`` and ``hom_ref``, a score that is read of one of them is outside its
-            predictor's range, the snapshot states a confidence level other than ``0``, ``1``, ``2`` and ``3`` for
-            one of the record's genes, or a table of the family or of the snapshot holds a value for one of the
-            record's variants or genes that the record has no form for. No rpc has been issued.
+            the manifest pins versions of an annotation source and none of the type that is read, the manifest's
+            ``joined_files`` list no file of a dataset that is read, a table lacks a column that is read,
+            ``variants`` holds several rows for one of the record's variants, a row of one of the record's
+            variants holds no call for a sequenced member, a call of one of them states a zygosity other than
+            ``het``, ``hom_alt`` and ``hom_ref``, a score that is read of one of them is outside its predictor's
+            range, the snapshot states a confidence level other than ``0``, ``1``, ``2`` and ``3`` for one of the
+            record's genes, or a table of the family or of the snapshot holds a value for one of the record's
+            variants or genes that the record has no form for. No rpc has been issued.
         themis.agent.sql.AnnotationTablesError: As ``themis.agent.sql.manifests`` and ``themis.agent.sql.connect``
             raise it. No rpc has been issued.
         themis.agent.sql.PanelAppAustraliaTablesError: As ``themis.agent.sql.panelapp_australia_manifest`` and
@@ -514,8 +597,12 @@ def fill(
         RuntimeError: As ``themis.agent.sql.connect`` raises it. No rpc has been issued.
         duckdb.Error: The engine could not read a table. No rpc has been issued.
         themis.svcv4.predictor_policy.PredictorPolicyError: The packaged predictor policy cannot be read.
-        ServiceError: ``GeneDisease.DescribeGene`` refused a request that ``fill`` built, its answer breaks the
-            rpc's contract, or its answer states a value that the record has no form for. No record is returned.
+        ServiceError: ``GeneDisease.DescribeGene`` or ``Transcript.GetStructureFromRelease`` failed with a status
+            that is neither a failure for now nor an answer about the record, as where a service refuses a request
+            that ``fill`` built; an answer breaks its rpc's contract; or an answer states a value that the record
+            has no form for. No record is returned.
+        protovalidate.EvaluationError: A rule of the record or of a transcript map could not be evaluated. It is
+            a fault of the rule, and says nothing about the family, the record or an rpc. No record is returned.
     """
     return _fill(record, tables=tables, cache_dir=cache_dir, policy=None)
 
@@ -558,11 +645,16 @@ def _fill(
     panels = {gene: _panels(gene, read) for gene in genes}
     for gene, of_gene in panels.items():
         _require_fit(of_gene, gene.hgnc_id)
-    lookups = _Lookups(GENE_LOOKUPS_BUDGET_S, cache_dir)
-    of_genes = {gene: _gene_facts(gene, panels[gene], lookups) for gene in genes}
+    lookups = _Lookups(GENE_LOOKUPS_BUDGET_S, 'the `GeneDisease.DescribeGene` calls of one `fill`', cache_dir)
+    blocks = {gene: _gene_blocks(gene, panels[gene], lookups) for gene in genes}
+    # The maps' seconds begin after the last gene was asked about, so a slow lookup of a gene costs no map.
+    maps = _Lookups(
+        TRANSCRIPT_MAP_LOOKUPS_BUDGET_S, 'the `Transcript.GetStructureFromRelease` calls of one `fill`', cache_dir
+    )
     for diagnosis, gene in named:
         if gene is not None:
-            diagnosis.gene_facts.CopyFrom(of_genes[gene])
+            drawn = _transcript_map(diagnosis, gene, maps)
+            diagnosis.gene_facts.CopyFrom(_assembled(Record.GeneFacts, [*blocks[gene], drawn], gene.hgnc_id))
     protovalidate.validate(filled)
     _report(filled)
     return filled
@@ -759,6 +851,8 @@ class _TableSet:
         entries: The entries of a ``Source`` for each of ``_datasets_read``, as ``_dataset_entries`` gives them.
         joint_archive: The archive of gnomAD's joint values, as a ``Source`` states it. The manifest gives its
             file name, and neither a name nor a version of the dataset in it.
+        joined: The entries of a ``Source`` for the joined files of each constraint value, as ``_joined_entries``
+            gives them.
     """
 
     schema: str
@@ -768,6 +862,7 @@ class _TableSet:
     omitted: frozenset[str]
     entries: Mapping[_Dataset, tuple[str, ...]]
     joint_archive: str
+    joined: Mapping[str, tuple[str, ...]]
 
     def relation(self, table: str) -> str:
         return f'{self.schema}.{table}'
@@ -779,6 +874,14 @@ class _TableSet:
             KeyError: A dataset is not among ``_datasets_read``, so the manifest was not checked for it.
         """
         return [entry for dataset in datasets for entry in self.entries[dataset]]
+
+    def files(self, *sources: str) -> list[str]:
+        """The entries of a ``Source`` for the joined files of ``sources``, source by source in their order.
+
+        Raises:
+            KeyError: A source is not among those of ``joined``, so the manifest was not checked for it.
+        """
+        return [entry for source in sources for entry in self.joined[source]]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -875,14 +978,45 @@ def _dataset_entries(
     return entries
 
 
+def _joined_entries(
+    sources: Sequence[str], joined: Sequence[tuple[str, str]], where: str
+) -> dict[str, tuple[str, ...]]:
+    """The entries of a ``Source`` for the joined files of each of ``sources``.
+
+    A source has an entry for each file that the manifest gives it, in the manifest's order: the source's name as
+    the manifest writes it, and the file's name. The manifest states no version of a joined file.
+
+    Args:
+        sources: The sources whose files are read.
+        joined: Each file that the manifest's ``joined_files`` list, with its source, in the manifest's order.
+        where: The manifest, as an error names it.
+
+    Raises:
+        TablesError: The manifest lists no file of a source. The pipeline lists every file that it joins a column
+            from, so the source has another name than the one read here.
+    """
+    entries: dict[str, tuple[str, ...]] = {}
+    for source in sources:
+        files = [file for of, file in joined if of == source]
+        if not files:
+            listed = ', '.join(sorted({of for of, _ in joined})) or 'none'
+            raise TablesError(
+                f'{where} lists no file of {source} under joined_files, which a column that is read is joined '
+                f'from. It lists files of: {listed}'
+            )
+        entries[source] = tuple(_source_entry(source, file, label='file') for file in files)
+    return entries
+
+
 def _table_set(tables: str | None) -> _TableSet:
     """The session's set of annotation tables to read.
 
     Raises:
         TablesError: The session has no set, has several and ``tables`` names none of them, or the set's
             manifest states a version of the tables that is not among ``TABLES_VERSIONS``, lacks a key that is
-            read, states an empty version of a dataset or an empty file name of the joint archive, or pins
-            versions of a source that is read and none of the type that is read.
+            read, states an empty version of a dataset or an empty file name of the joint archive or of a
+            joined file, pins versions of a source that is read and none of the type that is read, or lists no
+            joined file of a source that is read.
     """
     manifests = sql.manifests()
     if not manifests:
@@ -921,6 +1055,11 @@ def _table_set(tables: str | None) -> _TableSet:
         _under(column, (), str, f'omitted_columns in {where}')
         for column in _under(manifest, ('omitted_columns',), list, where)
     )
+    joined: list[tuple[str, str]] = []
+    for entry in _under(manifest, ('joined_files',), list, where):
+        of_entry = f'an entry of joined_files in {where}'
+        source = _under(entry, ('source',), str, of_entry)
+        joined.append((source, _stated_under(entry, ('file',), of_entry, of=f'the file of {source}')))
     return _TableSet(
         schema=tables,
         version=_source_entry('annotation tables', version),
@@ -936,6 +1075,7 @@ def _table_set(tables: str | None) -> _TableSet:
             _stated_under(manifest, ('gnomad_joint', 'archive'), where, of='the file of the gnomAD joint archive'),
             label='file',
         ),
+        joined=_joined_entries((_REGIONAL_MISSENSE_FILE, _MPC_FILE, _GENOMIC_CONSTRAINT_FILE), joined, where),
     )
 
 
@@ -1447,9 +1587,11 @@ class _NoResponse:
 
     Attributes:
         why: What happened, as the rest of a sentence that starts with the rpc's name.
+        details: The service's text beside the failure that ``why`` ends on; ``None`` where it ends on none.
     """
 
     why: str
+    details: str | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -1465,14 +1607,52 @@ class _Settled:
     details: str
 
 
-class _Lookups:
-    """The rpcs of one ``fill``: each distinct request issued once, and all inside the call's seconds."""
+def _out_of_time(earlier: grpc.Call | None, limit: float, elapsed: float) -> str:
+    """What an rpc that ended ``DEADLINE_EXCEEDED`` did, as the rest of a sentence that starts with the rpc's name.
 
-    def __init__(self, seconds: float, cache_dir: str | os.PathLike[str] | None) -> None:
+    A call that ended before the limit that ``fill`` set had passed was ended by a limit of the service. The
+    sentence gives the status of an earlier attempt and none of its details, so it has no text of a service in it.
+
+    Args:
+        earlier: The failure of the attempt before the one that the deadline ended; ``None`` where the deadline
+            ended the first attempt.
+        limit: The seconds ``fill`` gave the call, its attempts together.
+        elapsed: The seconds after which the call ended.
+    """
+    # Compared as the sentence prints them: the channel ends a call within milliseconds of its limit.
+    if round(elapsed, 1) >= round(limit, 1):
+        ended = f'gave no answer within {limit:.1f} seconds, the time limit that `fill` itself set for the call'
+    else:
+        ended = (
+            f'failed with DEADLINE_EXCEEDED {elapsed:.1f} seconds after `fill` began the call, to which it had given '
+            f"{limit:.1f} seconds. The time limit that ended it is the service's own"
+        )
+    if earlier is None:
+        return ended
+    return f'{ended}. An earlier attempt of the call had failed with {earlier.code().name}'
+
+
+def _print_failure(rpc: str, status: str, details: str) -> None:
+    """Print on stderr that an attempt of ``rpc`` failed for now, with the service's text."""
+    print(f'[themis.agent.candidate_diagnoses] {rpc} failed: {status}: {details}', file=sys.stderr)
+
+
+class _Lookups:
+    """Rpcs of one ``fill``: each distinct request issued once, and all inside the seconds they have between them."""
+
+    def __init__(self, seconds: float, of: str, cache_dir: str | os.PathLike[str] | None) -> None:
+        """Begin the seconds.
+
+        Args:
+            seconds: What the rpcs have between them.
+            of: The rpcs that share the seconds, as a line names them.
+            cache_dir: Passed to ``retry.call`` for every rpc.
+        """
         self._seconds = seconds
-        self._cache_dir = cache_dir
+        self._of = of
+        self.cache_dir = cache_dir
         self._deadline = time.monotonic() + seconds
-        self._answers: dict[bytes, message.Message | _Settled | _NoResponse] = {}
+        self._answers: dict[bytes, object] = {}
 
     def ask[Request: message.Message, Response: message.Message](
         self,
@@ -1484,8 +1664,9 @@ class _Lookups:
     ) -> Response | _Settled | _NoResponse:
         """The response to ``request``, the status that answers it about the record, or why there is neither.
 
-        A failure for now is printed on stderr with its status and its details. Nothing is printed for an answer
-        about the record, which the caller states in the record.
+        A failure for now is printed on stderr with its status and its details, after the failure of the attempt
+        before it where a deadline ended a retry. Nothing is printed for an answer about the record, which the
+        caller states in the record.
 
         Args:
             rpc: The rpc's name.
@@ -1498,35 +1679,65 @@ class _Lookups:
                 ``about_the_record``.
         """
         key = f'{rpc}\n'.encode() + request.SerializeToString(deterministic=True)
-        if key not in self._answers:
-            self._answers[key] = self._issue(rpc, method, request, about_the_record)
-        return cast('Response | _Settled | _NoResponse', self._answers[key])
+        return self.once(
+            rpc,
+            key,
+            lambda limit: retry.call(method, request, timeout=limit, cache_dir=self.cache_dir),
+            about_the_record=about_the_record,
+        )
 
-    def _issue[Request: message.Message, Response: message.Message](
-        self,
-        rpc: str,
-        method: retry.UnaryMethod[Request, Response],
-        request: Request,
-        about_the_record: Collection[grpc.StatusCode],
-    ) -> Response | _Settled | _NoResponse:
+    def once[Answer](
+        self, rpc: str, key: bytes, issue: Callable[[float], Answer], *, about_the_record: Collection[grpc.StatusCode]
+    ) -> Answer | _Settled | _NoResponse:
+        """What ``issue`` returns for ``key``, issued once however often it is asked for, or why there is nothing.
+
+        What is printed is as for ``ask``.
+
+        Args:
+            rpc: The name of the one rpc that ``issue`` calls.
+            key: What tells this request from every other of these lookups.
+            issue: Calls the rpc through ``retry.call`` with the seconds it is given as the call's ``timeout``.
+            about_the_record: As for ``ask``.
+
+        Raises:
+            ServiceError: As for ``ask``.
+        """
+        if key not in self._answers:
+            self._answers[key] = self._issue(rpc, issue, about_the_record)
+        return cast('Answer | _Settled | _NoResponse', self._answers[key])
+
+    def _issue[Answer](
+        self, rpc: str, issue: Callable[[float], Answer], about_the_record: Collection[grpc.StatusCode]
+    ) -> Answer | _Settled | _NoResponse:
         left = self._deadline - time.monotonic()
         if left <= 0:
             return _NoResponse(
-                f'was not asked, because the {self._seconds:g} seconds that the rpcs of one call have between them '
-                'had passed'
+                f'was not asked, because the {self._seconds:g} seconds that {self._of} have between them had passed'
             )
+        limit = min(RPC_TIMEOUT_S, left)
+        begun = time.monotonic()
         try:
-            return retry.call(method, request, timeout=min(RPC_TIMEOUT_S, left), cache_dir=self._cache_dir)
+            return issue(limit)
         except grpc.RpcError as error:
+            elapsed = time.monotonic() - begun
             status = error.code() if isinstance(error, grpc.Call) else None
-            details = error.details() if isinstance(error, grpc.Call) else str(error)
+            details = (error.details() if isinstance(error, grpc.Call) else str(error)) or ''
             named = type(error).__name__ if status is None else status.name
-            if status in retry.TRANSIENT_CODES or status is grpc.StatusCode.DEADLINE_EXCEEDED:
-                print(f'[themis.agent.candidate_diagnoses] {rpc} failed: {named}: {details}', file=sys.stderr)
-                return _NoResponse(f'gave no answer ({named})')
+            if status is grpc.StatusCode.DEADLINE_EXCEEDED:
+                # `retry.call` raises the deadline of a later attempt from the failure of the attempt before it.
+                earlier = error.__cause__ if isinstance(error.__cause__, grpc.Call) else None
+                if earlier is not None:
+                    _print_failure(rpc, earlier.code().name, earlier.details() or '')
+                _print_failure(rpc, named, details)
+                return _NoResponse(_out_of_time(earlier, limit, elapsed))
+            if status in retry.TRANSIENT_CODES:
+                _print_failure(rpc, named, details)
+                return _NoResponse(
+                    f'gave no answer in {elapsed:.1f} seconds: its last attempt failed with {named}', details
+                )
             if status is None or status not in about_the_record:
                 raise ServiceError(f'{rpc} failed with {named}: {details}') from error
-            return _Settled(status, details or '')
+            return _Settled(status, details)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -1543,6 +1754,14 @@ class _Part[Facts: message.Message]:
     block: Record.Gap.Block
     held: Facts | None = None
     gap: str | None = None
+
+
+def _lookup_line(said: str, details: str | None) -> str:
+    """A line of ``gaps`` about an rpc: ``said`` as a sentence, or ``said``, a colon and the service's ``details``.
+
+    The details are written as the service sent them. Where it sent none, the line ends on ``said``.
+    """
+    return f'{said}: {details}' if details else f'{said}.'
 
 
 def _require_fit[Facts: message.Message](part: _Part[Facts], of: str) -> None:
@@ -1615,13 +1834,15 @@ def _variant_facts(
     if row is None:
         return _assembled(Record.VariantFacts, [_Part(block, gap=_NO_ROW) for block in blocks], of)
     shown = _transcript(row, gene, variant.transcript.accession, read)
+    scoring = _scoring(row, gene, shown, read)
     return _assembled(
         Record.VariantFacts,
         [
             read.calls[_site(variant)],
             _annotation(row, shown, read),
             _population(row, read.table_set),
-            _scores(row, gene, shown, read, policy),
+            _scores(row, gene, shown, scoring, read, policy),
+            _constraint(row, scoring, read.table_set),
             _clinvar(row, read.table_set),
         ],
         of,
@@ -1881,6 +2102,15 @@ def _scoring_row(
     return same_change[0]
 
 
+def _scoring(
+    row: Mapping[str, object], gene: _Gene | None, shown: _Shown | str, read: _Read
+) -> Mapping[str, object] | str | None:
+    """What ``_scoring_row`` gives for the transcript shown; ``None`` where none is shown with a row of its own."""
+    if gene is None or isinstance(shown, str) or shown.row is None:
+        return None
+    return _scoring_row(row, gene, shown, shown.row, read)
+
+
 def _pick_from_tables(
     shown: _Shown, selection: predictor_policy.Selection, scoring: Mapping[str, object] | str, read: _Read
 ) -> Record.PredictorScore | str:
@@ -1933,6 +2163,7 @@ def _scores(
     row: Mapping[str, object],
     gene: _Gene | None,
     shown: _Shown | str,
+    scoring: Mapping[str, object] | str | None,
     read: _Read,
     policy: predictor_policy.Policy,
 ) -> _Part[Record.VariantFacts]:
@@ -1944,11 +2175,12 @@ def _scores(
     hold, beside the scores they hold. A score of a predictor's file of isoforms on the transcript shown stands
     after the pick's place, whatever the policy selects. A transcript without a row of ``transcripts`` has neither.
     Every score that ``variants`` holds is written, one of the pick's predictor and equal to the pick too.
+
+    ``scoring`` is what ``_scoring`` gives for the transcript shown.
     """
     picked: Record.PredictorScore | str | None = None
     scores: list[Record.PredictorScore] = []
-    if gene is not None and isinstance(shown, _Shown) and shown.row is not None:
-        scoring = _scoring_row(row, gene, shown, shown.row, read)
+    if gene is not None and isinstance(shown, _Shown) and scoring is not None:
         if _MISSENSE in shown.consequences:
             picked = _pick_from_tables(shown, policy.for_hgnc_id(gene.hgnc_id), scoring, read)
         if isinstance(picked, Record.PredictorScore):
@@ -1969,6 +2201,45 @@ def _scores(
     if gap is None and not scores:
         gap = "The family's tables hold no REVEL, AlphaMissense or SpliceAI score for this variant."
     return _Part(Record.Gap.BLOCK_SCORES, Record.VariantFacts(scores=scores) if scores else None, gap)
+
+
+def _constraint(
+    row: Mapping[str, object], scoring: Mapping[str, object] | str | None, table_set: _TableSet
+) -> _Part[Record.VariantFacts]:
+    """The constraint values of gnomAD for the variant as the tables state them, each where they state one.
+
+    The genomic z-score is that of ``variants``. The regional missense constraint and the MPC score are those of
+    ``scoring`` where it is a row, what ``_scoring`` gives for the transcript shown: the row that the transcript's
+    AlphaMissense score is read from. Whether the region had high coverage is written beside a ratio alone. The
+    source names the table and the joined files of each value written, and of no other: ``variants`` for the
+    z-score, then ``transcripts`` for the ratio and the MPC score. A variant for which the tables state none of the
+    values has no constraint.
+
+    The part stands under the block of the scores, which the error on a value that the record has no form for names.
+    """
+    constraint = Record.Constraint()
+    written: list[tuple[str, str]] = []
+    genomic = _number(row, 'genomic_constraint_z')
+    if genomic is not None:
+        constraint.genomic_z = genomic
+        written.append((VARIANTS, _GENOMIC_CONSTRAINT_FILE))
+    if isinstance(scoring, Mapping):
+        observed_expected, score = _number(scoring, 'mcr_oe'), _number(scoring, 'mpc')
+        if observed_expected is not None:
+            constraint.regional_missense.observed_expected = observed_expected
+            high_coverage = _flag(scoring, 'mcr_high_coverage')
+            if high_coverage is not None:
+                constraint.regional_missense.high_coverage = high_coverage
+            written.append((TRANSCRIPTS, _REGIONAL_MISSENSE_FILE))
+        if score is not None:
+            constraint.mpc = score
+            written.append((TRANSCRIPTS, _MPC_FILE))
+    if not written:
+        return _Part(Record.Gap.BLOCK_SCORES)
+    tables = dict.fromkeys(table for table, _ in written)
+    files = table_set.files(*(file for _, file in written))
+    constraint.source.CopyFrom(Record.Source(name=', '.join(tables), versions=files))
+    return _Part(Record.Gap.BLOCK_SCORES, Record.VariantFacts(constraint=constraint))
 
 
 def _clinvar(row: Mapping[str, object], table_set: _TableSet) -> _Part[Record.VariantFacts]:
@@ -2029,23 +2300,24 @@ def _curations(gene: _Gene, lookups: _Lookups) -> gene_disease_pb2.DescribeGeneR
     return _NoSuchGene(answer.details) if isinstance(answer, _Settled) else answer
 
 
-def _gene_facts(gene: _Gene, panels: _Part[Record.GeneFacts], lookups: _Lookups) -> Record.GeneFacts:
-    """The facts about ``gene``, which are the same in whatever diagnosis names it.
+def _gene_blocks(gene: _Gene, panels: _Part[Record.GeneFacts], lookups: _Lookups) -> list[_Part[Record.GeneFacts]]:
+    """The curations and the panels of ``gene``, which are the same in whatever diagnosis names it.
 
     Raises:
-        ServiceError: As ``_Lookups.ask``, ``_validity`` and ``_require_fit`` raise it.
+        ServiceError: As ``_Lookups.ask`` and ``_validity`` raise it.
     """
     answer = _curations(gene, lookups)
     if isinstance(answer, _NoSuchGene):
-        gap = 'GeneDisease.DescribeGene answers NOT_FOUND'
         validity = _Part[Record.GeneFacts](
-            Record.Gap.BLOCK_VALIDITY, gap=f'{gap}: {answer.details}' if answer.details else f'{gap}.'
+            Record.Gap.BLOCK_VALIDITY, gap=_lookup_line('GeneDisease.DescribeGene answers NOT_FOUND', answer.details)
         )
     elif isinstance(answer, _NoResponse):
-        validity = _Part[Record.GeneFacts](Record.Gap.BLOCK_VALIDITY, gap=f'GeneDisease.DescribeGene {answer.why}.')
+        validity = _Part[Record.GeneFacts](
+            Record.Gap.BLOCK_VALIDITY, gap=_lookup_line(f'GeneDisease.DescribeGene {answer.why}', answer.details)
+        )
     else:
         validity = _Part(Record.Gap.BLOCK_VALIDITY, _validity(answer, gene))
-    return _assembled(Record.GeneFacts, [validity, panels], gene.hgnc_id)
+    return [validity, panels]
 
 
 def _statements(entity: gene_disease_pb2.CuratedEntity) -> list[Record.Validity.Statement]:
@@ -2061,7 +2333,7 @@ def _statements(entity: gene_disease_pb2.CuratedEntity) -> list[Record.Validity.
 
 
 def _validity(answer: gene_disease_pb2.DescribeGeneResponse, gene: _Gene) -> Record.GeneFacts:
-    """The gene's symbol and the curations that ``GeneDisease.DescribeGene`` answered with, under their source.
+    """The gene's symbol, its HGNC record and the curations that ``GeneDisease.DescribeGene`` answered with.
 
     An answer without a curation is an answer too. The rpc reads each of ``_VALIDITY_SOURCES`` for every gene and
     states its release whether or not the source holds the gene, so the source names each with its release. A
@@ -2097,6 +2369,41 @@ def _validity(answer: gene_disease_pb2.DescribeGeneResponse, gene: _Gene) -> Rec
         gene_symbol=answer.gene_symbol,
         validity=curations,
         validity_source=Record.Source(name='GeneDisease.DescribeGene', versions=versions),
+        hgnc=_hgnc_gene(answer, releases, of_answer),
+    )
+
+
+def _hgnc_gene(
+    answer: gene_disease_pb2.DescribeGeneResponse, releases: Iterable[provenance.Release], of_answer: str
+) -> Record.HgncGene | None:
+    """The gene as ``answer`` states that the HGNC complete set records it, under the set's release.
+
+    The rpc states a release of the set exactly where the set holds the gene, and answers with its record of the gene
+    there. None where it states neither.
+
+    Raises:
+        ServiceError: The answer states a record of the set without a release of it, or a release without a record.
+    """
+    stated = [
+        _source_entry(_HGNC_SOURCE, release.dataset_version) for release in releases if release.source == _HGNC_SOURCE
+    ]
+    if not answer.HasField('hgnc'):
+        if stated:
+            raise ServiceError(
+                f'{of_answer} states a release of {_HGNC_SOURCE} and no record of the gene in the HGNC complete set'
+            )
+        return None
+    if not stated:
+        raise ServiceError(
+            f'{of_answer} holds a record of the HGNC complete set and states no release of {_HGNC_SOURCE}'
+        )
+    return Record.HgncGene(
+        name=answer.hgnc.name,
+        previous_symbols=answer.hgnc.previous_symbols,
+        alias_symbols=answer.hgnc.alias_symbols,
+        ensembl_gene_id=answer.hgnc.ensembl_gene_id,
+        uniprot_ids=answer.hgnc.uniprot_ids,
+        source=Record.Source(name='GeneDisease.DescribeGene', versions=stated),
     )
 
 
@@ -2128,6 +2435,7 @@ def _panels(gene: _Gene, read: _Read) -> _Part[Record.GeneFacts]:
                     panel=_stated(_text(entry, 'panel_name')),
                     confidence=confidence,
                     inheritance=_stated(_text(entry, 'mode_of_inheritance')),
+                    panel_id=cast('int', entry['panel_id']),
                 ),
             )
         )
@@ -2142,3 +2450,211 @@ def _panels(gene: _Gene, read: _Read) -> _Part[Record.GeneFacts]:
             ),
         ),
     )
+
+
+def _not_drawn(variants: Sequence[Record.Variant]) -> str:
+    """What no source of a map covers, for the variants of a diagnosis that are no sequence variants."""
+    kinds = dict.fromkeys(
+        'a uniparental disomy' if variant.alt == _UPD else 'a structural variant' for variant in variants
+    )
+    return f'no source of this block covers {" or ".join(kinds)}'
+
+
+def _description(hgvs: str) -> str:
+    """An HGVS name without the accession of its reference sequence: ``c.100A>G`` for ``NM_000000.0:c.100A>G``."""
+    _, colon, description = hgvs.partition(':')
+    return description if colon else hgvs
+
+
+@dataclasses.dataclass(frozen=True)
+class _OnTranscript:
+    """A sequence variant of a diagnosis as its facts annotate it, which is what a map draws of it.
+
+    Attributes:
+        variant: The variant, with the facts that this ``fill`` wrote.
+        label: The variant's name on the transcript.
+        consequence: The map's member for the first consequence term that the annotation states.
+    """
+
+    variant: Record.Variant
+    label: str
+    consequence: evidence_pb2.MolecularConsequence
+
+
+def _annotated(variants: Sequence[Record.Variant], gene: _Gene) -> tuple[str, list[_OnTranscript]] | str:
+    """The one transcript that the annotations of ``variants`` are on with what a map draws of each, or why not.
+
+    Each of ``variants`` is a sequence variant of one diagnosis of ``gene``, with the facts that this ``fill``
+    wrote. The transcript and the name of each are those of its annotation, and its consequence is the first term
+    of the annotation's list, so the map states of a variant what the variant's facts state.
+
+    Returns:
+        The transcript's accession and the variants, or a sentence on why no map is drawn.
+    """
+    on_transcripts = list(dict.fromkeys(variant.facts.annotation.transcript for variant in variants))
+    for variant in variants:
+        if not variant.facts.annotation.transcript:
+            return (
+                f'No map is drawn: the facts of {_place(variant)} hold no annotation on a transcript of '
+                f'{gene.hgnc_id}, and the line on its annotation says why.'
+            )
+    if len(on_transcripts) > 1:
+        return (
+            f"No map is drawn: the diagnosis's variants are annotated on {len(on_transcripts)} transcripts "
+            f'({", ".join(on_transcripts)}), and a map is of one transcript.'
+        )
+    [transcript] = on_transcripts
+    if not transcript.startswith(_REFSEQ_CODING):
+        return (
+            f"No map is drawn: the diagnosis's variants are annotated on {transcript}, and a map is drawn on a "
+            f'RefSeq transcript whose accession starts with {_REFSEQ_CODING}.'
+        )
+    if len(variants) > _MAP_TRACK_VARIANTS:
+        return (
+            f'No map is drawn: the diagnosis holds {len(variants)} sequence variants, and a track of a map holds '
+            f'{_MAP_TRACK_VARIANTS}.'
+        )
+    drawn: list[_OnTranscript] = []
+    for variant in variants:
+        annotation = variant.facts.annotation
+        label = _description(annotation.hgvs_c or annotation.hgvs_p)
+        if not label.strip():
+            return (
+                f"No map is drawn: the family's tables state no name of {_place(variant)} on {transcript} to "
+                'label it with.'
+            )
+        if len(label) > _MAP_LABEL_CHARACTERS:
+            return (
+                f"No map is drawn: the name that the family's tables state of {_place(variant)} on {transcript} "
+                f'has {len(label)} characters without its accession, and a label of a map holds '
+                f'{_MAP_LABEL_CHARACTERS}.'
+            )
+        if not annotation.consequences:
+            return (
+                f'No map is drawn: the annotation of {_place(variant)} holds no consequence term on {transcript}, '
+                'and a map draws a variant in the colour of one.'
+            )
+        first = annotation.consequences[0]
+        consequence = _MAP_CONSEQUENCES.get(first)
+        if consequence is None:
+            return (
+                f"No map is drawn: the first consequence term that the family's tables state of {_place(variant)} "
+                f'on {transcript} is {first!r}, which is none of the consequence terms that a map has a colour for.'
+            )
+        drawn.append(_OnTranscript(variant, label, consequence))
+    return transcript, drawn
+
+
+def _exon_table(
+    transcript: str, gene: _Gene, maps: _Lookups
+) -> transcript_map_pb2.TranscriptMap | _Settled | _NoResponse:
+    """The map of ``transcript`` with its one track empty, the rpc's answer about the accession, or why neither.
+
+    ``gene`` is the gene of the diagnosis whose variants are annotated on ``transcript``, which an error gives.
+
+    ``transcript_map.build`` makes it from the answer of ``Transcript.GetStructureFromRelease``. A track without a
+    variant has nothing to place, so that rpc is the only one the build calls.
+
+    Raises:
+        ServiceError: The rpc failed with a status that states nothing about the transcript, its answer breaks
+            the rpc's contract, or its answer states a value that a map has no form for.
+    """
+    rpc = 'Transcript.GetStructureFromRelease'
+    track = transcript_map.VariantsTrack(TRANSCRIPT_MAP_TRACK, [], method=TRANSCRIPT_MAP_METHOD)
+
+    def build(limit: float) -> transcript_map_pb2.TranscriptMap:
+        try:
+            return transcript_map.build(transcript, _GENOME_BUILD, [track], timeout=limit, cache_dir=maps.cache_dir)
+        except protovalidate.ValidationError as error:
+            raise ServiceError(
+                f"{rpc}'s answer states a value of {transcript} that the transcript map of {gene.hgnc_id} has no "
+                f'form for: {error}'
+            ) from error
+        except protovalidate.EvaluationError:
+            # A rule that could not be evaluated: a `RuntimeError` that says nothing of the rpc's answer.
+            raise
+        except RuntimeError as error:
+            raise ServiceError(f"{rpc}'s answer for {transcript} breaks the rpc's contract: {error}") from error
+
+    # Each is an answer about the accession, which the family's tables state: the release does not hold it, holds
+    # it without what a map needs, or the rpc takes no accession of that form.
+    about_the_transcript = [
+        grpc.StatusCode.NOT_FOUND,
+        grpc.StatusCode.FAILED_PRECONDITION,
+        grpc.StatusCode.INVALID_ARGUMENT,
+    ]
+    return maps.once(rpc, f'{rpc}\n{transcript}'.encode(), build, about_the_record=about_the_transcript)
+
+
+def _transcript_map(diagnosis: Record.CandidateDiagnosis, gene: _Gene, maps: _Lookups) -> _Part[Record.GeneFacts]:
+    """The map of the one transcript that the sequence variants of ``diagnosis`` are annotated on, or why none.
+
+    The variants hold the facts that this ``fill`` wrote. The map draws each sequence variant at the reference
+    bases that the record states, from its ``pos`` to the last base of its ``ref``, under the name and with the
+    first consequence term of its annotation. The exons are the only part that an rpc states. The tables state
+    each variant on a reference sequence in its ``hgvs_g``, and a variant is placed only on a transcript that the
+    release aligns to that sequence and that reaches the variant's bases. A variant that is no sequence variant is
+    on no map, and the block's line says so beside the map.
+
+    Raises:
+        ServiceError: As ``_exon_table`` raises it.
+    """
+    block = Record.Gap.BLOCK_TRANSCRIPT_MAP
+    sequence = [variant for variant in diagnosis.variants if _is_sequence(variant)]
+    others = [variant for variant in diagnosis.variants if not _is_sequence(variant)]
+    if not sequence:
+        return _Part(block, gap=f'No map is drawn: the diagnosis holds no sequence variant, and {_not_drawn(others)}.')
+    annotated = _annotated(sequence, gene)
+    if isinstance(annotated, str):
+        return _Part(block, gap=annotated)
+    transcript, on_transcript = annotated
+    answer = _exon_table(transcript, gene, maps)
+    if isinstance(answer, _Settled):
+        why = f'answered {answer.status.name} about {transcript}'
+        said = f'No map is drawn: Transcript.GetStructureFromRelease {why}'
+        return _Part(block, gap=_lookup_line(said, answer.details))
+    if isinstance(answer, _NoResponse):
+        said = f'No map is drawn: Transcript.GetStructureFromRelease {answer.why}'
+        return _Part(block, gap=_lookup_line(said, answer.details))
+    drawn = transcript_map_pb2.TranscriptMap()
+    drawn.CopyFrom(answer)
+    chromosome = drawn.transcript.chromosome_accession
+    first = min(exon.genomic.start for exon in drawn.transcript.exons)
+    last = max(exon.genomic.end for exon in drawn.transcript.exons)
+    for each in on_transcript:
+        variant = each.variant
+        genomic = variant.facts.annotation.hgvs_g
+        if not genomic:
+            return _Part(
+                block,
+                gap=(
+                    f"No map is drawn: the family's tables state no genomic HGVS name of {_place(variant)}, so "
+                    'nothing states the reference sequence that its position is on.'
+                ),
+            )
+        if genomic.partition(':')[0] != chromosome:
+            return _Part(
+                block,
+                gap=(
+                    f"No map is drawn: the family's tables state {_place(variant)} as {genomic}, and the "
+                    f'reference release aligns {transcript} to {chromosome}.'
+                ),
+            )
+        start, end = variant.pos, variant.pos + len(variant.ref) - 1
+        if end < first or start > last:
+            return _Part(
+                block,
+                gap=(
+                    f'No map is drawn: {_place(variant)} lies outside {transcript}, which the reference release '
+                    f'aligns to the bases {first} to {last} of {chromosome}.'
+                ),
+            )
+        drawn.tracks[0].variants.items.add(
+            label=each.label,
+            genomic=evidence_pb2.GenomicSpan(start=start, end=end),
+            consequence=each.consequence,
+        )
+    lacking = None
+    if others:
+        lacking = f'The map lacks {", ".join(_place(variant) for variant in others)}: {_not_drawn(others)}.'
+    return _Part(block, Record.GeneFacts(transcript_map=drawn), lacking)

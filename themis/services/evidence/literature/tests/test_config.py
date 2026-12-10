@@ -29,7 +29,7 @@ from themis.services.evidence import deps as deps_mod
 from themis.services.evidence.literature import config, interface
 from themis.services.evidence.tests import authz
 from themis.services.evidence.upstreams import destinations
-from themis.testing import in_process_grpc
+from themis.testing import in_process_grpc, reference_release
 
 _FIXTURES = pathlib.Path(__file__).resolve().parents[2] / 'upstreams' / 'tests' / 'fixtures'
 _EUROPEPMC_BATCH = json.loads((_FIXTURES / 'europepmc_batch_records.json').read_text('utf-8'))
@@ -99,7 +99,12 @@ async def _serving(
         http_client = await owned.enter_async_context(
             destinations.admitting_client(timeout=httpx2.Timeout(10.0), transport=httpx2.MockTransport(handler))
         )
-        deps = deps_mod.Deps(authorizer=authz.authorizer(), http_client=http_client, stack=active_stack)
+        deps = deps_mod.Deps(
+            authorizer=authz.authorizer(),
+            http_client=http_client,
+            stack=active_stack,
+            open_release=reference_release.unused,
+        )
         async with in_process_grpc.serving(
             functools.partial(interface.register, deps=deps),
             interceptors=(authz.InjectMetadata(authz.ADMITTED),),

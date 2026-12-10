@@ -1,8 +1,8 @@
 """weaver over the reference stores: what the variant extractor's tools and the validation step check against.
 
 A `References` holds three stores, each with its genome: RefSeq on GRCh38 (the current release with NCBI's historical
-set stacked under it), Ensembl on GRCh38, and RefSeq on GRCh37. `BUILDS` pins which build of each it opens, under a
-root that is a resources bucket or a local copy of one. `check` is the one verdict on an HGVS expression; the
+set stacked under it), Ensembl on GRCh38, and RefSeq on GRCh37. `stores.BUILDS` pins which build of each it opens,
+under a root that is a resources bucket or a local copy of one. `check` is the one verdict on an HGVS expression; the
 extraction agent sees it through a tool, and the validation step records it.
 """
 
@@ -20,12 +20,12 @@ from collections.abc import Iterator
 import weaver
 from google.cloud import storage
 from weaver_data_provider import genome as genome_mod
-from weaver_data_provider import provider as provider_mod
 from weaver_data_provider import store as store_mod
 from weaver_data_provider.v1 import bundle_pb2
 
 from themis.litcache import spans
 from themis.litcache.models import variants_pb2
+from themis.reference import stores
 
 _LOG = logging.getLogger(__name__)
 
@@ -33,27 +33,6 @@ _LOG = logging.getLogger(__name__)
 _TAG_MANE_SELECT = 1
 _ACCESSION = re.compile(r'^(?P<base>[A-Z]{2}_\d+|ENS[TPG]\d{11}|LRG_\d+\w*)(?:\.(?P<version>\d+))?$')
 _PROTEIN_PREFIXES = ('NP_', 'XP_', 'YP_', 'ENSP')
-
-
-@dataclasses.dataclass(frozen=True)
-class Builds:
-    """Where each store and genome `References` opens lives under a root, as `tools/resources/build.py` names them."""
-
-    refseq38: str
-    ensembl38: str
-    genome38: str
-    refseq37: str
-    genome37: str
-
-
-# The builds the variant steps validate against. A new build lands beside the old one; moving to it is a change here.
-BUILDS = Builds(
-    refseq38='reference-stores/ncbi/GCF_000001405.40_GRCh38.p14/b1ea3edf9065d545',
-    ensembl38='reference-stores/ensembl/116_GRCh38/e652a26210962feb',
-    genome38='reference-genomes/ncbi/GCF_000001405.40_GRCh38.p14/8b20218179e0bb5e',
-    refseq37='reference-stores/ncbi/GCF_000001405.25_GRCh37.p13/f19a835a4f769fad',
-    genome37='reference-genomes/ncbi/GCF_000001405.25_GRCh37.p13/8e7919c943cb7411',
-)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -79,17 +58,6 @@ class Transcript:
     store: str
 
 
-@dataclasses.dataclass(frozen=True)
-class _Store:
-    name: str
-    provider: provider_mod.BundleProvider
-    store: store_mod.BundleStore
-    genome: genome_mod.Genome
-    # One per store, kept: weaver caches what it fetches for the mapper's life, and the provider answers its refget
-    # lookups from the catalogues, where without one weaver digests whole chromosomes.
-    mapper: weaver.VariantMapper
-
-
 @contextlib.contextmanager
 def _opening(what: str, path: str) -> Iterator[None]:
     """One open, as a `reference.open` span and as an INFO line saying how long it took."""
@@ -97,10 +65,6 @@ def _opening(what: str, path: str) -> Iterator[None]:
     with spans.span('reference.open', {'reference.name': what, 'reference.path': path}):
         yield
     _LOG.info('opened the %s at %s in %.3f s', what, path, time.monotonic() - started)
-
-
-def _release(store: store_mod.BundleStore) -> str:
-    return '+'.join(shard.release for shard in store.manifest.shards)
 
 
 def _states_reference(variant: weaver.Variant) -> bool:
@@ -125,12 +89,12 @@ class References:
     Thread-safe for reads: the stores lock their own caches.
     """
 
-    def __init__(self, root: str, builds: Builds, *, storage_client: storage.Client | None = None) -> None:
+    def __init__(self, root: str, builds: stores.Builds, *, storage_client: storage.Client | None = None) -> None:
         """Open each of `builds` under `root`, logging how long each open took.
 
         Args:
             root: A resources bucket as `gs://<bucket>`, or a local directory laid out as one.
-            builds: Which build of each store and genome to open; `BUILDS` is the one the variant steps pin.
+            builds: Which build of each store and genome to open; `stores.BUILDS` is the one Themis pins.
             storage_client: The client every open reads its files' recorded checksums through. A `gs://` root
                 needs one; a local root reads none.
 
@@ -153,19 +117,19 @@ class References:
     @staticmethod
     def _open_genome(assembly: str, path: str, storage_client: storage.Client | None) -> genome_mod.Genome:
         with _opening(f'{assembly} genome', path):
-            return genome_mod.Genome(path, storage_client=storage_client)
+            return stores.open_genome(path, storage_client)
 
     @staticmethod
-    def _open_store(name: str, path: str, genome: genome_mod.Genome, storage_client: storage.Client | None) -> _Store:
+    def _open_store(
+        name: str, path: str, genome: genome_mod.Genome, storage_client: storage.Client | None
+    ) -> stores.OpenedStore:
         with _opening(f'{name} store', path):
-            store = store_mod.BundleStore(path, storage_client=storage_client)
-            provider = provider_mod.BundleProvider(store, genome)
-            return _Store(name, provider, store, genome, weaver.VariantMapper(provider, refget=provider))
+            return stores.open_store(name, path, genome, storage_client)
 
     def versions(self) -> list[variants_pb2.StoreVersion]:
         """Each store and the releases it holds, as a validation record states them."""
         return [
-            variants_pb2.StoreVersion(name=s.name, release=_release(s.store))
+            variants_pb2.StoreVersion(name=s.name, release=s.release)
             for s in (self._refseq38, self._ensembl38, self._refseq37)
         ]
 
@@ -173,12 +137,12 @@ class References:
     def weaver_version() -> str:
         return importlib.metadata.version('hgvs-weaver')
 
-    def _store_for(self, accession: str) -> _Store | None:
+    def _store_for(self, accession: str) -> stores.OpenedStore | None:
         """The store that holds `accession` at exactly its version, if one does."""
         if accession.startswith(('NC_', 'NT_', 'NW_')):
             return next((s for s in self._builds.values() if accession in s.genome.names), None)
-        stores = [self._ensembl38] if accession.startswith('ENS') else [self._refseq38, self._refseq37]
-        return next((s for s in stores if s.provider.get_refget_accession(accession) is not None), None)
+        candidates = [self._ensembl38] if accession.startswith('ENS') else [self._refseq38, self._refseq37]
+        return next((s for s in candidates if s.provider.get_refget_accession(accession) is not None), None)
 
     def build_of(self, accession: str) -> str | None:
         """The build a chromosome accession belongs to, if a held genome names it."""
@@ -191,8 +155,8 @@ class References:
             return []
         base = match['base']
         found: set[int] = set()
-        stores = [self._ensembl38] if base.startswith('ENS') else [self._refseq38, self._refseq37]
-        for s in stores:
+        candidates = [self._ensembl38] if base.startswith('ENS') else [self._refseq38, self._refseq37]
+        for s in candidates:
             lookup = s.store.by_protein if base.startswith(_PROTEIN_PREFIXES) else s.store.by_accession
             for bundle in lookup(base):
                 for record in [*bundle.transcripts, *bundle.proteins]:
@@ -380,17 +344,6 @@ class References:
             raise KeyError(accession)
         return s.mapper
 
-    @staticmethod
-    def _disagreement(variant: weaver.Variant, s: _Store) -> str:
-        """Why `validate` answered False, in weaver's words: a stated base that differs, or a position outside."""
-        try:
-            s.mapper.normalize_variant(variant)
-        except (weaver.ReferenceMismatchError, weaver.PositionOutsideSequenceError) as error:
-            return f'{type(error).__name__}: {error}'
-        except weaver.HGVSError:
-            pass
-        return f'the sequence of {variant.ac} does not hold what the expression states'
-
     def check(self, expression: str) -> Check:
         """Weaver's verdict on one HGVS expression, accession included."""
         try:
@@ -413,7 +366,7 @@ class References:
             # Unsupported operations, missing data, unreadable alignments: weaver did not run the check.
             return Check(variants_pb2.OUTCOME_NOT_CHECKED, f'{type(error).__name__}: {error}')
         if not agrees:
-            return Check(variants_pb2.OUTCOME_REFERENCE_DISAGREES, self._disagreement(variant, s))
+            return Check(variants_pb2.OUTCOME_REFERENCE_DISAGREES, stores.disagreement(variant, s.mapper))
         if not _states_reference(variant):
             return Check(variants_pb2.OUTCOME_NOTHING_TO_CHECK, 'the position exists; no reference base is stated')
         return Check(variants_pb2.OUTCOME_VALIDATED)

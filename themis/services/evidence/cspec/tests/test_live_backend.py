@@ -17,6 +17,7 @@ from themis.services.evidence import deps as deps_mod
 from themis.services.evidence.cspec import interface
 from themis.services.evidence.tests import authz
 from themis.services.evidence.upstreams import destinations
+from themis.testing import reference_release
 
 _FIXTURE = json.loads(
     (pathlib.Path(__file__).resolve().parents[2] / 'upstreams' / 'tests' / 'fixtures' / 'cspec.json').read_bytes()
@@ -65,7 +66,12 @@ def test_list_specifications_stamps_one_provenance_per_request_the_traversal_iss
                 timeout=httpx2.Timeout(10.0), transport=httpx2.MockTransport(_handler(records))
             ) as http_client,
         ):
-            deps = deps_mod.Deps(authorizer=authz.authorizer(), http_client=http_client, stack=stack)
+            deps = deps_mod.Deps(
+                authorizer=authz.authorizer(),
+                http_client=http_client,
+                stack=stack,
+                open_release=reference_release.unused,
+            )
             async with authz.gated(functools.partial(interface.register, deps=deps)) as channel:
                 return await cspec_pb2_grpc.CspecStub(channel).ListSpecifications(
                     cspec_pb2.ListSpecificationsRequest(gene='ACTC1')

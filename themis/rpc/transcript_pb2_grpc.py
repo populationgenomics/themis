@@ -39,6 +39,11 @@ class TranscriptStub:
                 request_serializer=themis_dot_rpc_dot_transcript__pb2.GetStructureRequest.SerializeToString,
                 response_deserializer=themis_dot_rpc_dot_transcript__pb2.GetStructureResponse.FromString,
                 _registered_method=True)
+        self.GetStructureFromRelease = channel.unary_unary(
+                '/themis.rpc.transcript.Transcript/GetStructureFromRelease',
+                request_serializer=themis_dot_rpc_dot_transcript__pb2.GetStructureRequest.SerializeToString,
+                response_deserializer=themis_dot_rpc_dot_transcript__pb2.GetStructureResponse.FromString,
+                _registered_method=True)
         self.AssessExonRelevance = channel.unary_unary(
                 '/themis.rpc.transcript.Transcript/AssessExonRelevance',
                 request_serializer=themis_dot_rpc_dot_transcript__pb2.AssessExonRelevanceRequest.SerializeToString,
@@ -58,6 +63,17 @@ class TranscriptServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def GetStructureFromRelease(self, request, context):
+        """The same table from the pinned RefSeq release the evidence service holds, rather than a live
+        VariantValidator call: the answer for a given release never changes, and versions the release
+        has replaced are answered too. The positions Variant.Locate reports are on this table. Only the
+        builds whose release the service has opened are answered; any other fails with
+        FAILED_PRECONDITION. See GetStructureResponse.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def AssessExonRelevance(self, request, context):
         """GTEx + gnomAD pext/constraint + ClinVar density + VariantValidator (the exon table, and the
         gene's transcript inventory against the assessed exon) -> the exon axis of the mechanism x
@@ -72,6 +88,11 @@ def add_TranscriptServicer_to_server(servicer, server):
     rpc_method_handlers = {
             'GetStructure': grpc.unary_unary_rpc_method_handler(
                     servicer.GetStructure,
+                    request_deserializer=themis_dot_rpc_dot_transcript__pb2.GetStructureRequest.FromString,
+                    response_serializer=themis_dot_rpc_dot_transcript__pb2.GetStructureResponse.SerializeToString,
+            ),
+            'GetStructureFromRelease': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetStructureFromRelease,
                     request_deserializer=themis_dot_rpc_dot_transcript__pb2.GetStructureRequest.FromString,
                     response_serializer=themis_dot_rpc_dot_transcript__pb2.GetStructureResponse.SerializeToString,
             ),
@@ -106,6 +127,33 @@ class Transcript:
             request,
             target,
             '/themis.rpc.transcript.Transcript/GetStructure',
+            themis_dot_rpc_dot_transcript__pb2.GetStructureRequest.SerializeToString,
+            themis_dot_rpc_dot_transcript__pb2.GetStructureResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetStructureFromRelease(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/themis.rpc.transcript.Transcript/GetStructureFromRelease',
             themis_dot_rpc_dot_transcript__pb2.GetStructureRequest.SerializeToString,
             themis_dot_rpc_dot_transcript__pb2.GetStructureResponse.FromString,
             options,

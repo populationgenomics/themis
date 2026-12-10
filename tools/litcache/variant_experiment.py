@@ -36,6 +36,7 @@ from google.cloud import storage
 
 from themis.litcache import pdf, records, variant_extract, variant_fit, variant_reference, variant_validate, writer
 from themis.litcache.models import litcache_pb2, variants_pb2
+from themis.reference import stores
 
 _PROJECT = 'cpg-themis-dev'
 _BUCKET = f'{_PROJECT}-fulltext'
@@ -45,10 +46,8 @@ _REFERENCES_HELP = f"the pinned reference builds' root: gs://{_PROJECT}-resource
 
 def _references(root: str) -> variant_reference.References:
     if root.startswith('gs://'):
-        return variant_reference.References(
-            root, variant_reference.BUILDS, storage_client=storage.Client(project=_PROJECT)
-        )
-    return variant_reference.References(str(pathlib.Path(root).expanduser()), variant_reference.BUILDS)
+        return variant_reference.References(root, stores.BUILDS, storage_client=storage.Client(project=_PROJECT))
+    return variant_reference.References(str(pathlib.Path(root).expanduser()), stores.BUILDS)
 
 
 @dataclasses.dataclass(frozen=True)

@@ -1,0 +1,980 @@
+# proto-file: themis/widgets/models/candidate_diagnoses.proto
+# proto-message: themis.widgets.models.CandidateDiagnoses
+#
+# The gene view of an opened diagnosis: one transcript of its gene with its sequence variants on it.
+# The first diagnosis has twelve variants of twelve consequences on a transcript of twelve exons,
+# and a deletion that no map draws, which the line under the map says. The second has two variants
+# on both copies of a gene of 363 exons on the minus strand, one of them a deletion in an intron.
+# The third has two variants that the tables annotate on two transcripts, so the record holds a
+# line in place of a map. The maps are written by candidate_gene_view_examples.py. The variants
+# hold their annotation and no other block. The first gene has two curations, whose statements
+# are dated, and one statement has no date. No family. Invented genes, diseases, transcripts and
+# variants.
+
+ranked {
+  id: "e1"
+  diagnoses {
+    id: "d1"
+    variants {
+      id: "v01"
+      chrom: "chr5"
+      pos: 71000021
+      ref: "C"
+      alt: "T"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_UNKNOWN
+      facts {
+        annotation {
+          transcript: "NM_999921.1"
+          mane_select: true
+          hgvs_c: "NM_999921.1:c.-40C>T"
+          hgvs_g: "NC_000005.10:g.71000021C>T"
+          consequences: "5_prime_UTR_variant"
+          gene_symbol: "TST21"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+      }
+    }
+    variants {
+      id: "v02"
+      chrom: "chr5"
+      pos: 71000062
+      ref: "T"
+      alt: "C"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_UNKNOWN
+      facts {
+        annotation {
+          transcript: "NM_999921.1"
+          mane_select: true
+          hgvs_c: "NM_999921.1:c.2T>C"
+          hgvs_p: "NP_999921.1:p.(Met1?)"
+          hgvs_g: "NC_000005.10:g.71000062T>C"
+          consequences: "start_lost"
+          gene_symbol: "TST21"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+      }
+    }
+    variants {
+      id: "v03"
+      chrom: "chr5"
+      pos: 71001010
+      ref: "C"
+      alt: "T"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_UNKNOWN
+      facts {
+        annotation {
+          transcript: "NM_999921.1"
+          mane_select: true
+          hgvs_c: "NM_999921.1:c.100C>T"
+          hgvs_p: "NP_999921.1:p.(Arg34Trp)"
+          hgvs_g: "NC_000005.10:g.71001010C>T"
+          consequences: "missense_variant"
+          gene_symbol: "TST21"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+      }
+    }
+    variants {
+      id: "v04"
+      chrom: "chr5"
+      pos: 71001151
+      ref: "G"
+      alt: "A"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_UNKNOWN
+      facts {
+        annotation {
+          transcript: "NM_999921.1"
+          mane_select: true
+          hgvs_c: "NM_999921.1:c.240+1G>A"
+          hgvs_g: "NC_000005.10:g.71001151G>A"
+          consequences: "splice_donor_variant"
+          gene_symbol: "TST21"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+      }
+    }
+    variants {
+      id: "v05"
+      chrom: "chr5"
+      pos: 71003010
+      ref: "C"
+      alt: "T"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_UNKNOWN
+      facts {
+        annotation {
+          transcript: "NM_999921.1"
+          mane_select: true
+          hgvs_c: "NM_999921.1:c.400C>T"
+          hgvs_p: "NP_999921.1:p.(Gln134Ter)"
+          hgvs_g: "NC_000005.10:g.71003010C>T"
+          consequences: "stop_gained"
+          gene_symbol: "TST21"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+      }
+    }
+    variants {
+      id: "v06"
+      chrom: "chr5"
+      pos: 71003129
+      ref: "AT"
+      alt: "A"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_UNKNOWN
+      facts {
+        annotation {
+          transcript: "NM_999921.1"
+          mane_select: true
+          hgvs_c: "NM_999921.1:c.520del"
+          hgvs_p: "NP_999921.1:p.(Ser174ProfsTer12)"
+          hgvs_g: "NC_000005.10:g.71003130del"
+          consequences: "frameshift_variant"
+          gene_symbol: "TST21"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+      }
+    }
+    variants {
+      id: "v07"
+      chrom: "chr5"
+      pos: 71005009
+      ref: "GAAG"
+      alt: "G"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_UNKNOWN
+      facts {
+        annotation {
+          transcript: "NM_999921.1"
+          mane_select: true
+          hgvs_c: "NM_999921.1:c.700_702del"
+          hgvs_p: "NP_999921.1:p.(Lys234del)"
+          hgvs_g: "NC_000005.10:g.71005010_71005012del"
+          consequences: "inframe_deletion"
+          gene_symbol: "TST21"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+      }
+    }
+    variants {
+      id: "v08"
+      chrom: "chr5"
+      pos: 71005450
+      ref: "A"
+      alt: "G"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_UNKNOWN
+      facts {
+        annotation {
+          transcript: "NM_999921.1"
+          mane_select: true
+          hgvs_c: "NM_999921.1:c.840+300A>G"
+          hgvs_g: "NC_000005.10:g.71005450A>G"
+          consequences: "intron_variant"
+          gene_symbol: "TST21"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+      }
+    }
+    variants {
+      id: "v09"
+      chrom: "chr5"
+      pos: 71006060
+      ref: "T"
+      alt: "C"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_UNKNOWN
+      facts {
+        annotation {
+          transcript: "NM_999921.1"
+          mane_select: true
+          hgvs_c: "NM_999921.1:c.900T>C"
+          hgvs_p: "NP_999921.1:p.(Asp300=)"
+          hgvs_g: "NC_000005.10:g.71006060T>C"
+          consequences: "synonymous_variant"
+          gene_symbol: "TST21"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+      }
+    }
+    variants {
+      id: "v10"
+      chrom: "chr5"
+      pos: 71007155
+      ref: "G"
+      alt: "C"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_UNKNOWN
+      facts {
+        annotation {
+          transcript: "NM_999921.1"
+          mane_select: true
+          hgvs_c: "NM_999921.1:c.1140+5G>C"
+          hgvs_g: "NC_000005.10:g.71007155G>C"
+          consequences: "splice_region_variant"
+          consequences: "intron_variant"
+          gene_symbol: "TST21"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+      }
+    }
+    variants {
+      id: "v11"
+      chrom: "chr5"
+      pos: 71008999
+      ref: "A"
+      alt: "G"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_UNKNOWN
+      facts {
+        annotation {
+          transcript: "NM_999921.1"
+          mane_select: true
+          hgvs_c: "NM_999921.1:c.1291-2A>G"
+          hgvs_g: "NC_000005.10:g.71008999A>G"
+          consequences: "splice_acceptor_variant"
+          gene_symbol: "TST21"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+      }
+    }
+    variants {
+      id: "v12"
+      chrom: "chr5"
+      pos: 71011090
+      ref: "G"
+      alt: "A"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_UNKNOWN
+      facts {
+        annotation {
+          transcript: "NM_999921.1"
+          mane_select: true
+          hgvs_c: "NM_999921.1:c.*30G>A"
+          hgvs_g: "NC_000005.10:g.71011090G>A"
+          consequences: "3_prime_UTR_variant"
+          gene_symbol: "TST21"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+      }
+    }
+    variants {
+      id: "v13"
+      chrom: "chr5"
+      pos: 71004000
+      ref: "N"
+      alt: "<DEL>"
+      end: 71004900
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_UNKNOWN
+    }
+    phase: PHASE_UNKNOWN
+    disease: "Example neuromuscular disorder"
+    inheritance: INHERITANCE_AUTOSOMAL_RECESSIVE
+    hgnc_id: "HGNC:99921"
+    variant_evidence { level: STRENGTH_WEAK reason: "Thirteen changes in one gene, with no phase between them." }
+    gene_facts {
+      gene_symbol: "TST21"
+      hgnc { name: "example protein 21" ensembl_gene_id: "ENSG09999990021" uniprot_ids: "O0TS21" source { name: "GeneDisease.DescribeGene" versions: "HGNC: 2026-07-07" } }
+      validity {
+        source: "ClinGen Gene Validity"
+        disease: "example neuromuscular disorder 21"
+        ontology_id: "MONDO:9999921"
+        statements { classification: "Limited" date: "2023-05-02T16:00:00.000Z" }
+        statements { classification: "Definitive" date: "2019-11-20T17:00:00.000Z" }
+        inheritance: "AR"
+      }
+      validity {
+        source: "GenCC"
+        disease: "example neuromuscular disorder 21"
+        ontology_id: "MONDO:9999921"
+        statements { submitter: "Example Submitter A" classification: "Strong" date: "2024-08-29T00:00:00.000000Z" }
+        statements { submitter: "Example Submitter B" classification: "Limited" date: "2018-03-30 13:31:56" }
+        statements { submitter: "Example Submitter C" classification: "Supportive" }
+        inheritance: "Autosomal recessive"
+      }
+      validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
+      panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
+      gaps { block: BLOCK_TRANSCRIPT_MAP reason: "The map lacks chr5:71004000 N><DEL> to 71004900: no source of this block covers a structural variant." }
+      # The gene view of e1/d1, written by candidate_gene_view_examples.py:
+      transcript_map {
+        transcript {
+          accession: "NM_999921.1"
+          gene_symbol: "TST21"
+          protein: "NP_999921.1"
+          genome_build: "GRCh38"
+          chromosome_accession: "NC_000005.10"
+          strand: 1
+          mane_select: true
+          coding_length: 1650
+          cds_start: 61
+          exons { start: 1 end: 150 genomic { start: 71000001 end: 71000150 } runs { start: 1 genomic_start: 71000001 length: 150 } }
+          exons { start: 151 end: 300 genomic { start: 71001001 end: 71001150 } runs { start: 151 genomic_start: 71001001 length: 150 } }
+          exons { start: 301 end: 450 genomic { start: 71002001 end: 71002150 } runs { start: 301 genomic_start: 71002001 length: 150 } }
+          exons { start: 451 end: 600 genomic { start: 71003001 end: 71003150 } runs { start: 451 genomic_start: 71003001 length: 150 } }
+          exons { start: 601 end: 750 genomic { start: 71004001 end: 71004150 } runs { start: 601 genomic_start: 71004001 length: 150 } }
+          exons { start: 751 end: 900 genomic { start: 71005001 end: 71005150 } runs { start: 751 genomic_start: 71005001 length: 150 } }
+          exons { start: 901 end: 1050 genomic { start: 71006001 end: 71006150 } runs { start: 901 genomic_start: 71006001 length: 150 } }
+          exons { start: 1051 end: 1200 genomic { start: 71007001 end: 71007150 } runs { start: 1051 genomic_start: 71007001 length: 150 } }
+          exons { start: 1201 end: 1350 genomic { start: 71008001 end: 71008150 } runs { start: 1201 genomic_start: 71008001 length: 150 } }
+          exons { start: 1351 end: 1500 genomic { start: 71009001 end: 71009150 } runs { start: 1351 genomic_start: 71009001 length: 150 } }
+          exons { start: 1501 end: 1650 genomic { start: 71010001 end: 71010150 } runs { start: 1501 genomic_start: 71010001 length: 150 } }
+          exons { start: 1651 end: 1800 genomic { start: 71011001 end: 71011150 } runs { start: 1651 genomic_start: 71011001 length: 150 } }
+        }
+        tracks {
+          label: "Candidate variants"
+          variants {
+            items {
+              label: "c.-40C>T"
+              genomic {
+                start: 71000021
+                end: 71000021
+              }
+              consequence: MOLECULAR_CONSEQUENCE_FIVE_PRIME_UTR_VARIANT
+            }
+            items {
+              label: "c.2T>C"
+              genomic {
+                start: 71000062
+                end: 71000062
+              }
+              consequence: MOLECULAR_CONSEQUENCE_START_LOST
+            }
+            items {
+              label: "c.100C>T"
+              genomic {
+                start: 71001010
+                end: 71001010
+              }
+              consequence: MOLECULAR_CONSEQUENCE_MISSENSE_VARIANT
+            }
+            items {
+              label: "c.240+1G>A"
+              genomic {
+                start: 71001151
+                end: 71001151
+              }
+              consequence: MOLECULAR_CONSEQUENCE_SPLICE_DONOR_VARIANT
+            }
+            items {
+              label: "c.400C>T"
+              genomic {
+                start: 71003010
+                end: 71003010
+              }
+              consequence: MOLECULAR_CONSEQUENCE_STOP_GAINED
+            }
+            items {
+              label: "c.520del"
+              genomic {
+                start: 71003129
+                end: 71003130
+              }
+              consequence: MOLECULAR_CONSEQUENCE_FRAMESHIFT_VARIANT
+            }
+            items {
+              label: "c.700_702del"
+              genomic {
+                start: 71005009
+                end: 71005012
+              }
+              consequence: MOLECULAR_CONSEQUENCE_INFRAME_DELETION
+            }
+            items {
+              label: "c.840+300A>G"
+              genomic {
+                start: 71005450
+                end: 71005450
+              }
+              consequence: MOLECULAR_CONSEQUENCE_INTRON_VARIANT
+            }
+            items {
+              label: "c.900T>C"
+              genomic {
+                start: 71006060
+                end: 71006060
+              }
+              consequence: MOLECULAR_CONSEQUENCE_SYNONYMOUS_VARIANT
+            }
+            items {
+              label: "c.1140+5G>C"
+              genomic {
+                start: 71007155
+                end: 71007155
+              }
+              consequence: MOLECULAR_CONSEQUENCE_SPLICE_REGION_VARIANT
+            }
+            items {
+              label: "c.1291-2A>G"
+              genomic {
+                start: 71008999
+                end: 71008999
+              }
+              consequence: MOLECULAR_CONSEQUENCE_SPLICE_ACCEPTOR_VARIANT
+            }
+            items {
+              label: "c.*30G>A"
+              genomic {
+                start: 71011090
+                end: 71011090
+              }
+              consequence: MOLECULAR_CONSEQUENCE_THREE_PRIME_UTR_VARIANT
+            }
+            spec {
+              method: "The diagnosis\'s sequence variants, each at the reference bases of its row in the family\'s annotation tables, with the name that the tables state for it on this transcript and the first of the consequence terms that they list for it there."
+            }
+          }
+        }
+        provenance {
+          source: "hgvs-weaver-data RefSeq store"
+          dataset_versions: "RefSeq TST_2026-01"
+          dataset_versions: "reference-stores/tst/TST_2026-01_GRCh38/0000000000000001"
+          dataset_versions: "reference-genomes/tst/TST_GRCh38/0000000000000002"
+          dataset_versions: "hgvs-weaver 0.0.1"
+          dataset_versions: "hgvs-weaver-data 0.0.2"
+        }
+      }
+      # The end of the gene view of e1/d1.
+    }
+  }
+  phenotype_fit { level: STRENGTH_MODERATE reason: "Explains the weakness that the registry records." }
+  rationale: "Many rare changes in one large gene, of which at most two can be causal."
+}
+ranked {
+  id: "e2"
+  diagnoses {
+    id: "d1"
+    variants {
+      id: "v1"
+      chrom: "chr3"
+      pos: 90271016
+      ref: "CAAAA"
+      alt: "C"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_MATERNAL
+      facts {
+        annotation {
+          transcript: "NM_999922.1"
+          mane_select: true
+          hgvs_c: "NM_999922.1:c.15281-20_15281-17del"
+          hgvs_g: "NC_000003.12:g.90271021_90271024del"
+          consequences: "intron_variant"
+          gene_symbol: "TST22"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+      }
+    }
+    variants {
+      id: "v2"
+      chrom: "chr3"
+      pos: 90100950
+      ref: "C"
+      alt: "T"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_PATERNAL
+      facts {
+        annotation {
+          transcript: "NM_999922.1"
+          mane_select: true
+          hgvs_c: "NM_999922.1:c.35731G>A"
+          hgvs_p: "NP_999922.1:p.(Gly11911Arg)"
+          hgvs_g: "NC_000003.12:g.90100950C>T"
+          consequences: "missense_variant"
+          gene_symbol: "TST22"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+      }
+    }
+    phase: PHASE_TRANS
+    disease: "Example cardiomyopathy"
+    inheritance: INHERITANCE_AUTOSOMAL_RECESSIVE
+    hgnc_id: "HGNC:99922"
+    variant_evidence { level: STRENGTH_WEAK reason: "A deletion deep in an intron and a missense change, one from each parent." }
+    gene_facts {
+      gene_symbol: "TST22"
+      hgnc { name: "example protein 22" ensembl_gene_id: "ENSG09999990022" uniprot_ids: "O0TS22" source { name: "GeneDisease.DescribeGene" versions: "HGNC: 2026-07-07" } }
+      validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
+      panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
+      # The gene view of e2/d1, written by candidate_gene_view_examples.py:
+      transcript_map {
+        transcript {
+          accession: "NM_999922.1"
+          gene_symbol: "TST22"
+          protein: "NP_999922.1"
+          genome_build: "GRCh38"
+          chromosome_accession: "NC_000003.12"
+          strand: -1
+          mane_select: true
+          coding_length: 43200
+          cds_start: 201
+          exons { start: 1 end: 120 genomic { start: 90399881 end: 90400000 } runs { start: 1 genomic_start: 90399881 length: 120 } }
+          exons { start: 121 end: 240 genomic { start: 90398881 end: 90399000 } runs { start: 121 genomic_start: 90398881 length: 120 } }
+          exons { start: 241 end: 360 genomic { start: 90397881 end: 90398000 } runs { start: 241 genomic_start: 90397881 length: 120 } }
+          exons { start: 361 end: 480 genomic { start: 90396881 end: 90397000 } runs { start: 361 genomic_start: 90396881 length: 120 } }
+          exons { start: 481 end: 600 genomic { start: 90395881 end: 90396000 } runs { start: 481 genomic_start: 90395881 length: 120 } }
+          exons { start: 601 end: 720 genomic { start: 90394881 end: 90395000 } runs { start: 601 genomic_start: 90394881 length: 120 } }
+          exons { start: 721 end: 840 genomic { start: 90393881 end: 90394000 } runs { start: 721 genomic_start: 90393881 length: 120 } }
+          exons { start: 841 end: 960 genomic { start: 90392881 end: 90393000 } runs { start: 841 genomic_start: 90392881 length: 120 } }
+          exons { start: 961 end: 1080 genomic { start: 90391881 end: 90392000 } runs { start: 961 genomic_start: 90391881 length: 120 } }
+          exons { start: 1081 end: 1200 genomic { start: 90390881 end: 90391000 } runs { start: 1081 genomic_start: 90390881 length: 120 } }
+          exons { start: 1201 end: 1320 genomic { start: 90389881 end: 90390000 } runs { start: 1201 genomic_start: 90389881 length: 120 } }
+          exons { start: 1321 end: 1440 genomic { start: 90388881 end: 90389000 } runs { start: 1321 genomic_start: 90388881 length: 120 } }
+          exons { start: 1441 end: 1560 genomic { start: 90387881 end: 90388000 } runs { start: 1441 genomic_start: 90387881 length: 120 } }
+          exons { start: 1561 end: 1680 genomic { start: 90386881 end: 90387000 } runs { start: 1561 genomic_start: 90386881 length: 120 } }
+          exons { start: 1681 end: 1800 genomic { start: 90385881 end: 90386000 } runs { start: 1681 genomic_start: 90385881 length: 120 } }
+          exons { start: 1801 end: 1920 genomic { start: 90384881 end: 90385000 } runs { start: 1801 genomic_start: 90384881 length: 120 } }
+          exons { start: 1921 end: 2040 genomic { start: 90383881 end: 90384000 } runs { start: 1921 genomic_start: 90383881 length: 120 } }
+          exons { start: 2041 end: 2160 genomic { start: 90382881 end: 90383000 } runs { start: 2041 genomic_start: 90382881 length: 120 } }
+          exons { start: 2161 end: 2280 genomic { start: 90381881 end: 90382000 } runs { start: 2161 genomic_start: 90381881 length: 120 } }
+          exons { start: 2281 end: 2400 genomic { start: 90380881 end: 90381000 } runs { start: 2281 genomic_start: 90380881 length: 120 } }
+          exons { start: 2401 end: 2520 genomic { start: 90379881 end: 90380000 } runs { start: 2401 genomic_start: 90379881 length: 120 } }
+          exons { start: 2521 end: 2640 genomic { start: 90378881 end: 90379000 } runs { start: 2521 genomic_start: 90378881 length: 120 } }
+          exons { start: 2641 end: 2760 genomic { start: 90377881 end: 90378000 } runs { start: 2641 genomic_start: 90377881 length: 120 } }
+          exons { start: 2761 end: 2880 genomic { start: 90376881 end: 90377000 } runs { start: 2761 genomic_start: 90376881 length: 120 } }
+          exons { start: 2881 end: 3000 genomic { start: 90375881 end: 90376000 } runs { start: 2881 genomic_start: 90375881 length: 120 } }
+          exons { start: 3001 end: 3120 genomic { start: 90374881 end: 90375000 } runs { start: 3001 genomic_start: 90374881 length: 120 } }
+          exons { start: 3121 end: 3240 genomic { start: 90373881 end: 90374000 } runs { start: 3121 genomic_start: 90373881 length: 120 } }
+          exons { start: 3241 end: 3360 genomic { start: 90372881 end: 90373000 } runs { start: 3241 genomic_start: 90372881 length: 120 } }
+          exons { start: 3361 end: 3480 genomic { start: 90371881 end: 90372000 } runs { start: 3361 genomic_start: 90371881 length: 120 } }
+          exons { start: 3481 end: 3600 genomic { start: 90370881 end: 90371000 } runs { start: 3481 genomic_start: 90370881 length: 120 } }
+          exons { start: 3601 end: 3720 genomic { start: 90369881 end: 90370000 } runs { start: 3601 genomic_start: 90369881 length: 120 } }
+          exons { start: 3721 end: 3840 genomic { start: 90368881 end: 90369000 } runs { start: 3721 genomic_start: 90368881 length: 120 } }
+          exons { start: 3841 end: 3960 genomic { start: 90367881 end: 90368000 } runs { start: 3841 genomic_start: 90367881 length: 120 } }
+          exons { start: 3961 end: 4080 genomic { start: 90366881 end: 90367000 } runs { start: 3961 genomic_start: 90366881 length: 120 } }
+          exons { start: 4081 end: 4200 genomic { start: 90365881 end: 90366000 } runs { start: 4081 genomic_start: 90365881 length: 120 } }
+          exons { start: 4201 end: 4320 genomic { start: 90364881 end: 90365000 } runs { start: 4201 genomic_start: 90364881 length: 120 } }
+          exons { start: 4321 end: 4440 genomic { start: 90363881 end: 90364000 } runs { start: 4321 genomic_start: 90363881 length: 120 } }
+          exons { start: 4441 end: 4560 genomic { start: 90362881 end: 90363000 } runs { start: 4441 genomic_start: 90362881 length: 120 } }
+          exons { start: 4561 end: 4680 genomic { start: 90361881 end: 90362000 } runs { start: 4561 genomic_start: 90361881 length: 120 } }
+          exons { start: 4681 end: 4800 genomic { start: 90360881 end: 90361000 } runs { start: 4681 genomic_start: 90360881 length: 120 } }
+          exons { start: 4801 end: 4920 genomic { start: 90359881 end: 90360000 } runs { start: 4801 genomic_start: 90359881 length: 120 } }
+          exons { start: 4921 end: 5040 genomic { start: 90358881 end: 90359000 } runs { start: 4921 genomic_start: 90358881 length: 120 } }
+          exons { start: 5041 end: 5160 genomic { start: 90357881 end: 90358000 } runs { start: 5041 genomic_start: 90357881 length: 120 } }
+          exons { start: 5161 end: 5280 genomic { start: 90356881 end: 90357000 } runs { start: 5161 genomic_start: 90356881 length: 120 } }
+          exons { start: 5281 end: 5400 genomic { start: 90355881 end: 90356000 } runs { start: 5281 genomic_start: 90355881 length: 120 } }
+          exons { start: 5401 end: 5520 genomic { start: 90354881 end: 90355000 } runs { start: 5401 genomic_start: 90354881 length: 120 } }
+          exons { start: 5521 end: 5640 genomic { start: 90353881 end: 90354000 } runs { start: 5521 genomic_start: 90353881 length: 120 } }
+          exons { start: 5641 end: 5760 genomic { start: 90352881 end: 90353000 } runs { start: 5641 genomic_start: 90352881 length: 120 } }
+          exons { start: 5761 end: 5880 genomic { start: 90351881 end: 90352000 } runs { start: 5761 genomic_start: 90351881 length: 120 } }
+          exons { start: 5881 end: 6000 genomic { start: 90350881 end: 90351000 } runs { start: 5881 genomic_start: 90350881 length: 120 } }
+          exons { start: 6001 end: 6120 genomic { start: 90349881 end: 90350000 } runs { start: 6001 genomic_start: 90349881 length: 120 } }
+          exons { start: 6121 end: 6240 genomic { start: 90348881 end: 90349000 } runs { start: 6121 genomic_start: 90348881 length: 120 } }
+          exons { start: 6241 end: 6360 genomic { start: 90347881 end: 90348000 } runs { start: 6241 genomic_start: 90347881 length: 120 } }
+          exons { start: 6361 end: 6480 genomic { start: 90346881 end: 90347000 } runs { start: 6361 genomic_start: 90346881 length: 120 } }
+          exons { start: 6481 end: 6600 genomic { start: 90345881 end: 90346000 } runs { start: 6481 genomic_start: 90345881 length: 120 } }
+          exons { start: 6601 end: 6720 genomic { start: 90344881 end: 90345000 } runs { start: 6601 genomic_start: 90344881 length: 120 } }
+          exons { start: 6721 end: 6840 genomic { start: 90343881 end: 90344000 } runs { start: 6721 genomic_start: 90343881 length: 120 } }
+          exons { start: 6841 end: 6960 genomic { start: 90342881 end: 90343000 } runs { start: 6841 genomic_start: 90342881 length: 120 } }
+          exons { start: 6961 end: 7080 genomic { start: 90341881 end: 90342000 } runs { start: 6961 genomic_start: 90341881 length: 120 } }
+          exons { start: 7081 end: 7200 genomic { start: 90340881 end: 90341000 } runs { start: 7081 genomic_start: 90340881 length: 120 } }
+          exons { start: 7201 end: 7320 genomic { start: 90339881 end: 90340000 } runs { start: 7201 genomic_start: 90339881 length: 120 } }
+          exons { start: 7321 end: 7440 genomic { start: 90338881 end: 90339000 } runs { start: 7321 genomic_start: 90338881 length: 120 } }
+          exons { start: 7441 end: 7560 genomic { start: 90337881 end: 90338000 } runs { start: 7441 genomic_start: 90337881 length: 120 } }
+          exons { start: 7561 end: 7680 genomic { start: 90336881 end: 90337000 } runs { start: 7561 genomic_start: 90336881 length: 120 } }
+          exons { start: 7681 end: 7800 genomic { start: 90335881 end: 90336000 } runs { start: 7681 genomic_start: 90335881 length: 120 } }
+          exons { start: 7801 end: 7920 genomic { start: 90334881 end: 90335000 } runs { start: 7801 genomic_start: 90334881 length: 120 } }
+          exons { start: 7921 end: 8040 genomic { start: 90333881 end: 90334000 } runs { start: 7921 genomic_start: 90333881 length: 120 } }
+          exons { start: 8041 end: 8160 genomic { start: 90332881 end: 90333000 } runs { start: 8041 genomic_start: 90332881 length: 120 } }
+          exons { start: 8161 end: 8280 genomic { start: 90331881 end: 90332000 } runs { start: 8161 genomic_start: 90331881 length: 120 } }
+          exons { start: 8281 end: 8400 genomic { start: 90330881 end: 90331000 } runs { start: 8281 genomic_start: 90330881 length: 120 } }
+          exons { start: 8401 end: 8520 genomic { start: 90329881 end: 90330000 } runs { start: 8401 genomic_start: 90329881 length: 120 } }
+          exons { start: 8521 end: 8640 genomic { start: 90328881 end: 90329000 } runs { start: 8521 genomic_start: 90328881 length: 120 } }
+          exons { start: 8641 end: 8760 genomic { start: 90327881 end: 90328000 } runs { start: 8641 genomic_start: 90327881 length: 120 } }
+          exons { start: 8761 end: 8880 genomic { start: 90326881 end: 90327000 } runs { start: 8761 genomic_start: 90326881 length: 120 } }
+          exons { start: 8881 end: 9000 genomic { start: 90325881 end: 90326000 } runs { start: 8881 genomic_start: 90325881 length: 120 } }
+          exons { start: 9001 end: 9120 genomic { start: 90324881 end: 90325000 } runs { start: 9001 genomic_start: 90324881 length: 120 } }
+          exons { start: 9121 end: 9240 genomic { start: 90323881 end: 90324000 } runs { start: 9121 genomic_start: 90323881 length: 120 } }
+          exons { start: 9241 end: 9360 genomic { start: 90322881 end: 90323000 } runs { start: 9241 genomic_start: 90322881 length: 120 } }
+          exons { start: 9361 end: 9480 genomic { start: 90321881 end: 90322000 } runs { start: 9361 genomic_start: 90321881 length: 120 } }
+          exons { start: 9481 end: 9600 genomic { start: 90320881 end: 90321000 } runs { start: 9481 genomic_start: 90320881 length: 120 } }
+          exons { start: 9601 end: 9720 genomic { start: 90319881 end: 90320000 } runs { start: 9601 genomic_start: 90319881 length: 120 } }
+          exons { start: 9721 end: 9840 genomic { start: 90318881 end: 90319000 } runs { start: 9721 genomic_start: 90318881 length: 120 } }
+          exons { start: 9841 end: 9960 genomic { start: 90317881 end: 90318000 } runs { start: 9841 genomic_start: 90317881 length: 120 } }
+          exons { start: 9961 end: 10080 genomic { start: 90316881 end: 90317000 } runs { start: 9961 genomic_start: 90316881 length: 120 } }
+          exons { start: 10081 end: 10200 genomic { start: 90315881 end: 90316000 } runs { start: 10081 genomic_start: 90315881 length: 120 } }
+          exons { start: 10201 end: 10320 genomic { start: 90314881 end: 90315000 } runs { start: 10201 genomic_start: 90314881 length: 120 } }
+          exons { start: 10321 end: 10440 genomic { start: 90313881 end: 90314000 } runs { start: 10321 genomic_start: 90313881 length: 120 } }
+          exons { start: 10441 end: 10560 genomic { start: 90312881 end: 90313000 } runs { start: 10441 genomic_start: 90312881 length: 120 } }
+          exons { start: 10561 end: 10680 genomic { start: 90311881 end: 90312000 } runs { start: 10561 genomic_start: 90311881 length: 120 } }
+          exons { start: 10681 end: 10800 genomic { start: 90310881 end: 90311000 } runs { start: 10681 genomic_start: 90310881 length: 120 } }
+          exons { start: 10801 end: 10920 genomic { start: 90309881 end: 90310000 } runs { start: 10801 genomic_start: 90309881 length: 120 } }
+          exons { start: 10921 end: 11040 genomic { start: 90308881 end: 90309000 } runs { start: 10921 genomic_start: 90308881 length: 120 } }
+          exons { start: 11041 end: 11160 genomic { start: 90307881 end: 90308000 } runs { start: 11041 genomic_start: 90307881 length: 120 } }
+          exons { start: 11161 end: 11280 genomic { start: 90306881 end: 90307000 } runs { start: 11161 genomic_start: 90306881 length: 120 } }
+          exons { start: 11281 end: 11400 genomic { start: 90305881 end: 90306000 } runs { start: 11281 genomic_start: 90305881 length: 120 } }
+          exons { start: 11401 end: 11520 genomic { start: 90304881 end: 90305000 } runs { start: 11401 genomic_start: 90304881 length: 120 } }
+          exons { start: 11521 end: 11640 genomic { start: 90303881 end: 90304000 } runs { start: 11521 genomic_start: 90303881 length: 120 } }
+          exons { start: 11641 end: 11760 genomic { start: 90302881 end: 90303000 } runs { start: 11641 genomic_start: 90302881 length: 120 } }
+          exons { start: 11761 end: 11880 genomic { start: 90301881 end: 90302000 } runs { start: 11761 genomic_start: 90301881 length: 120 } }
+          exons { start: 11881 end: 12000 genomic { start: 90300881 end: 90301000 } runs { start: 11881 genomic_start: 90300881 length: 120 } }
+          exons { start: 12001 end: 12120 genomic { start: 90299881 end: 90300000 } runs { start: 12001 genomic_start: 90299881 length: 120 } }
+          exons { start: 12121 end: 12240 genomic { start: 90298881 end: 90299000 } runs { start: 12121 genomic_start: 90298881 length: 120 } }
+          exons { start: 12241 end: 12360 genomic { start: 90297881 end: 90298000 } runs { start: 12241 genomic_start: 90297881 length: 120 } }
+          exons { start: 12361 end: 12480 genomic { start: 90296881 end: 90297000 } runs { start: 12361 genomic_start: 90296881 length: 120 } }
+          exons { start: 12481 end: 12600 genomic { start: 90295881 end: 90296000 } runs { start: 12481 genomic_start: 90295881 length: 120 } }
+          exons { start: 12601 end: 12720 genomic { start: 90294881 end: 90295000 } runs { start: 12601 genomic_start: 90294881 length: 120 } }
+          exons { start: 12721 end: 12840 genomic { start: 90293881 end: 90294000 } runs { start: 12721 genomic_start: 90293881 length: 120 } }
+          exons { start: 12841 end: 12960 genomic { start: 90292881 end: 90293000 } runs { start: 12841 genomic_start: 90292881 length: 120 } }
+          exons { start: 12961 end: 13080 genomic { start: 90291881 end: 90292000 } runs { start: 12961 genomic_start: 90291881 length: 120 } }
+          exons { start: 13081 end: 13200 genomic { start: 90290881 end: 90291000 } runs { start: 13081 genomic_start: 90290881 length: 120 } }
+          exons { start: 13201 end: 13320 genomic { start: 90289881 end: 90290000 } runs { start: 13201 genomic_start: 90289881 length: 120 } }
+          exons { start: 13321 end: 13440 genomic { start: 90288881 end: 90289000 } runs { start: 13321 genomic_start: 90288881 length: 120 } }
+          exons { start: 13441 end: 13560 genomic { start: 90287881 end: 90288000 } runs { start: 13441 genomic_start: 90287881 length: 120 } }
+          exons { start: 13561 end: 13680 genomic { start: 90286881 end: 90287000 } runs { start: 13561 genomic_start: 90286881 length: 120 } }
+          exons { start: 13681 end: 13800 genomic { start: 90285881 end: 90286000 } runs { start: 13681 genomic_start: 90285881 length: 120 } }
+          exons { start: 13801 end: 13920 genomic { start: 90284881 end: 90285000 } runs { start: 13801 genomic_start: 90284881 length: 120 } }
+          exons { start: 13921 end: 14040 genomic { start: 90283881 end: 90284000 } runs { start: 13921 genomic_start: 90283881 length: 120 } }
+          exons { start: 14041 end: 14160 genomic { start: 90282881 end: 90283000 } runs { start: 14041 genomic_start: 90282881 length: 120 } }
+          exons { start: 14161 end: 14280 genomic { start: 90281881 end: 90282000 } runs { start: 14161 genomic_start: 90281881 length: 120 } }
+          exons { start: 14281 end: 14400 genomic { start: 90280881 end: 90281000 } runs { start: 14281 genomic_start: 90280881 length: 120 } }
+          exons { start: 14401 end: 14520 genomic { start: 90279881 end: 90280000 } runs { start: 14401 genomic_start: 90279881 length: 120 } }
+          exons { start: 14521 end: 14640 genomic { start: 90278881 end: 90279000 } runs { start: 14521 genomic_start: 90278881 length: 120 } }
+          exons { start: 14641 end: 14760 genomic { start: 90277881 end: 90278000 } runs { start: 14641 genomic_start: 90277881 length: 120 } }
+          exons { start: 14761 end: 14880 genomic { start: 90276881 end: 90277000 } runs { start: 14761 genomic_start: 90276881 length: 120 } }
+          exons { start: 14881 end: 15000 genomic { start: 90275881 end: 90276000 } runs { start: 14881 genomic_start: 90275881 length: 120 } }
+          exons { start: 15001 end: 15120 genomic { start: 90274881 end: 90275000 } runs { start: 15001 genomic_start: 90274881 length: 120 } }
+          exons { start: 15121 end: 15240 genomic { start: 90273881 end: 90274000 } runs { start: 15121 genomic_start: 90273881 length: 120 } }
+          exons { start: 15241 end: 15360 genomic { start: 90272881 end: 90273000 } runs { start: 15241 genomic_start: 90272881 length: 120 } }
+          exons { start: 15361 end: 15480 genomic { start: 90271881 end: 90272000 } runs { start: 15361 genomic_start: 90271881 length: 120 } }
+          exons { start: 15481 end: 15600 genomic { start: 90270881 end: 90271000 } runs { start: 15481 genomic_start: 90270881 length: 120 } }
+          exons { start: 15601 end: 15720 genomic { start: 90269881 end: 90270000 } runs { start: 15601 genomic_start: 90269881 length: 120 } }
+          exons { start: 15721 end: 15840 genomic { start: 90268881 end: 90269000 } runs { start: 15721 genomic_start: 90268881 length: 120 } }
+          exons { start: 15841 end: 15960 genomic { start: 90267881 end: 90268000 } runs { start: 15841 genomic_start: 90267881 length: 120 } }
+          exons { start: 15961 end: 16080 genomic { start: 90266881 end: 90267000 } runs { start: 15961 genomic_start: 90266881 length: 120 } }
+          exons { start: 16081 end: 16200 genomic { start: 90265881 end: 90266000 } runs { start: 16081 genomic_start: 90265881 length: 120 } }
+          exons { start: 16201 end: 16320 genomic { start: 90264881 end: 90265000 } runs { start: 16201 genomic_start: 90264881 length: 120 } }
+          exons { start: 16321 end: 16440 genomic { start: 90263881 end: 90264000 } runs { start: 16321 genomic_start: 90263881 length: 120 } }
+          exons { start: 16441 end: 16560 genomic { start: 90262881 end: 90263000 } runs { start: 16441 genomic_start: 90262881 length: 120 } }
+          exons { start: 16561 end: 16680 genomic { start: 90261881 end: 90262000 } runs { start: 16561 genomic_start: 90261881 length: 120 } }
+          exons { start: 16681 end: 16800 genomic { start: 90260881 end: 90261000 } runs { start: 16681 genomic_start: 90260881 length: 120 } }
+          exons { start: 16801 end: 16920 genomic { start: 90259881 end: 90260000 } runs { start: 16801 genomic_start: 90259881 length: 120 } }
+          exons { start: 16921 end: 17040 genomic { start: 90258881 end: 90259000 } runs { start: 16921 genomic_start: 90258881 length: 120 } }
+          exons { start: 17041 end: 17160 genomic { start: 90257881 end: 90258000 } runs { start: 17041 genomic_start: 90257881 length: 120 } }
+          exons { start: 17161 end: 17280 genomic { start: 90256881 end: 90257000 } runs { start: 17161 genomic_start: 90256881 length: 120 } }
+          exons { start: 17281 end: 17400 genomic { start: 90255881 end: 90256000 } runs { start: 17281 genomic_start: 90255881 length: 120 } }
+          exons { start: 17401 end: 17520 genomic { start: 90254881 end: 90255000 } runs { start: 17401 genomic_start: 90254881 length: 120 } }
+          exons { start: 17521 end: 17640 genomic { start: 90253881 end: 90254000 } runs { start: 17521 genomic_start: 90253881 length: 120 } }
+          exons { start: 17641 end: 17760 genomic { start: 90252881 end: 90253000 } runs { start: 17641 genomic_start: 90252881 length: 120 } }
+          exons { start: 17761 end: 17880 genomic { start: 90251881 end: 90252000 } runs { start: 17761 genomic_start: 90251881 length: 120 } }
+          exons { start: 17881 end: 18000 genomic { start: 90250881 end: 90251000 } runs { start: 17881 genomic_start: 90250881 length: 120 } }
+          exons { start: 18001 end: 18120 genomic { start: 90249881 end: 90250000 } runs { start: 18001 genomic_start: 90249881 length: 120 } }
+          exons { start: 18121 end: 18240 genomic { start: 90248881 end: 90249000 } runs { start: 18121 genomic_start: 90248881 length: 120 } }
+          exons { start: 18241 end: 18360 genomic { start: 90247881 end: 90248000 } runs { start: 18241 genomic_start: 90247881 length: 120 } }
+          exons { start: 18361 end: 18480 genomic { start: 90246881 end: 90247000 } runs { start: 18361 genomic_start: 90246881 length: 120 } }
+          exons { start: 18481 end: 18600 genomic { start: 90245881 end: 90246000 } runs { start: 18481 genomic_start: 90245881 length: 120 } }
+          exons { start: 18601 end: 18720 genomic { start: 90244881 end: 90245000 } runs { start: 18601 genomic_start: 90244881 length: 120 } }
+          exons { start: 18721 end: 18840 genomic { start: 90243881 end: 90244000 } runs { start: 18721 genomic_start: 90243881 length: 120 } }
+          exons { start: 18841 end: 18960 genomic { start: 90242881 end: 90243000 } runs { start: 18841 genomic_start: 90242881 length: 120 } }
+          exons { start: 18961 end: 19080 genomic { start: 90241881 end: 90242000 } runs { start: 18961 genomic_start: 90241881 length: 120 } }
+          exons { start: 19081 end: 19200 genomic { start: 90240881 end: 90241000 } runs { start: 19081 genomic_start: 90240881 length: 120 } }
+          exons { start: 19201 end: 19320 genomic { start: 90239881 end: 90240000 } runs { start: 19201 genomic_start: 90239881 length: 120 } }
+          exons { start: 19321 end: 19440 genomic { start: 90238881 end: 90239000 } runs { start: 19321 genomic_start: 90238881 length: 120 } }
+          exons { start: 19441 end: 19560 genomic { start: 90237881 end: 90238000 } runs { start: 19441 genomic_start: 90237881 length: 120 } }
+          exons { start: 19561 end: 19680 genomic { start: 90236881 end: 90237000 } runs { start: 19561 genomic_start: 90236881 length: 120 } }
+          exons { start: 19681 end: 19800 genomic { start: 90235881 end: 90236000 } runs { start: 19681 genomic_start: 90235881 length: 120 } }
+          exons { start: 19801 end: 19920 genomic { start: 90234881 end: 90235000 } runs { start: 19801 genomic_start: 90234881 length: 120 } }
+          exons { start: 19921 end: 20040 genomic { start: 90233881 end: 90234000 } runs { start: 19921 genomic_start: 90233881 length: 120 } }
+          exons { start: 20041 end: 20160 genomic { start: 90232881 end: 90233000 } runs { start: 20041 genomic_start: 90232881 length: 120 } }
+          exons { start: 20161 end: 20280 genomic { start: 90231881 end: 90232000 } runs { start: 20161 genomic_start: 90231881 length: 120 } }
+          exons { start: 20281 end: 20400 genomic { start: 90230881 end: 90231000 } runs { start: 20281 genomic_start: 90230881 length: 120 } }
+          exons { start: 20401 end: 20520 genomic { start: 90229881 end: 90230000 } runs { start: 20401 genomic_start: 90229881 length: 120 } }
+          exons { start: 20521 end: 20640 genomic { start: 90228881 end: 90229000 } runs { start: 20521 genomic_start: 90228881 length: 120 } }
+          exons { start: 20641 end: 20760 genomic { start: 90227881 end: 90228000 } runs { start: 20641 genomic_start: 90227881 length: 120 } }
+          exons { start: 20761 end: 20880 genomic { start: 90226881 end: 90227000 } runs { start: 20761 genomic_start: 90226881 length: 120 } }
+          exons { start: 20881 end: 21000 genomic { start: 90225881 end: 90226000 } runs { start: 20881 genomic_start: 90225881 length: 120 } }
+          exons { start: 21001 end: 21120 genomic { start: 90224881 end: 90225000 } runs { start: 21001 genomic_start: 90224881 length: 120 } }
+          exons { start: 21121 end: 21240 genomic { start: 90223881 end: 90224000 } runs { start: 21121 genomic_start: 90223881 length: 120 } }
+          exons { start: 21241 end: 21360 genomic { start: 90222881 end: 90223000 } runs { start: 21241 genomic_start: 90222881 length: 120 } }
+          exons { start: 21361 end: 21480 genomic { start: 90221881 end: 90222000 } runs { start: 21361 genomic_start: 90221881 length: 120 } }
+          exons { start: 21481 end: 21600 genomic { start: 90220881 end: 90221000 } runs { start: 21481 genomic_start: 90220881 length: 120 } }
+          exons { start: 21601 end: 21720 genomic { start: 90219881 end: 90220000 } runs { start: 21601 genomic_start: 90219881 length: 120 } }
+          exons { start: 21721 end: 21840 genomic { start: 90218881 end: 90219000 } runs { start: 21721 genomic_start: 90218881 length: 120 } }
+          exons { start: 21841 end: 21960 genomic { start: 90217881 end: 90218000 } runs { start: 21841 genomic_start: 90217881 length: 120 } }
+          exons { start: 21961 end: 22080 genomic { start: 90216881 end: 90217000 } runs { start: 21961 genomic_start: 90216881 length: 120 } }
+          exons { start: 22081 end: 22200 genomic { start: 90215881 end: 90216000 } runs { start: 22081 genomic_start: 90215881 length: 120 } }
+          exons { start: 22201 end: 22320 genomic { start: 90214881 end: 90215000 } runs { start: 22201 genomic_start: 90214881 length: 120 } }
+          exons { start: 22321 end: 22440 genomic { start: 90213881 end: 90214000 } runs { start: 22321 genomic_start: 90213881 length: 120 } }
+          exons { start: 22441 end: 22560 genomic { start: 90212881 end: 90213000 } runs { start: 22441 genomic_start: 90212881 length: 120 } }
+          exons { start: 22561 end: 22680 genomic { start: 90211881 end: 90212000 } runs { start: 22561 genomic_start: 90211881 length: 120 } }
+          exons { start: 22681 end: 22800 genomic { start: 90210881 end: 90211000 } runs { start: 22681 genomic_start: 90210881 length: 120 } }
+          exons { start: 22801 end: 22920 genomic { start: 90209881 end: 90210000 } runs { start: 22801 genomic_start: 90209881 length: 120 } }
+          exons { start: 22921 end: 23040 genomic { start: 90208881 end: 90209000 } runs { start: 22921 genomic_start: 90208881 length: 120 } }
+          exons { start: 23041 end: 23160 genomic { start: 90207881 end: 90208000 } runs { start: 23041 genomic_start: 90207881 length: 120 } }
+          exons { start: 23161 end: 23280 genomic { start: 90206881 end: 90207000 } runs { start: 23161 genomic_start: 90206881 length: 120 } }
+          exons { start: 23281 end: 23400 genomic { start: 90205881 end: 90206000 } runs { start: 23281 genomic_start: 90205881 length: 120 } }
+          exons { start: 23401 end: 23520 genomic { start: 90204881 end: 90205000 } runs { start: 23401 genomic_start: 90204881 length: 120 } }
+          exons { start: 23521 end: 23640 genomic { start: 90203881 end: 90204000 } runs { start: 23521 genomic_start: 90203881 length: 120 } }
+          exons { start: 23641 end: 23760 genomic { start: 90202881 end: 90203000 } runs { start: 23641 genomic_start: 90202881 length: 120 } }
+          exons { start: 23761 end: 23880 genomic { start: 90201881 end: 90202000 } runs { start: 23761 genomic_start: 90201881 length: 120 } }
+          exons { start: 23881 end: 24000 genomic { start: 90200881 end: 90201000 } runs { start: 23881 genomic_start: 90200881 length: 120 } }
+          exons { start: 24001 end: 24120 genomic { start: 90199881 end: 90200000 } runs { start: 24001 genomic_start: 90199881 length: 120 } }
+          exons { start: 24121 end: 24240 genomic { start: 90198881 end: 90199000 } runs { start: 24121 genomic_start: 90198881 length: 120 } }
+          exons { start: 24241 end: 24360 genomic { start: 90197881 end: 90198000 } runs { start: 24241 genomic_start: 90197881 length: 120 } }
+          exons { start: 24361 end: 24480 genomic { start: 90196881 end: 90197000 } runs { start: 24361 genomic_start: 90196881 length: 120 } }
+          exons { start: 24481 end: 24600 genomic { start: 90195881 end: 90196000 } runs { start: 24481 genomic_start: 90195881 length: 120 } }
+          exons { start: 24601 end: 24720 genomic { start: 90194881 end: 90195000 } runs { start: 24601 genomic_start: 90194881 length: 120 } }
+          exons { start: 24721 end: 24840 genomic { start: 90193881 end: 90194000 } runs { start: 24721 genomic_start: 90193881 length: 120 } }
+          exons { start: 24841 end: 24960 genomic { start: 90192881 end: 90193000 } runs { start: 24841 genomic_start: 90192881 length: 120 } }
+          exons { start: 24961 end: 25080 genomic { start: 90191881 end: 90192000 } runs { start: 24961 genomic_start: 90191881 length: 120 } }
+          exons { start: 25081 end: 25200 genomic { start: 90190881 end: 90191000 } runs { start: 25081 genomic_start: 90190881 length: 120 } }
+          exons { start: 25201 end: 25320 genomic { start: 90189881 end: 90190000 } runs { start: 25201 genomic_start: 90189881 length: 120 } }
+          exons { start: 25321 end: 25440 genomic { start: 90188881 end: 90189000 } runs { start: 25321 genomic_start: 90188881 length: 120 } }
+          exons { start: 25441 end: 25560 genomic { start: 90187881 end: 90188000 } runs { start: 25441 genomic_start: 90187881 length: 120 } }
+          exons { start: 25561 end: 25680 genomic { start: 90186881 end: 90187000 } runs { start: 25561 genomic_start: 90186881 length: 120 } }
+          exons { start: 25681 end: 25800 genomic { start: 90185881 end: 90186000 } runs { start: 25681 genomic_start: 90185881 length: 120 } }
+          exons { start: 25801 end: 25920 genomic { start: 90184881 end: 90185000 } runs { start: 25801 genomic_start: 90184881 length: 120 } }
+          exons { start: 25921 end: 26040 genomic { start: 90183881 end: 90184000 } runs { start: 25921 genomic_start: 90183881 length: 120 } }
+          exons { start: 26041 end: 26160 genomic { start: 90182881 end: 90183000 } runs { start: 26041 genomic_start: 90182881 length: 120 } }
+          exons { start: 26161 end: 26280 genomic { start: 90181881 end: 90182000 } runs { start: 26161 genomic_start: 90181881 length: 120 } }
+          exons { start: 26281 end: 26400 genomic { start: 90180881 end: 90181000 } runs { start: 26281 genomic_start: 90180881 length: 120 } }
+          exons { start: 26401 end: 26520 genomic { start: 90179881 end: 90180000 } runs { start: 26401 genomic_start: 90179881 length: 120 } }
+          exons { start: 26521 end: 26640 genomic { start: 90178881 end: 90179000 } runs { start: 26521 genomic_start: 90178881 length: 120 } }
+          exons { start: 26641 end: 26760 genomic { start: 90177881 end: 90178000 } runs { start: 26641 genomic_start: 90177881 length: 120 } }
+          exons { start: 26761 end: 26880 genomic { start: 90176881 end: 90177000 } runs { start: 26761 genomic_start: 90176881 length: 120 } }
+          exons { start: 26881 end: 27000 genomic { start: 90175881 end: 90176000 } runs { start: 26881 genomic_start: 90175881 length: 120 } }
+          exons { start: 27001 end: 27120 genomic { start: 90174881 end: 90175000 } runs { start: 27001 genomic_start: 90174881 length: 120 } }
+          exons { start: 27121 end: 27240 genomic { start: 90173881 end: 90174000 } runs { start: 27121 genomic_start: 90173881 length: 120 } }
+          exons { start: 27241 end: 27360 genomic { start: 90172881 end: 90173000 } runs { start: 27241 genomic_start: 90172881 length: 120 } }
+          exons { start: 27361 end: 27480 genomic { start: 90171881 end: 90172000 } runs { start: 27361 genomic_start: 90171881 length: 120 } }
+          exons { start: 27481 end: 27600 genomic { start: 90170881 end: 90171000 } runs { start: 27481 genomic_start: 90170881 length: 120 } }
+          exons { start: 27601 end: 27720 genomic { start: 90169881 end: 90170000 } runs { start: 27601 genomic_start: 90169881 length: 120 } }
+          exons { start: 27721 end: 27840 genomic { start: 90168881 end: 90169000 } runs { start: 27721 genomic_start: 90168881 length: 120 } }
+          exons { start: 27841 end: 27960 genomic { start: 90167881 end: 90168000 } runs { start: 27841 genomic_start: 90167881 length: 120 } }
+          exons { start: 27961 end: 28080 genomic { start: 90166881 end: 90167000 } runs { start: 27961 genomic_start: 90166881 length: 120 } }
+          exons { start: 28081 end: 28200 genomic { start: 90165881 end: 90166000 } runs { start: 28081 genomic_start: 90165881 length: 120 } }
+          exons { start: 28201 end: 28320 genomic { start: 90164881 end: 90165000 } runs { start: 28201 genomic_start: 90164881 length: 120 } }
+          exons { start: 28321 end: 28440 genomic { start: 90163881 end: 90164000 } runs { start: 28321 genomic_start: 90163881 length: 120 } }
+          exons { start: 28441 end: 28560 genomic { start: 90162881 end: 90163000 } runs { start: 28441 genomic_start: 90162881 length: 120 } }
+          exons { start: 28561 end: 28680 genomic { start: 90161881 end: 90162000 } runs { start: 28561 genomic_start: 90161881 length: 120 } }
+          exons { start: 28681 end: 28800 genomic { start: 90160881 end: 90161000 } runs { start: 28681 genomic_start: 90160881 length: 120 } }
+          exons { start: 28801 end: 28920 genomic { start: 90159881 end: 90160000 } runs { start: 28801 genomic_start: 90159881 length: 120 } }
+          exons { start: 28921 end: 29040 genomic { start: 90158881 end: 90159000 } runs { start: 28921 genomic_start: 90158881 length: 120 } }
+          exons { start: 29041 end: 29160 genomic { start: 90157881 end: 90158000 } runs { start: 29041 genomic_start: 90157881 length: 120 } }
+          exons { start: 29161 end: 29280 genomic { start: 90156881 end: 90157000 } runs { start: 29161 genomic_start: 90156881 length: 120 } }
+          exons { start: 29281 end: 29400 genomic { start: 90155881 end: 90156000 } runs { start: 29281 genomic_start: 90155881 length: 120 } }
+          exons { start: 29401 end: 29520 genomic { start: 90154881 end: 90155000 } runs { start: 29401 genomic_start: 90154881 length: 120 } }
+          exons { start: 29521 end: 29640 genomic { start: 90153881 end: 90154000 } runs { start: 29521 genomic_start: 90153881 length: 120 } }
+          exons { start: 29641 end: 29760 genomic { start: 90152881 end: 90153000 } runs { start: 29641 genomic_start: 90152881 length: 120 } }
+          exons { start: 29761 end: 29880 genomic { start: 90151881 end: 90152000 } runs { start: 29761 genomic_start: 90151881 length: 120 } }
+          exons { start: 29881 end: 30000 genomic { start: 90150881 end: 90151000 } runs { start: 29881 genomic_start: 90150881 length: 120 } }
+          exons { start: 30001 end: 30120 genomic { start: 90149881 end: 90150000 } runs { start: 30001 genomic_start: 90149881 length: 120 } }
+          exons { start: 30121 end: 30240 genomic { start: 90148881 end: 90149000 } runs { start: 30121 genomic_start: 90148881 length: 120 } }
+          exons { start: 30241 end: 30360 genomic { start: 90147881 end: 90148000 } runs { start: 30241 genomic_start: 90147881 length: 120 } }
+          exons { start: 30361 end: 30480 genomic { start: 90146881 end: 90147000 } runs { start: 30361 genomic_start: 90146881 length: 120 } }
+          exons { start: 30481 end: 30600 genomic { start: 90145881 end: 90146000 } runs { start: 30481 genomic_start: 90145881 length: 120 } }
+          exons { start: 30601 end: 30720 genomic { start: 90144881 end: 90145000 } runs { start: 30601 genomic_start: 90144881 length: 120 } }
+          exons { start: 30721 end: 30840 genomic { start: 90143881 end: 90144000 } runs { start: 30721 genomic_start: 90143881 length: 120 } }
+          exons { start: 30841 end: 30960 genomic { start: 90142881 end: 90143000 } runs { start: 30841 genomic_start: 90142881 length: 120 } }
+          exons { start: 30961 end: 31080 genomic { start: 90141881 end: 90142000 } runs { start: 30961 genomic_start: 90141881 length: 120 } }
+          exons { start: 31081 end: 31200 genomic { start: 90140881 end: 90141000 } runs { start: 31081 genomic_start: 90140881 length: 120 } }
+          exons { start: 31201 end: 31320 genomic { start: 90139881 end: 90140000 } runs { start: 31201 genomic_start: 90139881 length: 120 } }
+          exons { start: 31321 end: 31440 genomic { start: 90138881 end: 90139000 } runs { start: 31321 genomic_start: 90138881 length: 120 } }
+          exons { start: 31441 end: 31560 genomic { start: 90137881 end: 90138000 } runs { start: 31441 genomic_start: 90137881 length: 120 } }
+          exons { start: 31561 end: 31680 genomic { start: 90136881 end: 90137000 } runs { start: 31561 genomic_start: 90136881 length: 120 } }
+          exons { start: 31681 end: 31800 genomic { start: 90135881 end: 90136000 } runs { start: 31681 genomic_start: 90135881 length: 120 } }
+          exons { start: 31801 end: 31920 genomic { start: 90134881 end: 90135000 } runs { start: 31801 genomic_start: 90134881 length: 120 } }
+          exons { start: 31921 end: 32040 genomic { start: 90133881 end: 90134000 } runs { start: 31921 genomic_start: 90133881 length: 120 } }
+          exons { start: 32041 end: 32160 genomic { start: 90132881 end: 90133000 } runs { start: 32041 genomic_start: 90132881 length: 120 } }
+          exons { start: 32161 end: 32280 genomic { start: 90131881 end: 90132000 } runs { start: 32161 genomic_start: 90131881 length: 120 } }
+          exons { start: 32281 end: 32400 genomic { start: 90130881 end: 90131000 } runs { start: 32281 genomic_start: 90130881 length: 120 } }
+          exons { start: 32401 end: 32520 genomic { start: 90129881 end: 90130000 } runs { start: 32401 genomic_start: 90129881 length: 120 } }
+          exons { start: 32521 end: 32640 genomic { start: 90128881 end: 90129000 } runs { start: 32521 genomic_start: 90128881 length: 120 } }
+          exons { start: 32641 end: 32760 genomic { start: 90127881 end: 90128000 } runs { start: 32641 genomic_start: 90127881 length: 120 } }
+          exons { start: 32761 end: 32880 genomic { start: 90126881 end: 90127000 } runs { start: 32761 genomic_start: 90126881 length: 120 } }
+          exons { start: 32881 end: 33000 genomic { start: 90125881 end: 90126000 } runs { start: 32881 genomic_start: 90125881 length: 120 } }
+          exons { start: 33001 end: 33120 genomic { start: 90124881 end: 90125000 } runs { start: 33001 genomic_start: 90124881 length: 120 } }
+          exons { start: 33121 end: 33240 genomic { start: 90123881 end: 90124000 } runs { start: 33121 genomic_start: 90123881 length: 120 } }
+          exons { start: 33241 end: 33360 genomic { start: 90122881 end: 90123000 } runs { start: 33241 genomic_start: 90122881 length: 120 } }
+          exons { start: 33361 end: 33480 genomic { start: 90121881 end: 90122000 } runs { start: 33361 genomic_start: 90121881 length: 120 } }
+          exons { start: 33481 end: 33600 genomic { start: 90120881 end: 90121000 } runs { start: 33481 genomic_start: 90120881 length: 120 } }
+          exons { start: 33601 end: 33720 genomic { start: 90119881 end: 90120000 } runs { start: 33601 genomic_start: 90119881 length: 120 } }
+          exons { start: 33721 end: 33840 genomic { start: 90118881 end: 90119000 } runs { start: 33721 genomic_start: 90118881 length: 120 } }
+          exons { start: 33841 end: 33960 genomic { start: 90117881 end: 90118000 } runs { start: 33841 genomic_start: 90117881 length: 120 } }
+          exons { start: 33961 end: 34080 genomic { start: 90116881 end: 90117000 } runs { start: 33961 genomic_start: 90116881 length: 120 } }
+          exons { start: 34081 end: 34200 genomic { start: 90115881 end: 90116000 } runs { start: 34081 genomic_start: 90115881 length: 120 } }
+          exons { start: 34201 end: 34320 genomic { start: 90114881 end: 90115000 } runs { start: 34201 genomic_start: 90114881 length: 120 } }
+          exons { start: 34321 end: 34440 genomic { start: 90113881 end: 90114000 } runs { start: 34321 genomic_start: 90113881 length: 120 } }
+          exons { start: 34441 end: 34560 genomic { start: 90112881 end: 90113000 } runs { start: 34441 genomic_start: 90112881 length: 120 } }
+          exons { start: 34561 end: 34680 genomic { start: 90111881 end: 90112000 } runs { start: 34561 genomic_start: 90111881 length: 120 } }
+          exons { start: 34681 end: 34800 genomic { start: 90110881 end: 90111000 } runs { start: 34681 genomic_start: 90110881 length: 120 } }
+          exons { start: 34801 end: 34920 genomic { start: 90109881 end: 90110000 } runs { start: 34801 genomic_start: 90109881 length: 120 } }
+          exons { start: 34921 end: 35040 genomic { start: 90108881 end: 90109000 } runs { start: 34921 genomic_start: 90108881 length: 120 } }
+          exons { start: 35041 end: 35160 genomic { start: 90107881 end: 90108000 } runs { start: 35041 genomic_start: 90107881 length: 120 } }
+          exons { start: 35161 end: 35280 genomic { start: 90106881 end: 90107000 } runs { start: 35161 genomic_start: 90106881 length: 120 } }
+          exons { start: 35281 end: 35400 genomic { start: 90105881 end: 90106000 } runs { start: 35281 genomic_start: 90105881 length: 120 } }
+          exons { start: 35401 end: 35520 genomic { start: 90104881 end: 90105000 } runs { start: 35401 genomic_start: 90104881 length: 120 } }
+          exons { start: 35521 end: 35640 genomic { start: 90103881 end: 90104000 } runs { start: 35521 genomic_start: 90103881 length: 120 } }
+          exons { start: 35641 end: 35760 genomic { start: 90102881 end: 90103000 } runs { start: 35641 genomic_start: 90102881 length: 120 } }
+          exons { start: 35761 end: 35880 genomic { start: 90101881 end: 90102000 } runs { start: 35761 genomic_start: 90101881 length: 120 } }
+          exons { start: 35881 end: 36000 genomic { start: 90100881 end: 90101000 } runs { start: 35881 genomic_start: 90100881 length: 120 } }
+          exons { start: 36001 end: 36120 genomic { start: 90099881 end: 90100000 } runs { start: 36001 genomic_start: 90099881 length: 120 } }
+          exons { start: 36121 end: 36240 genomic { start: 90098881 end: 90099000 } runs { start: 36121 genomic_start: 90098881 length: 120 } }
+          exons { start: 36241 end: 36360 genomic { start: 90097881 end: 90098000 } runs { start: 36241 genomic_start: 90097881 length: 120 } }
+          exons { start: 36361 end: 36480 genomic { start: 90096881 end: 90097000 } runs { start: 36361 genomic_start: 90096881 length: 120 } }
+          exons { start: 36481 end: 36600 genomic { start: 90095881 end: 90096000 } runs { start: 36481 genomic_start: 90095881 length: 120 } }
+          exons { start: 36601 end: 36720 genomic { start: 90094881 end: 90095000 } runs { start: 36601 genomic_start: 90094881 length: 120 } }
+          exons { start: 36721 end: 36840 genomic { start: 90093881 end: 90094000 } runs { start: 36721 genomic_start: 90093881 length: 120 } }
+          exons { start: 36841 end: 36960 genomic { start: 90092881 end: 90093000 } runs { start: 36841 genomic_start: 90092881 length: 120 } }
+          exons { start: 36961 end: 37080 genomic { start: 90091881 end: 90092000 } runs { start: 36961 genomic_start: 90091881 length: 120 } }
+          exons { start: 37081 end: 37200 genomic { start: 90090881 end: 90091000 } runs { start: 37081 genomic_start: 90090881 length: 120 } }
+          exons { start: 37201 end: 37320 genomic { start: 90089881 end: 90090000 } runs { start: 37201 genomic_start: 90089881 length: 120 } }
+          exons { start: 37321 end: 37440 genomic { start: 90088881 end: 90089000 } runs { start: 37321 genomic_start: 90088881 length: 120 } }
+          exons { start: 37441 end: 37560 genomic { start: 90087881 end: 90088000 } runs { start: 37441 genomic_start: 90087881 length: 120 } }
+          exons { start: 37561 end: 37680 genomic { start: 90086881 end: 90087000 } runs { start: 37561 genomic_start: 90086881 length: 120 } }
+          exons { start: 37681 end: 37800 genomic { start: 90085881 end: 90086000 } runs { start: 37681 genomic_start: 90085881 length: 120 } }
+          exons { start: 37801 end: 37920 genomic { start: 90084881 end: 90085000 } runs { start: 37801 genomic_start: 90084881 length: 120 } }
+          exons { start: 37921 end: 38040 genomic { start: 90083881 end: 90084000 } runs { start: 37921 genomic_start: 90083881 length: 120 } }
+          exons { start: 38041 end: 38160 genomic { start: 90082881 end: 90083000 } runs { start: 38041 genomic_start: 90082881 length: 120 } }
+          exons { start: 38161 end: 38280 genomic { start: 90081881 end: 90082000 } runs { start: 38161 genomic_start: 90081881 length: 120 } }
+          exons { start: 38281 end: 38400 genomic { start: 90080881 end: 90081000 } runs { start: 38281 genomic_start: 90080881 length: 120 } }
+          exons { start: 38401 end: 38520 genomic { start: 90079881 end: 90080000 } runs { start: 38401 genomic_start: 90079881 length: 120 } }
+          exons { start: 38521 end: 38640 genomic { start: 90078881 end: 90079000 } runs { start: 38521 genomic_start: 90078881 length: 120 } }
+          exons { start: 38641 end: 38760 genomic { start: 90077881 end: 90078000 } runs { start: 38641 genomic_start: 90077881 length: 120 } }
+          exons { start: 38761 end: 38880 genomic { start: 90076881 end: 90077000 } runs { start: 38761 genomic_start: 90076881 length: 120 } }
+          exons { start: 38881 end: 39000 genomic { start: 90075881 end: 90076000 } runs { start: 38881 genomic_start: 90075881 length: 120 } }
+          exons { start: 39001 end: 39120 genomic { start: 90074881 end: 90075000 } runs { start: 39001 genomic_start: 90074881 length: 120 } }
+          exons { start: 39121 end: 39240 genomic { start: 90073881 end: 90074000 } runs { start: 39121 genomic_start: 90073881 length: 120 } }
+          exons { start: 39241 end: 39360 genomic { start: 90072881 end: 90073000 } runs { start: 39241 genomic_start: 90072881 length: 120 } }
+          exons { start: 39361 end: 39480 genomic { start: 90071881 end: 90072000 } runs { start: 39361 genomic_start: 90071881 length: 120 } }
+          exons { start: 39481 end: 39600 genomic { start: 90070881 end: 90071000 } runs { start: 39481 genomic_start: 90070881 length: 120 } }
+          exons { start: 39601 end: 39720 genomic { start: 90069881 end: 90070000 } runs { start: 39601 genomic_start: 90069881 length: 120 } }
+          exons { start: 39721 end: 39840 genomic { start: 90068881 end: 90069000 } runs { start: 39721 genomic_start: 90068881 length: 120 } }
+          exons { start: 39841 end: 39960 genomic { start: 90067881 end: 90068000 } runs { start: 39841 genomic_start: 90067881 length: 120 } }
+          exons { start: 39961 end: 40080 genomic { start: 90066881 end: 90067000 } runs { start: 39961 genomic_start: 90066881 length: 120 } }
+          exons { start: 40081 end: 40200 genomic { start: 90065881 end: 90066000 } runs { start: 40081 genomic_start: 90065881 length: 120 } }
+          exons { start: 40201 end: 40320 genomic { start: 90064881 end: 90065000 } runs { start: 40201 genomic_start: 90064881 length: 120 } }
+          exons { start: 40321 end: 40440 genomic { start: 90063881 end: 90064000 } runs { start: 40321 genomic_start: 90063881 length: 120 } }
+          exons { start: 40441 end: 40560 genomic { start: 90062881 end: 90063000 } runs { start: 40441 genomic_start: 90062881 length: 120 } }
+          exons { start: 40561 end: 40680 genomic { start: 90061881 end: 90062000 } runs { start: 40561 genomic_start: 90061881 length: 120 } }
+          exons { start: 40681 end: 40800 genomic { start: 90060881 end: 90061000 } runs { start: 40681 genomic_start: 90060881 length: 120 } }
+          exons { start: 40801 end: 40920 genomic { start: 90059881 end: 90060000 } runs { start: 40801 genomic_start: 90059881 length: 120 } }
+          exons { start: 40921 end: 41040 genomic { start: 90058881 end: 90059000 } runs { start: 40921 genomic_start: 90058881 length: 120 } }
+          exons { start: 41041 end: 41160 genomic { start: 90057881 end: 90058000 } runs { start: 41041 genomic_start: 90057881 length: 120 } }
+          exons { start: 41161 end: 41280 genomic { start: 90056881 end: 90057000 } runs { start: 41161 genomic_start: 90056881 length: 120 } }
+          exons { start: 41281 end: 41400 genomic { start: 90055881 end: 90056000 } runs { start: 41281 genomic_start: 90055881 length: 120 } }
+          exons { start: 41401 end: 41520 genomic { start: 90054881 end: 90055000 } runs { start: 41401 genomic_start: 90054881 length: 120 } }
+          exons { start: 41521 end: 41640 genomic { start: 90053881 end: 90054000 } runs { start: 41521 genomic_start: 90053881 length: 120 } }
+          exons { start: 41641 end: 41760 genomic { start: 90052881 end: 90053000 } runs { start: 41641 genomic_start: 90052881 length: 120 } }
+          exons { start: 41761 end: 41880 genomic { start: 90051881 end: 90052000 } runs { start: 41761 genomic_start: 90051881 length: 120 } }
+          exons { start: 41881 end: 42000 genomic { start: 90050881 end: 90051000 } runs { start: 41881 genomic_start: 90050881 length: 120 } }
+          exons { start: 42001 end: 42120 genomic { start: 90049881 end: 90050000 } runs { start: 42001 genomic_start: 90049881 length: 120 } }
+          exons { start: 42121 end: 42240 genomic { start: 90048881 end: 90049000 } runs { start: 42121 genomic_start: 90048881 length: 120 } }
+          exons { start: 42241 end: 42360 genomic { start: 90047881 end: 90048000 } runs { start: 42241 genomic_start: 90047881 length: 120 } }
+          exons { start: 42361 end: 42480 genomic { start: 90046881 end: 90047000 } runs { start: 42361 genomic_start: 90046881 length: 120 } }
+          exons { start: 42481 end: 42600 genomic { start: 90045881 end: 90046000 } runs { start: 42481 genomic_start: 90045881 length: 120 } }
+          exons { start: 42601 end: 42720 genomic { start: 90044881 end: 90045000 } runs { start: 42601 genomic_start: 90044881 length: 120 } }
+          exons { start: 42721 end: 42840 genomic { start: 90043881 end: 90044000 } runs { start: 42721 genomic_start: 90043881 length: 120 } }
+          exons { start: 42841 end: 42960 genomic { start: 90042881 end: 90043000 } runs { start: 42841 genomic_start: 90042881 length: 120 } }
+          exons { start: 42961 end: 43080 genomic { start: 90041881 end: 90042000 } runs { start: 42961 genomic_start: 90041881 length: 120 } }
+          exons { start: 43081 end: 43200 genomic { start: 90040881 end: 90041000 } runs { start: 43081 genomic_start: 90040881 length: 120 } }
+          exons { start: 43201 end: 43320 genomic { start: 90039881 end: 90040000 } runs { start: 43201 genomic_start: 90039881 length: 120 } }
+          exons { start: 43321 end: 43440 genomic { start: 90038881 end: 90039000 } runs { start: 43321 genomic_start: 90038881 length: 120 } }
+          exons { start: 43441 end: 43560 genomic { start: 90037881 end: 90038000 } runs { start: 43441 genomic_start: 90037881 length: 120 } }
+        }
+        tracks {
+          label: "Candidate variants"
+          variants {
+            items {
+              label: "c.15281-20_15281-17del"
+              genomic {
+                start: 90271016
+                end: 90271020
+              }
+              consequence: MOLECULAR_CONSEQUENCE_INTRON_VARIANT
+            }
+            items {
+              label: "c.35731G>A"
+              genomic {
+                start: 90100950
+                end: 90100950
+              }
+              consequence: MOLECULAR_CONSEQUENCE_MISSENSE_VARIANT
+            }
+            spec {
+              method: "The diagnosis\'s sequence variants, each at the reference bases of its row in the family\'s annotation tables, with the name that the tables state for it on this transcript and the first of the consequence terms that they list for it there."
+            }
+          }
+        }
+        provenance {
+          source: "hgvs-weaver-data RefSeq store"
+          dataset_versions: "RefSeq TST_2026-01"
+          dataset_versions: "reference-stores/tst/TST_2026-01_GRCh38/0000000000000001"
+          dataset_versions: "reference-genomes/tst/TST_GRCh38/0000000000000002"
+          dataset_versions: "hgvs-weaver 0.0.1"
+          dataset_versions: "hgvs-weaver-data 0.0.2"
+        }
+      }
+      # The end of the gene view of e2/d1.
+    }
+  }
+  phenotype_fit { level: STRENGTH_WEAK reason: "Explains the dilated ventricle alone." }
+  rationale: "Two changes on both copies of a gene of 363 exons."
+}
+ranked {
+  id: "e3"
+  diagnoses {
+    id: "d1"
+    variants {
+      id: "v1"
+      chrom: "chr9"
+      pos: 93000100
+      ref: "G"
+      alt: "A"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_UNKNOWN
+      facts {
+        annotation {
+          transcript: "NM_999923.1"
+          mane_select: true
+          hgvs_c: "NM_999923.1:c.310G>A"
+          hgvs_p: "NP_999923.1:p.(Gly104Arg)"
+          hgvs_g: "NC_000009.12:g.93000100G>A"
+          consequences: "missense_variant"
+          gene_symbol: "TST23"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+      }
+    }
+    variants {
+      id: "v2"
+      chrom: "chr9"
+      pos: 93004200
+      ref: "C"
+      alt: "T"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_UNKNOWN
+      transcript { accession: "NM_999923.3" reason: "The exon that holds the change is in this transcript alone." }
+      facts {
+        annotation {
+          transcript: "NM_999923.3"
+          hgvs_c: "NM_999923.3:c.655C>T"
+          hgvs_p: "NP_999923.3:p.(Arg219Ter)"
+          hgvs_g: "NC_000009.12:g.93004200C>T"
+          consequences: "stop_gained"
+          gene_symbol: "TST23"
+          source { name: "variants, transcripts" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+      }
+    }
+    phase: PHASE_UNKNOWN
+    disease: "Example retinal dystrophy"
+    inheritance: INHERITANCE_AUTOSOMAL_RECESSIVE
+    hgnc_id: "HGNC:99923"
+    variant_evidence { level: STRENGTH_WEAK reason: "A missense change and a stop, with no phase between them." }
+    gene_facts {
+      gene_symbol: "TST23"
+      hgnc { name: "example protein 23" ensembl_gene_id: "ENSG09999990023" uniprot_ids: "O0TS23" source { name: "GeneDisease.DescribeGene" versions: "HGNC: 2026-07-07" } }
+      validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
+      panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
+      gaps { block: BLOCK_TRANSCRIPT_MAP reason: "No map is drawn: the diagnosis's variants are annotated on 2 transcripts (NM_999923.1, NM_999923.3), and a map is of one transcript." }
+    }
+  }
+  phenotype_fit { level: STRENGTH_WEAK reason: "Explains the reduced vision alone." }
+  rationale: "Two changes that the tables annotate on two transcripts of the gene."
+}
+outcome: OUTCOME_POSSIBLE_CANDIDATE
+summary: "Three genes with several rare changes each; none is settled."
