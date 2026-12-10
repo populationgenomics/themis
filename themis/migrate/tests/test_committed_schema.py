@@ -15,6 +15,7 @@ import pg8000.dbapi
 import pytest
 
 from themis.migrate import cloudsql, migrate
+from themis.rpc import auth_pb2
 from themis.testing import postgres as postgres_db
 
 _MIGRATIONS_DIR = pathlib.Path(__file__).resolve().parents[1] / 'migrations'
@@ -206,8 +207,9 @@ def test_an_analysis_names_its_project_by_an_id_no_table_registers(migrated: pg8
             ('an_probe', 'sesn_probe', 'unregistered', b'', 'someone@example.org'),
         )
         cursor.execute(
-            'INSERT INTO session_context (token_hash, project_id, analysis_id) VALUES (%s, %s, %s)',
-            ('0' * 64, 'unregistered', 'an_probe'),
+            'INSERT INTO session_context (token_hash, project_id, analysis_id, scope_family_ids, clinvar_mask)'
+            ' VALUES (%s, %s, %s, %s, %s)',
+            ('0' * 64, 'unregistered', 'an_probe', [], b''),
         )
         cursor.execute("SELECT to_regclass('projects') IS NULL, to_regclass('project_members') IS NULL")
         assert list(cursor.fetchall()) == [[True, True]]
@@ -248,3 +250,129 @@ def test_curation_keeps_no_role_table_of_its_own(migrated: pg8000.dbapi.Connecti
     with contextlib.closing(migrated.cursor()) as cursor:
         cursor.execute("SELECT to_regclass('curation.roles') IS NULL")
         assert list(cursor.fetchall()) == [[True]]
+
+
+_SESSION = (
+    'INSERT INTO session_context (token_hash, project_id, analysis_id, scope_family_ids, clinvar_mask)'
+    " VALUES (%s, 'validation', 'an_probe', %s, %s)"
+)
+
+# A stored mask is the serialized ClinVarMask message of the auth contract; the empty mask is zero bytes.
+_A_MASK = auth_pb2.ClinVarMask(
+    small_variants=[auth_pb2.ClinVarMask.Interval(chromosome='chr2', start=5200, end=5200)],
+    structural_variants=[auth_pb2.ClinVarMask.Interval(chromosome='chr2', start=90000, end=94999)],
+).SerializeToString()
+
+
+@pytest.fixture
+def an_analysis(migrated: pg8000.dbapi.Connection) -> pg8000.dbapi.Connection:
+    """The database with one Analysis, for session rows to reference."""
+    with contextlib.closing(migrated.cursor()) as cursor:
+        cursor.execute(
+            'INSERT INTO analyses (id, session_id, project_id, inputs, created_by) VALUES (%s, %s, %s, %s, %s)',
+            ('an_probe', 'sesn_probe', 'validation', b'', 'someone@example.org'),
+        )
+    migrated.commit()
+    return migrated
+
+
+@pytest.mark.parametrize('family_ids', [[None], ['f-1', None], [['f-1'], ['f-2']]])
+def test_a_data_scope_is_a_flat_list_of_families_with_no_null(
+    an_analysis: pg8000.dbapi.Connection, family_ids: list[object]
+) -> None:
+    with (
+        pytest.raises(pg8000.dbapi.DatabaseError, match='session_context_scope_family_ids_check'),
+        contextlib.closing(an_analysis.cursor()) as cursor,
+    ):
+        cursor.execute(_SESSION, ('0' * 64, family_ids, b''))
+    an_analysis.rollback()
+
+
+@pytest.mark.parametrize(
+    ('family_ids', 'clinvar_mask'),
+    [(None, b''), ([], None)],
+    ids=['no data scope', 'no ClinVar mask'],
+)
+def test_a_session_that_states_no_data_scope_or_no_clinvar_mask_is_refused(
+    an_analysis: pg8000.dbapi.Connection, family_ids: list[str] | None, clinvar_mask: bytes | None
+) -> None:
+    # 23502: not_null_violation. An empty scope is the empty list and an empty mask is zero bytes, so
+    # a missing value states nothing.
+    with pytest.raises(pg8000.dbapi.DatabaseError, match='23502'), contextlib.closing(an_analysis.cursor()) as cursor:
+        cursor.execute(_SESSION, ('0' * 64, family_ids, clinvar_mask))
+    an_analysis.rollback()
+
+
+@pytest.mark.parametrize(
+    ('family_ids', 'clinvar_mask'),
+    [([], b''), (['f-1'], b''), ([], _A_MASK), (['f-1', 'f-2'], _A_MASK)],
+)
+def test_a_session_stores_its_data_scope_and_its_clinvar_mask_each_empty_or_not(
+    an_analysis: pg8000.dbapi.Connection, family_ids: list[str], clinvar_mask: bytes
+) -> None:
+    with contextlib.closing(an_analysis.cursor()) as cursor:
+        cursor.execute(_SESSION, ('0' * 64, family_ids, clinvar_mask))
+        cursor.execute('SELECT scope_family_ids, clinvar_mask FROM session_context WHERE token_hash = %s', ('0' * 64,))
+        assert list(cursor.fetchall()) == [[family_ids, clinvar_mask]]
+    an_analysis.rollback()
+
+
+_ANALYSIS_ON_A_MODEL = (
+    'INSERT INTO analyses (id, session_id, project_id, inputs, created_by, model_id, effort)'
+    " VALUES ('an_probe', 'sesn_probe', 'validation', %s, 'someone@example.org', %s, %s)"
+)
+
+
+@pytest.mark.parametrize(
+    ('model_id', 'effort'),
+    [(None, None), ('model-a', None), ('model-a', 'high')],
+)
+def test_an_analysis_stores_no_model_or_a_model_with_or_without_an_effort_level(
+    migrated: pg8000.dbapi.Connection, model_id: str | None, effort: str | None
+) -> None:
+    with contextlib.closing(migrated.cursor()) as cursor:
+        cursor.execute(_ANALYSIS_ON_A_MODEL, (b'', model_id, effort))
+        cursor.execute("SELECT model_id, effort FROM analyses WHERE id = 'an_probe'")
+        assert list(cursor.fetchall()) == [[model_id, effort]]
+    migrated.rollback()
+
+
+def test_an_analysis_stores_an_effort_level_outside_the_provider_s_five_as_stated(
+    migrated: pg8000.dbapi.Connection,
+) -> None:
+    # The level is the provider's word, written after the session exists: a refusal here would leave
+    # a session with no Analysis.
+    with contextlib.closing(migrated.cursor()) as cursor:
+        cursor.execute(_ANALYSIS_ON_A_MODEL, (b'', 'model-a', 'level-of-a-later-year'))
+        cursor.execute("SELECT effort FROM analyses WHERE id = 'an_probe'")
+        assert list(cursor.fetchall()) == [['level-of-a-later-year']]
+    migrated.rollback()
+
+
+@pytest.mark.parametrize('model_id', ['', '  ', '\n\t'])
+def test_an_analysis_on_a_model_with_a_blank_id_is_refused(migrated: pg8000.dbapi.Connection, model_id: str) -> None:
+    with (
+        pytest.raises(pg8000.dbapi.DatabaseError, match='analyses_model_id_check'),
+        contextlib.closing(migrated.cursor()) as cursor,
+    ):
+        cursor.execute(_ANALYSIS_ON_A_MODEL, (b'', model_id, None))
+    migrated.rollback()
+
+
+@pytest.mark.parametrize('effort', ['', '  ', '\n\t'])
+def test_an_analysis_at_a_blank_effort_level_is_refused(migrated: pg8000.dbapi.Connection, effort: str) -> None:
+    with (
+        pytest.raises(pg8000.dbapi.DatabaseError, match='analyses_effort_check'),
+        contextlib.closing(migrated.cursor()) as cursor,
+    ):
+        cursor.execute(_ANALYSIS_ON_A_MODEL, (b'', 'model-a', effort))
+    migrated.rollback()
+
+
+def test_an_analysis_at_an_effort_level_with_no_model_is_refused(migrated: pg8000.dbapi.Connection) -> None:
+    with (
+        pytest.raises(pg8000.dbapi.DatabaseError, match='analyses_effort_with_model_check'),
+        contextlib.closing(migrated.cursor()) as cursor,
+    ):
+        cursor.execute(_ANALYSIS_ON_A_MODEL, (b'', None, 'high'))
+    migrated.rollback()

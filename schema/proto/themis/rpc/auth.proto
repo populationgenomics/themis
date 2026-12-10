@@ -41,8 +41,17 @@ message ProjectGrant {
   repeated Role roles = 2;
 }
 
-// The binding a resolved token grants — the Project and the Analysis whose workspace the caller may
-// read and write. Project first (a Project nests Analyses).
+// The binding a resolved token grants: the Project and the Analysis whose workspace the caller may
+// read and write, and the two attributes the Analysis was created with, its data scope and its
+// ClinVar mask. Project first (a Project nests Analyses).
+//
+// Each attribute is stated explicitly, also where it is empty: a `data_scope` that lists no family
+// for an Analysis whose agent reads nothing from the registry, and a `clinvar_mask` with no entry
+// for one whose agent reads ClinVar in full. A context without `data_scope`, or without
+// `clinvar_mask`, comes from an auth service that predates the attribute, and a service that
+// applies the attribute must refuse the call (docs/design/sandbox-rpc-exposure.md, "A session is
+// context"). A stored record that is malformed fails ResolveSession, and is never answered as the
+// empty scope or as the empty mask.
 message SessionContext {
   reserved 1;
   reserved "project_id";
@@ -51,6 +60,46 @@ message SessionContext {
   // The Analysis's Project, read from the ACL at the moment of the call, so a Project removed
   // from the ACL stops being granted at the next call.
   ProjectGrant project = 3;
+  // The Analysis's data scope: the agent may read the families it lists and nothing else in the
+  // Project. Who belongs to a family is read from the registry on each call
+  // (docs/design/access-control.md, "The data scope of an Analysis").
+  DataScope data_scope = 6;
+  // The Analysis's ClinVar mask: the evidence services hide from the agent what ClinVar records at
+  // the positions it lists (docs/design/sandbox-rpc-exposure.md, "The ClinVar mask").
+  ClinVarMask clinvar_mask = 7;
+}
+
+// A session's data scope: the families the agent may read, by the ids the site's sample registry
+// assigns them, as the session record holds them.
+message DataScope {
+  // May be empty: the agent then reads nothing from the registry, which is no family's records and
+  // no file. The ids satisfy the grammar of a create request's data scope
+  // (themis.workbench.models.DataScope): each is path-safe, and none is listed twice. An id that
+  // names no family in the Project's dataset grants nothing.
+  repeated string family_ids = 1;
+}
+
+// A session's ClinVar mask: the positions on the GRCh38 reference genome at which the evidence
+// services hide what ClinVar records, as the session record holds them. The record stores this
+// message serialized, so the empty mask is zero bytes.
+message ClinVarMask {
+  // A stretch of one chromosome, counted from 1 with both ends included. It satisfies the rules
+  // of a create request's mask (themis.workbench.models.workbench.ClinVarMask): `chromosome` is
+  // `chr1` to `chr22`, `chrX`, `chrY` or `chrM`, and `start` is at least 1 and not greater than
+  // `end`.
+  message Interval {
+    string chromosome = 1;
+    uint32 start = 2;
+    uint32 end = 3;
+  }
+
+  // At most 256 entries, and may be empty. Each is one allele as a VCF file writes it: `start` is
+  // the allele's position and `end` the last base of its reference allele. An entry hides the
+  // sequence alleles that ClinVar records at its bases, and no structural record.
+  repeated Interval small_variants = 1;
+  // At most 256 entries, and may be empty. Each is a stretch of any length. An entry hides the
+  // structural records that overlap it, and no sequence allele.
+  repeated Interval structural_variants = 2;
 }
 
 message GetAccessRequest {
@@ -91,9 +140,16 @@ service Auth {
     option (themis.rpc.admits_caller) = CALLER_WEB;
   }
   // Resolve a session token to its binding. An invalid, revoked, or expired token, or one whose Project
-  // is no longer in the ACL, is a PERMISSION_DENIED the server adds — a transport-level rejection,
-  // not a modelled body. While the auth service's copy of the ACL is older than its staleness
-  // limit, every call is UNAVAILABLE, as for GetAccess.
+  // is no longer in the ACL, is PERMISSION_DENIED, a status and not a modelled body. It carries the
+  // authored-status mark (themis/common/authored_status.py), so a caller can tell it from the
+  // platform's own PERMISSION_DENIED for a caller that may not invoke the service. While the auth
+  // service's copy of the ACL is older than its staleness limit, every call is UNAVAILABLE, as for
+  // GetAccess. A session whose stored record is malformed is INTERNAL: a record that holds no data
+  // scope, a stored scope that breaks the scope's rules (an id that is not path-safe, a repeated
+  // id), or a stored ClinVar mask that does not parse or breaks the mask's rules (an entry whose
+  // start lies after its end). The status names the Analysis and repeats
+  // no stored value. It carries the mark as well, so a caller can tell it from an INTERNAL the
+  // transport made.
   //
   // No `admits_caller`, and not an omission: this is the rpc an admission is derived through, so it
   // cannot itself be gated on one. Its callers are the data-plane service accounts, which no

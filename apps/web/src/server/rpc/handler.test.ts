@@ -91,6 +91,31 @@ async function send(
 const call = (method: string, message: unknown, init: RequestInit = {}) =>
   send(serveRpc, method, message, init);
 
+/** The id of each rule a rejected request broke, read from the error's `buf.validate.Violations`
+ *  detail. Empty for an error no rule raised, which carries no such detail. */
+function violatedRules(body: RpcResult["body"]): string[] {
+  const details = (body?.details ?? []) as {
+    type: string;
+    debug?: { violations: { ruleId: string }[] };
+  }[];
+  return details
+    .filter((detail) => detail.type === "buf.validate.Violations")
+    .flatMap((detail) => {
+      if (!detail.debug) throw new Error("a Violations detail without debug");
+      return detail.debug.violations;
+    })
+    .map((violation) => violation.ruleId);
+}
+
+/** The ids of a Project's Analyses. */
+async function analysisIds(projectId: string): Promise<string[]> {
+  const { status, body } = await call("ListAnalyses", { projectId });
+  expect(status).toBe(200);
+  // proto3-JSON leaves an empty repeated field out.
+  const analyses = (body?.analyses ?? []) as { id: string }[];
+  return analyses.map((analysis) => analysis.id);
+}
+
 /** The Connect `GET` form: the message rides in the query. */
 function get(method: string, message: unknown): Promise<Response> {
   const path = `${SERVICE}/${method}`;
@@ -594,6 +619,236 @@ describe("the request boundary", () => {
     expect(status).toBe(400);
     expect(body?.code).toBe("invalid_argument");
   });
+
+  test.each([
+    ["states a data scope", { dataScope: { familyIds: ["f-1"] } }],
+    ["states the empty data scope", { dataScope: {} }],
+    [
+      "states a ClinVar mask with a small-variant entry",
+      {
+        clinvarMask: {
+          smallVariants: [{ chromosome: "chr2", start: 5200, end: 5200 }],
+        },
+      },
+    ],
+    [
+      "states a ClinVar mask with a structural-variant entry",
+      {
+        clinvarMask: {
+          structuralVariants: [
+            { chromosome: "chr2", start: 90000, end: 94999 },
+          ],
+        },
+      },
+    ],
+  ])(
+    "a create that %s is refused and creates no Analysis",
+    async (_what, attribute) => {
+      // Accepting the request and dropping the attribute would run the Analysis without the
+      // scope or the mask it stated.
+      const before = await analysisIds("fixture-cohort");
+      const { status, body } = await call("CreateAnalysis", {
+        projectId: "fixture-cohort",
+        inputs: { freeForm: { prompt: "Summarise the cohort." } },
+        ...attribute,
+      });
+      expect(status).toBe(400);
+      expect(body?.code).toBe("invalid_argument");
+      // No rule is violated, so it is the method that refused the request.
+      expect(violatedRules(body)).toEqual([]);
+      expect(await analysisIds("fixture-cohort")).toEqual(before);
+    },
+  );
+
+  test.each<[string, object]>([
+    ["names a model", { modelId: "model-a" }],
+    ["states an effort level", { effort: "EFFORT_HIGH" }],
+    [
+      "names a model and states an effort level",
+      { modelId: "model-a", effort: "EFFORT_LOW" },
+    ],
+  ])(
+    "a create that %s is refused and creates no Analysis",
+    async (_what, choice) => {
+      // Accepting the request and dropping the field would run the Analysis on the default model
+      // or level, and the caller stated another.
+      const before = await analysisIds("fixture-cohort");
+      const { status, body } = await call("CreateAnalysis", {
+        projectId: "fixture-cohort",
+        inputs: { freeForm: { prompt: "Summarise the cohort." } },
+        ...choice,
+      });
+      expect(status).toBe(400);
+      expect(body?.code).toBe("invalid_argument");
+      // No rule is violated, so it is the method that refused the request.
+      expect(violatedRules(body)).toEqual([]);
+      expect(body?.message).toContain(
+        "cannot apply a choice of model or effort",
+      );
+      expect(await analysisIds("fixture-cohort")).toEqual(before);
+    },
+  );
+
+  test.each([
+    ["a non-ASCII id that is not path-safe", "Model A/β"],
+    // 255 characters and 510 UTF-16 code units: the bound counts characters.
+    ["a 255-character id of an astral character", "\u{10348}".repeat(255)],
+  ])(
+    "a create that names a model by %s breaks no rule",
+    async (_what, modelId) => {
+      const { body } = await call("CreateAnalysis", {
+        projectId: "fixture-cohort",
+        inputs: { freeForm: { prompt: "Summarise the cohort." } },
+        modelId,
+      });
+      expect(violatedRules(body)).toEqual([]);
+    },
+  );
+
+  test.each<[string, object, string]>([
+    ...["", "  ", "\n\t"].map((blank): [string, object, string] => [
+      `the blank model id ${JSON.stringify(blank)}`,
+      { modelId: blank },
+      "model_id.non_blank",
+    ]),
+    [
+      "a model id past its bound",
+      { modelId: "m".repeat(256) },
+      "string.max_len",
+    ],
+    [
+      "an effort level the contract does not define",
+      { effort: 6 },
+      "enum.defined_only",
+    ],
+  ])(
+    "a create that states %s is rejected by its rule",
+    async (_what, choice, rule) => {
+      const { status, body } = await call("CreateAnalysis", {
+        projectId: "fixture-cohort",
+        inputs: { freeForm: { prompt: "Summarise the cohort." } },
+        ...choice,
+      });
+      expect(status).toBe(400);
+      expect(violatedRules(body)).toEqual([rule]);
+    },
+  );
+
+  test.each([
+    ["states no ClinVar mask", {}],
+    ["states the empty ClinVar mask", { clinvarMask: {} }],
+  ])("a create that %s creates an Analysis", async (_what, attribute) => {
+    const { status, body } = await call("CreateAnalysis", {
+      projectId: "fixture-cohort",
+      inputs: { freeForm: { prompt: "Summarise the cohort." } },
+      ...attribute,
+    });
+    expect(status).toBe(200);
+    expect(await analysisIds("fixture-cohort")).toContain(body?.id as string);
+  });
+
+  test.each(
+    (["smallVariants", "structuralVariants"] as const).flatMap((list) =>
+      (
+        [
+          [
+            "a chromosome without the chr prefix",
+            { chromosome: "2", start: 5200, end: 5200 },
+            "string.pattern",
+          ],
+          [
+            "a chromosome the reference genome lacks",
+            { chromosome: "chr23", start: 5200, end: 5200 },
+            "string.pattern",
+          ],
+          [
+            "a chromosome name with a trailing newline",
+            { chromosome: "chr2\n", start: 5200, end: 5200 },
+            "string.pattern",
+          ],
+          [
+            "a start of 0",
+            { chromosome: "chr2", start: 0, end: 5200 },
+            "uint32.gte",
+          ],
+          [
+            "a start after its end",
+            { chromosome: "chr2", start: 5201, end: 5200 },
+            "clinvar_mask.interval.start_not_after_end",
+          ],
+        ] as const
+      ).map(([what, entry, rule]) => [list, what, entry, rule] as const),
+    ),
+  )(
+    "a ClinVar mask whose %s entry has %s is rejected by its rule",
+    async (list, _what, entry, rule) => {
+      const { status, body } = await call("CreateAnalysis", {
+        projectId: "fixture-cohort",
+        inputs: { freeForm: { prompt: "Summarise the cohort." } },
+        clinvarMask: { [list]: [entry] },
+      });
+      expect(status).toBe(400);
+      expect(violatedRules(body)).toEqual([rule]);
+    },
+  );
+
+  test.each(["smallVariants", "structuralVariants"])(
+    "a ClinVar mask with 257 %s entries is rejected by the list's bound",
+    async (list) => {
+      const { status, body } = await call("CreateAnalysis", {
+        projectId: "fixture-cohort",
+        inputs: { freeForm: { prompt: "Summarise the cohort." } },
+        clinvarMask: {
+          [list]: Array.from({ length: 257 }, (_, index) => ({
+            chromosome: "chr2",
+            start: index + 1,
+            end: index + 1,
+          })),
+        },
+      });
+      expect(status).toBe(400);
+      expect(violatedRules(body)).toEqual(["repeated.max_items"]);
+    },
+  );
+
+  test.each([
+    ["one base", { chromosome: "chr2", start: 5200, end: 5200 }],
+    ["chrM", { chromosome: "chrM", start: 1, end: 1 }],
+    [
+      "an end beyond every chromosome",
+      { chromosome: "chrX", start: 1, end: 4294967295 },
+    ],
+  ])("a ClinVar mask entry of %s breaks no rule", async (_what, entry) => {
+    const { body } = await call("CreateAnalysis", {
+      projectId: "fixture-cohort",
+      inputs: { freeForm: { prompt: "Summarise the cohort." } },
+      clinvarMask: { smallVariants: [entry], structuralVariants: [entry] },
+    });
+    expect(violatedRules(body)).toEqual([]);
+  });
+
+  test.each([
+    [
+      "257 ids",
+      Array.from({ length: 257 }, (_, index) => `f-${index}`),
+      "repeated.max_items",
+    ],
+    ["an id listed twice", ["f-1", "f-1"], "repeated.unique"],
+    ["a blank id", ["  "], "string.pattern"],
+    ["an id with a slash", ["f/7"], "string.pattern"],
+    ["an id of 65 characters", ["f".repeat(65)], "string.pattern"],
+  ])(
+    "a data scope of %s is rejected by its rule",
+    async (_what, familyIds, rule) => {
+      const { status, body } = await call("CreateAnalysis", {
+        projectId: "fixture-cohort",
+        inputs: { freeForm: { prompt: "Summarise the cohort." } },
+        dataScope: { familyIds },
+      });
+      expect(status).toBe(400);
+      expect(violatedRules(body)).toEqual([rule]);
+    },
+  );
 
   test("a create with no inputs at all is rejected", async () => {
     // `service.ts` guards this too; the guard is a fault path, and this is the rule that makes it

@@ -42,7 +42,8 @@ message RefDocSnapshot {
   int64 generation = 2;
 }
 
-// Names one packfile by its content hash, as the document's `packs` lists it.
+// Names one packfile of the repository by its content hash, the id a document's `packs` lists it
+// under.
 message FetchPackRequest {
   // Lowercase hex SHA-256 of the pack's bytes — sixty-four hex digits, so a caller can verify what
   // it receives. Anything else is INVALID_ARGUMENT before the store is consulted: the id becomes
@@ -99,14 +100,24 @@ message PublishIntent {
   repeated PackDescriptor packs = 4;
 }
 
-// What a pack is before its bytes arrive: how many, and their hash.
+// What a pack is before its bytes arrive: how many, and their hash. A publish declares its packs
+// with it, and ListPacks answers with it for the packs a repository holds.
 message PackDescriptor {
-  // Byte length of the pack. The stream must deliver exactly this many bytes for it.
+  // Byte length of the pack. A stream of the pack, in either direction, delivers exactly this many
+  // bytes.
   uint64 size = 1;
-  // Lowercase hex SHA-256 of those bytes — sixty-four hex digits, refused with INVALID_ARGUMENT
-  // before any byte is read if it is anything else, since it becomes part of an object key — and the
-  // id the document will name the pack by. The service hashes what arrives and refuses a mismatch.
+  // Lowercase hex SHA-256 of those bytes, sixty-four hex digits, and the id the document names the
+  // pack by. In a publish it is refused with INVALID_ARGUMENT before any byte is read if it is
+  // anything else, since it becomes part of an object key, and the service hashes what arrives and
+  // refuses a mismatch.
   string pack_id = 2;
+}
+
+// The packs of a repository, each with its size.
+message ListPacksResponse {
+  // One per pack the current document lists, in the document's order. Empty for a repository that
+  // does not exist yet. The document's size ceiling bounds the list to one message.
+  repeated PackDescriptor packs = 1;
 }
 
 // One message of the Publish stream: the intent once, first, then the packs' bytes in the order the
@@ -180,11 +191,23 @@ service Sheaf {
     option (themis.rpc.admits_caller) = CALLER_SANDBOX_WORKER;
     option (themis.rpc.admits_caller) = CALLER_WEB;
   }
-  // One packfile the document names, streamed. INVALID_ARGUMENT if `pack_id` is not sixty-four hex
-  // digits; NOT_FOUND if no such pack: nothing in a sheaf store is ever deleted, so that is a fact
-  // about the caller's request, never about timing.
+  // One packfile the session's repository holds, streamed, whether or not the current document
+  // lists it: a pack a later document dropped is still served to a caller that read the earlier one.
+  // INVALID_ARGUMENT if `pack_id` is not sixty-four hex digits; NOT_FOUND if the repository holds no
+  // such pack: nothing in a sheaf store is ever deleted, so that is a fact about the caller's
+  // request, never about timing.
   rpc FetchPack(FetchPackRequest) returns (stream PackChunk) {
     option (themis.rpc.admits_caller) = CALLER_SANDBOX_WORKER;
+    option (themis.rpc.admits_caller) = CALLER_WEB;
+  }
+  // The size of every pack the current document lists, so a caller that keeps its own copy of the
+  // repository can refuse one larger than its budget before it fetches a byte, and can check the
+  // length of each pack it fetches. A caller that read the document earlier and misses one of its
+  // packs here read a document that has since been replaced, and reads it again. DATA_LOSS when the
+  // document lists a pack the store does not hold, or the stored document does not parse as one this
+  // code wrote: damage, which a caller must not retry.
+  rpc ListPacks(google.protobuf.Empty) returns (ListPacksResponse) {
+    option (themis.rpc.admits_caller) = CALLER_WEB;
   }
   // Upload packs and replace the ref document in one operation, conditional on the base
   // generation. Packs land before the document names them, so a refusal leaves at most inert

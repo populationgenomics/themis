@@ -197,6 +197,17 @@ message AnalysisInputs {
   }
 }
 
+// How much reasoning the model spends on a turn, as one of the provider's five levels.
+// UNSPECIFIED is no level: each field that holds an Effort says what it means there.
+enum Effort {
+  EFFORT_UNSPECIFIED = 0;
+  EFFORT_LOW = 1;
+  EFFORT_MEDIUM = 2;
+  EFFORT_HIGH = 3;
+  EFFORT_XHIGH = 4;
+  EFFORT_MAX = 5;
+}
+
 // An Analysis: a collaborative working session bound to a Project (GLOSSARY). `session_id` is the
 // backend session the agent runs in, minted at create. The kickoff text the agent receives is
 // rendered from `inputs` and is not carried here: the conversation is where what was sent is read.
@@ -206,6 +217,20 @@ message Analysis {
   string project_id = 3;
   google.protobuf.Timestamp created_at = 5;
   AnalysisInputs inputs = 6 [(buf.validate.field).required = true];
+  // The model the Analysis's session runs on, by the provider's id, as the provider's record of
+  // the session states it at creation. Unset for an Analysis created before this was stored, and
+  // for a run the platform does not hold. A label for people: nothing is looked up by it. Read by
+  // the Project page's list, which shows it with the Analysis.
+  optional string model_id = 7;
+  // The effort level the session runs at, read from the same record. EFFORT_UNSPECIFIED where
+  // `model_id` is unset, where the provider's record states no level, and where it states a level
+  // this contract does not name. Read by the Project page's list, which shows it beside the
+  // model.
+  Effort effort = 8;
+  // The email address of the account that created the Analysis, as the web tier verified it from
+  // the creator's sign-in. Every member of the Analysis's Project reads it. Read by the Project
+  // page's list, which shows it with the Analysis and narrows to a reader's own Analyses by it.
+  string created_by = 9;
 
   reserved 4;
   reserved "prompt";
@@ -217,14 +242,124 @@ message Analysis {
 message CreateAnalysisRequest {
   string project_id = 2 [(buf.validate.field).string.min_len = 1];
   AnalysisInputs inputs = 3 [(buf.validate.field).required = true];
+  // The Analysis's data scope (docs/design/access-control.md, "The data scope of an Analysis").
+  // Unset, the Analysis gets its scenario's default. A deployment that cannot apply a data scope
+  // refuses a request that states one, as INVALID_ARGUMENT.
+  DataScope data_scope = 5;
+  // The Analysis's ClinVar mask (docs/design/sandbox-rpc-exposure.md, "The ClinVar mask"). Unset,
+  // the Analysis gets the empty mask. A deployment that cannot apply a mask refuses a request that
+  // states a non-empty one, as INVALID_ARGUMENT.
+  ClinVarMask clinvar_mask = 6;
+  // The model the Analysis runs on, by the provider's id: one of the models the deployment
+  // offers. Unset, the Analysis runs on the deployment's default model. An id the deployment
+  // does not offer is INVALID_ARGUMENT, and so is one the provider refuses, with the provider's
+  // reason. The ids a deployment offers are the ids the provider reports for a session, so a
+  // choice the deployment honours comes back in the reply as the id the request stated. Where
+  // set it is non-blank and at most 255 characters; the deployment's list is the only other
+  // rule. A deployment that cannot apply a choice of model or effort refuses a request that
+  // states this field or `effort`, as INVALID_ARGUMENT.
+  optional string model_id = 7 [
+    (buf.validate.field).cel = {
+      id: "model_id.non_blank"
+      message: "model_id must contain a non-whitespace character"
+      expression: "this.matches('\\\\S')"
+    },
+    (buf.validate.field).string.max_len = 255
+  ];
+  // The effort level the Analysis runs at. EFFORT_UNSPECIFIED, it runs at the level the
+  // deployment's agent declares. Stated without `model_id`, the level applies to the default
+  // model. A level the provider refuses for the model is INVALID_ARGUMENT with the provider's
+  // reason: this contract holds no table of which model takes which level.
+  Effort effort = 8 [(buf.validate.field).enum.defined_only = true];
 
   reserved 1;
   reserved "prompt";
 }
 
-// The create reply: the minted analysis id, which the client puts in the URL.
+// A data scope as a create request states it and as its reply echoes it: the families the agent
+// may read, by the ids the site's sample registry assigns them, and nothing else in the Project.
+// Checked for shape only, never against the registry: an id that names no family in the Project's
+// dataset grants nothing.
+message DataScope {
+  // At most 256 ids, each listed once. An empty list is a scope too: the agent then reads nothing
+  // from the registry, which is no family's records and no file. Each id is path-safe: 1 to 64
+  // characters of `[A-Za-z0-9_-]`. A family's files reach the agent under a directory named by the
+  // family's id, so an id that is not path-safe can never be served, and stating one is the
+  // client's error at creation.
+  repeated string family_ids = 1 [
+    (buf.validate.field).repeated.max_items = 256,
+    (buf.validate.field).repeated.unique = true,
+    (buf.validate.field).repeated.items.string.pattern = "^[A-Za-z0-9_-]{1,64}$"
+  ];
+}
+
+// A ClinVar mask as a create request states it: the positions on the GRCh38 reference genome at
+// which the evidence services hide what ClinVar records from the Analysis's agent
+// (docs/design/sandbox-rpc-exposure.md, "The ClinVar mask"). Checked for shape only, and nothing
+// is looked up: an entry that lies beyond the end of its chromosome hides nothing.
+message ClinVarMask {
+  // A stretch of one chromosome, counted from 1 with both ends included.
+  message Interval {
+    option (buf.validate.message).cel = {
+      id: "clinvar_mask.interval.start_not_after_end"
+      message: "start must not be greater than end"
+      expression: "this.start <= this.end"
+    };
+
+    // The chromosome by its GRCh38 name: `chr1` to `chr22`, `chrX`, `chrY` or `chrM`.
+    string chromosome = 1 [(buf.validate.field).string.pattern = "^chr([1-9]|1[0-9]|2[0-2]|X|Y|M)$"];
+    // The first base of the stretch.
+    uint32 start = 2 [(buf.validate.field).uint32.gte = 1];
+    // The last base of the stretch.
+    uint32 end = 3;
+  }
+
+  // At most 256 entries. Each is one allele as a VCF file writes it: `start` is the allele's
+  // position and `end` the last base of its reference allele. An entry hides the sequence alleles
+  // that ClinVar records at its bases, and no structural record.
+  repeated Interval small_variants = 1 [(buf.validate.field).repeated.max_items = 256];
+  // At most 256 entries, each a stretch of any length. An entry hides the structural records that
+  // overlap it, and no sequence allele.
+  repeated Interval structural_variants = 2 [(buf.validate.field).repeated.max_items = 256];
+}
+
+// How many entries each list of a stored ClinVar mask holds. A reply carries the sizes and none of
+// the entries.
+message ClinVarMaskSize {
+  uint32 small_variant_entries = 1;
+  uint32 structural_variant_entries = 2;
+}
+
+// The create reply: the minted analysis id, which the client puts in the URL, and what the
+// deployment stored with the new Analysis's session: its data scope, and the size of its ClinVar
+// mask. Each is stated explicitly, also where it is empty, as a session states it
+// (themis.rpc.auth.SessionContext).
+//
+// A deployment that stores the data scope sets `data_scope`, which lists no family for the empty
+// scope, and one that stores the ClinVar mask sets `clinvar_mask_size`, which is 0 and 0 for the
+// empty mask. A reply without `data_scope`, or without `clinvar_mask_size`, comes from a
+// deployment that did not store the attribute. A deployment built before the request had the
+// field drops the field without an error, so a caller that set the field compares the reply with
+// its request (docs/design/sandbox-rpc-exposure.md, "The ClinVar mask").
+//
+// The reply also states the model and the effort level the session runs on, as the deployment
+// records them on the Analysis (`model_id`, `effort`).
 message CreateAnalysisResponse {
   string id = 1;
+  // The Analysis's data scope: the request's, or the scenario's default where the request stated
+  // none.
+  DataScope data_scope = 4;
+  // The size of the Analysis's ClinVar mask: the request's, or the empty mask's where the request
+  // stated none.
+  ClinVarMaskSize clinvar_mask_size = 5;
+  // The model the Analysis's session runs on, as Analysis.model_id states it. A reply without
+  // `model_id` comes from a deployment that records neither the model nor the effort level, and
+  // a deployment built before the request had the two fields drops them without an error, so a
+  // caller that named a model or a level compares the reply with its request.
+  optional string model_id = 6;
+  // The effort level the Analysis's session runs at, as Analysis.effort states it.
+  // EFFORT_UNSPECIFIED in a reply without `model_id`.
+  Effort effort = 7;
 }
 
 // The Project whose Analyses to list.

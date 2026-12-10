@@ -159,6 +159,14 @@ def test_projects_retired_migration_drops_the_references_before_the_tables() -> 
     ]
 
 
+def test_analysis_model_migration_is_one_statement() -> None:
+    model = next(m for m in migrate.discover(_MIGRATIONS_DIR) if m.name == 'analysis_model')
+    assert '${' not in model.sql  # no substitutions — the web SA's grants cover the new columns
+    statements = migrate.split_statements(model.sql)
+    assert len(statements) == 1  # one ALTER TABLE: the two columns and the three checks over them
+    assert _command(statements[0]).startswith('ALTER TABLE analyses ADD COLUMN model_id text,')
+
+
 def test_deploy_provides_every_migration_substitution() -> None:
     """A `${VAR}` in a committed migration has an entry in every `THEMIS_MIGRATE_SUBSTITUTIONS` deploy passes."""
     workflow = yaml.safe_load(_DEPLOY_WORKFLOW.read_text('utf-8'))

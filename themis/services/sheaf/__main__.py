@@ -124,7 +124,7 @@ async def _running() -> abc.AsyncIterator[tuple[grpc.aio.Server, int]]:
         server = interceptor_mod.gated_server(
             authorizer, observers=[tracing.server_interceptor(), rpc_metrics.RpcMetrics(meter)]
         )
-        servicer = servicer_mod.Servicer(backend, limits)
+        servicer = servicer_mod.Servicer(backend, limits)  # pyright: ignore[reportAbstractUsage]
         sheaf_pb2_grpc.add_SheafServicer_to_server(servicer, server)
         # grpc_health ships no py.typed; `health.aio` is a runtime re-export pyright can't see.
         health_servicer = health.aio.HealthServicer()  # pyright: ignore[reportAttributeAccessIssue]

@@ -67,6 +67,12 @@ class PackDescriptor(_message.Message):
     pack_id: str
     def __init__(self, size: _Optional[int] = ..., pack_id: _Optional[str] = ...) -> None: ...
 
+class ListPacksResponse(_message.Message):
+    __slots__ = ("packs",)
+    PACKS_FIELD_NUMBER: _ClassVar[int]
+    packs: _containers.RepeatedCompositeFieldContainer[PackDescriptor]
+    def __init__(self, packs: _Optional[_Iterable[_Union[PackDescriptor, _Mapping]]] = ...) -> None: ...
+
 class PublishRequest(_message.Message):
     __slots__ = ("intent", "chunk")
     INTENT_FIELD_NUMBER: _ClassVar[int]

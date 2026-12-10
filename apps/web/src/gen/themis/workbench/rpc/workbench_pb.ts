@@ -20,7 +20,9 @@ import { fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2
 import { file_buf_validate_validate } from "../../../buf/validate/validate_pb";
 import type { DescribePaperRequestSchema, LocateRequestSchema, LocateResponseSchema, PaperInfoSchema } from "../../rpc/literature_pb";
 import { file_themis_rpc_literature } from "../../rpc/literature_pb";
-import type { PublishIntent, PublishResponseSchema, RefDocSnapshotSchema, SignPackUrlsResponseSchema } from "../../rpc/sheaf_pb";
+import type { DescribeProjectFamilyRequestSchema, DescribeProjectFamilyResponseSchema, ListProjectFamiliesRequestSchema, ListProjectFamiliesResponseSchema } from "../../rpc/sample_metadata_pb";
+import { file_themis_rpc_sample_metadata } from "../../rpc/sample_metadata_pb";
+import type { ListPacksResponseSchema, PublishIntent, PublishResponseSchema, RefDocSnapshotSchema, SignPackUrlsResponseSchema } from "../../rpc/sheaf_pb";
 import { file_themis_rpc_sheaf } from "../../rpc/sheaf_pb";
 import type { CreateAnalysisRequestSchema, CreateAnalysisResponseSchema, InterruptRequestSchema, InterruptResponseSchema, ListAnalysesRequestSchema, ListAnalysesResponseSchema, ListProjectsRequestSchema, ListProjectsResponseSchema, PollRequestSchema, PollResponseSchema, SteerRequestSchema, SteerResponseSchema, ThreadRequestSchema, ThreadResponseSchema } from "../models/workbench_pb";
 import { file_themis_workbench_models_workbench } from "../models/workbench_pb";
@@ -30,7 +32,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file themis/workbench/rpc/workbench.proto.
  */
 export const file_themis_workbench_rpc_workbench: GenFile = /*@__PURE__*/
-  fileDesc("CiR0aGVtaXMvd29ya2JlbmNoL3JwYy93b3JrYmVuY2gucHJvdG8SFHRoZW1pcy53b3JrYmVuY2gucnBjIjoKGlJlYWRXb3Jrc3BhY2VSZWZEb2NSZXF1ZXN0EhwKC2FuYWx5c2lzX2lkGAEgASgJQge6SARyAhABInEKHFNpZ25Xb3Jrc3BhY2VQYWNrVXJsc1JlcXVlc3QSHAoLYW5hbHlzaXNfaWQYASABKAlCB7pIBHICEAESMwoIcGFja19pZHMYAiADKAlCIbpIHpIBGwgBEIACGAEiEnIQMg5eWzAtOWEtZl17NjR9JCK0AgoXUHVibGlzaFdvcmtzcGFjZVJlcXVlc3QSHAoLYW5hbHlzaXNfaWQYASABKAlCB7pIBHICEAESNwoGaW50ZW50GAIgASgLMh8udGhlbWlzLnJwYy5zaGVhZi5QdWJsaXNoSW50ZW50Qga6SAPIAQESHgoKcGFja19ieXRlcxgDIAMoDEIKukgHkgEECAEQATqhAbpInQEamgEKKXB1Ymxpc2hfd29ya3NwYWNlLnBhY2tfYnl0ZXNfbWF0Y2hfaW50ZW50EjtwYWNrX2J5dGVzIG11c3QgY2FycnkgZXhhY3RseSB0aGUgcGFja3MgdGhlIGludGVudCBkZWNsYXJlcxowc2l6ZSh0aGlzLnBhY2tfYnl0ZXMpID09IHNpemUodGhpcy5pbnRlbnQucGFja3MpMtEKCglXb3JrYmVuY2gSfwoMTGlzdFByb2plY3RzEjYudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLkxpc3RQcm9qZWN0c1JlcXVlc3QaNy50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guTGlzdFByb2plY3RzUmVzcG9uc2UShQEKDkNyZWF0ZUFuYWx5c2lzEjgudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLkNyZWF0ZUFuYWx5c2lzUmVxdWVzdBo5LnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5DcmVhdGVBbmFseXNpc1Jlc3BvbnNlEn8KDExpc3RBbmFseXNlcxI2LnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5MaXN0QW5hbHlzZXNSZXF1ZXN0GjcudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLkxpc3RBbmFseXNlc1Jlc3BvbnNlEmcKBFBvbGwSLi50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guUG9sbFJlcXVlc3QaLy50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guUG9sbFJlc3BvbnNlEnAKCUdldFRocmVhZBIwLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5UaHJlYWRSZXF1ZXN0GjEudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLlRocmVhZFJlc3BvbnNlEmoKBVN0ZWVyEi8udGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLlN0ZWVyUmVxdWVzdBowLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5TdGVlclJlc3BvbnNlEnYKCUludGVycnVwdBIzLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5JbnRlcnJ1cHRSZXF1ZXN0GjQudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLkludGVycnVwdFJlc3BvbnNlEmkKE1JlYWRXb3Jrc3BhY2VSZWZEb2MSMC50aGVtaXMud29ya2JlbmNoLnJwYy5SZWFkV29ya3NwYWNlUmVmRG9jUmVxdWVzdBogLnRoZW1pcy5ycGMuc2hlYWYuUmVmRG9jU25hcHNob3QScwoVU2lnbldvcmtzcGFjZVBhY2tVcmxzEjIudGhlbWlzLndvcmtiZW5jaC5ycGMuU2lnbldvcmtzcGFjZVBhY2tVcmxzUmVxdWVzdBomLnRoZW1pcy5ycGMuc2hlYWYuU2lnblBhY2tVcmxzUmVzcG9uc2USZAoQUHVibGlzaFdvcmtzcGFjZRItLnRoZW1pcy53b3JrYmVuY2gucnBjLlB1Ymxpc2hXb3Jrc3BhY2VSZXF1ZXN0GiEudGhlbWlzLnJwYy5zaGVhZi5QdWJsaXNoUmVzcG9uc2USXgoNRGVzY3JpYmVQYXBlchIrLnRoZW1pcy5ycGMubGl0ZXJhdHVyZS5EZXNjcmliZVBhcGVyUmVxdWVzdBogLnRoZW1pcy5ycGMubGl0ZXJhdHVyZS5QYXBlckluZm8SVQoGTG9jYXRlEiQudGhlbWlzLnJwYy5saXRlcmF0dXJlLkxvY2F0ZVJlcXVlc3QaJS50aGVtaXMucnBjLmxpdGVyYXR1cmUuTG9jYXRlUmVzcG9uc2ViBnByb3RvMw", [file_buf_validate_validate, file_themis_rpc_literature, file_themis_rpc_sheaf, file_themis_workbench_models_workbench]);
+  fileDesc("CiR0aGVtaXMvd29ya2JlbmNoL3JwYy93b3JrYmVuY2gucHJvdG8SFHRoZW1pcy53b3JrYmVuY2gucnBjIjoKGlJlYWRXb3Jrc3BhY2VSZWZEb2NSZXF1ZXN0EhwKC2FuYWx5c2lzX2lkGAEgASgJQge6SARyAhABInEKHFNpZ25Xb3Jrc3BhY2VQYWNrVXJsc1JlcXVlc3QSHAoLYW5hbHlzaXNfaWQYASABKAlCB7pIBHICEAESMwoIcGFja19pZHMYAiADKAlCIbpIHpIBGwgBEIACGAEiEnIQMg5eWzAtOWEtZl17NjR9JCI5ChlMaXN0V29ya3NwYWNlUGFja3NSZXF1ZXN0EhwKC2FuYWx5c2lzX2lkGAEgASgJQge6SARyAhABIrQCChdQdWJsaXNoV29ya3NwYWNlUmVxdWVzdBIcCgthbmFseXNpc19pZBgBIAEoCUIHukgEcgIQARI3CgZpbnRlbnQYAiABKAsyHy50aGVtaXMucnBjLnNoZWFmLlB1Ymxpc2hJbnRlbnRCBrpIA8gBARIeCgpwYWNrX2J5dGVzGAMgAygMQgq6SAeSAQQIARABOqEBukidARqaAQopcHVibGlzaF93b3Jrc3BhY2UucGFja19ieXRlc19tYXRjaF9pbnRlbnQSO3BhY2tfYnl0ZXMgbXVzdCBjYXJyeSBleGFjdGx5IHRoZSBwYWNrcyB0aGUgaW50ZW50IGRlY2xhcmVzGjBzaXplKHRoaXMucGFja19ieXRlcykgPT0gc2l6ZSh0aGlzLmludGVudC5wYWNrcyky1Q0KCVdvcmtiZW5jaBJ/CgxMaXN0UHJvamVjdHMSNi50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guTGlzdFByb2plY3RzUmVxdWVzdBo3LnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5MaXN0UHJvamVjdHNSZXNwb25zZRKFAQoOQ3JlYXRlQW5hbHlzaXMSOC50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guQ3JlYXRlQW5hbHlzaXNSZXF1ZXN0GjkudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLkNyZWF0ZUFuYWx5c2lzUmVzcG9uc2USfwoMTGlzdEFuYWx5c2VzEjYudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLkxpc3RBbmFseXNlc1JlcXVlc3QaNy50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guTGlzdEFuYWx5c2VzUmVzcG9uc2USZwoEUG9sbBIuLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5Qb2xsUmVxdWVzdBovLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5Qb2xsUmVzcG9uc2UScAoJR2V0VGhyZWFkEjAudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLlRocmVhZFJlcXVlc3QaMS50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guVGhyZWFkUmVzcG9uc2USagoFU3RlZXISLy50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guU3RlZXJSZXF1ZXN0GjAudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLlN0ZWVyUmVzcG9uc2USdgoJSW50ZXJydXB0EjMudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLkludGVycnVwdFJlcXVlc3QaNC50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guSW50ZXJydXB0UmVzcG9uc2USaQoTUmVhZFdvcmtzcGFjZVJlZkRvYxIwLnRoZW1pcy53b3JrYmVuY2gucnBjLlJlYWRXb3Jrc3BhY2VSZWZEb2NSZXF1ZXN0GiAudGhlbWlzLnJwYy5zaGVhZi5SZWZEb2NTbmFwc2hvdBJzChVTaWduV29ya3NwYWNlUGFja1VybHMSMi50aGVtaXMud29ya2JlbmNoLnJwYy5TaWduV29ya3NwYWNlUGFja1VybHNSZXF1ZXN0GiYudGhlbWlzLnJwYy5zaGVhZi5TaWduUGFja1VybHNSZXNwb25zZRJqChJMaXN0V29ya3NwYWNlUGFja3MSLy50aGVtaXMud29ya2JlbmNoLnJwYy5MaXN0V29ya3NwYWNlUGFja3NSZXF1ZXN0GiMudGhlbWlzLnJwYy5zaGVhZi5MaXN0UGFja3NSZXNwb25zZRJkChBQdWJsaXNoV29ya3NwYWNlEi0udGhlbWlzLndvcmtiZW5jaC5ycGMuUHVibGlzaFdvcmtzcGFjZVJlcXVlc3QaIS50aGVtaXMucnBjLnNoZWFmLlB1Ymxpc2hSZXNwb25zZRJeCg1EZXNjcmliZVBhcGVyEisudGhlbWlzLnJwYy5saXRlcmF0dXJlLkRlc2NyaWJlUGFwZXJSZXF1ZXN0GiAudGhlbWlzLnJwYy5saXRlcmF0dXJlLlBhcGVySW5mbxJVCgZMb2NhdGUSJC50aGVtaXMucnBjLmxpdGVyYXR1cmUuTG9jYXRlUmVxdWVzdBolLnRoZW1pcy5ycGMubGl0ZXJhdHVyZS5Mb2NhdGVSZXNwb25zZRKGAQoTTGlzdFByb2plY3RGYW1pbGllcxI2LnRoZW1pcy5ycGMuc2FtcGxlX21ldGFkYXRhLkxpc3RQcm9qZWN0RmFtaWxpZXNSZXF1ZXN0GjcudGhlbWlzLnJwYy5zYW1wbGVfbWV0YWRhdGEuTGlzdFByb2plY3RGYW1pbGllc1Jlc3BvbnNlEowBChVEZXNjcmliZVByb2plY3RGYW1pbHkSOC50aGVtaXMucnBjLnNhbXBsZV9tZXRhZGF0YS5EZXNjcmliZVByb2plY3RGYW1pbHlSZXF1ZXN0GjkudGhlbWlzLnJwYy5zYW1wbGVfbWV0YWRhdGEuRGVzY3JpYmVQcm9qZWN0RmFtaWx5UmVzcG9uc2ViBnByb3RvMw", [file_buf_validate_validate, file_themis_rpc_literature, file_themis_rpc_sample_metadata, file_themis_rpc_sheaf, file_themis_workbench_models_workbench]);
 
 /**
  * The Analysis whose workspace repository's ref document to read, for the browser's own copy of the
@@ -79,6 +81,26 @@ export const SignWorkspacePackUrlsRequestSchema: GenMessage<SignWorkspacePackUrl
   messageDesc(file_themis_workbench_rpc_workbench, 1);
 
 /**
+ * The Analysis whose workspace repository's packs to list, each with its size, for the browser's own
+ * copy of the repository.
+ *
+ * @generated from message themis.workbench.rpc.ListWorkspacePacksRequest
+ */
+export type ListWorkspacePacksRequest = Message<"themis.workbench.rpc.ListWorkspacePacksRequest"> & {
+  /**
+   * @generated from field: string analysis_id = 1;
+   */
+  analysisId: string;
+};
+
+/**
+ * Describes the message themis.workbench.rpc.ListWorkspacePacksRequest.
+ * Use `create(ListWorkspacePacksRequestSchema)` to create a new message.
+ */
+export const ListWorkspacePacksRequestSchema: GenMessage<ListWorkspacePacksRequest> = /*@__PURE__*/
+  messageDesc(file_themis_workbench_rpc_workbench, 2);
+
+/**
  * A commit the browser built, published as one message: the BFF streams it into the sheaf service's
  * Publish, since a browser cannot stream a request. A curator's commit always writes new objects, so
  * it carries exactly one pack, and the bytes must be the pack the intent declares.
@@ -113,7 +135,7 @@ export type PublishWorkspaceRequest = Message<"themis.workbench.rpc.PublishWorks
  * Use `create(PublishWorkspaceRequestSchema)` to create a new message.
  */
 export const PublishWorkspaceRequestSchema: GenMessage<PublishWorkspaceRequest> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_rpc_workbench, 2);
+  messageDesc(file_themis_workbench_rpc_workbench, 3);
 
 /**
  * The workbench surface a curator reaches. Every method is scoped to the caller the BFF verified
@@ -233,6 +255,20 @@ export const Workbench: GenService<{
     output: typeof SignPackUrlsResponseSchema;
   },
   /**
+   * The size of every pack the Analysis's ref document lists. Relays the sheaf service's ListPacks.
+   * The bytes of a pack are not an rpc's: the browser downloads each from the BFF's pack route, by
+   * the Analysis's id and the pack's. The service's DATA_LOSS, a listed pack the store does not hold
+   * or a stored document it cannot parse, reaches the caller as DATA_LOSS, which it must not retry.
+   * Every other upstream failure is masked as INTERNAL.
+   *
+   * @generated from rpc themis.workbench.rpc.Workbench.ListWorkspacePacks
+   */
+  listWorkspacePacks: {
+    methodKind: "unary";
+    input: typeof ListWorkspacePacksRequestSchema;
+    output: typeof ListPacksResponseSchema;
+  },
+  /**
    * Publish a commit the browser built on a revision of the Analysis's workspace. Relays the sheaf
    * service's Publish. Five of its answers reach the caller as the same codes with the same meaning,
    * and every other upstream failure is masked as INTERNAL:
@@ -278,6 +314,42 @@ export const Workbench: GenService<{
     methodKind: "unary";
     input: typeof LocateRequestSchema;
     output: typeof LocateResponseSchema;
+  },
+  /**
+   * The families of a Project's dataset, each with its members, for the Project's family list
+   * (docs/design/project-families.md). Relays the sample metadata service's ListProjectFamilies
+   * once the caller is found to be a member of the request's Project; the request and the answer
+   * are that rpc's own. Three answers reach the caller under their own codes, and every other
+   * failure is masked as INTERNAL:
+   *   NOT_FOUND: the Project is outside the caller's membership, or the registry holds no dataset
+   *     for it, in one wording for both. A Project id that the service would refuse is outside
+   *     every caller's membership, so the request message carries no rule for it.
+   *   FAILED_PRECONDITION: a fault in the registry's records, or a Project beyond a bound of the
+   *     listing. The message is the service's, which names the record at fault by the registry's
+   *     id, or the bound, and repeats no value of a record.
+   *   UNAVAILABLE: the registry gave no usable answer; asking again later may succeed.
+   *
+   * @generated from rpc themis.workbench.rpc.Workbench.ListProjectFamilies
+   */
+  listProjectFamilies: {
+    methodKind: "unary";
+    input: typeof ListProjectFamiliesRequestSchema;
+    output: typeof ListProjectFamiliesResponseSchema;
+  },
+  /**
+   * One family's clinical record, fetched when its row in the family list is opened. Relays the
+   * sample metadata service's DescribeProjectFamily under the membership check of
+   * ListProjectFamilies, and answers with the same three codes; NOT_FOUND is also a family that
+   * the Project's dataset does not hold. A fourth answer reaches the caller under its own code:
+   *   INVALID_ARGUMENT: the request breaks the rule that the request message carries, by naming
+   *     the family by an id that is not path-safe.
+   *
+   * @generated from rpc themis.workbench.rpc.Workbench.DescribeProjectFamily
+   */
+  describeProjectFamily: {
+    methodKind: "unary";
+    input: typeof DescribeProjectFamilyRequestSchema;
+    output: typeof DescribeProjectFamilyResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_themis_workbench_rpc_workbench, 0);

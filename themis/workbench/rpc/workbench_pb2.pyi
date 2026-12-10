@@ -1,5 +1,6 @@
 from buf.validate import validate_pb2 as _validate_pb2
 from themis.rpc import literature_pb2 as _literature_pb2
+from themis.rpc import sample_metadata_pb2 as _sample_metadata_pb2
 from themis.rpc import sheaf_pb2 as _sheaf_pb2
 from themis.workbench.models import workbench_pb2 as _workbench_pb2
 from google.protobuf.internal import containers as _containers
@@ -23,6 +24,12 @@ class SignWorkspacePackUrlsRequest(_message.Message):
     analysis_id: str
     pack_ids: _containers.RepeatedScalarFieldContainer[str]
     def __init__(self, analysis_id: _Optional[str] = ..., pack_ids: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class ListWorkspacePacksRequest(_message.Message):
+    __slots__ = ("analysis_id",)
+    ANALYSIS_ID_FIELD_NUMBER: _ClassVar[int]
+    analysis_id: str
+    def __init__(self, analysis_id: _Optional[str] = ...) -> None: ...
 
 class PublishWorkspaceRequest(_message.Message):
     __slots__ = ("analysis_id", "intent", "pack_bytes")

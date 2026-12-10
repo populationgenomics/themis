@@ -142,8 +142,8 @@ export class Sql {
         );
       }
       await client.query(
-        `INSERT INTO session_context (token_hash, project_id, analysis_id)
-         VALUES ($1, $2, $3)`,
+        `INSERT INTO session_context (token_hash, project_id, analysis_id, scope_family_ids, clinvar_mask)
+         VALUES ($1, $2, $3, '{}', '')`,
         [input.tokenHash, input.projectId, input.id],
       );
       return createdAt;

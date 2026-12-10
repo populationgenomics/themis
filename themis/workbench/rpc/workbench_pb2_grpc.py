@@ -4,6 +4,7 @@ import grpc
 import warnings
 
 from themis.rpc import literature_pb2 as themis_dot_rpc_dot_literature__pb2
+from themis.rpc import sample_metadata_pb2 as themis_dot_rpc_dot_sample__metadata__pb2
 from themis.rpc import sheaf_pb2 as themis_dot_rpc_dot_sheaf__pb2
 from themis.workbench.models import workbench_pb2 as themis_dot_workbench_dot_models_dot_workbench__pb2
 from themis.workbench.rpc import workbench_pb2 as themis_dot_workbench_dot_rpc_dot_workbench__pb2
@@ -89,6 +90,11 @@ class WorkbenchStub:
                 request_serializer=themis_dot_workbench_dot_rpc_dot_workbench__pb2.SignWorkspacePackUrlsRequest.SerializeToString,
                 response_deserializer=themis_dot_rpc_dot_sheaf__pb2.SignPackUrlsResponse.FromString,
                 _registered_method=True)
+        self.ListWorkspacePacks = channel.unary_unary(
+                '/themis.workbench.rpc.Workbench/ListWorkspacePacks',
+                request_serializer=themis_dot_workbench_dot_rpc_dot_workbench__pb2.ListWorkspacePacksRequest.SerializeToString,
+                response_deserializer=themis_dot_rpc_dot_sheaf__pb2.ListPacksResponse.FromString,
+                _registered_method=True)
         self.PublishWorkspace = channel.unary_unary(
                 '/themis.workbench.rpc.Workbench/PublishWorkspace',
                 request_serializer=themis_dot_workbench_dot_rpc_dot_workbench__pb2.PublishWorkspaceRequest.SerializeToString,
@@ -103,6 +109,16 @@ class WorkbenchStub:
                 '/themis.workbench.rpc.Workbench/Locate',
                 request_serializer=themis_dot_rpc_dot_literature__pb2.LocateRequest.SerializeToString,
                 response_deserializer=themis_dot_rpc_dot_literature__pb2.LocateResponse.FromString,
+                _registered_method=True)
+        self.ListProjectFamilies = channel.unary_unary(
+                '/themis.workbench.rpc.Workbench/ListProjectFamilies',
+                request_serializer=themis_dot_rpc_dot_sample__metadata__pb2.ListProjectFamiliesRequest.SerializeToString,
+                response_deserializer=themis_dot_rpc_dot_sample__metadata__pb2.ListProjectFamiliesResponse.FromString,
+                _registered_method=True)
+        self.DescribeProjectFamily = channel.unary_unary(
+                '/themis.workbench.rpc.Workbench/DescribeProjectFamily',
+                request_serializer=themis_dot_rpc_dot_sample__metadata__pb2.DescribeProjectFamilyRequest.SerializeToString,
+                response_deserializer=themis_dot_rpc_dot_sample__metadata__pb2.DescribeProjectFamilyResponse.FromString,
                 _registered_method=True)
 
 
@@ -194,6 +210,17 @@ class WorkbenchServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def ListWorkspacePacks(self, request, context):
+        """The size of every pack the Analysis's ref document lists. Relays the sheaf service's ListPacks.
+        The bytes of a pack are not an rpc's: the browser downloads each from the BFF's pack route, by
+        the Analysis's id and the pack's. The service's DATA_LOSS, a listed pack the store does not hold
+        or a stored document it cannot parse, reaches the caller as DATA_LOSS, which it must not retry.
+        Every other upstream failure is masked as INTERNAL.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def PublishWorkspace(self, request, context):
         """Publish a commit the browser built on a revision of the Analysis's workspace. Relays the sheaf
         service's Publish. Five of its answers reach the caller as the same codes with the same meaning,
@@ -227,6 +254,36 @@ class WorkbenchServicer:
     def Locate(self, request, context):
         """Locate a citation's quote within a representation: markdown offsets, a PDF region, or
         not-located (a first-class outcome, distinct from a NOT_FOUND doc_id).
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ListProjectFamilies(self, request, context):
+        """The families of a Project's dataset, each with its members, for the Project's family list
+        (docs/design/project-families.md). Relays the sample metadata service's ListProjectFamilies
+        once the caller is found to be a member of the request's Project; the request and the answer
+        are that rpc's own. Three answers reach the caller under their own codes, and every other
+        failure is masked as INTERNAL:
+        NOT_FOUND: the Project is outside the caller's membership, or the registry holds no dataset
+        for it, in one wording for both. A Project id that the service would refuse is outside
+        every caller's membership, so the request message carries no rule for it.
+        FAILED_PRECONDITION: a fault in the registry's records, or a Project beyond a bound of the
+        listing. The message is the service's, which names the record at fault by the registry's
+        id, or the bound, and repeats no value of a record.
+        UNAVAILABLE: the registry gave no usable answer; asking again later may succeed.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def DescribeProjectFamily(self, request, context):
+        """One family's clinical record, fetched when its row in the family list is opened. Relays the
+        sample metadata service's DescribeProjectFamily under the membership check of
+        ListProjectFamilies, and answers with the same three codes; NOT_FOUND is also a family that
+        the Project's dataset does not hold. A fourth answer reaches the caller under its own code:
+        INVALID_ARGUMENT: the request breaks the rule that the request message carries, by naming
+        the family by an id that is not path-safe.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -280,6 +337,11 @@ def add_WorkbenchServicer_to_server(servicer, server):
                     request_deserializer=themis_dot_workbench_dot_rpc_dot_workbench__pb2.SignWorkspacePackUrlsRequest.FromString,
                     response_serializer=themis_dot_rpc_dot_sheaf__pb2.SignPackUrlsResponse.SerializeToString,
             ),
+            'ListWorkspacePacks': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListWorkspacePacks,
+                    request_deserializer=themis_dot_workbench_dot_rpc_dot_workbench__pb2.ListWorkspacePacksRequest.FromString,
+                    response_serializer=themis_dot_rpc_dot_sheaf__pb2.ListPacksResponse.SerializeToString,
+            ),
             'PublishWorkspace': grpc.unary_unary_rpc_method_handler(
                     servicer.PublishWorkspace,
                     request_deserializer=themis_dot_workbench_dot_rpc_dot_workbench__pb2.PublishWorkspaceRequest.FromString,
@@ -294,6 +356,16 @@ def add_WorkbenchServicer_to_server(servicer, server):
                     servicer.Locate,
                     request_deserializer=themis_dot_rpc_dot_literature__pb2.LocateRequest.FromString,
                     response_serializer=themis_dot_rpc_dot_literature__pb2.LocateResponse.SerializeToString,
+            ),
+            'ListProjectFamilies': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListProjectFamilies,
+                    request_deserializer=themis_dot_rpc_dot_sample__metadata__pb2.ListProjectFamiliesRequest.FromString,
+                    response_serializer=themis_dot_rpc_dot_sample__metadata__pb2.ListProjectFamiliesResponse.SerializeToString,
+            ),
+            'DescribeProjectFamily': grpc.unary_unary_rpc_method_handler(
+                    servicer.DescribeProjectFamily,
+                    request_deserializer=themis_dot_rpc_dot_sample__metadata__pb2.DescribeProjectFamilyRequest.FromString,
+                    response_serializer=themis_dot_rpc_dot_sample__metadata__pb2.DescribeProjectFamilyResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -557,6 +629,33 @@ class Workbench:
             _registered_method=True)
 
     @staticmethod
+    def ListWorkspacePacks(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/themis.workbench.rpc.Workbench/ListWorkspacePacks',
+            themis_dot_workbench_dot_rpc_dot_workbench__pb2.ListWorkspacePacksRequest.SerializeToString,
+            themis_dot_rpc_dot_sheaf__pb2.ListPacksResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
     def PublishWorkspace(request,
             target,
             options=(),
@@ -627,6 +726,60 @@ class Workbench:
             '/themis.workbench.rpc.Workbench/Locate',
             themis_dot_rpc_dot_literature__pb2.LocateRequest.SerializeToString,
             themis_dot_rpc_dot_literature__pb2.LocateResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListProjectFamilies(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/themis.workbench.rpc.Workbench/ListProjectFamilies',
+            themis_dot_rpc_dot_sample__metadata__pb2.ListProjectFamiliesRequest.SerializeToString,
+            themis_dot_rpc_dot_sample__metadata__pb2.ListProjectFamiliesResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def DescribeProjectFamily(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/themis.workbench.rpc.Workbench/DescribeProjectFamily',
+            themis_dot_rpc_dot_sample__metadata__pb2.DescribeProjectFamilyRequest.SerializeToString,
+            themis_dot_rpc_dot_sample__metadata__pb2.DescribeProjectFamilyResponse.FromString,
             options,
             channel_credentials,
             insecure,

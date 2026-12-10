@@ -19,7 +19,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file themis/rpc/auth.proto.
  */
 export const file_themis_rpc_auth: GenFile = /*@__PURE__*/
-  fileDesc("ChV0aGVtaXMvcnBjL2F1dGgucHJvdG8SD3RoZW1pcy5ycGMuYXV0aCIsChNSZXNvbHZlVG9rZW5SZXF1ZXN0EhUKDXNlc3Npb25fdG9rZW4YASABKAkiQAoMUHJvamVjdEdyYW50EgoKAmlkGAEgASgJEiQKBXJvbGVzGAIgAygOMhUudGhlbWlzLnJwYy5hdXRoLlJvbGUiZwoOU2Vzc2lvbkNvbnRleHQSEwoLYW5hbHlzaXNfaWQYAiABKAkSLgoHcHJvamVjdBgDIAEoCzIdLnRoZW1pcy5ycGMuYXV0aC5Qcm9qZWN0R3JhbnRKBAgBEAJSCnByb2plY3RfaWQiIQoQR2V0QWNjZXNzUmVxdWVzdBINCgVlbWFpbBgBIAEoCSJEChFHZXRBY2Nlc3NSZXNwb25zZRIvCghwcm9qZWN0cxgBIAMoCzIdLnRoZW1pcy5ycGMuYXV0aC5Qcm9qZWN0R3JhbnQiTwoLQ2FsbGVyQ2xhaW0SKQoKY2FsbGluZ19hcxgBIAEoDjIVLnRoZW1pcy5ycGMuQ2FsbGluZ0FzEhUKDXNlc3Npb25fdG9rZW4YAiABKAkqQAoEUm9sZRIUChBST0xFX1VOU1BFQ0lGSUVEEAASEAoMUk9MRV9NQU5BR0VSEAESEAoMUk9MRV9DVVJBVE9SEAIyugEKBEF1dGgSWQoJR2V0QWNjZXNzEiEudGhlbWlzLnJwYy5hdXRoLkdldEFjY2Vzc1JlcXVlc3QaIi50aGVtaXMucnBjLmF1dGguR2V0QWNjZXNzUmVzcG9uc2UiBaK1GAEBElcKDlJlc29sdmVTZXNzaW9uEiQudGhlbWlzLnJwYy5hdXRoLlJlc29sdmVUb2tlblJlcXVlc3QaHy50aGVtaXMucnBjLmF1dGguU2Vzc2lvbkNvbnRleHRiBnByb3RvMw", [file_themis_rpc_sandbox_options]);
+  fileDesc("ChV0aGVtaXMvcnBjL2F1dGgucHJvdG8SD3RoZW1pcy5ycGMuYXV0aCIsChNSZXNvbHZlVG9rZW5SZXF1ZXN0EhUKDXNlc3Npb25fdG9rZW4YASABKAkiQAoMUHJvamVjdEdyYW50EgoKAmlkGAEgASgJEiQKBXJvbGVzGAIgAygOMhUudGhlbWlzLnJwYy5hdXRoLlJvbGUiywEKDlNlc3Npb25Db250ZXh0EhMKC2FuYWx5c2lzX2lkGAIgASgJEi4KB3Byb2plY3QYAyABKAsyHS50aGVtaXMucnBjLmF1dGguUHJvamVjdEdyYW50Ei4KCmRhdGFfc2NvcGUYBiABKAsyGi50aGVtaXMucnBjLmF1dGguRGF0YVNjb3BlEjIKDGNsaW52YXJfbWFzaxgHIAEoCzIcLnRoZW1pcy5ycGMuYXV0aC5DbGluVmFyTWFza0oECAEQAlIKcHJvamVjdF9pZCIfCglEYXRhU2NvcGUSEgoKZmFtaWx5X2lkcxgBIAMoCSLMAQoLQ2xpblZhck1hc2sSPQoOc21hbGxfdmFyaWFudHMYASADKAsyJS50aGVtaXMucnBjLmF1dGguQ2xpblZhck1hc2suSW50ZXJ2YWwSQgoTc3RydWN0dXJhbF92YXJpYW50cxgCIAMoCzIlLnRoZW1pcy5ycGMuYXV0aC5DbGluVmFyTWFzay5JbnRlcnZhbBo6CghJbnRlcnZhbBISCgpjaHJvbW9zb21lGAEgASgJEg0KBXN0YXJ0GAIgASgNEgsKA2VuZBgDIAEoDSIhChBHZXRBY2Nlc3NSZXF1ZXN0Eg0KBWVtYWlsGAEgASgJIkQKEUdldEFjY2Vzc1Jlc3BvbnNlEi8KCHByb2plY3RzGAEgAygLMh0udGhlbWlzLnJwYy5hdXRoLlByb2plY3RHcmFudCJPCgtDYWxsZXJDbGFpbRIpCgpjYWxsaW5nX2FzGAEgASgOMhUudGhlbWlzLnJwYy5DYWxsaW5nQXMSFQoNc2Vzc2lvbl90b2tlbhgCIAEoCSpACgRSb2xlEhQKEFJPTEVfVU5TUEVDSUZJRUQQABIQCgxST0xFX01BTkFHRVIQARIQCgxST0xFX0NVUkFUT1IQAjK6AQoEQXV0aBJZCglHZXRBY2Nlc3MSIS50aGVtaXMucnBjLmF1dGguR2V0QWNjZXNzUmVxdWVzdBoiLnRoZW1pcy5ycGMuYXV0aC5HZXRBY2Nlc3NSZXNwb25zZSIForUYAQESVwoOUmVzb2x2ZVNlc3Npb24SJC50aGVtaXMucnBjLmF1dGguUmVzb2x2ZVRva2VuUmVxdWVzdBofLnRoZW1pcy5ycGMuYXV0aC5TZXNzaW9uQ29udGV4dGIGcHJvdG8z", [file_themis_rpc_sandbox_options]);
 
 /**
  * The token forwarded to be resolved: a high-entropy per-session secret the auth service hashes
@@ -78,8 +78,17 @@ export const ProjectGrantSchema: GenMessage<ProjectGrant> = /*@__PURE__*/
   messageDesc(file_themis_rpc_auth, 1);
 
 /**
- * The binding a resolved token grants — the Project and the Analysis whose workspace the caller may
- * read and write. Project first (a Project nests Analyses).
+ * The binding a resolved token grants: the Project and the Analysis whose workspace the caller may
+ * read and write, and the two attributes the Analysis was created with, its data scope and its
+ * ClinVar mask. Project first (a Project nests Analyses).
+ *
+ * Each attribute is stated explicitly, also where it is empty: a `data_scope` that lists no family
+ * for an Analysis whose agent reads nothing from the registry, and a `clinvar_mask` with no entry
+ * for one whose agent reads ClinVar in full. A context without `data_scope`, or without
+ * `clinvar_mask`, comes from an auth service that predates the attribute, and a service that
+ * applies the attribute must refuse the call (docs/design/sandbox-rpc-exposure.md, "A session is
+ * context"). A stored record that is malformed fails ResolveSession, and is never answered as the
+ * empty scope or as the empty mask.
  *
  * @generated from message themis.rpc.auth.SessionContext
  */
@@ -98,6 +107,23 @@ export type SessionContext = Message<"themis.rpc.auth.SessionContext"> & {
    * @generated from field: themis.rpc.auth.ProjectGrant project = 3;
    */
   project?: ProjectGrant | undefined;
+
+  /**
+   * The Analysis's data scope: the agent may read the families it lists and nothing else in the
+   * Project. Who belongs to a family is read from the registry on each call
+   * (docs/design/access-control.md, "The data scope of an Analysis").
+   *
+   * @generated from field: themis.rpc.auth.DataScope data_scope = 6;
+   */
+  dataScope?: DataScope | undefined;
+
+  /**
+   * The Analysis's ClinVar mask: the evidence services hide from the agent what ClinVar records at
+   * the positions it lists (docs/design/sandbox-rpc-exposure.md, "The ClinVar mask").
+   *
+   * @generated from field: themis.rpc.auth.ClinVarMask clinvar_mask = 7;
+   */
+  clinvarMask?: ClinVarMask | undefined;
 };
 
 /**
@@ -106,6 +132,96 @@ export type SessionContext = Message<"themis.rpc.auth.SessionContext"> & {
  */
 export const SessionContextSchema: GenMessage<SessionContext> = /*@__PURE__*/
   messageDesc(file_themis_rpc_auth, 2);
+
+/**
+ * A session's data scope: the families the agent may read, by the ids the site's sample registry
+ * assigns them, as the session record holds them.
+ *
+ * @generated from message themis.rpc.auth.DataScope
+ */
+export type DataScope = Message<"themis.rpc.auth.DataScope"> & {
+  /**
+   * May be empty: the agent then reads nothing from the registry, which is no family's records and
+   * no file. The ids satisfy the grammar of a create request's data scope
+   * (themis.workbench.models.DataScope): each is path-safe, and none is listed twice. An id that
+   * names no family in the Project's dataset grants nothing.
+   *
+   * @generated from field: repeated string family_ids = 1;
+   */
+  familyIds: string[];
+};
+
+/**
+ * Describes the message themis.rpc.auth.DataScope.
+ * Use `create(DataScopeSchema)` to create a new message.
+ */
+export const DataScopeSchema: GenMessage<DataScope> = /*@__PURE__*/
+  messageDesc(file_themis_rpc_auth, 3);
+
+/**
+ * A session's ClinVar mask: the positions on the GRCh38 reference genome at which the evidence
+ * services hide what ClinVar records, as the session record holds them. The record stores this
+ * message serialized, so the empty mask is zero bytes.
+ *
+ * @generated from message themis.rpc.auth.ClinVarMask
+ */
+export type ClinVarMask = Message<"themis.rpc.auth.ClinVarMask"> & {
+  /**
+   * At most 256 entries, and may be empty. Each is one allele as a VCF file writes it: `start` is
+   * the allele's position and `end` the last base of its reference allele. An entry hides the
+   * sequence alleles that ClinVar records at its bases, and no structural record.
+   *
+   * @generated from field: repeated themis.rpc.auth.ClinVarMask.Interval small_variants = 1;
+   */
+  smallVariants: ClinVarMask_Interval[];
+
+  /**
+   * At most 256 entries, and may be empty. Each is a stretch of any length. An entry hides the
+   * structural records that overlap it, and no sequence allele.
+   *
+   * @generated from field: repeated themis.rpc.auth.ClinVarMask.Interval structural_variants = 2;
+   */
+  structuralVariants: ClinVarMask_Interval[];
+};
+
+/**
+ * Describes the message themis.rpc.auth.ClinVarMask.
+ * Use `create(ClinVarMaskSchema)` to create a new message.
+ */
+export const ClinVarMaskSchema: GenMessage<ClinVarMask> = /*@__PURE__*/
+  messageDesc(file_themis_rpc_auth, 4);
+
+/**
+ * A stretch of one chromosome, counted from 1 with both ends included. It satisfies the rules
+ * of a create request's mask (themis.workbench.models.workbench.ClinVarMask): `chromosome` is
+ * `chr1` to `chr22`, `chrX`, `chrY` or `chrM`, and `start` is at least 1 and not greater than
+ * `end`.
+ *
+ * @generated from message themis.rpc.auth.ClinVarMask.Interval
+ */
+export type ClinVarMask_Interval = Message<"themis.rpc.auth.ClinVarMask.Interval"> & {
+  /**
+   * @generated from field: string chromosome = 1;
+   */
+  chromosome: string;
+
+  /**
+   * @generated from field: uint32 start = 2;
+   */
+  start: number;
+
+  /**
+   * @generated from field: uint32 end = 3;
+   */
+  end: number;
+};
+
+/**
+ * Describes the message themis.rpc.auth.ClinVarMask.Interval.
+ * Use `create(ClinVarMask_IntervalSchema)` to create a new message.
+ */
+export const ClinVarMask_IntervalSchema: GenMessage<ClinVarMask_Interval> = /*@__PURE__*/
+  messageDesc(file_themis_rpc_auth, 4, 0);
 
 /**
  * @generated from message themis.rpc.auth.GetAccessRequest
@@ -125,7 +241,7 @@ export type GetAccessRequest = Message<"themis.rpc.auth.GetAccessRequest"> & {
  * Use `create(GetAccessRequestSchema)` to create a new message.
  */
 export const GetAccessRequestSchema: GenMessage<GetAccessRequest> = /*@__PURE__*/
-  messageDesc(file_themis_rpc_auth, 3);
+  messageDesc(file_themis_rpc_auth, 5);
 
 /**
  * @generated from message themis.rpc.auth.GetAccessResponse
@@ -146,7 +262,7 @@ export type GetAccessResponse = Message<"themis.rpc.auth.GetAccessResponse"> & {
  * Use `create(GetAccessResponseSchema)` to create a new message.
  */
 export const GetAccessResponseSchema: GenMessage<GetAccessResponse> = /*@__PURE__*/
-  messageDesc(file_themis_rpc_auth, 4);
+  messageDesc(file_themis_rpc_auth, 6);
 
 /**
  * What a call's caller claims to be calling as, carried as the `x-themis-claim-bin` metadata on every
@@ -180,7 +296,7 @@ export type CallerClaim = Message<"themis.rpc.auth.CallerClaim"> & {
  * Use `create(CallerClaimSchema)` to create a new message.
  */
 export const CallerClaimSchema: GenMessage<CallerClaim> = /*@__PURE__*/
-  messageDesc(file_themis_rpc_auth, 5);
+  messageDesc(file_themis_rpc_auth, 7);
 
 /**
  * What a person may do in a Project. The ACL lists the people holding each role; a person may hold
@@ -236,9 +352,16 @@ export const Auth: GenService<{
   },
   /**
    * Resolve a session token to its binding. An invalid, revoked, or expired token, or one whose Project
-   * is no longer in the ACL, is a PERMISSION_DENIED the server adds — a transport-level rejection,
-   * not a modelled body. While the auth service's copy of the ACL is older than its staleness
-   * limit, every call is UNAVAILABLE, as for GetAccess.
+   * is no longer in the ACL, is PERMISSION_DENIED, a status and not a modelled body. It carries the
+   * authored-status mark (themis/common/authored_status.py), so a caller can tell it from the
+   * platform's own PERMISSION_DENIED for a caller that may not invoke the service. While the auth
+   * service's copy of the ACL is older than its staleness limit, every call is UNAVAILABLE, as for
+   * GetAccess. A session whose stored record is malformed is INTERNAL: a record that holds no data
+   * scope, a stored scope that breaks the scope's rules (an id that is not path-safe, a repeated
+   * id), or a stored ClinVar mask that does not parse or breaks the mask's rules (an entry whose
+   * start lies after its end). The status names the Analysis and repeats
+   * no stored value. It carries the mark as well, so a caller can tell it from an INTERNAL the
+   * transport made.
    *
    * No `admits_caller`, and not an omission: this is the rpc an admission is derived through, so it
    * cannot itself be gated on one. Its callers are the data-plane service accounts, which no

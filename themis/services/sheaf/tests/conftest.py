@@ -104,7 +104,7 @@ def serving(
     session_resolver: session_mod.SessionResolver | None = None,
 ) -> Iterator[sheaf_pb2_grpc.SheafStub]:
     """Serve `backend` behind the gate on its own thread; `session_resolver` unstated is the two-token fixture map."""
-    servicer = servicer_mod.Servicer(backend, limits)
+    servicer = servicer_mod.Servicer(backend, limits)  # pyright: ignore[reportAbstractUsage]
     with (
         in_process_grpc.serving_in_thread(
             lambda server: sheaf_pb2_grpc.add_SheafServicer_to_server(servicer, server),

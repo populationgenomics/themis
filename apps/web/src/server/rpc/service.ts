@@ -1,6 +1,6 @@
 import type { ServiceImpl } from "@connectrpc/connect";
 import { Representation } from "@/models/literature";
-import type { Workbench } from "@/models/workbench";
+import { Effort, type Workbench } from "@/models/workbench";
 import { literaturePort } from "@/server/context";
 import { ClientInputError } from "@/server/errors";
 import { requireUserContext } from "./context";
@@ -23,7 +23,10 @@ import { requireUserContext } from "./context";
 // incidental. `Analysis.session_id` rides along on `listAnalyses`; it is not a credential, since a
 // session's bearer is a KMS MAC over it and the key material never leaves KMS.
 
-export const workbenchService: ServiceImpl<typeof Workbench> = {
+// Partial: the family methods and `listWorkspacePacks` are declared ahead of their handlers.
+// Connect's stand-in for a missing handler runs inside the interceptor chain, so until they exist a
+// call answers Internal.
+export const workbenchService: Partial<ServiceImpl<typeof Workbench>> = {
   async listProjects(_request, ctx) {
     const { backend } = requireUserContext(ctx);
     return { projects: await backend.listProjects() };
@@ -34,6 +37,30 @@ export const workbenchService: ServiceImpl<typeof Workbench> = {
     // `inputs` is validated present by the boundary interceptor; the backend renders the agent's
     // kickoff text from it.
     if (!request.inputs) throw new Error("create request carries no inputs");
+    // The backend stores the empty data scope with every session, so an Analysis created with a
+    // stated scope would run without it.
+    if (request.dataScope !== undefined) {
+      throw new ClientInputError("this deployment cannot apply a data scope");
+    }
+    // The backend stores the empty ClinVar mask with every session and no evidence service
+    // applies one, so an Analysis created with a non-empty mask would read every record it lists.
+    const mask = request.clinvarMask;
+    if (
+      mask &&
+      mask.smallVariants.length + mask.structuralVariants.length > 0
+    ) {
+      throw new ClientInputError("this deployment cannot apply a ClinVar mask");
+    }
+    // Every session runs on the deployment's default model at the level its agent declares, so an
+    // Analysis created with a stated model or level could run on one it did not state.
+    if (
+      request.modelId !== undefined ||
+      request.effort !== Effort.UNSPECIFIED
+    ) {
+      throw new ClientInputError(
+        "this deployment cannot apply a choice of model or effort",
+      );
+    }
     const analysis = await backend.createAnalysis({
       inputs: request.inputs,
       projectId: request.projectId,

@@ -491,7 +491,7 @@ def _serving_unauthenticated(backend: sheaf.Backend) -> Iterator[str]:
     async def no_caller(_ctx: grpc.aio.ServicerContext) -> str | None:
         return None
 
-    servicer = sheaf_servicer_mod.Servicer(backend, sheaf_service_conftest.LIMITS)
+    servicer = sheaf_servicer_mod.Servicer(backend, sheaf_service_conftest.LIMITS)  # pyright: ignore[reportAbstractUsage]
     authorizer = dataclasses.replace(sheaf_service_conftest.authorizer(), verify_caller=no_caller)
     gate = interceptor_mod.AuthInterceptor(authorizer)
     with in_process_grpc.serving_in_thread(

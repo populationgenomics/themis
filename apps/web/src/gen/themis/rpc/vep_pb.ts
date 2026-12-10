@@ -44,11 +44,11 @@ export const file_themis_rpc_vep: GenFile = /*@__PURE__*/
  *                            these by default, so the rpc asks for them on every call —
  *                            `predictors` adds scores on top and never replaces them.
  *   predictor score       -> MIS_PRD candidate score, typed in `transcripts`. WHICH predictor
- *                            is the frozen per-gene policy in themis.svcv4 (BayesDel by default,
- *                            AlphaMissense for PKD1), read before the call; the library applies that
- *                            predictor's score->bin table and enforces ONE calibrated predictor per
- *                            gene — do NOT tool-shop here. A second one requested rides alongside
- *                            as what a policy revision would be argued from, never a per-variant pick.
+ *                            is the frozen per-gene policy in themis.svcv4, read before the call;
+ *                            the library applies that predictor's score->bin table and enforces ONE
+ *                            calibrated predictor per gene — do NOT tool-shop here. A second one
+ *                            requested rides alongside as what a policy revision would be argued
+ *                            from, never a per-variant pick.
  *   SpliceAI deltas       -> SPL_PRD (every variant type checks a splice effect)
  *   colocated ClinVar     -> context ONLY — an Ensembl-release snapshot, not live; use clinvar for
  *                            the informative-variant pool at a stated review-status floor

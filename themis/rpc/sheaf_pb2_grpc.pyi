@@ -66,9 +66,19 @@ class SheafStub:
     wrote: that is damage, and a caller must not retry it as a fault.
     """
     FetchPack: _grpc.UnaryStreamMultiCallable[_sheaf_pb2.FetchPackRequest, _sheaf_pb2.PackChunk]
-    """One packfile the document names, streamed. INVALID_ARGUMENT if `pack_id` is not sixty-four hex
-    digits; NOT_FOUND if no such pack: nothing in a sheaf store is ever deleted, so that is a fact
-    about the caller's request, never about timing.
+    """One packfile the session's repository holds, streamed, whether or not the current document
+    lists it: a pack a later document dropped is still served to a caller that read the earlier one.
+    INVALID_ARGUMENT if `pack_id` is not sixty-four hex digits; NOT_FOUND if the repository holds no
+    such pack: nothing in a sheaf store is ever deleted, so that is a fact about the caller's
+    request, never about timing.
+    """
+    ListPacks: _grpc.UnaryUnaryMultiCallable[_empty_pb2.Empty, _sheaf_pb2.ListPacksResponse]
+    """The size of every pack the current document lists, so a caller that keeps its own copy of the
+    repository can refuse one larger than its budget before it fetches a byte, and can check the
+    length of each pack it fetches. A caller that read the document earlier and misses one of its
+    packs here read a document that has since been replaced, and reads it again. DATA_LOSS when the
+    document lists a pack the store does not hold, or the stored document does not parse as one this
+    code wrote: damage, which a caller must not retry.
     """
     Publish: _grpc.StreamUnaryMultiCallable[_sheaf_pb2.PublishRequest, _sheaf_pb2.PublishResponse]
     """Upload packs and replace the ref document in one operation, conditional on the base
@@ -114,9 +124,19 @@ class SheafAsyncStub(SheafStub):
     wrote: that is damage, and a caller must not retry it as a fault.
     """
     FetchPack: _aio.UnaryStreamMultiCallable[_sheaf_pb2.FetchPackRequest, _sheaf_pb2.PackChunk]  # type: ignore[assignment]
-    """One packfile the document names, streamed. INVALID_ARGUMENT if `pack_id` is not sixty-four hex
-    digits; NOT_FOUND if no such pack: nothing in a sheaf store is ever deleted, so that is a fact
-    about the caller's request, never about timing.
+    """One packfile the session's repository holds, streamed, whether or not the current document
+    lists it: a pack a later document dropped is still served to a caller that read the earlier one.
+    INVALID_ARGUMENT if `pack_id` is not sixty-four hex digits; NOT_FOUND if the repository holds no
+    such pack: nothing in a sheaf store is ever deleted, so that is a fact about the caller's
+    request, never about timing.
+    """
+    ListPacks: _aio.UnaryUnaryMultiCallable[_empty_pb2.Empty, _sheaf_pb2.ListPacksResponse]  # type: ignore[assignment]
+    """The size of every pack the current document lists, so a caller that keeps its own copy of the
+    repository can refuse one larger than its budget before it fetches a byte, and can check the
+    length of each pack it fetches. A caller that read the document earlier and misses one of its
+    packs here read a document that has since been replaced, and reads it again. DATA_LOSS when the
+    document lists a pack the store does not hold, or the stored document does not parse as one this
+    code wrote: damage, which a caller must not retry.
     """
     Publish: _aio.StreamUnaryMultiCallable[_sheaf_pb2.PublishRequest, _sheaf_pb2.PublishResponse]  # type: ignore[assignment]
     """Upload packs and replace the ref document in one operation, conditional on the base
@@ -171,9 +191,25 @@ class SheafServicer(metaclass=_abc_1.ABCMeta):
         request: _sheaf_pb2.FetchPackRequest,
         context: _ServicerContext,
     ) -> _typing.Union[_abc.Iterator[_sheaf_pb2.PackChunk], _abc.AsyncIterator[_sheaf_pb2.PackChunk]]:
-        """One packfile the document names, streamed. INVALID_ARGUMENT if `pack_id` is not sixty-four hex
-        digits; NOT_FOUND if no such pack: nothing in a sheaf store is ever deleted, so that is a fact
-        about the caller's request, never about timing.
+        """One packfile the session's repository holds, streamed, whether or not the current document
+        lists it: a pack a later document dropped is still served to a caller that read the earlier one.
+        INVALID_ARGUMENT if `pack_id` is not sixty-four hex digits; NOT_FOUND if the repository holds no
+        such pack: nothing in a sheaf store is ever deleted, so that is a fact about the caller's
+        request, never about timing.
+        """
+
+    @_abc_1.abstractmethod
+    def ListPacks(
+        self,
+        request: _empty_pb2.Empty,
+        context: _ServicerContext,
+    ) -> _typing.Union[_sheaf_pb2.ListPacksResponse, _abc.Awaitable[_sheaf_pb2.ListPacksResponse]]:
+        """The size of every pack the current document lists, so a caller that keeps its own copy of the
+        repository can refuse one larger than its budget before it fetches a byte, and can check the
+        length of each pack it fetches. A caller that read the document earlier and misses one of its
+        packs here read a document that has since been replaced, and reads it again. DATA_LOSS when the
+        document lists a pack the store does not hold, or the stored document does not parse as one this
+        code wrote: damage, which a caller must not retry.
         """
 
     @_abc_1.abstractmethod

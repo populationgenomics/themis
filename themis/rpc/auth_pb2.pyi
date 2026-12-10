@@ -32,12 +32,39 @@ class ProjectGrant(_message.Message):
     def __init__(self, id: _Optional[str] = ..., roles: _Optional[_Iterable[_Union[Role, str]]] = ...) -> None: ...
 
 class SessionContext(_message.Message):
-    __slots__ = ("analysis_id", "project")
+    __slots__ = ("analysis_id", "project", "data_scope", "clinvar_mask")
     ANALYSIS_ID_FIELD_NUMBER: _ClassVar[int]
     PROJECT_FIELD_NUMBER: _ClassVar[int]
+    DATA_SCOPE_FIELD_NUMBER: _ClassVar[int]
+    CLINVAR_MASK_FIELD_NUMBER: _ClassVar[int]
     analysis_id: str
     project: ProjectGrant
-    def __init__(self, analysis_id: _Optional[str] = ..., project: _Optional[_Union[ProjectGrant, _Mapping]] = ...) -> None: ...
+    data_scope: DataScope
+    clinvar_mask: ClinVarMask
+    def __init__(self, analysis_id: _Optional[str] = ..., project: _Optional[_Union[ProjectGrant, _Mapping]] = ..., data_scope: _Optional[_Union[DataScope, _Mapping]] = ..., clinvar_mask: _Optional[_Union[ClinVarMask, _Mapping]] = ...) -> None: ...
+
+class DataScope(_message.Message):
+    __slots__ = ("family_ids",)
+    FAMILY_IDS_FIELD_NUMBER: _ClassVar[int]
+    family_ids: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, family_ids: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class ClinVarMask(_message.Message):
+    __slots__ = ("small_variants", "structural_variants")
+    class Interval(_message.Message):
+        __slots__ = ("chromosome", "start", "end")
+        CHROMOSOME_FIELD_NUMBER: _ClassVar[int]
+        START_FIELD_NUMBER: _ClassVar[int]
+        END_FIELD_NUMBER: _ClassVar[int]
+        chromosome: str
+        start: int
+        end: int
+        def __init__(self, chromosome: _Optional[str] = ..., start: _Optional[int] = ..., end: _Optional[int] = ...) -> None: ...
+    SMALL_VARIANTS_FIELD_NUMBER: _ClassVar[int]
+    STRUCTURAL_VARIANTS_FIELD_NUMBER: _ClassVar[int]
+    small_variants: _containers.RepeatedCompositeFieldContainer[ClinVarMask.Interval]
+    structural_variants: _containers.RepeatedCompositeFieldContainer[ClinVarMask.Interval]
+    def __init__(self, small_variants: _Optional[_Iterable[_Union[ClinVarMask.Interval, _Mapping]]] = ..., structural_variants: _Optional[_Iterable[_Union[ClinVarMask.Interval, _Mapping]]] = ...) -> None: ...
 
 class GetAccessRequest(_message.Message):
     __slots__ = ("email",)

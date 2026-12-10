@@ -47,9 +47,16 @@ class AuthStub:
     """
     ResolveSession: _grpc.UnaryUnaryMultiCallable[_auth_pb2.ResolveTokenRequest, _auth_pb2.SessionContext]
     """Resolve a session token to its binding. An invalid, revoked, or expired token, or one whose Project
-    is no longer in the ACL, is a PERMISSION_DENIED the server adds — a transport-level rejection,
-    not a modelled body. While the auth service's copy of the ACL is older than its staleness
-    limit, every call is UNAVAILABLE, as for GetAccess.
+    is no longer in the ACL, is PERMISSION_DENIED, a status and not a modelled body. It carries the
+    authored-status mark (themis/common/authored_status.py), so a caller can tell it from the
+    platform's own PERMISSION_DENIED for a caller that may not invoke the service. While the auth
+    service's copy of the ACL is older than its staleness limit, every call is UNAVAILABLE, as for
+    GetAccess. A session whose stored record is malformed is INTERNAL: a record that holds no data
+    scope, a stored scope that breaks the scope's rules (an id that is not path-safe, a repeated
+    id), or a stored ClinVar mask that does not parse or breaks the mask's rules (an entry whose
+    start lies after its end). The status names the Analysis and repeats
+    no stored value. It carries the mark as well, so a caller can tell it from an INTERNAL the
+    transport made.
 
     No `admits_caller`, and not an omission: this is the rpc an admission is derived through, so it
     cannot itself be gated on one. Its callers are the data-plane service accounts, which no
@@ -69,9 +76,16 @@ class AuthAsyncStub(AuthStub):
     """
     ResolveSession: _aio.UnaryUnaryMultiCallable[_auth_pb2.ResolveTokenRequest, _auth_pb2.SessionContext]  # type: ignore[assignment]
     """Resolve a session token to its binding. An invalid, revoked, or expired token, or one whose Project
-    is no longer in the ACL, is a PERMISSION_DENIED the server adds — a transport-level rejection,
-    not a modelled body. While the auth service's copy of the ACL is older than its staleness
-    limit, every call is UNAVAILABLE, as for GetAccess.
+    is no longer in the ACL, is PERMISSION_DENIED, a status and not a modelled body. It carries the
+    authored-status mark (themis/common/authored_status.py), so a caller can tell it from the
+    platform's own PERMISSION_DENIED for a caller that may not invoke the service. While the auth
+    service's copy of the ACL is older than its staleness limit, every call is UNAVAILABLE, as for
+    GetAccess. A session whose stored record is malformed is INTERNAL: a record that holds no data
+    scope, a stored scope that breaks the scope's rules (an id that is not path-safe, a repeated
+    id), or a stored ClinVar mask that does not parse or breaks the mask's rules (an entry whose
+    start lies after its end). The status names the Analysis and repeats
+    no stored value. It carries the mark as well, so a caller can tell it from an INTERNAL the
+    transport made.
 
     No `admits_caller`, and not an omission: this is the rpc an admission is derived through, so it
     cannot itself be gated on one. Its callers are the data-plane service accounts, which no
@@ -100,9 +114,16 @@ class AuthServicer(metaclass=_abc_1.ABCMeta):
         context: _ServicerContext,
     ) -> _typing.Union[_auth_pb2.SessionContext, _abc.Awaitable[_auth_pb2.SessionContext]]:
         """Resolve a session token to its binding. An invalid, revoked, or expired token, or one whose Project
-        is no longer in the ACL, is a PERMISSION_DENIED the server adds — a transport-level rejection,
-        not a modelled body. While the auth service's copy of the ACL is older than its staleness
-        limit, every call is UNAVAILABLE, as for GetAccess.
+        is no longer in the ACL, is PERMISSION_DENIED, a status and not a modelled body. It carries the
+        authored-status mark (themis/common/authored_status.py), so a caller can tell it from the
+        platform's own PERMISSION_DENIED for a caller that may not invoke the service. While the auth
+        service's copy of the ACL is older than its staleness limit, every call is UNAVAILABLE, as for
+        GetAccess. A session whose stored record is malformed is INTERNAL: a record that holds no data
+        scope, a stored scope that breaks the scope's rules (an id that is not path-safe, a repeated
+        id), or a stored ClinVar mask that does not parse or breaks the mask's rules (an entry whose
+        start lies after its end). The status names the Analysis and repeats
+        no stored value. It carries the mark as well, so a caller can tell it from an INTERNAL the
+        transport made.
 
         No `admits_caller`, and not an omission: this is the rpc an admission is derived through, so it
         cannot itself be gated on one. Its callers are the data-plane service accounts, which no

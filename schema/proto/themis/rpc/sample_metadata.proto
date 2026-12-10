@@ -1,0 +1,456 @@
+// The `sample_metadata` service: the one reader of the site's sample registry (docs/design/family-data.md).
+// This file holds the messages that describe a family to the agent and the rpc by which the sandbox
+// worker learns which files a session can read. Each answer to the agent or to the worker is
+// confined to the Project and the data scope of the session the call carries
+// (themis.rpc.auth.SessionContext), and no request of those rpcs names either. A call to one of
+// them that is admitted and names no session, which only the operator's account can make, is
+// INVALID_ARGUMENT.
+//
+// Every id is the one the registry assigned, with the one exception that `Sample.sample_id`
+// states. An external id is something else: what the submitting clinic or laboratory calls a family
+// or a participant, as the registry records it. It is a name for people to read. It is no key, it
+// need not be path-safe, and no path is built from it. An answer is the registry as it stands at
+// the call, and it carries only the fields declared here.
+//
+// The Project and data-scope checks come first. A family outside them is NOT_FOUND whatever the
+// registry holds for it. A record made from any sample outside the data scope is left out before
+// any rule is checked, and no status names it. Only what an answer would carry is checked for
+// faults.
+//
+// The comments state each message's rules. The sample metadata service never answers with a
+// message that breaks one: it fails the call with FAILED_PRECONDITION, as a fault in the registry.
+// The sandbox worker checks every guest path against the grammar below before it serves a file
+// under it.
+//
+// A length counts bytes of UTF-8, except where a comment says characters. Non-blank means holding
+// a character that is not whitespace.
+//
+// A path-safe id is 1 to 64 characters of `[A-Za-z0-9_-]`. The ids a guest path is built from are
+// path-safe: a family's, a sample's and a file set's.
+//
+// A guest path is the name under which the guest reads a file through the sandbox worker's file
+// channel. It has at most 240 characters, and the whole of it matches
+// `/data/[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)?/[A-Za-z0-9_-]+(\.[a-z0-9]+)+`.
+//
+// A file name has at most 80 characters, and the whole of it matches
+// `[A-Za-z0-9_-]+(\.[a-z0-9]+)+`, the form of a guest path's last segment.
+syntax = "proto3";
+
+package themis.rpc.sample_metadata;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/empty.proto";
+import "themis/rpc/sandbox_options.proto";
+
+// The request of DescribeFamily.
+message DescribeFamilyRequest {
+  // The registry's id for the family, as a session's data scope lists it
+  // (themis.rpc.auth.DataScope). Non-blank, at most 255 characters; INVALID_ARGUMENT otherwise.
+  string family_id = 1;
+}
+
+// A member's sex, as the registry records it.
+enum Sex {
+  SEX_UNSPECIFIED = 0;
+  // The registry records no sex for the member.
+  SEX_UNKNOWN = 1;
+  SEX_MALE = 2;
+  SEX_FEMALE = 3;
+}
+
+// Whether a member is affected, as the registry records it.
+enum AffectedStatus {
+  AFFECTED_STATUS_UNSPECIFIED = 0;
+  // The registry records no status for the member.
+  AFFECTED_STATUS_UNKNOWN = 1;
+  AFFECTED_STATUS_UNAFFECTED = 2;
+  AFFECTED_STATUS_AFFECTED = 3;
+}
+
+// One sequencing of a member.
+message Sample {
+  // The sample's name inside every file made from it: a CRAM's read-group sample, a VCF's sample
+  // columns, and the per-member columns and the manifest of annotation tables. Where the
+  // registry's id for the sample differs from that name, this is the name. Path-safe.
+  string sample_id = 1;
+  // What was sequenced, such as `exome` or `genome`: 1 to 32 characters of `[a-z0-9_-]`, the
+  // first a letter.
+  string sequencing_type = 2;
+}
+
+// What the pinned release of the phenotype ontology says about one phenotype term that the
+// registry records for a member. A recorded id is never dropped or rewritten: an id that the
+// release does not know, or has made obsolete, is passed on as recorded.
+message PhenotypeTermLabel {
+  // The term's id exactly as the registry records it, under the rules of
+  // `Member.phenotype_terms_present`.
+  string term_id = 1;
+  // The label of the term that the id stands for in the release: the term's own label, or, for an
+  // alternative id that the ontology has merged into another term, the label of that term. Empty
+  // when the release does not know the id. At most 255 characters.
+  string label = 2;
+  // The release marks the term obsolete.
+  bool obsolete = 3;
+  // For an obsolete term that the release replaces by exactly one other term, that term's id. Unset
+  // otherwise, which includes a term that the release replaces by several terms.
+  optional string replaced_by_term_id = 4;
+  // The label of the term that `replaced_by_term_id` names, under the rules of `label`. Set
+  // exactly when `replaced_by_term_id` is.
+  optional string replaced_by_label = 5;
+}
+
+// One member of a family: a participant, with their place in the pedigree, their phenotypes and
+// their samples.
+message Member {
+  // Non-blank, at most 64.
+  string participant_id = 1;
+  // Never unspecified.
+  Sex sex = 2;
+  // Never unspecified.
+  AffectedStatus affected = 3;
+  // The member's father, by the `participant_id` of another member of this family. Unset for a
+  // father the registry does not record and for one who is no member of the family.
+  optional string father_participant_id = 4;
+  // The member's mother, under the rules of `father_participant_id`.
+  optional string mother_participant_id = 5;
+  // The phenotype terms observed in the member, each by its ontology id in CURIE form, such as
+  // `HP:0001263`: a prefix of `[A-Za-z0-9_]` that starts with a letter, a colon, and a local id of
+  // `[A-Za-z0-9_]`, at most 32 in all. At most 128 terms, each listed once.
+  repeated string phenotype_terms_present = 6;
+  // The phenotype terms looked for in the member and found absent, under the rules of
+  // `phenotype_terms_present`.
+  repeated string phenotype_terms_absent = 7;
+  // Free text, at most 255. Empty when the registry records none.
+  string age_of_onset = 8;
+  // Free text about the member, at most 4000. Empty when the registry records none.
+  string notes = 9;
+  // At most 8. Empty for a member who was never sequenced.
+  repeated Sample samples = 10;
+  // The member's external id. Non-blank, at most 255 characters. A member for whom the registry
+  // holds none is a fault in the registry.
+  string external_id = 11;
+  // What the ontology release says about the member's phenotype terms: one entry for each id in
+  // `phenotype_terms_present` and `phenotype_terms_absent`, each id once. At most 256.
+  repeated PhenotypeTermLabel phenotype_term_labels = 12;
+}
+
+// What a file set holds. The list is closed: a registered record whose type maps to no kind is
+// never a file set. The kind fixes the guest paths of the set's files: where each lies under the
+// family's `/data/<family_id>/` and what it is called, except that a file of annotation tables
+// keeps its own name. An index has the guest path of its file with the index's suffix added.
+enum FileSetKind {
+  FILE_SET_KIND_UNSPECIFIED = 0;
+  // `<sample_id>/<sample_id>.cram` and its `.crai`. Made from one sample, which has at most one
+  // such set.
+  FILE_SET_KIND_ALIGNED_READS = 1;
+  // `<sample_id>/<sample_id>.g.vcf.gz` and its `.tbi`. Made from one sample, which has at most one
+  // such set.
+  FILE_SET_KIND_GENOME_VCF = 2;
+  // `<sample_id>/<sample_id>.repeats.vcf.gz` and its `.tbi`. Made from one sample, which has at
+  // most one such set.
+  FILE_SET_KIND_SHORT_TANDEM_REPEAT_CALLS = 3;
+  // `sv-<file_set_id>.vcf.gz` and its `.tbi`. Made from one or more samples.
+  FILE_SET_KIND_STRUCTURAL_VARIANT_CALLS = 4;
+  // `cnv-<file_set_id>.vcf.gz` and its `.tbi`. Made from one or more samples.
+  FILE_SET_KIND_COPY_NUMBER_CALLS = 5;
+  // The directory `annotation-tables-<file_set_id>/`, holding each file of the set under the
+  // file's own name: the last segment of its object's name in storage, which is what follows the
+  // last `/` of that name, or the whole of it where it holds none. The registry records where
+  // each file lies as `<scheme>://<storage>/<object>`, at most 512: a scheme such as `gs`, the
+  // storage's name up to the next `/`, and after that slash the object's name verbatim. Each
+  // file's name is a file name as this file's header defines one, no two files of a set have the
+  // same name, and one file is named `manifest.json`, which is the set's manifest. A record that
+  // breaks one of these rules, or holds more files than a file set may, is a fault in the
+  // registry. The status of such a fault names a file by the key under which the registry's
+  // record holds it, where that key is path-safe. No path is built from a key and no rule is
+  // stated for one. Made from one or more samples.
+  FILE_SET_KIND_ANNOTATION_TABLES = 6;
+}
+
+// One file of a file set, as the guest reads it.
+message GuestFile {
+  // The file's guest path. The file is not in the guest's file system: the guest reads it by HTTP
+  // through the file channel, at the channel's base address followed by this path. The sandbox
+  // worker fixes which files the channel serves when an execution starts, so a set registered
+  // during an execution is readable from the next one.
+  string path = 1;
+}
+
+// The files of a file set in the guest.
+message GuestFiles {
+  // Every file of the set, an index included: between 1 and 16, no two at one path.
+  repeated GuestFile files = 1;
+}
+
+// The files a pipeline registered together, as one active registry record of a kind.
+message FileSet {
+  // The registry's id for the record. Path-safe.
+  string file_set_id = 1;
+  // Never unspecified.
+  FileSetKind kind = 2;
+  // The samples the set was made from, each a sample of a member of this family: between 1 and
+  // 64, each listed once. Exactly one for a kind that is made from one sample.
+  repeated string sample_ids = 3;
+  // Always set.
+  GuestFiles guest_files = 4;
+}
+
+// The answer of DescribeFamily: a family as the registry holds it at the call.
+//
+// In place of this answer, DescribeFamily fails with one of four codes. NOT_FOUND: the family is
+// outside the session's Project or data scope, or does not exist, in one wording for all three.
+// FAILED_PRECONDITION: a fault in the registry's records, which is two active file sets of one
+// per-sample kind for one sample, a record, id or value that breaks a rule stated in this file,
+// such as a family or a member without an external id, a member the registry's records cannot be
+// read about, or a family beyond a bound stated here, which is never truncated to fit. A member
+// cannot be read about where the registry records a sex or an affected status for them that it
+// does not define, holds them in another dataset than the family, or names them in the family's
+// pedigree and does not list them among its participants. The status names the family, member,
+// sample, kind or record at fault by the registry's id, and a file of a set of annotation tables
+// as `FILE_SET_KIND_ANNOTATION_TABLES` states. It never names a storage location or a value that
+// failed a check. INTERNAL: the session states no Project or no data scope, it states a data
+// scope the auth service may not state, or the service's registry adapter answered a member, a
+// sample or a record twice. UNAVAILABLE: the registry gave no usable answer, because it could not
+// be reached, it failed, or it refused the service's account.
+message DescribeFamilyResponse {
+  // Path-safe.
+  string family_id = 1;
+  // Free text about the family as a whole, at most 4000. Empty when the registry records none.
+  string description = 2;
+  // At most 64.
+  repeated Member members = 3;
+  // The active file sets made only from this family's samples. At most 128.
+  repeated FileSet file_sets = 4;
+  // The family's external id. Non-blank, at most 255 characters. A family for which the registry
+  // holds none is a fault in the registry.
+  string external_id = 6;
+  // The release of the phenotype ontology that every `PhenotypeTermLabel` in this answer comes
+  // from, by the release's own name, such as `2026-09-01`. Non-blank, at most 64 characters.
+  string phenotype_ontology_release = 7;
+}
+
+// One file of a file set, for the sandbox worker to check and serve to the guest.
+message FileLocation {
+  // Where the file lies in the dataset's storage, as `<scheme>://<storage>/<object>`, at most
+  // 512: a scheme such as `gs`, the storage's name up to the next `/`, and after that slash the
+  // object's name verbatim. Nothing is percent-encoded, and `?` and `#` are characters of the
+  // object's name.
+  string storage_uri = 1;
+  // The guest path to serve the file under, as GuestFile.path names it to the agent.
+  string guest_path = 2;
+}
+
+// The files of one file set: where each lies in storage, and the guest path it is read under.
+message FileSetLocations {
+  // As FileSet.file_set_id.
+  string file_set_id = 1;
+  // Every file of the set, an index included: between 1 and 16.
+  repeated FileLocation files = 2;
+}
+
+// The answer of ListFamilyFileLocations: every file a session can read, at most 2048 in total.
+message ListFamilyFileLocationsResponse {
+  // Every file set DescribeFamily would list for each family of the session's data scope. A
+  // family that the scope lists and the Project's dataset does not hold adds nothing. An empty
+  // list means that the scope's families have no file sets, or that the scope lists no family.
+  repeated FileSetLocations file_sets = 1;
+}
+
+// The request of ListProjectFamilies.
+//
+// ListProjectFamilies, DescribeProjectFamily and ResolveProjectSampleReads are the three rpcs of
+// this service that answer for no session (docs/design/project-families.md). Only the web tier may
+// call them, for a person in a browser, and such a call belongs to no Analysis. So their requests
+// name the Project, which the web tier states after its own check that the person is a member of
+// it, and the service trusts it. They read no session and apply no data scope: an answer covers
+// the Project's whole dataset.
+message ListProjectFamiliesRequest {
+  // The Project whose families to list, by its id. Non-blank, at most 255 characters;
+  // INVALID_ARGUMENT otherwise.
+  string project_id = 1;
+}
+
+// One member of a family in a Project's listing: who they are, their place in the family and what
+// was sequenced, without their clinical record.
+message ListedMember {
+  // Non-blank, at most 64.
+  string participant_id = 1;
+  // The member's external id, under the rules of `Member.external_id`.
+  string external_id = 2;
+  // Never unspecified.
+  Sex sex = 3;
+  // Never unspecified.
+  AffectedStatus affected = 4;
+  // The member's father, under the rules of `Member.father_participant_id`.
+  optional string father_participant_id = 5;
+  // The member's mother, under the same rules.
+  optional string mother_participant_id = 6;
+  // What was sequenced of the member: the sequencing type of each of their samples, under the
+  // rules of `Sample.sequencing_type`, each type listed once. At most 8. Empty for a member who was
+  // never sequenced. A member with more samples than `Member.samples` holds is a fault in the
+  // registry here too.
+  repeated string sequencing_types = 7;
+}
+
+// One family in a Project's listing.
+message ListedFamily {
+  // Path-safe.
+  string family_id = 1;
+  // The family's external id, under the rules of `DescribeFamilyResponse.external_id`.
+  string external_id = 2;
+  // At most 64, in ascending order of `participant_id`: a shorter id comes first, and ids of one
+  // length are in code-point order. `DescribeProjectFamilyResponse.members` has the same order.
+  repeated ListedMember members = 3;
+}
+
+// One file set of a family as the web tier sees it: its kind and the samples it was made from,
+// without its files.
+message ListedFileSet {
+  // Never unspecified.
+  FileSetKind kind = 1;
+  // The samples the set was made from, under the rules of `FileSet.sample_ids`.
+  repeated string sample_ids = 2;
+}
+
+// The answer of ListProjectFamilies: the families of a Project's dataset as the registry holds them
+// at the call, each with its members and no clinical record.
+message ListProjectFamiliesResponse {
+  // Each family once, in no order a caller may rely on. At most 10,000 families with at most
+  // 30,000 members between them, in a message of at most 4 MiB as encoded.
+  repeated ListedFamily families = 1;
+}
+
+// The request of DescribeProjectFamily.
+message DescribeProjectFamilyRequest {
+  // The family's Project, under the rules of `ListProjectFamiliesRequest.project_id`.
+  string project_id = 1;
+  // The registry's id for the family. Path-safe; INVALID_ARGUMENT otherwise. The rule below states
+  // the same, for a caller that checks a request before it sends one.
+  string family_id = 2 [(buf.validate.field).string.pattern = "^[A-Za-z0-9_-]{1,64}$"];
+}
+
+// The answer of DescribeProjectFamily: one family's clinical record as the registry holds it at the
+// call. It is DescribeFamilyResponse without the family's files, which a browser does not read: it
+// states which file sets the family has and none of their files.
+message DescribeProjectFamilyResponse {
+  // Path-safe.
+  string family_id = 1;
+  // The family's external id, under the rules of `DescribeFamilyResponse.external_id`.
+  string external_id = 2;
+  // Free text about the family as a whole, at most 4000. Empty when the registry records none.
+  string description = 3;
+  // At most 64, in the order of `ListedFamily.members`.
+  repeated Member members = 4;
+  // The release of the phenotype ontology that every `PhenotypeTermLabel` in this answer comes
+  // from, under the rules of `DescribeFamilyResponse.phenotype_ontology_release`.
+  string phenotype_ontology_release = 5;
+  // The family's active file sets, under the rules of `DescribeFamilyResponse.file_sets`, each
+  // without its files. At most 128.
+  repeated ListedFileSet file_sets = 6;
+}
+
+// The request of ResolveProjectSampleReads.
+message ResolveProjectSampleReadsRequest {
+  // The family's Project, under the rules of `ListProjectFamiliesRequest.project_id`.
+  string project_id = 1;
+  // The registry's id for the family, under the rules of `DescribeProjectFamilyRequest.family_id`.
+  string family_id = 2 [(buf.validate.field).string.pattern = "^[A-Za-z0-9_-]{1,64}$"];
+  // A sample of that family, as `Sample.sample_id` names it. Path-safe; INVALID_ARGUMENT otherwise.
+  // The rule below states the same, for a caller that checks a request before it sends one.
+  string sample_id = 3 [(buf.validate.field).string.pattern = "^[A-Za-z0-9_-]{1,64}$"];
+}
+
+// The answer of ResolveProjectSampleReads: where one sample's aligned reads and their index lie in
+// the dataset's storage, as the registry holds them at the call.
+message ResolveProjectSampleReadsResponse {
+  // Where the sample's aligned reads lie, under the rules of `FileLocation.storage_uri`. No segment
+  // of the object's name between slashes is empty, `.` or `..`.
+  string reads_uri = 1;
+  // Where their index lies, under the same rules.
+  string index_uri = 2;
+}
+
+// The sample metadata service.
+service SampleMetadata {
+  // Which files the session can read, and where each lies in the dataset's storage. Only the
+  // sandbox worker may call it, as itself within its session, so the guest never reaches it.
+  // FAILED_PRECONDITION: a fault in a file set that a family's description would list, a family
+  // beyond the bound on its file sets, or a scope with more files than
+  // ListFamilyFileLocationsResponse holds, which is never answered in part. A fault in a file set
+  // is two active file sets of one per-sample kind for one sample, or a breach of the file set's
+  // own rules, its sample ids included. The status names what is at fault and never a storage
+  // location. The rules about a family's members are checked by DescribeFamily alone: how many
+  // members a family has, how many samples a member has, and the rules on phenotypes. So a session
+  // can start for a family whose description then fails, and the agent learns of that fault from
+  // the description's status. INTERNAL: the session states no Project or no data scope, it states
+  // a data scope the auth service may not state, or the service's registry adapter answered a
+  // record twice for one family or one sample for two families. UNAVAILABLE: the registry gave no
+  // usable answer, because it could not be reached, it failed, or it refused the service's account.
+  rpc ListFamilyFileLocations(google.protobuf.Empty) returns (ListFamilyFileLocationsResponse) {
+    option (themis.rpc.admits_caller) = CALLER_SANDBOX_WORKER;
+  }
+  // Every family of a Project's dataset with its members: what a page that lists a Project's
+  // families shows before a family is opened. Only the web tier may call it, as itself and with no
+  // session, so the guest never reaches it.
+  //
+  // A listing is read from the participants and the pedigree of the Project's own dataset, and
+  // from no family's own list of members. So a member whom the registry holds in another dataset
+  // than the family is not seen by the listing: the family is listed without them, and no status
+  // says so. DescribeProjectFamily reads the family itself, and fails for that family with the
+  // fault that names the member.
+  //
+  // INVALID_ARGUMENT: the request breaks a rule ListProjectFamiliesRequest states.
+  // NOT_FOUND: the registry holds no dataset for the Project.
+  // FAILED_PRECONDITION: a fault in the registry's records, or a Project beyond a bound. A fault is
+  // a family, a member, an id or a value that breaks a rule stated in this file, such as a family
+  // or a member without an external id. It is also a member for whom the registry records a sex or
+  // an affected status that it does not define, or whom its pedigree names for a family and it
+  // does not list among the Project's participants. One such record fails the listing of its whole
+  // Project: no family is left out. A Project beyond a bound of ListProjectFamiliesResponse fails
+  // too, since no answer is cut down to fit. The status names the family or the member at fault by
+  // the registry's id, or the bound that the Project is beyond, and repeats no value of a record.
+  // INTERNAL: the service's registry adapter answered a family twice, or a member twice for one
+  // family.
+  // UNAVAILABLE: the registry gave no usable answer, because it could not be reached, it failed, or
+  // it refused the service's account.
+  rpc ListProjectFamilies(ListProjectFamiliesRequest) returns (ListProjectFamiliesResponse) {
+    option (themis.rpc.admits_caller) = CALLER_WEB;
+  }
+  // One family's clinical record: the registry's description of the family, and each member with
+  // their phenotype terms, age of onset and notes, as DescribeFamily answers them to the agent.
+  // Only the web tier may call it, as itself and with no session, so the guest never reaches it.
+  // INVALID_ARGUMENT: the request breaks a rule DescribeProjectFamilyRequest states.
+  // NOT_FOUND: the registry holds no dataset for the Project, or the dataset holds no such family.
+  // FAILED_PRECONDITION: a fault in the registry's records, which is two active file sets of one
+  // per-sample kind for one sample, the family, a member, a record, an id or a value that breaks a
+  // rule stated in this file, a member the registry's records cannot be read about, as
+  // DescribeFamilyResponse states that, or a family beyond a bound stated here, which is never
+  // truncated to fit. A fault in a file of a file set is none of these, since the answer carries no
+  // file. The status names the family, member, sample, kind or record at fault by the registry's
+  // id and repeats no value of a record.
+  // INTERNAL: the service's registry adapter answered a member, a sample or a record twice.
+  // UNAVAILABLE: as ListProjectFamilies states it.
+  rpc DescribeProjectFamily(DescribeProjectFamilyRequest) returns (DescribeProjectFamilyResponse) {
+    option (themis.rpc.admits_caller) = CALLER_WEB;
+  }
+  // Where one sample's aligned reads and their index lie in the dataset's storage, for the web tier
+  // to sign a read of them for a member of the Project. Only the web tier may call it, as itself
+  // and with no session, so the guest never reaches it. It reads the family's samples and file
+  // sets and none of its members, so a fault in a member's record does not fail it.
+  // INVALID_ARGUMENT: the request breaks a rule ResolveProjectSampleReadsRequest states.
+  // NOT_FOUND: the registry holds no dataset for the Project. Also, in one wording for all three:
+  // the dataset holds no such family, the sample is no sample of the family, or the sample has no
+  // active file set of aligned reads. A sample that is not the family's is NOT_FOUND whatever
+  // fault the family's file sets hold.
+  // FAILED_PRECONDITION: a fault in the family's file sets, which is two active file sets of one
+  // per-sample kind for one sample, a set whose id or sample ids break a rule stated in this file,
+  // or a family beyond the bound on its file sets. It is also a location of the sample's own set
+  // of aligned reads that breaks the rules of `FileLocation.storage_uri` or holds an empty, `.` or
+  // `..` segment; the files of no other set are checked. The status names the family, sample, kind
+  // or record at fault by the registry's id and never a storage location.
+  // INTERNAL: the service's registry adapter answered a record twice for the family.
+  // UNAVAILABLE: as ListProjectFamilies states it.
+  rpc ResolveProjectSampleReads(ResolveProjectSampleReadsRequest) returns (ResolveProjectSampleReadsResponse) {
+    option (themis.rpc.admits_caller) = CALLER_WEB;
+  }
+}

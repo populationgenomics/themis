@@ -46,6 +46,11 @@ class SheafStub:
                 request_serializer=themis_dot_rpc_dot_sheaf__pb2.FetchPackRequest.SerializeToString,
                 response_deserializer=themis_dot_rpc_dot_sheaf__pb2.PackChunk.FromString,
                 _registered_method=True)
+        self.ListPacks = channel.unary_unary(
+                '/themis.rpc.sheaf.Sheaf/ListPacks',
+                request_serializer=google_dot_protobuf_dot_empty__pb2.Empty.SerializeToString,
+                response_deserializer=themis_dot_rpc_dot_sheaf__pb2.ListPacksResponse.FromString,
+                _registered_method=True)
         self.Publish = channel.stream_unary(
                 '/themis.rpc.sheaf.Sheaf/Publish',
                 request_serializer=themis_dot_rpc_dot_sheaf__pb2.PublishRequest.SerializeToString,
@@ -72,9 +77,23 @@ class SheafServicer:
         raise NotImplementedError('Method not implemented!')
 
     def FetchPack(self, request, context):
-        """One packfile the document names, streamed. INVALID_ARGUMENT if `pack_id` is not sixty-four hex
-        digits; NOT_FOUND if no such pack: nothing in a sheaf store is ever deleted, so that is a fact
-        about the caller's request, never about timing.
+        """One packfile the session's repository holds, streamed, whether or not the current document
+        lists it: a pack a later document dropped is still served to a caller that read the earlier one.
+        INVALID_ARGUMENT if `pack_id` is not sixty-four hex digits; NOT_FOUND if the repository holds no
+        such pack: nothing in a sheaf store is ever deleted, so that is a fact about the caller's
+        request, never about timing.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ListPacks(self, request, context):
+        """The size of every pack the current document lists, so a caller that keeps its own copy of the
+        repository can refuse one larger than its budget before it fetches a byte, and can check the
+        length of each pack it fetches. A caller that read the document earlier and misses one of its
+        packs here read a document that has since been replaced, and reads it again. DATA_LOSS when the
+        document lists a pack the store does not hold, or the stored document does not parse as one this
+        code wrote: damage, which a caller must not retry.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -132,6 +151,11 @@ def add_SheafServicer_to_server(servicer, server):
                     servicer.FetchPack,
                     request_deserializer=themis_dot_rpc_dot_sheaf__pb2.FetchPackRequest.FromString,
                     response_serializer=themis_dot_rpc_dot_sheaf__pb2.PackChunk.SerializeToString,
+            ),
+            'ListPacks': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListPacks,
+                    request_deserializer=google_dot_protobuf_dot_empty__pb2.Empty.FromString,
+                    response_serializer=themis_dot_rpc_dot_sheaf__pb2.ListPacksResponse.SerializeToString,
             ),
             'Publish': grpc.stream_unary_rpc_method_handler(
                     servicer.Publish,
@@ -199,6 +223,33 @@ class Sheaf:
             '/themis.rpc.sheaf.Sheaf/FetchPack',
             themis_dot_rpc_dot_sheaf__pb2.FetchPackRequest.SerializeToString,
             themis_dot_rpc_dot_sheaf__pb2.PackChunk.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListPacks(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/themis.rpc.sheaf.Sheaf/ListPacks',
+            google_dot_protobuf_dot_empty__pb2.Empty.SerializeToString,
+            themis_dot_rpc_dot_sheaf__pb2.ListPacksResponse.FromString,
             options,
             channel_credentials,
             insecure,

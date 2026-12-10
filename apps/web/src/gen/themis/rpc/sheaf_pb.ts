@@ -42,7 +42,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file themis/rpc/sheaf.proto.
  */
 export const file_themis_rpc_sheaf: GenFile = /*@__PURE__*/
-  fileDesc("ChZ0aGVtaXMvcnBjL3NoZWFmLnByb3RvEhB0aGVtaXMucnBjLnNoZWFmIloKDlJlZkRvY1NuYXBzaG90EjQKCGRvY3VtZW50GAEgASgLMiIudGhlbWlzLnNoZWFmLm1vZGVscy5yZWZkb2MuUmVmRG9jEhIKCmdlbmVyYXRpb24YAiABKAMiIwoQRmV0Y2hQYWNrUmVxdWVzdBIPCgdwYWNrX2lkGAEgASgJIhwKCVBhY2tDaHVuaxIPCgdjb250ZW50GAEgASgMIj8KCVJlZlVwZGF0ZRIQCgNvbGQYASABKAlIAIgBARIQCgNuZXcYAiABKAlIAYgBAUIGCgRfb2xkQgYKBF9uZXcipAIKDVB1Ymxpc2hJbnRlbnQSFwoPYmFzZV9nZW5lcmF0aW9uGAEgASgDEkQKC3JlZl91cGRhdGVzGAIgAygLMi8udGhlbWlzLnJwYy5zaGVhZi5QdWJsaXNoSW50ZW50LlJlZlVwZGF0ZXNFbnRyeRIzCgRoZWFkGAMgASgLMiUudGhlbWlzLnNoZWFmLm1vZGVscy5yZWZkb2MuUmVmVGFyZ2V0Ei8KBXBhY2tzGAQgAygLMiAudGhlbWlzLnJwYy5zaGVhZi5QYWNrRGVzY3JpcHRvchpOCg9SZWZVcGRhdGVzRW50cnkSCwoDa2V5GAEgASgJEioKBXZhbHVlGAIgASgLMhsudGhlbWlzLnJwYy5zaGVhZi5SZWZVcGRhdGU6AjgBIi8KDlBhY2tEZXNjcmlwdG9yEgwKBHNpemUYASABKAQSDwoHcGFja19pZBgCIAEoCSJ/Cg5QdWJsaXNoUmVxdWVzdBIxCgZpbnRlbnQYASABKAsyHy50aGVtaXMucnBjLnNoZWFmLlB1Ymxpc2hJbnRlbnRIABIvCgVjaHVuaxgCIAEoCzIeLnRoZW1pcy5ycGMuc2hlYWYuUHVibGlzaENodW5rSABCCQoHbWVzc2FnZSItCgxQdWJsaXNoQ2h1bmsSDAoEcGFjaxgBIAEoDRIPCgdjb250ZW50GAIgASgMIicKE1NpZ25QYWNrVXJsc1JlcXVlc3QSEAoIcGFja19pZHMYASADKAkiQwoUU2lnblBhY2tVcmxzUmVzcG9uc2USKwoFcGFja3MYASADKAsyHC50aGVtaXMucnBjLnNoZWFmLlNpZ25lZFBhY2siaQoKU2lnbmVkUGFjaxIPCgdwYWNrX2lkGAEgASgJEgsKA3VybBgCIAEoCRIMCgRzaXplGAMgASgEEi8KC2V4cGlyZV90aW1lGAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCIlCg9QdWJsaXNoUmVzcG9uc2USEgoKZ2VuZXJhdGlvbhgBIAEoAzLuAgoFU2hlYWYSTgoKUmVhZFJlZkRvYxIWLmdvb2dsZS5wcm90b2J1Zi5FbXB0eRogLnRoZW1pcy5ycGMuc2hlYWYuUmVmRG9jU25hcHNob3QiBqK1GAIEARJVCglGZXRjaFBhY2sSIi50aGVtaXMucnBjLnNoZWFmLkZldGNoUGFja1JlcXVlc3QaGy50aGVtaXMucnBjLnNoZWFmLlBhY2tDaHVuayIForUYAQQwARJYCgdQdWJsaXNoEiAudGhlbWlzLnJwYy5zaGVhZi5QdWJsaXNoUmVxdWVzdBohLnRoZW1pcy5ycGMuc2hlYWYuUHVibGlzaFJlc3BvbnNlIgaitRgCBAEoARJkCgxTaWduUGFja1VybHMSJS50aGVtaXMucnBjLnNoZWFmLlNpZ25QYWNrVXJsc1JlcXVlc3QaJi50aGVtaXMucnBjLnNoZWFmLlNpZ25QYWNrVXJsc1Jlc3BvbnNlIgWitRgBAWIGcHJvdG8z", [file_google_protobuf_empty, file_google_protobuf_timestamp, file_themis_sheaf_models_refdoc, file_themis_rpc_sandbox_options]);
+  fileDesc("ChZ0aGVtaXMvcnBjL3NoZWFmLnByb3RvEhB0aGVtaXMucnBjLnNoZWFmIloKDlJlZkRvY1NuYXBzaG90EjQKCGRvY3VtZW50GAEgASgLMiIudGhlbWlzLnNoZWFmLm1vZGVscy5yZWZkb2MuUmVmRG9jEhIKCmdlbmVyYXRpb24YAiABKAMiIwoQRmV0Y2hQYWNrUmVxdWVzdBIPCgdwYWNrX2lkGAEgASgJIhwKCVBhY2tDaHVuaxIPCgdjb250ZW50GAEgASgMIj8KCVJlZlVwZGF0ZRIQCgNvbGQYASABKAlIAIgBARIQCgNuZXcYAiABKAlIAYgBAUIGCgRfb2xkQgYKBF9uZXcipAIKDVB1Ymxpc2hJbnRlbnQSFwoPYmFzZV9nZW5lcmF0aW9uGAEgASgDEkQKC3JlZl91cGRhdGVzGAIgAygLMi8udGhlbWlzLnJwYy5zaGVhZi5QdWJsaXNoSW50ZW50LlJlZlVwZGF0ZXNFbnRyeRIzCgRoZWFkGAMgASgLMiUudGhlbWlzLnNoZWFmLm1vZGVscy5yZWZkb2MuUmVmVGFyZ2V0Ei8KBXBhY2tzGAQgAygLMiAudGhlbWlzLnJwYy5zaGVhZi5QYWNrRGVzY3JpcHRvchpOCg9SZWZVcGRhdGVzRW50cnkSCwoDa2V5GAEgASgJEioKBXZhbHVlGAIgASgLMhsudGhlbWlzLnJwYy5zaGVhZi5SZWZVcGRhdGU6AjgBIi8KDlBhY2tEZXNjcmlwdG9yEgwKBHNpemUYASABKAQSDwoHcGFja19pZBgCIAEoCSJEChFMaXN0UGFja3NSZXNwb25zZRIvCgVwYWNrcxgBIAMoCzIgLnRoZW1pcy5ycGMuc2hlYWYuUGFja0Rlc2NyaXB0b3IifwoOUHVibGlzaFJlcXVlc3QSMQoGaW50ZW50GAEgASgLMh8udGhlbWlzLnJwYy5zaGVhZi5QdWJsaXNoSW50ZW50SAASLwoFY2h1bmsYAiABKAsyHi50aGVtaXMucnBjLnNoZWFmLlB1Ymxpc2hDaHVua0gAQgkKB21lc3NhZ2UiLQoMUHVibGlzaENodW5rEgwKBHBhY2sYASABKA0SDwoHY29udGVudBgCIAEoDCInChNTaWduUGFja1VybHNSZXF1ZXN0EhAKCHBhY2tfaWRzGAEgAygJIkMKFFNpZ25QYWNrVXJsc1Jlc3BvbnNlEisKBXBhY2tzGAEgAygLMhwudGhlbWlzLnJwYy5zaGVhZi5TaWduZWRQYWNrImkKClNpZ25lZFBhY2sSDwoHcGFja19pZBgBIAEoCRILCgN1cmwYAiABKAkSDAoEc2l6ZRgDIAEoBBIvCgtleHBpcmVfdGltZRgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAiJQoPUHVibGlzaFJlc3BvbnNlEhIKCmdlbmVyYXRpb24YASABKAMywAMKBVNoZWFmEk4KClJlYWRSZWZEb2MSFi5nb29nbGUucHJvdG9idWYuRW1wdHkaIC50aGVtaXMucnBjLnNoZWFmLlJlZkRvY1NuYXBzaG90IgaitRgCBAESVgoJRmV0Y2hQYWNrEiIudGhlbWlzLnJwYy5zaGVhZi5GZXRjaFBhY2tSZXF1ZXN0GhsudGhlbWlzLnJwYy5zaGVhZi5QYWNrQ2h1bmsiBqK1GAIEATABEk8KCUxpc3RQYWNrcxIWLmdvb2dsZS5wcm90b2J1Zi5FbXB0eRojLnRoZW1pcy5ycGMuc2hlYWYuTGlzdFBhY2tzUmVzcG9uc2UiBaK1GAEBElgKB1B1Ymxpc2gSIC50aGVtaXMucnBjLnNoZWFmLlB1Ymxpc2hSZXF1ZXN0GiEudGhlbWlzLnJwYy5zaGVhZi5QdWJsaXNoUmVzcG9uc2UiBqK1GAIEASgBEmQKDFNpZ25QYWNrVXJscxIlLnRoZW1pcy5ycGMuc2hlYWYuU2lnblBhY2tVcmxzUmVxdWVzdBomLnRoZW1pcy5ycGMuc2hlYWYuU2lnblBhY2tVcmxzUmVzcG9uc2UiBaK1GAEBYgZwcm90bzM", [file_google_protobuf_empty, file_google_protobuf_timestamp, file_themis_sheaf_models_refdoc, file_themis_rpc_sandbox_options]);
 
 /**
  * The repository's whole mutable state, and the version token a publish against it is conditional on.
@@ -74,7 +74,8 @@ export const RefDocSnapshotSchema: GenMessage<RefDocSnapshot> = /*@__PURE__*/
   messageDesc(file_themis_rpc_sheaf, 0);
 
 /**
- * Names one packfile by its content hash, as the document's `packs` lists it.
+ * Names one packfile of the repository by its content hash, the id a document's `packs` lists it
+ * under.
  *
  * @generated from message themis.rpc.sheaf.FetchPackRequest
  */
@@ -210,22 +211,25 @@ export const PublishIntentSchema: GenMessage<PublishIntent> = /*@__PURE__*/
   messageDesc(file_themis_rpc_sheaf, 4);
 
 /**
- * What a pack is before its bytes arrive: how many, and their hash.
+ * What a pack is before its bytes arrive: how many, and their hash. A publish declares its packs
+ * with it, and ListPacks answers with it for the packs a repository holds.
  *
  * @generated from message themis.rpc.sheaf.PackDescriptor
  */
 export type PackDescriptor = Message<"themis.rpc.sheaf.PackDescriptor"> & {
   /**
-   * Byte length of the pack. The stream must deliver exactly this many bytes for it.
+   * Byte length of the pack. A stream of the pack, in either direction, delivers exactly this many
+   * bytes.
    *
    * @generated from field: uint64 size = 1;
    */
   size: bigint;
 
   /**
-   * Lowercase hex SHA-256 of those bytes — sixty-four hex digits, refused with INVALID_ARGUMENT
-   * before any byte is read if it is anything else, since it becomes part of an object key — and the
-   * id the document will name the pack by. The service hashes what arrives and refuses a mismatch.
+   * Lowercase hex SHA-256 of those bytes, sixty-four hex digits, and the id the document names the
+   * pack by. In a publish it is refused with INVALID_ARGUMENT before any byte is read if it is
+   * anything else, since it becomes part of an object key, and the service hashes what arrives and
+   * refuses a mismatch.
    *
    * @generated from field: string pack_id = 2;
    */
@@ -238,6 +242,28 @@ export type PackDescriptor = Message<"themis.rpc.sheaf.PackDescriptor"> & {
  */
 export const PackDescriptorSchema: GenMessage<PackDescriptor> = /*@__PURE__*/
   messageDesc(file_themis_rpc_sheaf, 5);
+
+/**
+ * The packs of a repository, each with its size.
+ *
+ * @generated from message themis.rpc.sheaf.ListPacksResponse
+ */
+export type ListPacksResponse = Message<"themis.rpc.sheaf.ListPacksResponse"> & {
+  /**
+   * One per pack the current document lists, in the document's order. Empty for a repository that
+   * does not exist yet. The document's size ceiling bounds the list to one message.
+   *
+   * @generated from field: repeated themis.rpc.sheaf.PackDescriptor packs = 1;
+   */
+  packs: PackDescriptor[];
+};
+
+/**
+ * Describes the message themis.rpc.sheaf.ListPacksResponse.
+ * Use `create(ListPacksResponseSchema)` to create a new message.
+ */
+export const ListPacksResponseSchema: GenMessage<ListPacksResponse> = /*@__PURE__*/
+  messageDesc(file_themis_rpc_sheaf, 6);
 
 /**
  * One message of the Publish stream: the intent once, first, then the packs' bytes in the order the
@@ -275,7 +301,7 @@ export type PublishRequest = Message<"themis.rpc.sheaf.PublishRequest"> & {
  * Use `create(PublishRequestSchema)` to create a new message.
  */
 export const PublishRequestSchema: GenMessage<PublishRequest> = /*@__PURE__*/
-  messageDesc(file_themis_rpc_sheaf, 6);
+  messageDesc(file_themis_rpc_sheaf, 7);
 
 /**
  * A chunk of one of the publish's packs.
@@ -301,7 +327,7 @@ export type PublishChunk = Message<"themis.rpc.sheaf.PublishChunk"> & {
  * Use `create(PublishChunkSchema)` to create a new message.
  */
 export const PublishChunkSchema: GenMessage<PublishChunk> = /*@__PURE__*/
-  messageDesc(file_themis_rpc_sheaf, 7);
+  messageDesc(file_themis_rpc_sheaf, 8);
 
 /**
  * The packs a caller wants to download from the bucket itself, by the ids the current document lists.
@@ -326,7 +352,7 @@ export type SignPackUrlsRequest = Message<"themis.rpc.sheaf.SignPackUrlsRequest"
  * Use `create(SignPackUrlsRequestSchema)` to create a new message.
  */
 export const SignPackUrlsRequestSchema: GenMessage<SignPackUrlsRequest> = /*@__PURE__*/
-  messageDesc(file_themis_rpc_sheaf, 8);
+  messageDesc(file_themis_rpc_sheaf, 9);
 
 /**
  * Where to download each requested pack, and how large it is.
@@ -347,7 +373,7 @@ export type SignPackUrlsResponse = Message<"themis.rpc.sheaf.SignPackUrlsRespons
  * Use `create(SignPackUrlsResponseSchema)` to create a new message.
  */
 export const SignPackUrlsResponseSchema: GenMessage<SignPackUrlsResponse> = /*@__PURE__*/
-  messageDesc(file_themis_rpc_sheaf, 9);
+  messageDesc(file_themis_rpc_sheaf, 10);
 
 /**
  * One pack's download.
@@ -394,7 +420,7 @@ export type SignedPack = Message<"themis.rpc.sheaf.SignedPack"> & {
  * Use `create(SignedPackSchema)` to create a new message.
  */
 export const SignedPackSchema: GenMessage<SignedPack> = /*@__PURE__*/
-  messageDesc(file_themis_rpc_sheaf, 10);
+  messageDesc(file_themis_rpc_sheaf, 11);
 
 /**
  * The generation at which the document holds this publish's outcome: the one the publish wrote, or,
@@ -416,7 +442,7 @@ export type PublishResponse = Message<"themis.rpc.sheaf.PublishResponse"> & {
  * Use `create(PublishResponseSchema)` to create a new message.
  */
 export const PublishResponseSchema: GenMessage<PublishResponse> = /*@__PURE__*/
-  messageDesc(file_themis_rpc_sheaf, 11);
+  messageDesc(file_themis_rpc_sheaf, 12);
 
 /**
  * A sheaf repository's storage protocol, served for the repository the session names.
@@ -437,9 +463,11 @@ export const Sheaf: GenService<{
     output: typeof RefDocSnapshotSchema;
   },
   /**
-   * One packfile the document names, streamed. INVALID_ARGUMENT if `pack_id` is not sixty-four hex
-   * digits; NOT_FOUND if no such pack: nothing in a sheaf store is ever deleted, so that is a fact
-   * about the caller's request, never about timing.
+   * One packfile the session's repository holds, streamed, whether or not the current document
+   * lists it: a pack a later document dropped is still served to a caller that read the earlier one.
+   * INVALID_ARGUMENT if `pack_id` is not sixty-four hex digits; NOT_FOUND if the repository holds no
+   * such pack: nothing in a sheaf store is ever deleted, so that is a fact about the caller's
+   * request, never about timing.
    *
    * @generated from rpc themis.rpc.sheaf.Sheaf.FetchPack
    */
@@ -447,6 +475,21 @@ export const Sheaf: GenService<{
     methodKind: "server_streaming";
     input: typeof FetchPackRequestSchema;
     output: typeof PackChunkSchema;
+  },
+  /**
+   * The size of every pack the current document lists, so a caller that keeps its own copy of the
+   * repository can refuse one larger than its budget before it fetches a byte, and can check the
+   * length of each pack it fetches. A caller that read the document earlier and misses one of its
+   * packs here read a document that has since been replaced, and reads it again. DATA_LOSS when the
+   * document lists a pack the store does not hold, or the stored document does not parse as one this
+   * code wrote: damage, which a caller must not retry.
+   *
+   * @generated from rpc themis.rpc.sheaf.Sheaf.ListPacks
+   */
+  listPacks: {
+    methodKind: "unary";
+    input: typeof EmptySchema;
+    output: typeof ListPacksResponseSchema;
   },
   /**
    * Upload packs and replace the ref document in one operation, conditional on the base

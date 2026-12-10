@@ -35,6 +35,15 @@ class SubAgentStatus(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     SUB_AGENT_STATUS_IDLE: _ClassVar[SubAgentStatus]
     SUB_AGENT_STATUS_DONE: _ClassVar[SubAgentStatus]
     SUB_AGENT_STATUS_REFUSED: _ClassVar[SubAgentStatus]
+
+class Effort(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    EFFORT_UNSPECIFIED: _ClassVar[Effort]
+    EFFORT_LOW: _ClassVar[Effort]
+    EFFORT_MEDIUM: _ClassVar[Effort]
+    EFFORT_HIGH: _ClassVar[Effort]
+    EFFORT_XHIGH: _ClassVar[Effort]
+    EFFORT_MAX: _ClassVar[Effort]
 TOOL_LANGUAGE_UNSPECIFIED: ToolLanguage
 TOOL_LANGUAGE_PYTHON: ToolLanguage
 TOOL_LANGUAGE_SHELL: ToolLanguage
@@ -50,6 +59,12 @@ SUB_AGENT_STATUS_RUNNING: SubAgentStatus
 SUB_AGENT_STATUS_IDLE: SubAgentStatus
 SUB_AGENT_STATUS_DONE: SubAgentStatus
 SUB_AGENT_STATUS_REFUSED: SubAgentStatus
+EFFORT_UNSPECIFIED: Effort
+EFFORT_LOW: Effort
+EFFORT_MEDIUM: Effort
+EFFORT_HIGH: Effort
+EFFORT_XHIGH: Effort
+EFFORT_MAX: Effort
 
 class Narration(_message.Message):
     __slots__ = ("text",)
@@ -158,32 +173,85 @@ class AnalysisInputs(_message.Message):
     def __init__(self, variant_classification: _Optional[_Union[VariantClassificationInputs, _Mapping]] = ..., free_form: _Optional[_Union[FreeFormInputs, _Mapping]] = ...) -> None: ...
 
 class Analysis(_message.Message):
-    __slots__ = ("id", "session_id", "project_id", "created_at", "inputs")
+    __slots__ = ("id", "session_id", "project_id", "created_at", "inputs", "model_id", "effort", "created_by")
     ID_FIELD_NUMBER: _ClassVar[int]
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
     PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     CREATED_AT_FIELD_NUMBER: _ClassVar[int]
     INPUTS_FIELD_NUMBER: _ClassVar[int]
+    MODEL_ID_FIELD_NUMBER: _ClassVar[int]
+    EFFORT_FIELD_NUMBER: _ClassVar[int]
+    CREATED_BY_FIELD_NUMBER: _ClassVar[int]
     id: str
     session_id: str
     project_id: str
     created_at: _timestamp_pb2.Timestamp
     inputs: AnalysisInputs
-    def __init__(self, id: _Optional[str] = ..., session_id: _Optional[str] = ..., project_id: _Optional[str] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., inputs: _Optional[_Union[AnalysisInputs, _Mapping]] = ...) -> None: ...
+    model_id: str
+    effort: Effort
+    created_by: str
+    def __init__(self, id: _Optional[str] = ..., session_id: _Optional[str] = ..., project_id: _Optional[str] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., inputs: _Optional[_Union[AnalysisInputs, _Mapping]] = ..., model_id: _Optional[str] = ..., effort: _Optional[_Union[Effort, str]] = ..., created_by: _Optional[str] = ...) -> None: ...
 
 class CreateAnalysisRequest(_message.Message):
-    __slots__ = ("project_id", "inputs")
+    __slots__ = ("project_id", "inputs", "data_scope", "clinvar_mask", "model_id", "effort")
     PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     INPUTS_FIELD_NUMBER: _ClassVar[int]
+    DATA_SCOPE_FIELD_NUMBER: _ClassVar[int]
+    CLINVAR_MASK_FIELD_NUMBER: _ClassVar[int]
+    MODEL_ID_FIELD_NUMBER: _ClassVar[int]
+    EFFORT_FIELD_NUMBER: _ClassVar[int]
     project_id: str
     inputs: AnalysisInputs
-    def __init__(self, project_id: _Optional[str] = ..., inputs: _Optional[_Union[AnalysisInputs, _Mapping]] = ...) -> None: ...
+    data_scope: DataScope
+    clinvar_mask: ClinVarMask
+    model_id: str
+    effort: Effort
+    def __init__(self, project_id: _Optional[str] = ..., inputs: _Optional[_Union[AnalysisInputs, _Mapping]] = ..., data_scope: _Optional[_Union[DataScope, _Mapping]] = ..., clinvar_mask: _Optional[_Union[ClinVarMask, _Mapping]] = ..., model_id: _Optional[str] = ..., effort: _Optional[_Union[Effort, str]] = ...) -> None: ...
+
+class DataScope(_message.Message):
+    __slots__ = ("family_ids",)
+    FAMILY_IDS_FIELD_NUMBER: _ClassVar[int]
+    family_ids: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, family_ids: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class ClinVarMask(_message.Message):
+    __slots__ = ("small_variants", "structural_variants")
+    class Interval(_message.Message):
+        __slots__ = ("chromosome", "start", "end")
+        CHROMOSOME_FIELD_NUMBER: _ClassVar[int]
+        START_FIELD_NUMBER: _ClassVar[int]
+        END_FIELD_NUMBER: _ClassVar[int]
+        chromosome: str
+        start: int
+        end: int
+        def __init__(self, chromosome: _Optional[str] = ..., start: _Optional[int] = ..., end: _Optional[int] = ...) -> None: ...
+    SMALL_VARIANTS_FIELD_NUMBER: _ClassVar[int]
+    STRUCTURAL_VARIANTS_FIELD_NUMBER: _ClassVar[int]
+    small_variants: _containers.RepeatedCompositeFieldContainer[ClinVarMask.Interval]
+    structural_variants: _containers.RepeatedCompositeFieldContainer[ClinVarMask.Interval]
+    def __init__(self, small_variants: _Optional[_Iterable[_Union[ClinVarMask.Interval, _Mapping]]] = ..., structural_variants: _Optional[_Iterable[_Union[ClinVarMask.Interval, _Mapping]]] = ...) -> None: ...
+
+class ClinVarMaskSize(_message.Message):
+    __slots__ = ("small_variant_entries", "structural_variant_entries")
+    SMALL_VARIANT_ENTRIES_FIELD_NUMBER: _ClassVar[int]
+    STRUCTURAL_VARIANT_ENTRIES_FIELD_NUMBER: _ClassVar[int]
+    small_variant_entries: int
+    structural_variant_entries: int
+    def __init__(self, small_variant_entries: _Optional[int] = ..., structural_variant_entries: _Optional[int] = ...) -> None: ...
 
 class CreateAnalysisResponse(_message.Message):
-    __slots__ = ("id",)
+    __slots__ = ("id", "data_scope", "clinvar_mask_size", "model_id", "effort")
     ID_FIELD_NUMBER: _ClassVar[int]
+    DATA_SCOPE_FIELD_NUMBER: _ClassVar[int]
+    CLINVAR_MASK_SIZE_FIELD_NUMBER: _ClassVar[int]
+    MODEL_ID_FIELD_NUMBER: _ClassVar[int]
+    EFFORT_FIELD_NUMBER: _ClassVar[int]
     id: str
-    def __init__(self, id: _Optional[str] = ...) -> None: ...
+    data_scope: DataScope
+    clinvar_mask_size: ClinVarMaskSize
+    model_id: str
+    effort: Effort
+    def __init__(self, id: _Optional[str] = ..., data_scope: _Optional[_Union[DataScope, _Mapping]] = ..., clinvar_mask_size: _Optional[_Union[ClinVarMaskSize, _Mapping]] = ..., model_id: _Optional[str] = ..., effort: _Optional[_Union[Effort, str]] = ...) -> None: ...
 
 class ListAnalysesRequest(_message.Message):
     __slots__ = ("project_id",)

@@ -79,7 +79,9 @@ def insert(
     """Write the analysis and the session binding, in one transaction.
 
     Both or neither: a binding without its analysis violates the foreign key, and an analysis whose
-    binding is missing is a repository nothing can reach.
+    binding is missing is a repository nothing can reach. The binding states the empty data scope, the
+    default of a free-form Analysis, so the run reads nothing from the sample registry. It states the
+    empty ClinVar mask as well.
 
     Raises:
         SystemExit: If the write is refused — a duplicate id, or an unknown Project.
@@ -92,8 +94,10 @@ def insert(
                     (analysis_id, session_id, project_id, inputs, created_by),
                 )
                 cursor.execute(
-                    'INSERT INTO session_context (token_hash, project_id, analysis_id) VALUES (%s, %s, %s)',
-                    (token_hash, project_id, analysis_id),
+                    'INSERT INTO session_context'
+                    ' (token_hash, project_id, analysis_id, scope_family_ids, clinvar_mask)'
+                    " VALUES (%s, %s, %s, '{}', %s)",
+                    (token_hash, project_id, analysis_id, b''),
                 )
             conn.commit()
         except Exception as exc:  # the driver's errors are its own hierarchy
@@ -142,7 +146,10 @@ def main() -> None:
         print(f'inputs       {len(inputs)} bytes of AnalysisInputs(free_form)')
         print()
         print('INSERT INTO analyses (id, session_id, project_id, inputs, created_by) VALUES (…);')
-        print('INSERT INTO session_context (token_hash, project_id, analysis_id) VALUES (…);')
+        print(
+            'INSERT INTO session_context (token_hash, project_id, analysis_id, scope_family_ids, clinvar_mask)'
+            ' VALUES (…);'
+        )
         print()
         print('the token hash needs the KMS signature, so it is not derived on a dry run')
         return

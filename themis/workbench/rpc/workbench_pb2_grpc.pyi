@@ -18,6 +18,7 @@ BFF↔frontend view model, so there is no second envelope to define.
 from collections import abc as _abc
 from grpc import aio as _aio
 from themis.rpc import literature_pb2 as _literature_pb2
+from themis.rpc import sample_metadata_pb2 as _sample_metadata_pb2
 from themis.rpc import sheaf_pb2 as _sheaf_pb2
 from themis.workbench.models import workbench_pb2 as _workbench_pb2
 from themis.workbench.rpc import workbench_pb2 as _workbench_pb2_1
@@ -95,6 +96,13 @@ class WorkbenchStub:
     not hold or a stored document it cannot parse, reaches the caller as DATA_LOSS, which it must not
     retry. Every other upstream failure is masked as INTERNAL.
     """
+    ListWorkspacePacks: _grpc.UnaryUnaryMultiCallable[_workbench_pb2_1.ListWorkspacePacksRequest, _sheaf_pb2.ListPacksResponse]
+    """The size of every pack the Analysis's ref document lists. Relays the sheaf service's ListPacks.
+    The bytes of a pack are not an rpc's: the browser downloads each from the BFF's pack route, by
+    the Analysis's id and the pack's. The service's DATA_LOSS, a listed pack the store does not hold
+    or a stored document it cannot parse, reaches the caller as DATA_LOSS, which it must not retry.
+    Every other upstream failure is masked as INTERNAL.
+    """
     PublishWorkspace: _grpc.UnaryUnaryMultiCallable[_workbench_pb2_1.PublishWorkspaceRequest, _sheaf_pb2.PublishResponse]
     """Publish a commit the browser built on a revision of the Analysis's workspace. Relays the sheaf
     service's Publish. Five of its answers reach the caller as the same codes with the same meaning,
@@ -120,6 +128,28 @@ class WorkbenchStub:
     Locate: _grpc.UnaryUnaryMultiCallable[_literature_pb2.LocateRequest, _literature_pb2.LocateResponse]
     """Locate a citation's quote within a representation: markdown offsets, a PDF region, or
     not-located (a first-class outcome, distinct from a NOT_FOUND doc_id).
+    """
+    ListProjectFamilies: _grpc.UnaryUnaryMultiCallable[_sample_metadata_pb2.ListProjectFamiliesRequest, _sample_metadata_pb2.ListProjectFamiliesResponse]
+    """The families of a Project's dataset, each with its members, for the Project's family list
+    (docs/design/project-families.md). Relays the sample metadata service's ListProjectFamilies
+    once the caller is found to be a member of the request's Project; the request and the answer
+    are that rpc's own. Three answers reach the caller under their own codes, and every other
+    failure is masked as INTERNAL:
+      NOT_FOUND: the Project is outside the caller's membership, or the registry holds no dataset
+        for it, in one wording for both. A Project id that the service would refuse is outside
+        every caller's membership, so the request message carries no rule for it.
+      FAILED_PRECONDITION: a fault in the registry's records, or a Project beyond a bound of the
+        listing. The message is the service's, which names the record at fault by the registry's
+        id, or the bound, and repeats no value of a record.
+      UNAVAILABLE: the registry gave no usable answer; asking again later may succeed.
+    """
+    DescribeProjectFamily: _grpc.UnaryUnaryMultiCallable[_sample_metadata_pb2.DescribeProjectFamilyRequest, _sample_metadata_pb2.DescribeProjectFamilyResponse]
+    """One family's clinical record, fetched when its row in the family list is opened. Relays the
+    sample metadata service's DescribeProjectFamily under the membership check of
+    ListProjectFamilies, and answers with the same three codes; NOT_FOUND is also a family that
+    the Project's dataset does not hold. A fourth answer reaches the caller under its own code:
+      INVALID_ARGUMENT: the request breaks the rule that the request message carries, by naming
+        the family by an id that is not path-safe.
     """
 
 @_typing.type_check_only
@@ -174,6 +204,13 @@ class WorkbenchAsyncStub(WorkbenchStub):
     not hold or a stored document it cannot parse, reaches the caller as DATA_LOSS, which it must not
     retry. Every other upstream failure is masked as INTERNAL.
     """
+    ListWorkspacePacks: _aio.UnaryUnaryMultiCallable[_workbench_pb2_1.ListWorkspacePacksRequest, _sheaf_pb2.ListPacksResponse]  # type: ignore[assignment]
+    """The size of every pack the Analysis's ref document lists. Relays the sheaf service's ListPacks.
+    The bytes of a pack are not an rpc's: the browser downloads each from the BFF's pack route, by
+    the Analysis's id and the pack's. The service's DATA_LOSS, a listed pack the store does not hold
+    or a stored document it cannot parse, reaches the caller as DATA_LOSS, which it must not retry.
+    Every other upstream failure is masked as INTERNAL.
+    """
     PublishWorkspace: _aio.UnaryUnaryMultiCallable[_workbench_pb2_1.PublishWorkspaceRequest, _sheaf_pb2.PublishResponse]  # type: ignore[assignment]
     """Publish a commit the browser built on a revision of the Analysis's workspace. Relays the sheaf
     service's Publish. Five of its answers reach the caller as the same codes with the same meaning,
@@ -199,6 +236,28 @@ class WorkbenchAsyncStub(WorkbenchStub):
     Locate: _aio.UnaryUnaryMultiCallable[_literature_pb2.LocateRequest, _literature_pb2.LocateResponse]  # type: ignore[assignment]
     """Locate a citation's quote within a representation: markdown offsets, a PDF region, or
     not-located (a first-class outcome, distinct from a NOT_FOUND doc_id).
+    """
+    ListProjectFamilies: _aio.UnaryUnaryMultiCallable[_sample_metadata_pb2.ListProjectFamiliesRequest, _sample_metadata_pb2.ListProjectFamiliesResponse]  # type: ignore[assignment]
+    """The families of a Project's dataset, each with its members, for the Project's family list
+    (docs/design/project-families.md). Relays the sample metadata service's ListProjectFamilies
+    once the caller is found to be a member of the request's Project; the request and the answer
+    are that rpc's own. Three answers reach the caller under their own codes, and every other
+    failure is masked as INTERNAL:
+      NOT_FOUND: the Project is outside the caller's membership, or the registry holds no dataset
+        for it, in one wording for both. A Project id that the service would refuse is outside
+        every caller's membership, so the request message carries no rule for it.
+      FAILED_PRECONDITION: a fault in the registry's records, or a Project beyond a bound of the
+        listing. The message is the service's, which names the record at fault by the registry's
+        id, or the bound, and repeats no value of a record.
+      UNAVAILABLE: the registry gave no usable answer; asking again later may succeed.
+    """
+    DescribeProjectFamily: _aio.UnaryUnaryMultiCallable[_sample_metadata_pb2.DescribeProjectFamilyRequest, _sample_metadata_pb2.DescribeProjectFamilyResponse]  # type: ignore[assignment]
+    """One family's clinical record, fetched when its row in the family list is opened. Relays the
+    sample metadata service's DescribeProjectFamily under the membership check of
+    ListProjectFamilies, and answers with the same three codes; NOT_FOUND is also a family that
+    the Project's dataset does not hold. A fourth answer reaches the caller under its own code:
+      INVALID_ARGUMENT: the request breaks the rule that the request message carries, by naming
+        the family by an id that is not path-safe.
     """
 
 class WorkbenchServicer(metaclass=_abc_1.ABCMeta):
@@ -306,6 +365,19 @@ class WorkbenchServicer(metaclass=_abc_1.ABCMeta):
         """
 
     @_abc_1.abstractmethod
+    def ListWorkspacePacks(
+        self,
+        request: _workbench_pb2_1.ListWorkspacePacksRequest,
+        context: _ServicerContext,
+    ) -> _typing.Union[_sheaf_pb2.ListPacksResponse, _abc.Awaitable[_sheaf_pb2.ListPacksResponse]]:
+        """The size of every pack the Analysis's ref document lists. Relays the sheaf service's ListPacks.
+        The bytes of a pack are not an rpc's: the browser downloads each from the BFF's pack route, by
+        the Analysis's id and the pack's. The service's DATA_LOSS, a listed pack the store does not hold
+        or a stored document it cannot parse, reaches the caller as DATA_LOSS, which it must not retry.
+        Every other upstream failure is masked as INTERNAL.
+        """
+
+    @_abc_1.abstractmethod
     def PublishWorkspace(
         self,
         request: _workbench_pb2_1.PublishWorkspaceRequest,
@@ -347,6 +419,40 @@ class WorkbenchServicer(metaclass=_abc_1.ABCMeta):
     ) -> _typing.Union[_literature_pb2.LocateResponse, _abc.Awaitable[_literature_pb2.LocateResponse]]:
         """Locate a citation's quote within a representation: markdown offsets, a PDF region, or
         not-located (a first-class outcome, distinct from a NOT_FOUND doc_id).
+        """
+
+    @_abc_1.abstractmethod
+    def ListProjectFamilies(
+        self,
+        request: _sample_metadata_pb2.ListProjectFamiliesRequest,
+        context: _ServicerContext,
+    ) -> _typing.Union[_sample_metadata_pb2.ListProjectFamiliesResponse, _abc.Awaitable[_sample_metadata_pb2.ListProjectFamiliesResponse]]:
+        """The families of a Project's dataset, each with its members, for the Project's family list
+        (docs/design/project-families.md). Relays the sample metadata service's ListProjectFamilies
+        once the caller is found to be a member of the request's Project; the request and the answer
+        are that rpc's own. Three answers reach the caller under their own codes, and every other
+        failure is masked as INTERNAL:
+          NOT_FOUND: the Project is outside the caller's membership, or the registry holds no dataset
+            for it, in one wording for both. A Project id that the service would refuse is outside
+            every caller's membership, so the request message carries no rule for it.
+          FAILED_PRECONDITION: a fault in the registry's records, or a Project beyond a bound of the
+            listing. The message is the service's, which names the record at fault by the registry's
+            id, or the bound, and repeats no value of a record.
+          UNAVAILABLE: the registry gave no usable answer; asking again later may succeed.
+        """
+
+    @_abc_1.abstractmethod
+    def DescribeProjectFamily(
+        self,
+        request: _sample_metadata_pb2.DescribeProjectFamilyRequest,
+        context: _ServicerContext,
+    ) -> _typing.Union[_sample_metadata_pb2.DescribeProjectFamilyResponse, _abc.Awaitable[_sample_metadata_pb2.DescribeProjectFamilyResponse]]:
+        """One family's clinical record, fetched when its row in the family list is opened. Relays the
+        sample metadata service's DescribeProjectFamily under the membership check of
+        ListProjectFamilies, and answers with the same three codes; NOT_FOUND is also a family that
+        the Project's dataset does not hold. A fourth answer reaches the caller under its own code:
+          INVALID_ARGUMENT: the request breaks the rule that the request message carries, by naming
+            the family by an id that is not path-safe.
         """
 
 def add_WorkbenchServicer_to_server(servicer: WorkbenchServicer, server: _typing.Union[_grpc.Server, _aio.Server]) -> None: ...

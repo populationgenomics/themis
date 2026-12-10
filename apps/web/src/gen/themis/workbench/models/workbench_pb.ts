@@ -21,7 +21,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file themis/workbench/models/workbench.proto.
  */
 export const file_themis_workbench_models_workbench: GenFile = /*@__PURE__*/
-  fileDesc("Cid0aGVtaXMvd29ya2JlbmNoL21vZGVscy93b3JrYmVuY2gucHJvdG8SIXRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaCIZCglOYXJyYXRpb24SDAoEdGV4dBgBIAEoCSIuCgpUb29sUmVzdWx0Eg4KBm91dHB1dBgBIAEoCRIQCghpc19lcnJvchgCIAEoCCJXCghEaWZmTGluZRI9CgRraW5kGAEgASgOMi8udGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLkRpZmZMaW5lS2luZBIMCgR0ZXh0GAIgASgJIvYBCghUb29sQ2FsbBIMCgRuYW1lGAEgASgJEg4KBmludGVudBgCIAEoCRIPCgdjb21tYW5kGAMgASgJEj0KBnJlc3VsdBgEIAEoCzItLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5Ub29sUmVzdWx0EkEKCGxhbmd1YWdlGAUgASgOMi8udGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLlRvb2xMYW5ndWFnZRI5CgRkaWZmGAYgAygLMisudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLkRpZmZMaW5lIlcKB1JlZnVzYWwSFQoIY2F0ZWdvcnkYASABKAlIAIgBARIYCgtleHBsYW5hdGlvbhgCIAEoCUgBiAEBQgsKCV9jYXRlZ29yeUIOCgxfZXhwbGFuYXRpb24iogEKCFN1YkFnZW50EhEKCXRocmVhZF9pZBgBIAEoCRJBCgZzdGF0dXMYAiABKA4yMS50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guU3ViQWdlbnRTdGF0dXMSEwoGcHJvbXB0GAMgASgJSACIAQESFAoHc3VtbWFyeRgEIAEoCUgBiAEBQgkKB19wcm9tcHRCCgoIX3N1bW1hcnkingMKEUNvbnZlcnNhdGlvbkV2ZW50EgoKAmlkGAEgASgJEi8KC29jY3VycmVkX2F0GAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBJBCglhc3Npc3RhbnQYAiABKAsyLC50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guTmFycmF0aW9uSAASPAoEdXNlchgDIAEoCzIsLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5OYXJyYXRpb25IABI7CgR0b29sGAQgASgLMisudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLlRvb2xDYWxsSAASQAoJc3ViX2FnZW50GAYgASgLMisudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLlN1YkFnZW50SAASPQoHcmVmdXNhbBgHIAEoCzIqLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5SZWZ1c2FsSABCDQoEa2luZBIFukgCCAEiIQoHUHJvamVjdBIKCgJpZBgBIAEoCUoECAIQA1IEbmFtZSKkAwobVmFyaWFudENsYXNzaWZpY2F0aW9uSW5wdXRzEn4KCnRyYW5zY3JpcHQYASABKAlCarpIZ7oBXwoUdHJhbnNjcmlwdC5ub25fYmxhbmsSMnRyYW5zY3JpcHQgbXVzdCBjb250YWluIGEgbm9uLXdoaXRlc3BhY2UgY2hhcmFjdGVyGhN0aGlzLm1hdGNoZXMoJ1xcUycpcgMY/wEScgoGaGd2c19jGAIgASgJQmK6SF+6AVcKEGhndnNfYy5ub25fYmxhbmsSLmhndnNfYyBtdXN0IGNvbnRhaW4gYSBub24td2hpdGVzcGFjZSBjaGFyYWN0ZXIaE3RoaXMubWF0Y2hlcygnXFxTJylyAxj/ARKQAQoQY2xpbmljYWxfY29udGV4dBgDIAEoCUJ2ukhzugFrChpjbGluaWNhbF9jb250ZXh0Lm5vbl9ibGFuaxI4Y2xpbmljYWxfY29udGV4dCBtdXN0IGNvbnRhaW4gYSBub24td2hpdGVzcGFjZSBjaGFyYWN0ZXIaE3RoaXMubWF0Y2hlcygnXFxTJylyAxiQTiKEAQoORnJlZUZvcm1JbnB1dHMScgoGcHJvbXB0GAEgASgJQmK6SF+6AVcKEHByb21wdC5ub25fYmxhbmsSLnByb21wdCBtdXN0IGNvbnRhaW4gYSBub24td2hpdGVzcGFjZSBjaGFyYWN0ZXIaE3RoaXMubWF0Y2hlcygnXFxTJylyAxiQTiLNAQoOQW5hbHlzaXNJbnB1dHMSYAoWdmFyaWFudF9jbGFzc2lmaWNhdGlvbhgBIAEoCzI+LnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5WYXJpYW50Q2xhc3NpZmljYXRpb25JbnB1dHNIABJGCglmcmVlX2Zvcm0YAiABKAsyMS50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guRnJlZUZvcm1JbnB1dHNIAEIRCghzY2VuYXJpbxIFukgCCAEixwEKCEFuYWx5c2lzEgoKAmlkGAEgASgJEhIKCnNlc3Npb25faWQYAiABKAkSEgoKcHJvamVjdF9pZBgDIAEoCRIuCgpjcmVhdGVkX2F0GAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBJJCgZpbnB1dHMYBiABKAsyMS50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guQW5hbHlzaXNJbnB1dHNCBrpIA8gBAUoECAQQBVIGcHJvbXB0Io0BChVDcmVhdGVBbmFseXNpc1JlcXVlc3QSGwoKcHJvamVjdF9pZBgCIAEoCUIHukgEcgIQARJJCgZpbnB1dHMYAyABKAsyMS50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guQW5hbHlzaXNJbnB1dHNCBrpIA8gBAUoECAEQAlIGcHJvbXB0IiQKFkNyZWF0ZUFuYWx5c2lzUmVzcG9uc2USCgoCaWQYASABKAkiMgoTTGlzdEFuYWx5c2VzUmVxdWVzdBIbCgpwcm9qZWN0X2lkGAEgASgJQge6SARyAhABIlUKFExpc3RBbmFseXNlc1Jlc3BvbnNlEj0KCGFuYWx5c2VzGAEgAygLMisudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLkFuYWx5c2lzIhUKE0xpc3RQcm9qZWN0c1JlcXVlc3QiVAoUTGlzdFByb2plY3RzUmVzcG9uc2USPAoIcHJvamVjdHMYASADKAsyKi50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guUHJvamVjdCIrCgtQb2xsUmVxdWVzdBIcCgthbmFseXNpc19pZBgBIAEoCUIHukgEcgIQASLEAQoMUG9sbFJlc3BvbnNlEkQKBmV2ZW50cxgBIAMoCzI0LnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5Db252ZXJzYXRpb25FdmVudBJOCg13b3Jrc3BhY2VfdGlwGAMgASgLMi8udGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLldvcmtzcGFjZVRpcEIGukgDyAEBSgQIAhADUhh3b3JraW5nX2RvY3VtZW50X3ZlcnNpb24izgEKDFdvcmtzcGFjZVRpcBInCgZjb21taXQYASABKAlCFbpIEnIQMg5eWzAtOWEtZl17NDB9JEgAEisKCW5vX2NvbW1pdBgCIAEoCzIWLmdvb2dsZS5wcm90b2J1Zi5FbXB0eUgAEi0KC3VuYXZhaWxhYmxlGAMgASgLMhYuZ29vZ2xlLnByb3RvYnVmLkVtcHR5SAASKQoHZGFtYWdlZBgEIAEoCzIWLmdvb2dsZS5wcm90b2J1Zi5FbXB0eUgAQg4KBXN0YXRlEgW6SAIIASJJCg1UaHJlYWRSZXF1ZXN0EhwKC2FuYWx5c2lzX2lkGAEgASgJQge6SARyAhABEhoKCXRocmVhZF9pZBgCIAEoCUIHukgEcgIQASJWCg5UaHJlYWRSZXNwb25zZRJECgZldmVudHMYASADKAsyNC50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guQ29udmVyc2F0aW9uRXZlbnQimgEKDFN0ZWVyUmVxdWVzdBIcCgthbmFseXNpc19pZBgBIAEoCUIHukgEcgIQARJsCgR0ZXh0GAIgASgJQl66SFu6AVMKDnRleHQubm9uX2JsYW5rEix0ZXh0IG11c3QgY29udGFpbiBhIG5vbi13aGl0ZXNwYWNlIGNoYXJhY3RlchoTdGhpcy5tYXRjaGVzKCdcXFMnKXIDGJBOIg8KDVN0ZWVyUmVzcG9uc2UiMAoQSW50ZXJydXB0UmVxdWVzdBIcCgthbmFseXNpc19pZBgBIAEoCUIHukgEcgIQASITChFJbnRlcnJ1cHRSZXNwb25zZSI9Cg9Xb3JraW5nRG9jdW1lbnQSGAoHdmVyc2lvbhgBIAEoBUIHukgEGgIoARIQCghtYXJrZG93bhgCIAEoCSJaCg9Eb2N1bWVudFJlcXVlc3QSHAoLYW5hbHlzaXNfaWQYASABKAlCB7pIBHICEAESHQoHdmVyc2lvbhgCIAEoBUIHukgEGgIoAUgAiAEBQgoKCF92ZXJzaW9uIlgKEERvY3VtZW50UmVzcG9uc2USRAoIZG9jdW1lbnQYASABKAsyMi50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guV29ya2luZ0RvY3VtZW50KrIBCgxUb29sTGFuZ3VhZ2USHQoZVE9PTF9MQU5HVUFHRV9VTlNQRUNJRklFRBAAEhgKFFRPT0xfTEFOR1VBR0VfUFlUSE9OEAESFwoTVE9PTF9MQU5HVUFHRV9TSEVMTBACEhoKFlRPT0xfTEFOR1VBR0VfTUFSS0RPV04QAxIWChJUT09MX0xBTkdVQUdFX0pTT04QBBIcChhUT09MX0xBTkdVQUdFX1RZUEVTQ1JJUFQQBSqAAQoMRGlmZkxpbmVLaW5kEh4KGkRJRkZfTElORV9LSU5EX1VOU1BFQ0lGSUVEEAASGgoWRElGRl9MSU5FX0tJTkRfQ09OVEVYVBABEhoKFkRJRkZfTElORV9LSU5EX1JFTU9WRUQQAhIYChRESUZGX0xJTkVfS0lORF9BRERFRBADKqQBCg5TdWJBZ2VudFN0YXR1cxIgChxTVUJfQUdFTlRfU1RBVFVTX1VOU1BFQ0lGSUVEEAASHAoYU1VCX0FHRU5UX1NUQVRVU19SVU5OSU5HEAESGQoVU1VCX0FHRU5UX1NUQVRVU19JRExFEAISGQoVU1VCX0FHRU5UX1NUQVRVU19ET05FEAMSHAoYU1VCX0FHRU5UX1NUQVRVU19SRUZVU0VEEARiBnByb3RvMw", [file_buf_validate_validate, file_google_protobuf_empty, file_google_protobuf_timestamp]);
+  fileDesc("Cid0aGVtaXMvd29ya2JlbmNoL21vZGVscy93b3JrYmVuY2gucHJvdG8SIXRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaCIZCglOYXJyYXRpb24SDAoEdGV4dBgBIAEoCSIuCgpUb29sUmVzdWx0Eg4KBm91dHB1dBgBIAEoCRIQCghpc19lcnJvchgCIAEoCCJXCghEaWZmTGluZRI9CgRraW5kGAEgASgOMi8udGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLkRpZmZMaW5lS2luZBIMCgR0ZXh0GAIgASgJIvYBCghUb29sQ2FsbBIMCgRuYW1lGAEgASgJEg4KBmludGVudBgCIAEoCRIPCgdjb21tYW5kGAMgASgJEj0KBnJlc3VsdBgEIAEoCzItLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5Ub29sUmVzdWx0EkEKCGxhbmd1YWdlGAUgASgOMi8udGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLlRvb2xMYW5ndWFnZRI5CgRkaWZmGAYgAygLMisudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLkRpZmZMaW5lIlcKB1JlZnVzYWwSFQoIY2F0ZWdvcnkYASABKAlIAIgBARIYCgtleHBsYW5hdGlvbhgCIAEoCUgBiAEBQgsKCV9jYXRlZ29yeUIOCgxfZXhwbGFuYXRpb24iogEKCFN1YkFnZW50EhEKCXRocmVhZF9pZBgBIAEoCRJBCgZzdGF0dXMYAiABKA4yMS50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guU3ViQWdlbnRTdGF0dXMSEwoGcHJvbXB0GAMgASgJSACIAQESFAoHc3VtbWFyeRgEIAEoCUgBiAEBQgkKB19wcm9tcHRCCgoIX3N1bW1hcnkingMKEUNvbnZlcnNhdGlvbkV2ZW50EgoKAmlkGAEgASgJEi8KC29jY3VycmVkX2F0GAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBJBCglhc3Npc3RhbnQYAiABKAsyLC50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guTmFycmF0aW9uSAASPAoEdXNlchgDIAEoCzIsLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5OYXJyYXRpb25IABI7CgR0b29sGAQgASgLMisudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLlRvb2xDYWxsSAASQAoJc3ViX2FnZW50GAYgASgLMisudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLlN1YkFnZW50SAASPQoHcmVmdXNhbBgHIAEoCzIqLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5SZWZ1c2FsSABCDQoEa2luZBIFukgCCAEiIQoHUHJvamVjdBIKCgJpZBgBIAEoCUoECAIQA1IEbmFtZSKkAwobVmFyaWFudENsYXNzaWZpY2F0aW9uSW5wdXRzEn4KCnRyYW5zY3JpcHQYASABKAlCarpIZ7oBXwoUdHJhbnNjcmlwdC5ub25fYmxhbmsSMnRyYW5zY3JpcHQgbXVzdCBjb250YWluIGEgbm9uLXdoaXRlc3BhY2UgY2hhcmFjdGVyGhN0aGlzLm1hdGNoZXMoJ1xcUycpcgMY/wEScgoGaGd2c19jGAIgASgJQmK6SF+6AVcKEGhndnNfYy5ub25fYmxhbmsSLmhndnNfYyBtdXN0IGNvbnRhaW4gYSBub24td2hpdGVzcGFjZSBjaGFyYWN0ZXIaE3RoaXMubWF0Y2hlcygnXFxTJylyAxj/ARKQAQoQY2xpbmljYWxfY29udGV4dBgDIAEoCUJ2ukhzugFrChpjbGluaWNhbF9jb250ZXh0Lm5vbl9ibGFuaxI4Y2xpbmljYWxfY29udGV4dCBtdXN0IGNvbnRhaW4gYSBub24td2hpdGVzcGFjZSBjaGFyYWN0ZXIaE3RoaXMubWF0Y2hlcygnXFxTJylyAxiQTiKEAQoORnJlZUZvcm1JbnB1dHMScgoGcHJvbXB0GAEgASgJQmK6SF+6AVcKEHByb21wdC5ub25fYmxhbmsSLnByb21wdCBtdXN0IGNvbnRhaW4gYSBub24td2hpdGVzcGFjZSBjaGFyYWN0ZXIaE3RoaXMubWF0Y2hlcygnXFxTJylyAxiQTiLNAQoOQW5hbHlzaXNJbnB1dHMSYAoWdmFyaWFudF9jbGFzc2lmaWNhdGlvbhgBIAEoCzI+LnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5WYXJpYW50Q2xhc3NpZmljYXRpb25JbnB1dHNIABJGCglmcmVlX2Zvcm0YAiABKAsyMS50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guRnJlZUZvcm1JbnB1dHNIAEIRCghzY2VuYXJpbxIFukgCCAEiugIKCEFuYWx5c2lzEgoKAmlkGAEgASgJEhIKCnNlc3Npb25faWQYAiABKAkSEgoKcHJvamVjdF9pZBgDIAEoCRIuCgpjcmVhdGVkX2F0GAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBJJCgZpbnB1dHMYBiABKAsyMS50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guQW5hbHlzaXNJbnB1dHNCBrpIA8gBARIVCghtb2RlbF9pZBgHIAEoCUgAiAEBEjkKBmVmZm9ydBgIIAEoDjIpLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5FZmZvcnQSEgoKY3JlYXRlZF9ieRgJIAEoCUILCglfbW9kZWxfaWRKBAgEEAVSBnByb21wdCLmAwoVQ3JlYXRlQW5hbHlzaXNSZXF1ZXN0EhsKCnByb2plY3RfaWQYAiABKAlCB7pIBHICEAESSQoGaW5wdXRzGAMgASgLMjEudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLkFuYWx5c2lzSW5wdXRzQga6SAPIAQESQAoKZGF0YV9zY29wZRgFIAEoCzIsLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5EYXRhU2NvcGUSRAoMY2xpbnZhcl9tYXNrGAYgASgLMi4udGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLkNsaW5WYXJNYXNrEn0KCG1vZGVsX2lkGAcgASgJQma6SGO6AVsKEm1vZGVsX2lkLm5vbl9ibGFuaxIwbW9kZWxfaWQgbXVzdCBjb250YWluIGEgbm9uLXdoaXRlc3BhY2UgY2hhcmFjdGVyGhN0aGlzLm1hdGNoZXMoJ1xcUycpcgMY/wFIAIgBARJDCgZlZmZvcnQYCCABKA4yKS50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guRWZmb3J0Qgi6SAWCAQIQAUILCglfbW9kZWxfaWRKBAgBEAJSBnByb21wdCJHCglEYXRhU2NvcGUSOgoKZmFtaWx5X2lkcxgBIAMoCUImukgjkgEgEIACGAEiGXIXMhVeW0EtWmEtejAtOV8tXXsxLDY0fSQipwMKC0NsaW5WYXJNYXNrEloKDnNtYWxsX3ZhcmlhbnRzGAEgAygLMjcudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLkNsaW5WYXJNYXNrLkludGVydmFsQgm6SAaSAQMQgAISXwoTc3RydWN0dXJhbF92YXJpYW50cxgCIAMoCzI3LnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5DbGluVmFyTWFzay5JbnRlcnZhbEIJukgGkgEDEIACGtoBCghJbnRlcnZhbBI7CgpjaHJvbW9zb21lGAEgASgJQie6SCRyIjIgXmNocihbMS05XXwxWzAtOV18MlswLTJdfFh8WXxNKSQSFgoFc3RhcnQYAiABKA1CB7pIBCoCKAESCwoDZW5kGAMgASgNOmy6SGkaZwopY2xpbnZhcl9tYXNrLmludGVydmFsLnN0YXJ0X25vdF9hZnRlcl9lbmQSInN0YXJ0IG11c3Qgbm90IGJlIGdyZWF0ZXIgdGhhbiBlbmQaFnRoaXMuc3RhcnQgPD0gdGhpcy5lbmQiVAoPQ2xpblZhck1hc2tTaXplEh0KFXNtYWxsX3ZhcmlhbnRfZW50cmllcxgBIAEoDRIiChpzdHJ1Y3R1cmFsX3ZhcmlhbnRfZW50cmllcxgCIAEoDSKUAgoWQ3JlYXRlQW5hbHlzaXNSZXNwb25zZRIKCgJpZBgBIAEoCRJACgpkYXRhX3Njb3BlGAQgASgLMiwudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLkRhdGFTY29wZRJNChFjbGludmFyX21hc2tfc2l6ZRgFIAEoCzIyLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5DbGluVmFyTWFza1NpemUSFQoIbW9kZWxfaWQYBiABKAlIAIgBARI5CgZlZmZvcnQYByABKA4yKS50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guRWZmb3J0QgsKCV9tb2RlbF9pZCIyChNMaXN0QW5hbHlzZXNSZXF1ZXN0EhsKCnByb2plY3RfaWQYASABKAlCB7pIBHICEAEiVQoUTGlzdEFuYWx5c2VzUmVzcG9uc2USPQoIYW5hbHlzZXMYASADKAsyKy50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guQW5hbHlzaXMiFQoTTGlzdFByb2plY3RzUmVxdWVzdCJUChRMaXN0UHJvamVjdHNSZXNwb25zZRI8Cghwcm9qZWN0cxgBIAMoCzIqLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5Qcm9qZWN0IisKC1BvbGxSZXF1ZXN0EhwKC2FuYWx5c2lzX2lkGAEgASgJQge6SARyAhABIsQBCgxQb2xsUmVzcG9uc2USRAoGZXZlbnRzGAEgAygLMjQudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLkNvbnZlcnNhdGlvbkV2ZW50Ek4KDXdvcmtzcGFjZV90aXAYAyABKAsyLy50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guV29ya3NwYWNlVGlwQga6SAPIAQFKBAgCEANSGHdvcmtpbmdfZG9jdW1lbnRfdmVyc2lvbiLOAQoMV29ya3NwYWNlVGlwEicKBmNvbW1pdBgBIAEoCUIVukgSchAyDl5bMC05YS1mXXs0MH0kSAASKwoJbm9fY29tbWl0GAIgASgLMhYuZ29vZ2xlLnByb3RvYnVmLkVtcHR5SAASLQoLdW5hdmFpbGFibGUYAyABKAsyFi5nb29nbGUucHJvdG9idWYuRW1wdHlIABIpCgdkYW1hZ2VkGAQgASgLMhYuZ29vZ2xlLnByb3RvYnVmLkVtcHR5SABCDgoFc3RhdGUSBbpIAggBIkkKDVRocmVhZFJlcXVlc3QSHAoLYW5hbHlzaXNfaWQYASABKAlCB7pIBHICEAESGgoJdGhyZWFkX2lkGAIgASgJQge6SARyAhABIlYKDlRocmVhZFJlc3BvbnNlEkQKBmV2ZW50cxgBIAMoCzI0LnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5Db252ZXJzYXRpb25FdmVudCKaAQoMU3RlZXJSZXF1ZXN0EhwKC2FuYWx5c2lzX2lkGAEgASgJQge6SARyAhABEmwKBHRleHQYAiABKAlCXrpIW7oBUwoOdGV4dC5ub25fYmxhbmsSLHRleHQgbXVzdCBjb250YWluIGEgbm9uLXdoaXRlc3BhY2UgY2hhcmFjdGVyGhN0aGlzLm1hdGNoZXMoJ1xcUycpcgMYkE4iDwoNU3RlZXJSZXNwb25zZSIwChBJbnRlcnJ1cHRSZXF1ZXN0EhwKC2FuYWx5c2lzX2lkGAEgASgJQge6SARyAhABIhMKEUludGVycnVwdFJlc3BvbnNlIj0KD1dvcmtpbmdEb2N1bWVudBIYCgd2ZXJzaW9uGAEgASgFQge6SAQaAigBEhAKCG1hcmtkb3duGAIgASgJIloKD0RvY3VtZW50UmVxdWVzdBIcCgthbmFseXNpc19pZBgBIAEoCUIHukgEcgIQARIdCgd2ZXJzaW9uGAIgASgFQge6SAQaAigBSACIAQFCCgoIX3ZlcnNpb24iWAoQRG9jdW1lbnRSZXNwb25zZRJECghkb2N1bWVudBgBIAEoCzIyLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5Xb3JraW5nRG9jdW1lbnQqsgEKDFRvb2xMYW5ndWFnZRIdChlUT09MX0xBTkdVQUdFX1VOU1BFQ0lGSUVEEAASGAoUVE9PTF9MQU5HVUFHRV9QWVRIT04QARIXChNUT09MX0xBTkdVQUdFX1NIRUxMEAISGgoWVE9PTF9MQU5HVUFHRV9NQVJLRE9XThADEhYKElRPT0xfTEFOR1VBR0VfSlNPThAEEhwKGFRPT0xfTEFOR1VBR0VfVFlQRVNDUklQVBAFKoABCgxEaWZmTGluZUtpbmQSHgoaRElGRl9MSU5FX0tJTkRfVU5TUEVDSUZJRUQQABIaChZESUZGX0xJTkVfS0lORF9DT05URVhUEAESGgoWRElGRl9MSU5FX0tJTkRfUkVNT1ZFRBACEhgKFERJRkZfTElORV9LSU5EX0FEREVEEAMqpAEKDlN1YkFnZW50U3RhdHVzEiAKHFNVQl9BR0VOVF9TVEFUVVNfVU5TUEVDSUZJRUQQABIcChhTVUJfQUdFTlRfU1RBVFVTX1JVTk5JTkcQARIZChVTVUJfQUdFTlRfU1RBVFVTX0lETEUQAhIZChVTVUJfQUdFTlRfU1RBVFVTX0RPTkUQAxIcChhTVUJfQUdFTlRfU1RBVFVTX1JFRlVTRUQQBCp2CgZFZmZvcnQSFgoSRUZGT1JUX1VOU1BFQ0lGSUVEEAASDgoKRUZGT1JUX0xPVxABEhEKDUVGRk9SVF9NRURJVU0QAhIPCgtFRkZPUlRfSElHSBADEhAKDEVGRk9SVF9YSElHSBAEEg4KCkVGRk9SVF9NQVgQBWIGcHJvdG8z", [file_buf_validate_validate, file_google_protobuf_empty, file_google_protobuf_timestamp]);
 
 /**
  * An agent (coordinator or sub-agent) narration turn, or a user kickoff/steer turn: a GitHub-flavoured
@@ -421,6 +421,35 @@ export type Analysis = Message<"themis.workbench.models.workbench.Analysis"> & {
    * @generated from field: themis.workbench.models.workbench.AnalysisInputs inputs = 6;
    */
   inputs?: AnalysisInputs | undefined;
+
+  /**
+   * The model the Analysis's session runs on, by the provider's id, as the provider's record of
+   * the session states it at creation. Unset for an Analysis created before this was stored, and
+   * for a run the platform does not hold. A label for people: nothing is looked up by it. Read by
+   * the Project page's list, which shows it with the Analysis.
+   *
+   * @generated from field: optional string model_id = 7;
+   */
+  modelId?: string | undefined;
+
+  /**
+   * The effort level the session runs at, read from the same record. EFFORT_UNSPECIFIED where
+   * `model_id` is unset, where the provider's record states no level, and where it states a level
+   * this contract does not name. Read by the Project page's list, which shows it beside the
+   * model.
+   *
+   * @generated from field: themis.workbench.models.workbench.Effort effort = 8;
+   */
+  effort: Effort;
+
+  /**
+   * The email address of the account that created the Analysis, as the web tier verified it from
+   * the creator's sign-in. Every member of the Analysis's Project reads it. Read by the Project
+   * page's list, which shows it with the Analysis and narrows to a reader's own Analyses by it.
+   *
+   * @generated from field: string created_by = 9;
+   */
+  createdBy: string;
 };
 
 /**
@@ -447,6 +476,48 @@ export type CreateAnalysisRequest = Message<"themis.workbench.models.workbench.C
    * @generated from field: themis.workbench.models.workbench.AnalysisInputs inputs = 3;
    */
   inputs?: AnalysisInputs | undefined;
+
+  /**
+   * The Analysis's data scope (docs/design/access-control.md, "The data scope of an Analysis").
+   * Unset, the Analysis gets its scenario's default. A deployment that cannot apply a data scope
+   * refuses a request that states one, as INVALID_ARGUMENT.
+   *
+   * @generated from field: themis.workbench.models.workbench.DataScope data_scope = 5;
+   */
+  dataScope?: DataScope | undefined;
+
+  /**
+   * The Analysis's ClinVar mask (docs/design/sandbox-rpc-exposure.md, "The ClinVar mask"). Unset,
+   * the Analysis gets the empty mask. A deployment that cannot apply a mask refuses a request that
+   * states a non-empty one, as INVALID_ARGUMENT.
+   *
+   * @generated from field: themis.workbench.models.workbench.ClinVarMask clinvar_mask = 6;
+   */
+  clinvarMask?: ClinVarMask | undefined;
+
+  /**
+   * The model the Analysis runs on, by the provider's id: one of the models the deployment
+   * offers. Unset, the Analysis runs on the deployment's default model. An id the deployment
+   * does not offer is INVALID_ARGUMENT, and so is one the provider refuses, with the provider's
+   * reason. The ids a deployment offers are the ids the provider reports for a session, so a
+   * choice the deployment honours comes back in the reply as the id the request stated. Where
+   * set it is non-blank and at most 255 characters; the deployment's list is the only other
+   * rule. A deployment that cannot apply a choice of model or effort refuses a request that
+   * states this field or `effort`, as INVALID_ARGUMENT.
+   *
+   * @generated from field: optional string model_id = 7;
+   */
+  modelId?: string | undefined;
+
+  /**
+   * The effort level the Analysis runs at. EFFORT_UNSPECIFIED, it runs at the level the
+   * deployment's agent declares. Stated without `model_id`, the level applies to the default
+   * model. A level the provider refuses for the model is INVALID_ARGUMENT with the provider's
+   * reason: this contract holds no table of which model takes which level.
+   *
+   * @generated from field: themis.workbench.models.workbench.Effort effort = 8;
+   */
+  effort: Effort;
 };
 
 /**
@@ -457,7 +528,142 @@ export const CreateAnalysisRequestSchema: GenMessage<CreateAnalysisRequest> = /*
   messageDesc(file_themis_workbench_models_workbench, 12);
 
 /**
- * The create reply: the minted analysis id, which the client puts in the URL.
+ * A data scope as a create request states it and as its reply echoes it: the families the agent
+ * may read, by the ids the site's sample registry assigns them, and nothing else in the Project.
+ * Checked for shape only, never against the registry: an id that names no family in the Project's
+ * dataset grants nothing.
+ *
+ * @generated from message themis.workbench.models.workbench.DataScope
+ */
+export type DataScope = Message<"themis.workbench.models.workbench.DataScope"> & {
+  /**
+   * At most 256 ids, each listed once. An empty list is a scope too: the agent then reads nothing
+   * from the registry, which is no family's records and no file. Each id is path-safe: 1 to 64
+   * characters of `[A-Za-z0-9_-]`. A family's files reach the agent under a directory named by the
+   * family's id, so an id that is not path-safe can never be served, and stating one is the
+   * client's error at creation.
+   *
+   * @generated from field: repeated string family_ids = 1;
+   */
+  familyIds: string[];
+};
+
+/**
+ * Describes the message themis.workbench.models.workbench.DataScope.
+ * Use `create(DataScopeSchema)` to create a new message.
+ */
+export const DataScopeSchema: GenMessage<DataScope> = /*@__PURE__*/
+  messageDesc(file_themis_workbench_models_workbench, 13);
+
+/**
+ * A ClinVar mask as a create request states it: the positions on the GRCh38 reference genome at
+ * which the evidence services hide what ClinVar records from the Analysis's agent
+ * (docs/design/sandbox-rpc-exposure.md, "The ClinVar mask"). Checked for shape only, and nothing
+ * is looked up: an entry that lies beyond the end of its chromosome hides nothing.
+ *
+ * @generated from message themis.workbench.models.workbench.ClinVarMask
+ */
+export type ClinVarMask = Message<"themis.workbench.models.workbench.ClinVarMask"> & {
+  /**
+   * At most 256 entries. Each is one allele as a VCF file writes it: `start` is the allele's
+   * position and `end` the last base of its reference allele. An entry hides the sequence alleles
+   * that ClinVar records at its bases, and no structural record.
+   *
+   * @generated from field: repeated themis.workbench.models.workbench.ClinVarMask.Interval small_variants = 1;
+   */
+  smallVariants: ClinVarMask_Interval[];
+
+  /**
+   * At most 256 entries, each a stretch of any length. An entry hides the structural records that
+   * overlap it, and no sequence allele.
+   *
+   * @generated from field: repeated themis.workbench.models.workbench.ClinVarMask.Interval structural_variants = 2;
+   */
+  structuralVariants: ClinVarMask_Interval[];
+};
+
+/**
+ * Describes the message themis.workbench.models.workbench.ClinVarMask.
+ * Use `create(ClinVarMaskSchema)` to create a new message.
+ */
+export const ClinVarMaskSchema: GenMessage<ClinVarMask> = /*@__PURE__*/
+  messageDesc(file_themis_workbench_models_workbench, 14);
+
+/**
+ * A stretch of one chromosome, counted from 1 with both ends included.
+ *
+ * @generated from message themis.workbench.models.workbench.ClinVarMask.Interval
+ */
+export type ClinVarMask_Interval = Message<"themis.workbench.models.workbench.ClinVarMask.Interval"> & {
+  /**
+   * The chromosome by its GRCh38 name: `chr1` to `chr22`, `chrX`, `chrY` or `chrM`.
+   *
+   * @generated from field: string chromosome = 1;
+   */
+  chromosome: string;
+
+  /**
+   * The first base of the stretch.
+   *
+   * @generated from field: uint32 start = 2;
+   */
+  start: number;
+
+  /**
+   * The last base of the stretch.
+   *
+   * @generated from field: uint32 end = 3;
+   */
+  end: number;
+};
+
+/**
+ * Describes the message themis.workbench.models.workbench.ClinVarMask.Interval.
+ * Use `create(ClinVarMask_IntervalSchema)` to create a new message.
+ */
+export const ClinVarMask_IntervalSchema: GenMessage<ClinVarMask_Interval> = /*@__PURE__*/
+  messageDesc(file_themis_workbench_models_workbench, 14, 0);
+
+/**
+ * How many entries each list of a stored ClinVar mask holds. A reply carries the sizes and none of
+ * the entries.
+ *
+ * @generated from message themis.workbench.models.workbench.ClinVarMaskSize
+ */
+export type ClinVarMaskSize = Message<"themis.workbench.models.workbench.ClinVarMaskSize"> & {
+  /**
+   * @generated from field: uint32 small_variant_entries = 1;
+   */
+  smallVariantEntries: number;
+
+  /**
+   * @generated from field: uint32 structural_variant_entries = 2;
+   */
+  structuralVariantEntries: number;
+};
+
+/**
+ * Describes the message themis.workbench.models.workbench.ClinVarMaskSize.
+ * Use `create(ClinVarMaskSizeSchema)` to create a new message.
+ */
+export const ClinVarMaskSizeSchema: GenMessage<ClinVarMaskSize> = /*@__PURE__*/
+  messageDesc(file_themis_workbench_models_workbench, 15);
+
+/**
+ * The create reply: the minted analysis id, which the client puts in the URL, and what the
+ * deployment stored with the new Analysis's session: its data scope, and the size of its ClinVar
+ * mask. Each is stated explicitly, also where it is empty, as a session states it
+ * (themis.rpc.auth.SessionContext).
+ *
+ * A deployment that stores the data scope sets `data_scope`, which lists no family for the empty
+ * scope, and one that stores the ClinVar mask sets `clinvar_mask_size`, which is 0 and 0 for the
+ * empty mask. A reply without `data_scope`, or without `clinvar_mask_size`, comes from a
+ * deployment that did not store the attribute. A deployment built before the request had the
+ * field drops the field without an error, so a caller that set the field compares the reply with
+ * its request (docs/design/sandbox-rpc-exposure.md, "The ClinVar mask").
+ *
+ * The reply also states the model and the effort level the session runs on, as the deployment
+ * records them on the Analysis (`model_id`, `effort`).
  *
  * @generated from message themis.workbench.models.workbench.CreateAnalysisResponse
  */
@@ -466,6 +672,40 @@ export type CreateAnalysisResponse = Message<"themis.workbench.models.workbench.
    * @generated from field: string id = 1;
    */
   id: string;
+
+  /**
+   * The Analysis's data scope: the request's, or the scenario's default where the request stated
+   * none.
+   *
+   * @generated from field: themis.workbench.models.workbench.DataScope data_scope = 4;
+   */
+  dataScope?: DataScope | undefined;
+
+  /**
+   * The size of the Analysis's ClinVar mask: the request's, or the empty mask's where the request
+   * stated none.
+   *
+   * @generated from field: themis.workbench.models.workbench.ClinVarMaskSize clinvar_mask_size = 5;
+   */
+  clinvarMaskSize?: ClinVarMaskSize | undefined;
+
+  /**
+   * The model the Analysis's session runs on, as Analysis.model_id states it. A reply without
+   * `model_id` comes from a deployment that records neither the model nor the effort level, and
+   * a deployment built before the request had the two fields drops them without an error, so a
+   * caller that named a model or a level compares the reply with its request.
+   *
+   * @generated from field: optional string model_id = 6;
+   */
+  modelId?: string | undefined;
+
+  /**
+   * The effort level the Analysis's session runs at, as Analysis.effort states it.
+   * EFFORT_UNSPECIFIED in a reply without `model_id`.
+   *
+   * @generated from field: themis.workbench.models.workbench.Effort effort = 7;
+   */
+  effort: Effort;
 };
 
 /**
@@ -473,7 +713,7 @@ export type CreateAnalysisResponse = Message<"themis.workbench.models.workbench.
  * Use `create(CreateAnalysisResponseSchema)` to create a new message.
  */
 export const CreateAnalysisResponseSchema: GenMessage<CreateAnalysisResponse> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 13);
+  messageDesc(file_themis_workbench_models_workbench, 16);
 
 /**
  * The Project whose Analyses to list.
@@ -492,7 +732,7 @@ export type ListAnalysesRequest = Message<"themis.workbench.models.workbench.Lis
  * Use `create(ListAnalysesRequestSchema)` to create a new message.
  */
 export const ListAnalysesRequestSchema: GenMessage<ListAnalysesRequest> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 14);
+  messageDesc(file_themis_workbench_models_workbench, 17);
 
 /**
  * The prior Analyses the session browser lists, newest first.
@@ -511,7 +751,7 @@ export type ListAnalysesResponse = Message<"themis.workbench.models.workbench.Li
  * Use `create(ListAnalysesResponseSchema)` to create a new message.
  */
 export const ListAnalysesResponseSchema: GenMessage<ListAnalysesResponse> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 15);
+  messageDesc(file_themis_workbench_models_workbench, 18);
 
 /**
  * The request for the caller's Projects. Empty: the caller is the verified identity on the request,
@@ -527,7 +767,7 @@ export type ListProjectsRequest = Message<"themis.workbench.models.workbench.Lis
  * Use `create(ListProjectsRequestSchema)` to create a new message.
  */
 export const ListProjectsRequestSchema: GenMessage<ListProjectsRequest> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 16);
+  messageDesc(file_themis_workbench_models_workbench, 19);
 
 /**
  * The Projects the user belongs to — the app-bar's Project selector.
@@ -546,7 +786,7 @@ export type ListProjectsResponse = Message<"themis.workbench.models.workbench.Li
  * Use `create(ListProjectsResponseSchema)` to create a new message.
  */
 export const ListProjectsResponseSchema: GenMessage<ListProjectsResponse> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 17);
+  messageDesc(file_themis_workbench_models_workbench, 20);
 
 /**
  * The Analysis to poll.
@@ -565,7 +805,7 @@ export type PollRequest = Message<"themis.workbench.models.workbench.PollRequest
  * Use `create(PollRequestSchema)` to create a new message.
  */
 export const PollRequestSchema: GenMessage<PollRequest> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 18);
+  messageDesc(file_themis_workbench_models_workbench, 21);
 
 /**
  * One poll tick. `events` is the whole projected stream every tick: replace by id, never append.
@@ -593,7 +833,7 @@ export type PollResponse = Message<"themis.workbench.models.workbench.PollRespon
  * Use `create(PollResponseSchema)` to create a new message.
  */
 export const PollResponseSchema: GenMessage<PollResponse> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 19);
+  messageDesc(file_themis_workbench_models_workbench, 22);
 
 /**
  * Where a Poll found the workspace's collaborative branch. Exactly one member is set: read the state
@@ -649,7 +889,7 @@ export type WorkspaceTip = Message<"themis.workbench.models.workbench.WorkspaceT
  * Use `create(WorkspaceTipSchema)` to create a new message.
  */
 export const WorkspaceTipSchema: GenMessage<WorkspaceTip> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 20);
+  messageDesc(file_themis_workbench_models_workbench, 23);
 
 /**
  * The spawned thread whose own conversation to fetch. No field names a session: it is read off the
@@ -675,7 +915,7 @@ export type ThreadRequest = Message<"themis.workbench.models.workbench.ThreadReq
  * Use `create(ThreadRequestSchema)` to create a new message.
  */
 export const ThreadRequestSchema: GenMessage<ThreadRequest> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 21);
+  messageDesc(file_themis_workbench_models_workbench, 24);
 
 /**
  * A spawned thread's own stream, in the same projection the coordinator's is in: the coordinator's
@@ -697,7 +937,7 @@ export type ThreadResponse = Message<"themis.workbench.models.workbench.ThreadRe
  * Use `create(ThreadResponseSchema)` to create a new message.
  */
 export const ThreadResponseSchema: GenMessage<ThreadResponse> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 22);
+  messageDesc(file_themis_workbench_models_workbench, 25);
 
 /**
  * A curator turn appended to a running Analysis — an answer, a correction, a constraint the run must
@@ -724,7 +964,7 @@ export type SteerRequest = Message<"themis.workbench.models.workbench.SteerReque
  * Use `create(SteerRequestSchema)` to create a new message.
  */
 export const SteerRequestSchema: GenMessage<SteerRequest> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 23);
+  messageDesc(file_themis_workbench_models_workbench, 26);
 
 /**
  * The steer reply. Empty: the turn is accepted, and the poll is what surfaces it and whatever the
@@ -740,7 +980,7 @@ export type SteerResponse = Message<"themis.workbench.models.workbench.SteerResp
  * Use `create(SteerResponseSchema)` to create a new message.
  */
 export const SteerResponseSchema: GenMessage<SteerResponse> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 24);
+  messageDesc(file_themis_workbench_models_workbench, 27);
 
 /**
  * Halt the Analysis's current step: the run stops what it is doing and goes idle, ready for the
@@ -761,7 +1001,7 @@ export type InterruptRequest = Message<"themis.workbench.models.workbench.Interr
  * Use `create(InterruptRequestSchema)` to create a new message.
  */
 export const InterruptRequestSchema: GenMessage<InterruptRequest> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 25);
+  messageDesc(file_themis_workbench_models_workbench, 28);
 
 /**
  * The interrupt reply. Empty: the poll is what surfaces the halted step.
@@ -776,7 +1016,7 @@ export type InterruptResponse = Message<"themis.workbench.models.workbench.Inter
  * Use `create(InterruptResponseSchema)` to create a new message.
  */
 export const InterruptResponseSchema: GenMessage<InterruptResponse> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 26);
+  messageDesc(file_themis_workbench_models_workbench, 29);
 
 /**
  * A produced working document: its version and markdown body.
@@ -800,7 +1040,7 @@ export type WorkingDocument = Message<"themis.workbench.models.workbench.Working
  * Use `create(WorkingDocumentSchema)` to create a new message.
  */
 export const WorkingDocumentSchema: GenMessage<WorkingDocument> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 27);
+  messageDesc(file_themis_workbench_models_workbench, 30);
 
 /**
  * The working document to fetch. `version` absent asks for the current document; naming a version
@@ -825,7 +1065,7 @@ export type DocumentRequest = Message<"themis.workbench.models.workbench.Documen
  * Use `create(DocumentRequestSchema)` to create a new message.
  */
 export const DocumentRequestSchema: GenMessage<DocumentRequest> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 28);
+  messageDesc(file_themis_workbench_models_workbench, 31);
 
 /**
  * The working document as a produced/not-produced result. `document` unset is the not-produced
@@ -845,7 +1085,7 @@ export type DocumentResponse = Message<"themis.workbench.models.workbench.Docume
  * Use `create(DocumentResponseSchema)` to create a new message.
  */
 export const DocumentResponseSchema: GenMessage<DocumentResponse> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 29);
+  messageDesc(file_themis_workbench_models_workbench, 32);
 
 /**
  * The syntax a tool call's `command` is written in. UNSPECIFIED where that text is not one lexable
@@ -967,4 +1207,48 @@ export enum SubAgentStatus {
  */
 export const SubAgentStatusSchema: GenEnum<SubAgentStatus> = /*@__PURE__*/
   enumDesc(file_themis_workbench_models_workbench, 2);
+
+/**
+ * How much reasoning the model spends on a turn, as one of the provider's five levels.
+ * UNSPECIFIED is no level: each field that holds an Effort says what it means there.
+ *
+ * @generated from enum themis.workbench.models.workbench.Effort
+ */
+export enum Effort {
+  /**
+   * @generated from enum value: EFFORT_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: EFFORT_LOW = 1;
+   */
+  LOW = 1,
+
+  /**
+   * @generated from enum value: EFFORT_MEDIUM = 2;
+   */
+  MEDIUM = 2,
+
+  /**
+   * @generated from enum value: EFFORT_HIGH = 3;
+   */
+  HIGH = 3,
+
+  /**
+   * @generated from enum value: EFFORT_XHIGH = 4;
+   */
+  XHIGH = 4,
+
+  /**
+   * @generated from enum value: EFFORT_MAX = 5;
+   */
+  MAX = 5,
+}
+
+/**
+ * Describes the enum themis.workbench.models.workbench.Effort.
+ */
+export const EffortSchema: GenEnum<Effort> = /*@__PURE__*/
+  enumDesc(file_themis_workbench_models_workbench, 3);
 

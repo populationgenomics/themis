@@ -88,16 +88,20 @@ def test_the_web_tier_naming_no_session_is_refused_as_an_invalid_call(backend: s
         conftest.run(lambda stub: stub.ReadRefDoc(empty_pb2.Empty(), metadata=conftest.WEB), backend)
 
 
-def test_the_web_tier_does_not_fetch_packs(backend: sheaf.LocalBackend) -> None:
-    """The browser downloads packs by signed URL; streaming them through this service is the worker's path alone."""
+def test_the_web_tier_fetches_a_pack_of_the_session_it_names(backend: sheaf.LocalBackend) -> None:
     conftest.seed(backend, {REF: (None, SHA_A)}, packs=[PACK_1])
+    fetched = conftest.run(
+        lambda stub: conftest.fetch(stub, sheaf.pack_id(PACK_1), metadata=conftest.WEB_WITH_SESSION), backend
+    )
+    assert fetched == PACK_1
 
-    def scenario(stub: sheaf_pb2_grpc.SheafStub) -> bytes:
-        request = sheaf_pb2.FetchPackRequest(pack_id=sheaf.pack_id(PACK_1))
-        return b''.join([chunk.content for chunk in stub.FetchPack(request, metadata=conftest.WEB_WITH_SESSION)])
 
-    with pytest.raises(grpc.RpcError, check=conftest.refused(grpc.StatusCode.PERMISSION_DENIED)):
-        conftest.run(scenario, backend)
+def test_the_web_tier_does_not_fetch_a_pack_another_analysis_stored(backend: sheaf.LocalBackend) -> None:
+    sheaf.Store(backend, OTHER_ANALYSIS_ID).put_pack(PACK_2)
+    with pytest.raises(grpc.RpcError, check=conftest.refused(grpc.StatusCode.NOT_FOUND)):
+        conftest.run(
+            lambda stub: conftest.fetch(stub, sheaf.pack_id(PACK_2), metadata=conftest.WEB_WITH_SESSION), backend
+        )
 
 
 def test_the_worker_does_not_sign_pack_urls(backend: sheaf.LocalBackend) -> None:
