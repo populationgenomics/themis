@@ -46,14 +46,24 @@ const WRAPPER_ATTRIBUTE = "data-tooltip";
 const PANEL_ATTRIBUTE = "data-tooltip-panel";
 const HIDDEN_TEXT_ATTRIBUTE = "data-tooltip-text";
 
+/** The top and the bottom edge of a box in viewport coordinates. */
+export interface Edges {
+  top: number;
+  bottom: number;
+}
+
 /** Where a panel of `size` goes against `anchor` in a viewport of `viewport`: centred on the anchor
  *  on the side it prefers, on the other side where the preferred one has no room, and moved in to
- *  keep `MARGIN_PX` from every edge the viewport has room for. */
+ *  keep `MARGIN_PX` from every edge the viewport has room for. `within` is a box the panel is to
+ *  lie between the edges of as well, where a side lets it: a side that has room in the viewport
+ *  and keeps the panel between those edges is taken before one that has room in the viewport
+ *  alone. */
 export function place(
   anchor: Anchor,
   size: { width: number; height: number },
   viewport: { width: number; height: number },
   placement: Placement,
+  within?: Edges,
 ): { left: number; top: number } {
   const centre = (anchor.left + anchor.right) / 2;
   const left = Math.max(
@@ -62,12 +72,22 @@ export function place(
   );
   const above = anchor.top - GAP_PX - size.height;
   const below = anchor.bottom + GAP_PX;
-  const fitsAbove = above >= MARGIN_PX;
-  const fitsBelow = below + size.height <= viewport.height - MARGIN_PX;
-  const preferred = placement === "above" ? fitsAbove : fitsBelow;
-  const other = placement === "above" ? fitsBelow : fitsAbove;
+  const liesBetween = (side: Placement, edges: Edges): boolean =>
+    side === "above" ? above >= edges.top : below + size.height <= edges.bottom;
+  const hasRoom = (side: Placement): boolean =>
+    liesBetween(side, {
+      top: MARGIN_PX,
+      bottom: viewport.height - MARGIN_PX,
+    });
+  const sides: Placement[] =
+    placement === "above" ? ["above", "below"] : ["below", "above"];
   const side =
-    preferred || !other ? placement : placement === "above" ? "below" : "above";
+    sides.find(
+      (one) =>
+        hasRoom(one) && (within === undefined || liesBetween(one, within)),
+    ) ??
+    sides.find(hasRoom) ??
+    placement;
   const top = Math.max(
     MARGIN_PX,
     Math.min(
@@ -88,6 +108,7 @@ export function TooltipPanel({
   id,
   anchor,
   placement = "above",
+  within,
   container,
   children,
   onPointerEnter,
@@ -96,6 +117,9 @@ export function TooltipPanel({
   id: string;
   anchor: Anchor;
   placement?: Placement;
+  /** A box the panel is to lie between the top and the bottom edge of, where a side of its
+   *  anchor lets it (`place`). */
+  within?: Edges;
   /** Where the panel is portalled: the body unless the target sits in an open modal dialog. */
   container?: Element;
   children: ReactNode;
@@ -118,11 +142,12 @@ export function TooltipPanel({
       { width, height },
       { width: clientWidth, height: clientHeight },
       placement,
+      within,
     );
     element.style.left = `${left}px`;
     element.style.top = `${top}px`;
     element.style.visibility = "visible";
-  }, [anchor, placement, children]);
+  }, [anchor, placement, within, children]);
   return createPortal(
     <div
       ref={panel}

@@ -5,6 +5,8 @@ import type {
   ContentPort,
   LiteraturePort,
   ProjectFamiliesPort,
+  ReadsPort,
+  ReferenceGenomePort,
 } from "../ports";
 import * as fixture from "./fixture";
 import * as live from "./live";
@@ -40,6 +42,24 @@ export function createProjectFamilies(
   return selectedBackend(env) === "live"
     ? live.createProjectFamilies(env)
     : fixture.createProjectFamilies();
+}
+
+/** Build a FRESH reads port: the aligned reads of a family's samples. Raw, so `context.ts` is the
+ *  sole caller: it memoizes the port and hands it to `AuthorizedBackend`. */
+export function createReads(env: EnvLike = process.env): ReadsPort {
+  return selectedBackend(env) === "live"
+    ? live.createReads(env)
+    : fixture.createReads();
+}
+
+/** Build a FRESH reference genome port, gated on admission (not Project-scoped). Memoized by
+ *  `context.ts`. */
+export function createReferenceGenome(
+  env: EnvLike = process.env,
+): ReferenceGenomePort {
+  return selectedBackend(env) === "live"
+    ? live.createReferenceGenome(env)
+    : fixture.createReferenceGenome();
 }
 
 /** Build a FRESH content port — the generic GCS-object serving surface (signed-URL 302 live, seeded

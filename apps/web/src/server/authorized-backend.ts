@@ -29,14 +29,17 @@ import type {
   DocumentSeeding,
   ProjectFamiliesPort,
   ProjectMembership,
+  ReadsFile,
+  ReadsPort,
   RunSettings,
   SessionAttributes,
   WorkspaceRepository,
 } from "./ports";
+import type { RangedBytes, RangedRead } from "./ranged-read";
 import { damagedTip, readTip, unavailableTip } from "./workspace";
 
 // The authorization chokepoint (docs/design/workspace-model.md Authorization;
-// docs/design/security.md). Wraps the raw data plane, workspace repository and family port and admits
+// docs/design/security.md). Wraps the raw data plane, workspace repository, family port and reads port and admits
 // every access only for the bound user: create, seed, list and the family reads name a Project the
 // user must belong to, and a point access must clear the analysis's Project-membership check. `userContext` is the sole
 // constructor, so a route never reaches the data plane unscoped.
@@ -49,6 +52,8 @@ export class AuthorizedBackend {
     /** Built on a family method's first call and not before, so a deployment whose configuration
      *  cannot build it fails those methods and no other. */
     private readonly families: () => ProjectFamiliesPort,
+    /** Built on the first read of a sample's reads, as `families` is on its first call. */
+    private readonly reads: () => ReadsPort,
     private readonly membership: ProjectMembership,
     private readonly userEmail: string,
     private readonly pollTipBudgetMs: number,
@@ -92,14 +97,19 @@ export class AuthorizedBackend {
   }
 
   /** Open `files` as a new Analysis that no run drives, in the Project the backend seeds documents
-   *  into, which the user must belong to. Raises on a backend that seeds none, the live one. */
-  async seedDocument(prompt: string, files: DocumentFiles): Promise<Analysis> {
+   *  into, which the user must belong to: a case analysis of the family `familyId` names, or a
+   *  free-form one for null. Raises on a backend that seeds none, the live one. */
+  async seedDocument(
+    prompt: string,
+    files: DocumentFiles,
+    familyId: string | null,
+  ): Promise<Analysis> {
     if (this.documents === null) {
       throw new Error("this backend does not seed documents");
     }
     const { projectId } = this.documents;
     this.requireMemberOf(projectId);
-    return this.documents.seedDocument(projectId, prompt, files);
+    return this.documents.seedDocument(projectId, prompt, files, familyId);
   }
 
   async listAnalyses(projectId: string): Promise<Analysis[]> {
@@ -267,6 +277,36 @@ export class AuthorizedBackend {
   ): Promise<DescribeProjectFamilyResponse> {
     this.requireMemberOf(projectId);
     return this.families().describeProjectFamily(projectId, familyId, signal);
+  }
+
+  /** One file of the aligned reads of a sample of the family an Analysis is about, or a part of it
+   *  (docs/design/access-control.md, "The web tier serves a family's reads to a member of the
+   *  Project"). Authorized as a point read is, on every read. The Project and the family are the
+   *  Analysis's own, so the caller names a sample and nothing else; an Analysis whose scenario names
+   *  no family has no reads, and is answered not-found, as a sample that is not the family's is by
+   *  the port. */
+  async readSampleReads(
+    analysisId: string,
+    sampleId: string,
+    file: ReadsFile,
+    read: RangedRead,
+  ): Promise<RangedBytes> {
+    const analysis = await this.authorizedAnalysis(analysisId);
+    const scenario = analysis.inputs?.scenario;
+    if (scenario?.case !== "caseAnalysis") {
+      throw new ResourceNotFoundError(
+        `analysis ${analysisId} names no family, so it has no reads`,
+      );
+    }
+    return this.reads().readSampleReads(
+      {
+        projectId: analysis.projectId,
+        familyId: scenario.value.familyId,
+        sampleId,
+      },
+      file,
+      read,
+    );
   }
 
   /** Authorize a point access and hand back the row it authorized against: the

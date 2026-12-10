@@ -3,8 +3,10 @@ import {
   AffectedStatus,
   type DescribeProjectFamilyResponse,
   DescribeProjectFamilyResponseSchema,
+  FileSetKind,
   type ListedFamily,
   ListedFamilySchema,
+  type ListedFileSetSchema,
   type ListProjectFamiliesResponse,
   ListProjectFamiliesResponseSchema,
   type MemberSchema,
@@ -19,7 +21,8 @@ import { FIXTURE_PROJECT, SECOND_FIXTURE_PROJECT } from "./access";
 // through, and the second holds none. Every family is described once, and both the listing and the
 // clinical record are read off that description, as the service reads both off one registry. Every
 // family, person, id and note is invented; the ids follow docs/design/project-families.md, whose
-// traced family `f-7` is seeded as it is drawn there.
+// traced family `f-7` is seeded as it is drawn there. The families named `fam-…` are the ones the
+// widget browser's examples of a case analysis are about (docs/runbooks/widget-browser.md).
 
 // The init shape of each message, less the already-built-message form the init type also admits.
 type MemberInit = Extract<
@@ -28,6 +31,10 @@ type MemberInit = Extract<
 >;
 type LabelInit = Extract<
   MessageInitShape<typeof PhenotypeTermLabelSchema>,
+  { $typeName?: undefined }
+>;
+type FileSetInit = Extract<
+  MessageInitShape<typeof ListedFileSetSchema>,
   { $typeName?: undefined }
 >;
 
@@ -40,8 +47,22 @@ export const FIXTURE_FAMILY_COUNT = 1204;
 /** A family whose clinical record breaks a rule of the contract, so describing it is a fault. */
 export const FAULTY_FAMILY_ID = "f-13";
 
-/** Terms of the ontology, by id. The last two ids are the fixture's own and name no real term. */
+/** How many terms the largest family's first member is recorded with: the most a member may be. */
+const MOST_TERMS = 128;
+
+/** Term `n` of the fixture's own, which names no real term. */
+const inventedTermId = (n: number): string =>
+  `HP:8${String(n).padStart(6, "0")}`;
+
+/** Terms of the ontology, by id. Which terms the fixture's release marks obsolete is the fixture's
+ *  own invention, and the ids from `HP:8000001` on name no real term. */
 const LABELS: Readonly<Record<string, LabelInit>> = {
+  ...Object.fromEntries(
+    Array.from({ length: MOST_TERMS }, (_, k) => [
+      inventedTermId(k + 1),
+      { label: `Invented finding ${k + 1}` },
+    ]),
+  ),
   "HP:0001263": { label: "Global developmental delay" },
   "HP:0001250": { label: "Seizure" },
   "HP:0001252": { label: "Hypotonia" },
@@ -50,6 +71,37 @@ const LABELS: Readonly<Record<string, LabelInit>> = {
   "HP:0000365": { label: "Hearing impairment" },
   "HP:0002650": { label: "Scoliosis" },
   "HP:0000518": { label: "Cataract" },
+  "HP:0001290": { label: "Generalized hypotonia" },
+  "HP:0000407": { label: "Sensorineural hearing impairment" },
+  "HP:0011968": { label: "Feeding difficulties" },
+  "HP:0002019": { label: "Constipation" },
+  "HP:0001344": { label: "Absent speech", obsolete: true },
+  "HP:0001999": { label: "Abnormal facial shape" },
+  "HP:0012443": { label: "Abnormality of brain morphology" },
+  "HP:0001626": { label: "Abnormality of the cardiovascular system" },
+  "HP:0001251": { label: "Ataxia" },
+  "HP:0002376": { label: "Developmental regression" },
+  "HP:0001260": { label: "Dysarthria" },
+  "HP:0000639": { label: "Nystagmus" },
+  "HP:0002123": { label: "Generalized myoclonic seizure" },
+  "HP:0000505": { label: "Visual impairment" },
+  "HP:0001744": { label: "Splenomegaly" },
+  "HP:0001347": { label: "Hyperreflexia" },
+  "HP:0001324": { label: "Muscle weakness" },
+  "HP:0002761": { label: "Generalized joint hypermobility" },
+  "HP:0005692": {
+    label: "Joint hyperflexibility",
+    obsolete: true,
+    replacedByTermId: "HP:0001382",
+    replacedByLabel: "Joint hypermobility",
+  },
+  "HP:0003701": { label: "Proximal muscle weakness" },
+  "HP:0003326": { label: "Myalgia" },
+  "HP:0012378": { label: "Fatigue" },
+  "HP:0003236": {
+    label: "Elevated circulating creatine kinase concentration",
+  },
+  "HP:0000545": { label: "Myopia" },
   "HP:9000001": {
     label: "An obsolete term of the fixture",
     obsolete: true,
@@ -81,8 +133,43 @@ interface SeededFamily {
   externalId: string;
   description: string;
   members: MemberInit[];
+  fileSets: FileSetInit[];
   /** Set for a family whose record is at fault: what the service would say of it. */
   fault?: string;
+}
+
+/** A family as its people are recorded, before what the pipeline made from its samples. */
+type FamilyRecord = Omit<SeededFamily, "fileSets">;
+
+const sampleIdsOf = (members: readonly MemberInit[]): string[] =>
+  members.flatMap((member) =>
+    (member.samples ?? []).map((sample) => sample.sampleId ?? ""),
+  );
+
+/** The family with the file sets of one whose every sample went through the whole pipeline:
+ *  aligned reads and a genome VCF for each sample, and one set of annotation tables made from all
+ *  of them. A family that was never sequenced has none. */
+function throughPipeline(family: FamilyRecord): SeededFamily {
+  const sampleIds = sampleIdsOf(family.members);
+  return {
+    ...family,
+    fileSets:
+      sampleIds.length === 0
+        ? []
+        : [
+            ...perSample(FileSetKind.ALIGNED_READS, sampleIds),
+            ...perSample(FileSetKind.GENOME_VCF, sampleIds),
+            { kind: FileSetKind.ANNOTATION_TABLES, sampleIds },
+          ],
+  };
+}
+
+/** One file set of `kind` for each of `sampleIds`: a kind that is made from one sample. */
+function perSample(
+  kind: FileSetKind,
+  sampleIds: readonly string[],
+): FileSetInit[] {
+  return sampleIds.map((sampleId) => ({ kind, sampleIds: [sampleId] }));
 }
 
 /** A member's terms with what the release says of each, as the service adds it. */
@@ -112,7 +199,7 @@ function variation(n: number): (bound: number) => number {
 }
 
 /** The family the design doc traces. */
-function tracedFamily(): SeededFamily {
+function tracedFamily(): FamilyRecord {
   return {
     familyId: "f-7",
     externalId: "fam-19",
@@ -151,7 +238,7 @@ function tracedFamily(): SeededFamily {
   };
 }
 
-function secondTracedFamily(): SeededFamily {
+function secondTracedFamily(): FamilyRecord {
   return {
     familyId: "f-8",
     externalId: "fam-20",
@@ -169,7 +256,7 @@ function secondTracedFamily(): SeededFamily {
 }
 
 /** A family whose one member's terms the release marks obsolete, or does not know. */
-function familyOfUnusualTerms(): SeededFamily {
+function familyOfUnusualTerms(): FamilyRecord {
   return {
     familyId: "f-14",
     externalId: "fam-26",
@@ -190,7 +277,7 @@ function familyOfUnusualTerms(): SeededFamily {
 
 /** A family of twelve, most of them never sequenced. Its members' names lie past the generated
  *  families' range. */
-function largeFamily(): SeededFamily {
+function largeFamily(): FamilyRecord {
   const members: MemberInit[] = [];
   for (let k = 1; k <= 12; k++) {
     const child = k > 4;
@@ -223,7 +310,7 @@ function largeFamily(): SeededFamily {
 }
 
 /** A family that a clinic named at length. */
-function familyOfLongNames(): SeededFamily {
+function familyOfLongNames(): FamilyRecord {
   return {
     familyId: "f-16",
     externalId:
@@ -243,7 +330,7 @@ function familyOfLongNames(): SeededFamily {
   };
 }
 
-function faultyFamily(): SeededFamily {
+function faultyFamily(): FamilyRecord {
   return {
     familyId: FAULTY_FAMILY_ID,
     externalId: "fam-25",
@@ -263,7 +350,7 @@ function faultyFamily(): SeededFamily {
   };
 }
 
-const AUTHORED: readonly SeededFamily[] = [
+const AUTHORED: readonly FamilyRecord[] = [
   tracedFamily(),
   secondTracedFamily(),
   faultyFamily(),
@@ -272,8 +359,458 @@ const AUTHORED: readonly SeededFamily[] = [
   familyOfLongNames(),
 ];
 
+/** A genome trio: an affected son and his unaffected parents. Repeat calls were made for the son
+ *  alone. */
+function trioFamily(): SeededFamily {
+  const members: MemberInit[] = [
+    {
+      participantId: "pt-1001",
+      externalId: "FAM-0417-01",
+      sex: Sex.MALE,
+      affected: AffectedStatus.AFFECTED,
+      fatherParticipantId: "pt-1003",
+      motherParticipantId: "pt-1002",
+      ageOfOnset: "Infantile onset",
+      notes: "Small head size noted during infancy.",
+      phenotypeTermsPresent: [
+        "HP:0001250",
+        "HP:0001263",
+        "HP:0001290",
+        "HP:0000252",
+        "HP:0000407",
+        "HP:0011968",
+        "HP:0002019",
+        "HP:0001344",
+      ],
+      phenotypeTermsAbsent: ["HP:0001999", "HP:0012443", "HP:0001626"],
+      samples: [{ sampleId: "S-0417-01", sequencingType: "genome" }],
+    },
+    {
+      participantId: "pt-1002",
+      externalId: "FAM-0417-02",
+      sex: Sex.FEMALE,
+      affected: AffectedStatus.UNAFFECTED,
+      samples: [{ sampleId: "S-0417-02", sequencingType: "genome" }],
+    },
+    {
+      participantId: "pt-1003",
+      externalId: "FAM-0417-03",
+      sex: Sex.MALE,
+      affected: AffectedStatus.UNAFFECTED,
+      samples: [{ sampleId: "S-0417-03", sequencingType: "genome" }],
+    },
+  ];
+  const sampleIds = sampleIdsOf(members);
+  return {
+    familyId: "fam-0417",
+    externalId: "FAM-0417",
+    description:
+      "Seizures and hearing impairment in the child. Parents unaffected.",
+    members,
+    fileSets: [
+      ...perSample(FileSetKind.ALIGNED_READS, sampleIds),
+      ...perSample(FileSetKind.GENOME_VCF, sampleIds),
+      { kind: FileSetKind.STRUCTURAL_VARIANT_CALLS, sampleIds },
+      { kind: FileSetKind.COPY_NUMBER_CALLS, sampleIds },
+      ...perSample(FileSetKind.SHORT_TANDEM_REPEAT_CALLS, ["S-0417-01"]),
+      { kind: FileSetKind.ANNOTATION_TABLES, sampleIds },
+    ],
+  };
+}
+
+/** A genome quad: an affected brother and sister and their unaffected parents. Repeat calls were
+ *  made for the two children alone. The registry records some terms as present for one member and
+ *  as absent for another: one for each child that the other was found not to have, and one for the
+ *  mother, with her age of onset, that neither child has. */
+function quadFamily(): SeededFamily {
+  const members: MemberInit[] = [
+    {
+      participantId: "pt-2001",
+      externalId: "FAM-0522-01",
+      sex: Sex.MALE,
+      affected: AffectedStatus.AFFECTED,
+      fatherParticipantId: "pt-2003",
+      motherParticipantId: "pt-2002",
+      ageOfOnset: "Childhood onset",
+      notes: "Seizures in this child only.",
+      phenotypeTermsPresent: [
+        "HP:0001251",
+        "HP:0002376",
+        "HP:0001260",
+        "HP:0000639",
+        "HP:0002123",
+        "HP:0000505",
+      ],
+      phenotypeTermsAbsent: ["HP:0000407", "HP:0001744", "HP:0001324"],
+      samples: [{ sampleId: "S-0522-01", sequencingType: "genome" }],
+    },
+    {
+      participantId: "pt-2002",
+      externalId: "FAM-0522-02",
+      sex: Sex.FEMALE,
+      affected: AffectedStatus.UNAFFECTED,
+      ageOfOnset: "Adult onset",
+      notes: "Hearing impairment from her thirties.",
+      phenotypeTermsPresent: ["HP:0000407"],
+      samples: [{ sampleId: "S-0522-02", sequencingType: "genome" }],
+    },
+    {
+      participantId: "pt-2003",
+      externalId: "FAM-0522-03",
+      sex: Sex.MALE,
+      affected: AffectedStatus.UNAFFECTED,
+      samples: [{ sampleId: "S-0522-03", sequencingType: "genome" }],
+    },
+    {
+      participantId: "pt-2004",
+      externalId: "FAM-0522-04",
+      sex: Sex.FEMALE,
+      affected: AffectedStatus.AFFECTED,
+      fatherParticipantId: "pt-2003",
+      motherParticipantId: "pt-2002",
+      ageOfOnset: "Infantile onset",
+      notes: "No seizures in this child.",
+      phenotypeTermsPresent: [
+        "HP:0001251",
+        "HP:0002376",
+        "HP:0001260",
+        "HP:0000639",
+        "HP:0001347",
+        "HP:0001324",
+      ],
+      phenotypeTermsAbsent: ["HP:0001250", "HP:0000407", "HP:0000505"],
+      samples: [{ sampleId: "S-0522-04", sequencingType: "genome" }],
+    },
+  ];
+  const sampleIds = sampleIdsOf(members);
+  return {
+    familyId: "fam-0522",
+    externalId: "FAM-0522",
+    description:
+      "Ataxia and loss of skills in both children. Parents unaffected.",
+    members,
+    fileSets: [
+      ...perSample(FileSetKind.ALIGNED_READS, sampleIds),
+      ...perSample(FileSetKind.GENOME_VCF, sampleIds),
+      { kind: FileSetKind.STRUCTURAL_VARIANT_CALLS, sampleIds },
+      { kind: FileSetKind.COPY_NUMBER_CALLS, sampleIds },
+      ...perSample(FileSetKind.SHORT_TANDEM_REPEAT_CALLS, [
+        "S-0522-01",
+        "S-0522-04",
+      ]),
+      { kind: FileSetKind.ANNOTATION_TABLES, sampleIds },
+    ],
+  };
+}
+
+/** A singleton exome: an affected woman whose parents are in the pedigree and were never
+ *  sequenced, with a short record and one obsolete term. */
+function singletonFamily(): SeededFamily {
+  return {
+    familyId: "fam-0603",
+    externalId: "FAM-0603",
+    description:
+      "Joint hypermobility in one adult. Her parents were not sequenced.",
+    members: [
+      {
+        participantId: "pt-3001",
+        externalId: "FAM-0603-01",
+        sex: Sex.FEMALE,
+        affected: AffectedStatus.AFFECTED,
+        fatherParticipantId: "pt-3003",
+        motherParticipantId: "pt-3002",
+        ageOfOnset: "Childhood onset",
+        notes: "Muscle strength was not formally tested.",
+        phenotypeTermsPresent: [
+          "HP:0002761",
+          "HP:0005692",
+          "HP:0003326",
+          "HP:0003701",
+          "HP:0012378",
+        ],
+        phenotypeTermsAbsent: ["HP:0002650", "HP:0003236"],
+        samples: [{ sampleId: "S-0603-01", sequencingType: "exome" }],
+      },
+      {
+        participantId: "pt-3002",
+        externalId: "FAM-0603-02",
+        sex: Sex.FEMALE,
+        affected: AffectedStatus.UNKNOWN,
+        notes: "Not examined.",
+      },
+      {
+        participantId: "pt-3003",
+        externalId: "FAM-0603-03",
+        sex: Sex.MALE,
+        affected: AffectedStatus.UNAFFECTED,
+        notes: "No joint problems reported.",
+      },
+    ],
+    fileSets: [
+      { kind: FileSetKind.ALIGNED_READS, sampleIds: ["S-0603-01"] },
+      { kind: FileSetKind.GENOME_VCF, sampleIds: ["S-0603-01"] },
+      { kind: FileSetKind.COPY_NUMBER_CALLS, sampleIds: ["S-0603-01"] },
+      { kind: FileSetKind.ANNOTATION_TABLES, sampleIds: ["S-0603-01"] },
+    ],
+  };
+}
+
+/** Four generations with a dominant eye disease: seventeen members, of whom nine were
+ *  sequenced, three married in, and three are of unknown status. */
+function fourGenerationFamily(): SeededFamily {
+  const eye = {
+    phenotypeTermsPresent: ["HP:0000518", "HP:0000545"],
+    phenotypeTermsAbsent: ["HP:0000365"],
+  };
+  const member = (
+    number: number,
+    sex: Sex,
+    affected: AffectedStatus,
+    more: Partial<MemberInit> = {},
+  ): MemberInit => ({
+    participantId: `pt-40${String(number).padStart(2, "0")}`,
+    externalId: `FAM-0788-${String(number).padStart(2, "0")}`,
+    sex,
+    affected,
+    ...more,
+  });
+  const childOf = (father: number, mother: number): Partial<MemberInit> => ({
+    fatherParticipantId: `pt-40${String(father).padStart(2, "0")}`,
+    motherParticipantId: `pt-40${String(mother).padStart(2, "0")}`,
+  });
+  const sequenced = (number: number, type: string): Partial<MemberInit> => ({
+    samples: [
+      {
+        sampleId: `S-0788-${String(number).padStart(2, "0")}`,
+        sequencingType: type,
+      },
+    ],
+  });
+  const { AFFECTED, UNAFFECTED, UNKNOWN } = AffectedStatus;
+  const members: MemberInit[] = [
+    member(1, Sex.MALE, AFFECTED, {
+      ...eye,
+      phenotypeTermsPresent: ["HP:0000518", "HP:0000545", "HP:0000505"],
+      ageOfOnset: "Late onset",
+      notes: "Recorded from an older letter.",
+    }),
+    member(2, Sex.FEMALE, UNAFFECTED),
+    member(3, Sex.FEMALE, AFFECTED, {
+      ...childOf(1, 2),
+      ...eye,
+      phenotypeTermsPresent: ["HP:0000518", "HP:0000545", "HP:0000639"],
+      ageOfOnset: "Middle age onset",
+      ...sequenced(3, "genome"),
+    }),
+    member(4, Sex.MALE, UNAFFECTED),
+    member(5, Sex.MALE, UNAFFECTED, childOf(1, 2)),
+    member(6, Sex.MALE, AFFECTED, {
+      ...childOf(1, 2),
+      ...eye,
+      ageOfOnset: "Middle age onset",
+      ...sequenced(6, "exome"),
+    }),
+    member(7, Sex.FEMALE, UNAFFECTED, sequenced(7, "genome")),
+    member(8, Sex.FEMALE, AFFECTED, {
+      ...childOf(4, 3),
+      ...eye,
+      ageOfOnset: "Young adult onset",
+      notes: "Vision corrected with glasses.",
+      ...sequenced(8, "genome"),
+    }),
+    member(9, Sex.MALE, UNAFFECTED, {
+      ...childOf(4, 3),
+      phenotypeTermsAbsent: ["HP:0000518"],
+      notes: "No cataract on examination.",
+      ...sequenced(9, "genome"),
+    }),
+    member(10, Sex.MALE, UNAFFECTED, sequenced(10, "genome")),
+    member(11, Sex.MALE, AFFECTED, {
+      ...childOf(6, 7),
+      ...eye,
+      ageOfOnset: "Young adult onset",
+      ...sequenced(11, "genome"),
+    }),
+    member(12, Sex.FEMALE, UNKNOWN, {
+      ...childOf(6, 7),
+      notes: "Never examined.",
+    }),
+    member(13, Sex.UNKNOWN, UNKNOWN, childOf(6, 7)),
+    member(14, Sex.FEMALE, AFFECTED, {
+      ...childOf(10, 8),
+      phenotypeTermsPresent: ["HP:0000518"],
+      phenotypeTermsAbsent: ["HP:0000545"],
+      ageOfOnset: "Childhood onset",
+      ...sequenced(14, "genome"),
+    }),
+    member(15, Sex.MALE, UNAFFECTED, {
+      ...childOf(10, 8),
+      phenotypeTermsAbsent: ["HP:0000518"],
+      ...sequenced(15, "genome"),
+    }),
+    member(16, Sex.FEMALE, UNKNOWN, {
+      ...childOf(10, 8),
+      notes: "Not yet examined.",
+    }),
+    member(17, Sex.FEMALE, UNAFFECTED, childOf(1, 2)),
+  ];
+  return throughPipeline({
+    familyId: "fam-0788",
+    externalId: "FAM-0788",
+    description:
+      "Cataract and myopia in four generations. Only part of the family was sequenced.",
+    members,
+  });
+}
+
+/** The largest family the contract admits: sixty-four members over four generations, a third of
+ *  them sequenced, the first recorded with as many terms as a member may have. */
+function largestFamily(): SeededFamily {
+  const members: MemberInit[] = [];
+  const add = (
+    parents: { father: string; mother: string } | null,
+    sex: Sex,
+  ): string => {
+    const number = members.length + 1;
+    const participantId = `pt-5${String(number).padStart(3, "0")}`;
+    members.push({
+      participantId,
+      externalId: `FAM-0964-${String(number).padStart(2, "0")}`,
+      sex,
+      affected:
+        number % 5 === 1
+          ? AffectedStatus.AFFECTED
+          : number % 11 === 0
+            ? AffectedStatus.UNKNOWN
+            : AffectedStatus.UNAFFECTED,
+      fatherParticipantId: parents?.father,
+      motherParticipantId: parents?.mother,
+      phenotypeTermsPresent:
+        number === 1
+          ? Array.from({ length: MOST_TERMS }, (_, k) => inventedTermId(k + 1))
+          : number % 5 === 1
+            ? ["HP:0000365"]
+            : [],
+      samples:
+        number % 3 === 1
+          ? [
+              {
+                sampleId: `S-0964-${String(number).padStart(2, "0")}`,
+                sequencingType: number % 2 === 0 ? "exome" : "genome",
+              },
+            ]
+          : [],
+    });
+    return participantId;
+  };
+  /** A couple of whom `child` is one, the other married in. */
+  const couple = (child: string, childSex: Sex) => {
+    const spouse = add(null, childSex === Sex.MALE ? Sex.FEMALE : Sex.MALE);
+    return childSex === Sex.MALE
+      ? { father: child, mother: spouse }
+      : { father: spouse, mother: child };
+  };
+  const sexOf = (k: number): Sex => (k % 2 === 0 ? Sex.MALE : Sex.FEMALE);
+  const founders = {
+    father: add(null, Sex.MALE),
+    mother: add(null, Sex.FEMALE),
+  };
+  const second = Array.from({ length: 6 }, (_, k) => ({
+    id: add(founders, sexOf(k)),
+    sex: sexOf(k),
+  }));
+  const secondCouples = second.map(({ id, sex }) => couple(id, sex));
+  const third = secondCouples.flatMap((parents) =>
+    Array.from({ length: 3 }, (_, k) => ({
+      id: add(parents, sexOf(k)),
+      sex: sexOf(k),
+    })),
+  );
+  // Eight of the third generation have a partner and three children; the rest have neither.
+  const thirdCouples = third
+    .filter((_, index) => index % 2 === 0)
+    .slice(0, 8)
+    .map(({ id, sex }) => couple(id, sex));
+  for (const parents of thirdCouples) {
+    for (let k = 0; k < 3; k++) add(parents, sexOf(k + 1));
+  }
+  return throughPipeline({
+    familyId: "fam-0964",
+    externalId: "FAM-0964",
+    description:
+      "Hearing impairment in several branches of a large family. A third of its members were sequenced.",
+    members,
+  });
+}
+
+/** A man with a child by each of three partners, which no pedigree in rows shows: he would stand
+ *  beside all three. He and two of the children have ataxia. */
+function threePartnersFamily(): SeededFamily {
+  const ataxia = { phenotypeTermsPresent: ["HP:0001251", "HP:0001260"] };
+  const member = (
+    number: number,
+    sex: Sex,
+    affected: AffectedStatus,
+    more: Partial<MemberInit> = {},
+  ): MemberInit => ({
+    participantId: `pt-600${number}`,
+    externalId: `FAM-0851-0${number}`,
+    sex,
+    affected,
+    ...more,
+  });
+  const genome = (number: number): MemberInit["samples"] => [
+    { sampleId: `S-0851-0${number}`, sequencingType: "genome" },
+  ];
+  return throughPipeline({
+    familyId: "fam-0851",
+    externalId: "FAM-0851",
+    description:
+      "Ataxia in a man and two of his three children, each by a different partner.",
+    members: [
+      member(1, Sex.MALE, AffectedStatus.AFFECTED, {
+        ...ataxia,
+        ageOfOnset: "Adult onset",
+        samples: genome(1),
+      }),
+      member(2, Sex.FEMALE, AffectedStatus.UNAFFECTED, { samples: genome(2) }),
+      member(3, Sex.FEMALE, AffectedStatus.UNAFFECTED),
+      member(4, Sex.FEMALE, AffectedStatus.UNKNOWN),
+      member(5, Sex.FEMALE, AffectedStatus.AFFECTED, {
+        ...ataxia,
+        fatherParticipantId: "pt-6001",
+        motherParticipantId: "pt-6002",
+        ageOfOnset: "Juvenile onset",
+        samples: genome(5),
+      }),
+      member(6, Sex.MALE, AffectedStatus.AFFECTED, {
+        phenotypeTermsPresent: ["HP:0001251"],
+        phenotypeTermsAbsent: ["HP:0001260"],
+        fatherParticipantId: "pt-6001",
+        motherParticipantId: "pt-6003",
+        ageOfOnset: "Adult onset",
+        samples: genome(6),
+      }),
+      member(7, Sex.MALE, AffectedStatus.UNAFFECTED, {
+        fatherParticipantId: "pt-6001",
+        motherParticipantId: "pt-6004",
+      }),
+    ],
+  });
+}
+
+/** The families the widget browser's examples of a case analysis are about. */
+const CASE_FAMILIES: readonly SeededFamily[] = [
+  trioFamily(),
+  quadFamily(),
+  singletonFamily(),
+  fourGenerationFamily(),
+  largestFamily(),
+  threePartnersFamily(),
+];
+
 /** Family `n` of the generated ones: a singleton, a duo, a trio or a quad, by `n`. */
-function generatedFamily(n: number): SeededFamily {
+function generatedFamily(n: number): FamilyRecord {
   const next = variation(n);
   const childCount = [1, 1, 1, 2][next(4)];
   const parents = [0, 1, 2, 2][next(4)];
@@ -339,13 +876,17 @@ function generatedFamily(n: number): SeededFamily {
   };
 }
 
+/** `count` families: the generated ones, each replaced by the authored family of its id where
+ *  there is one, and after them the families of the case examples. */
 function seededFamilies(count: number): SeededFamily[] {
   const authored = new Map(AUTHORED.map((family) => [family.familyId, family]));
   const families: SeededFamily[] = [];
-  for (let n = 1; families.length < count; n++) {
-    families.push(authored.get(`f-${n}`) ?? generatedFamily(n));
+  for (let n = 1; families.length < count - CASE_FAMILIES.length; n++) {
+    families.push(
+      throughPipeline(authored.get(`f-${n}`) ?? generatedFamily(n)),
+    );
   }
-  return families;
+  return [...families, ...CASE_FAMILIES];
 }
 
 /** The family's row in a listing, read off its description. */
@@ -410,6 +951,7 @@ export class FixtureProjectFamilies implements ProjectFamiliesPort {
       description: family.description,
       members: family.members.map(withLabels),
       phenotypeOntologyRelease: FIXTURE_ONTOLOGY_RELEASE,
+      fileSets: family.fileSets,
     });
   }
 

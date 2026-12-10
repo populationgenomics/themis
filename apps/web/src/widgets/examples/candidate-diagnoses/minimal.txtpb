@@ -1,0 +1,25 @@
+# proto-file: themis/widgets/models/candidate_diagnoses.proto
+# proto-message: themis.widgets.models.CandidateDiagnoses
+#
+# The smallest list that holds a candidate: one entry of one diagnosis of one variant, with the
+# call on the list. Invented values.
+
+ranked {
+  id: "e1"
+  diagnoses {
+    variants {
+      chrom: "chr11"
+      pos: 3000400
+      ref: "CAG"
+      alt: "C"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_DE_NOVO
+      id: "v1"
+    }
+    disease: "Example syndrome, type 1"
+    ontology_id: "OMIM:000000"
+    inheritance: INHERITANCE_AUTOSOMAL_DOMINANT
+    id: "d1"
+  }
+}
+outcome: OUTCOME_POSSIBLE_CANDIDATE

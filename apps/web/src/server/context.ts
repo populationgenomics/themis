@@ -3,6 +3,8 @@ import {
   createAnalysisPorts,
   createLiterature,
   createProjectFamilies,
+  createReads,
+  createReferenceGenome,
 } from "./adapters";
 import { admit, getGate } from "./admission";
 import { AuthorizedBackend } from "./authorized-backend";
@@ -12,6 +14,8 @@ import type {
   AnalysisPorts,
   LiteraturePort,
   ProjectFamiliesPort,
+  ReadsPort,
+  ReferenceGenomePort,
 } from "./ports";
 
 // The authenticated + authorized per-request context — the data-seam half of the
@@ -27,6 +31,8 @@ interface Composition {
   analysisPorts?: AnalysisPorts;
   literature?: LiteraturePort;
   projectFamilies?: ProjectFamiliesPort;
+  reads?: ReadsPort;
+  referenceGenome?: ReferenceGenomePort;
 }
 
 // On `globalThis` so Next's dev HMR (which re-evaluates modules) does not reset the
@@ -59,6 +65,18 @@ function projectFamilies(): ProjectFamiliesPort {
   return c.projectFamilies;
 }
 
+function reads(): ReadsPort {
+  const c = composition();
+  if (!c.reads) c.reads = createReads();
+  return c.reads;
+}
+
+function referenceGenome(): ReferenceGenomePort {
+  const c = composition();
+  if (!c.referenceGenome) c.referenceGenome = createReferenceGenome();
+  return c.referenceGenome;
+}
+
 /** The shared-corpus literature read surface, for a call already admitted. Deliberately not wrapped
  *  in `AuthorizedBackend`: a paper is not Project-scoped (document-pane.md §Backend seam), so
  *  exposing an accessor bypasses no per-Project decorator. Its RPC callers are admitted by the
@@ -88,6 +106,7 @@ export async function userContext(headers: Headers): Promise<UserContext> {
     workspace,
     documents,
     projectFamilies,
+    reads,
     membership,
     caller.email,
     POLL_TIP_BUDGET_MS,
@@ -102,6 +121,20 @@ export async function literatureContext(
 ): Promise<LiteratureContext> {
   const { caller } = await admit(request.headers, getGate());
   return { userEmail: caller.email, literature: literature() };
+}
+
+export interface ReferenceGenomeContext {
+  readonly userEmail: string;
+  readonly referenceGenome: ReferenceGenomePort;
+}
+
+/** Admit the request's caller and return the reference genome the reads view reads. The genome is
+ *  public data, not Project-scoped, so admission is the whole check. Throws as `userContext` does. */
+export async function referenceGenomeContext(
+  request: Request,
+): Promise<ReferenceGenomeContext> {
+  const { caller } = await admit(request.headers, getGate());
+  return { userEmail: caller.email, referenceGenome: referenceGenome() };
 }
 
 export interface MemberContext {

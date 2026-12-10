@@ -9,6 +9,8 @@ import {
 } from "@/models/widgets";
 import { readPayload } from "@/widgets/asset";
 import type { FileAtCommit } from "@/workspace-copy/copy";
+import { CandidateDiagnosesWidget } from "./candidate-diagnoses/candidate-diagnoses";
+import { CaseOverviewWidget } from "./case-overview/case-overview";
 import { ChecklistWidget } from "./checklist";
 import type { WidgetContext } from "./revision";
 import { Svcv4ClassificationWidget } from "./svcv4/svcv4-classification";
@@ -73,8 +75,8 @@ export function placeholder(schema: DescMessage): RegisteredWidget {
 /** Every widget type this build draws, by payload type name. */
 export const WIDGETS: ReadonlyMap<string, RegisteredWidget> = new Map(
   [
-    placeholder(CandidateDiagnosesSchema),
-    placeholder(CaseOverviewSchema),
+    widget(CandidateDiagnosesSchema, CandidateDiagnosesWidget),
+    widget(CaseOverviewSchema, CaseOverviewWidget),
     widget(ChecklistSchema, ChecklistWidget),
     widget(Svcv4ClassificationSchema, Svcv4ClassificationWidget),
   ].map((entry) => [entry.schema.typeName, entry]),

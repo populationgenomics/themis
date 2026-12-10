@@ -1,0 +1,346 @@
+# proto-file: themis/widgets/models/candidate_diagnoses.proto
+# proto-message: themis.widgets.models.CandidateDiagnoses
+#
+# The transcript a variant is read on, and how the widget tells the gene's MANE Select transcript
+# from one the run named: a pair of which the first variant is on its gene's MANE Select transcript
+# and the second on an Ensembl transcript that the run named, with the run's reason and the
+# policy's predictor scored on that transcript; a variant that names no transcript in a gene
+# without a MANE Select transcript, which has its genomic name and a line that lists the canonical
+# Ensembl transcript the tables hold it on; a variant on a RefSeq transcript that the run named
+# and that the tables do not score; a variant on a named transcript that the tables hold in another
+# version alone, which has its genomic name and a line that gives the version held; and a variant
+# on a named Ensembl transcript whose only score of the policy's predictor is an isoform
+# prediction, which is listed without points. No family, so no call is matched to a member.
+# Invented genes, diseases and variants, so the links to gnomAD lead nowhere.
+
+ranked {
+  id: "e1"
+  diagnoses {
+    id: "d1"
+    variants {
+      id: "v1"
+      chrom: "chr5"
+      pos: 31000100
+      ref: "G"
+      alt: "A"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_UNKNOWN
+      facts {
+        annotation {
+          transcript: "NM_999961.1"
+          mane_select: true
+          hgvs_c: "NM_999961.1:c.220G>A"
+          hgvs_p: "NP_999961.1:p.(Gly74Ser)"
+          hgvs_g: "NC_000005.10:g.31000100G>A"
+          consequences: "missense_variant"
+          gene_symbol: "TST61"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+        population {
+          joint { allele_count: 4 homozygotes: 0 frequency: 0.0000025 }
+          exomes {
+            allele_count: 4
+            allele_number: 1600000
+            homozygotes: 0
+          }
+          source { name: "variants" versions: "gnomAD joint archive: file gnomad-joint-example.zip" versions: "gnomad SmallVariant: 4.1" versions: "gnomad-exome SmallVariant: 4.1" }
+        }
+        scores {
+          predictor: PREDICTOR_ALPHAMISSENSE
+          score: 0.81
+          policy_pick: true
+          points: "1.0"
+          source { name: "transcripts" versions: "alphaMissense SmallVariant: 20230919" }
+        }
+        scores { predictor: PREDICTOR_REVEL score: 0.77 source { name: "variants" versions: "REVEL SmallVariant: 20200205" } }
+        clinvar {
+          no_record: true
+          source { name: "variants" versions: "clinvar SmallVariant: 20261005" }
+        }
+      }
+    }
+    variants {
+      id: "v2"
+      chrom: "chr5"
+      pos: 31020400
+      ref: "C"
+      alt: "T"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_UNKNOWN
+      transcript {
+        accession: "ENST00000999961.2"
+        reason: "The variant lies in an exon that only the retinal transcript includes. On the MANE Select transcript it is deep in an intron."
+      }
+      facts {
+        annotation {
+          transcript: "ENST00000999961.2"
+          hgvs_c: "ENST00000999961.2:c.1012C>T"
+          hgvs_p: "ENSP00000999961.2:p.(Arg338Trp)"
+          hgvs_g: "NC_000005.10:g.31020400C>T"
+          consequences: "missense_variant"
+          gene_symbol: "TST61"
+          source { name: "variants, transcripts" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+        population {
+          source { name: "variants" versions: "gnomAD joint archive: file gnomad-joint-example.zip" versions: "gnomad SmallVariant: 4.1" versions: "gnomad-exome SmallVariant: 4.1" }
+        }
+        scores {
+          predictor: PREDICTOR_ALPHAMISSENSE
+          score: 0.97
+          policy_pick: true
+          points: "2.0"
+          source { name: "transcripts" versions: "alphaMissense SmallVariant: 20230919" }
+        }
+        scores { predictor: PREDICTOR_SPLICEAI_MAX score: 0.02 source { name: "variants" versions: "spliceAI SmallVariant: 1.3" } }
+        clinvar {
+          no_record: true
+          source { name: "variants" versions: "clinvar SmallVariant: 20261005" }
+        }
+      }
+    }
+    phase: PHASE_UNKNOWN
+    disease: "Example retinal dystrophy 61"
+    ontology_id: "MONDO:9999961"
+    inheritance: INHERITANCE_AUTOSOMAL_RECESSIVE
+    hgnc_id: "HGNC:99961"
+    variant_evidence {
+      level: STRENGTH_MODERATE
+      reason: "A missense on the MANE Select transcript and a missense in an exon of the retinal transcript. No parent is sequenced, so the phase is unknown."
+    }
+    gene_facts {
+      gene_symbol: "TST61"
+      validity { source: "ClinGen Gene Validity" disease: "example retinal dystrophy 61" ontology_id: "MONDO:9999961" statements { classification: "Definitive" } inheritance: "AR" }
+      validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
+      panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
+    }
+  }
+  phenotype_fit {
+    level: STRENGTH_STRONG
+    reason: "Explains the night blindness and the loss of the visual field that the registry records."
+  }
+  rationale: "Both variants are rare, and the gene's disease matches what the registry records."
+}
+ranked {
+  id: "e2"
+  diagnoses {
+    id: "d1"
+    variants {
+      id: "v1"
+      chrom: "chr9"
+      pos: 32000200
+      ref: "T"
+      alt: "C"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_DE_NOVO
+      facts {
+        annotation {
+          hgvs_g: "NC_000009.12:g.32000200T>C"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+        population {
+          joint { allele_count: 1 homozygotes: 0 frequency: 0.0000006 }
+          exomes {
+            allele_count: 1
+            allele_number: 1461000
+            homozygotes: 0
+          }
+          source { name: "variants" versions: "gnomAD joint archive: file gnomad-joint-example.zip" versions: "gnomad SmallVariant: 4.1" versions: "gnomad-exome SmallVariant: 4.1" }
+        }
+        scores { predictor: PREDICTOR_REVEL score: 0.58 source { name: "variants" versions: "REVEL SmallVariant: 20200205" } }
+        clinvar {
+          no_record: true
+          source { name: "variants" versions: "clinvar SmallVariant: 20261005" }
+        }
+        gaps { block: BLOCK_ANNOTATION reason: "The family's tables state no MANE Select transcript of HGNC:99962. The canonical Ensembl transcripts of the gene on which their `transcripts` table holds this variant: ENST00000999962.1." }
+      }
+    }
+    disease: "Example ataxia 62, dominant"
+    ontology_id: "MONDO:9999962"
+    inheritance: INHERITANCE_AUTOSOMAL_DOMINANT
+    hgnc_id: "HGNC:99962"
+    variant_evidence {
+      level: STRENGTH_WEAK
+      reason: "A missense of uncertain effect in a gene with a limited curation."
+    }
+    gene_facts {
+      gene_symbol: "TST62"
+      validity { source: "GenCC" disease: "example ataxia 62, dominant" ontology_id: "MONDO:9999962" statements { submitter: "Example Submitter A" classification: "Limited" } inheritance: "Autosomal dominant" }
+      validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
+      panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
+    }
+  }
+  phenotype_fit {
+    level: STRENGTH_WEAK
+    reason: "Explains the gait disturbance alone."
+  }
+}
+ranked {
+  id: "e3"
+  diagnoses {
+    id: "d1"
+    variants {
+      id: "v1"
+      chrom: "chr12"
+      pos: 33000300
+      ref: "A"
+      alt: "G"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_MATERNAL
+      transcript {
+        accession: "NM_999963.2"
+        reason: "The reports of this disease describe its variants on the longer transcript, which has the first coding exon that the MANE Select transcript lacks."
+      }
+      facts {
+        annotation {
+          transcript: "NM_999963.2"
+          hgvs_c: "NM_999963.2:c.47A>G"
+          hgvs_p: "NP_999963.2:p.(Asp16Gly)"
+          hgvs_g: "NC_000012.12:g.33000300A>G"
+          consequences: "missense_variant"
+          gene_symbol: "TST63"
+          source { name: "variants, transcripts" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+        population {
+          source { name: "variants" versions: "gnomAD joint archive: file gnomad-joint-example.zip" versions: "gnomad SmallVariant: 4.1" versions: "gnomad-exome SmallVariant: 4.1" }
+        }
+        scores { predictor: PREDICTOR_REVEL score: 0.44 source { name: "variants" versions: "REVEL SmallVariant: 20200205" } }
+        clinvar {
+          no_record: true
+          source { name: "variants" versions: "clinvar SmallVariant: 20261005" }
+        }
+        gaps { block: BLOCK_SCORES reason: "The family's tables hold no AlphaMissense score on NM_999963.2, a RefSeq transcript that is not MANE Select." }
+      }
+    }
+    disease: "Example cardiomyopathy 63"
+    ontology_id: "MONDO:9999963"
+    inheritance: INHERITANCE_AUTOSOMAL_DOMINANT
+    hgnc_id: "HGNC:99963"
+    variant_evidence {
+      level: STRENGTH_WEAK
+      reason: "A missense in the first coding exon of the longer transcript, with no predictor score on that transcript."
+    }
+    gene_facts {
+      gene_symbol: "TST63"
+      validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
+      panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
+    }
+  }
+  phenotype_fit {
+    level: STRENGTH_MODERATE
+    reason: "Explains the left ventricular hypertrophy."
+  }
+}
+ranked {
+  id: "e4"
+  diagnoses {
+    id: "d1"
+    variants {
+      id: "v1"
+      chrom: "chr17"
+      pos: 34000400
+      ref: "C"
+      alt: "G"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_UNKNOWN
+      transcript {
+        accession: "NM_999964.3"
+        reason: "A newer version of the transcript adds the exon that the variant lies in."
+      }
+      facts {
+        annotation {
+          hgvs_g: "NC_000017.11:g.34000400C>G"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+        population {
+          joint { allele_count: 2 homozygotes: 0 frequency: 0.000013 }
+          exomes {
+            allele_count: 2
+            allele_number: 152000
+            homozygotes: 0
+          }
+          source { name: "variants" versions: "gnomAD joint archive: file gnomad-joint-example.zip" versions: "gnomad SmallVariant: 4.1" versions: "gnomad-exome SmallVariant: 4.1" }
+        }
+        scores { predictor: PREDICTOR_SPLICEAI_MAX score: 0.31 source { name: "variants" versions: "spliceAI SmallVariant: 1.3" } }
+        clinvar {
+          no_record: true
+          source { name: "variants" versions: "clinvar SmallVariant: 20261005" }
+        }
+        gaps { block: BLOCK_ANNOTATION reason: "The family's `transcripts` table holds no row of this variant on NM_999964.3, the transcript that the record names. It holds the variant under another version of that accession: NM_999964.2." }
+      }
+    }
+    disease: "Example hearing loss 64, dominant"
+    ontology_id: "MONDO:9999964"
+    inheritance: INHERITANCE_AUTOSOMAL_DOMINANT
+    hgnc_id: "HGNC:99964"
+    gene_facts {
+      gene_symbol: "TST64"
+      validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
+      panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
+    }
+  }
+}
+ranked {
+  id: "e5"
+  diagnoses {
+    id: "d1"
+    variants {
+      id: "v1"
+      chrom: "chr19"
+      pos: 35000500
+      ref: "G"
+      alt: "T"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_PATERNAL
+      transcript {
+        accession: "ENST00000999965.3"
+        reason: "The transcript of the gene that the kidney expresses; the MANE Select transcript skips the exon that holds the variant."
+      }
+      facts {
+        annotation {
+          transcript: "ENST00000999965.3"
+          hgvs_c: "ENST00000999965.3:c.640G>T"
+          hgvs_p: "ENSP00000999965.3:p.(Ala214Ser)"
+          hgvs_g: "NC_000019.10:g.35000500G>T"
+          consequences: "missense_variant"
+          gene_symbol: "TST65"
+          source { name: "variants, transcripts" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+        population {
+          joint { allele_count: 3 homozygotes: 0 frequency: 0.000002 }
+          exomes {
+            allele_count: 3
+            allele_number: 1500000
+            homozygotes: 0
+          }
+          source { name: "variants" versions: "gnomAD joint archive: file gnomad-joint-example.zip" versions: "gnomad SmallVariant: 4.1" versions: "gnomad-exome SmallVariant: 4.1" }
+        }
+        scores { predictor: PREDICTOR_ALPHAMISSENSE_ISOFORM score: 0.74 source { name: "transcripts" versions: "alphaMissense SmallVariant: 20230919" } }
+        scores { predictor: PREDICTOR_REVEL score: 0.52 source { name: "variants" versions: "REVEL SmallVariant: 20200205" } }
+        clinvar {
+          no_record: true
+          source { name: "variants" versions: "clinvar SmallVariant: 20261005" }
+        }
+        gaps { block: BLOCK_SCORES reason: "The family's tables hold no AlphaMissense score of the predictor's main file on ENST00000999965.3." }
+      }
+    }
+    disease: "Example nephropathy 65"
+    ontology_id: "MONDO:9999965"
+    inheritance: INHERITANCE_AUTOSOMAL_DOMINANT
+    hgnc_id: "HGNC:99965"
+    variant_evidence {
+      level: STRENGTH_WEAK
+      reason: "A missense on the kidney's transcript, where the only prediction is an isoform prediction."
+    }
+    gene_facts {
+      gene_symbol: "TST65"
+      validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
+      panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
+    }
+  }
+  phenotype_fit {
+    level: STRENGTH_WEAK
+    reason: "Explains the proteinuria alone."
+  }
+}
+outcome: OUTCOME_POSSIBLE_CANDIDATE
+summary: "A pair of rare TST61 missense, one of them in an exon of the retinal transcript alone, is a possible cause."

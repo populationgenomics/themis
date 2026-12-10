@@ -1,0 +1,61 @@
+# proto-file: themis/widgets/models/candidate_diagnoses.proto
+# proto-message: themis.widgets.models.CandidateDiagnoses
+# family: fam-0417
+#
+# A record built by hand: the judgement is all there, and no variant and no gene has a block of
+# facts or a line saying why one is missing. One of the term ids that the first diagnosis explains
+# is one the family does not record. Invented values.
+
+ranked {
+  id: "e1"
+  diagnoses {
+    variants {
+      chrom: "chr2"
+      pos: 2200000
+      ref: "G"
+      alt: "A"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_DE_NOVO
+      id: "v1"
+    }
+    disease: "Example syndrome 1"
+    ontology_id: "MONDO:9999901"
+    inheritance: INHERITANCE_AUTOSOMAL_DOMINANT
+    id: "d1"
+    hgnc_id: "HGNC:99991"
+    variant_evidence {
+      level: STRENGTH_MODERATE
+      reason: "a rare missense that neither parent carries"
+    }
+    explained_term_ids: "HP:0001250"
+    explained_term_ids: "HP:0001263"
+    explained_term_ids: "HP:9999999"
+  }
+  phenotype_fit {
+    level: STRENGTH_MODERATE
+    reason: "explains the seizures and the delay, and leaves the hearing impairment open"
+  }
+  unexplained_term_ids: "HP:0000407"
+  rationale: "A rare missense in a gene whose disease has seizures as a main feature, carried by the affected member alone."
+  against: "The hearing impairment needs another explanation."
+}
+ranked {
+  id: "e2"
+  diagnoses {
+    variants {
+      chrom: "chr13"
+      pos: 30000000
+      ref: "T"
+      alt: "<DEL>"
+      end: 30006500
+      zygosity: ZYGOSITY_HOMOZYGOUS
+      origin: ORIGIN_BIPARENTAL
+      id: "v1"
+    }
+    disease: "Example syndrome 2"
+    inheritance: INHERITANCE_AUTOSOMAL_RECESSIVE
+    id: "d1"
+  }
+}
+outcome: OUTCOME_POSSIBLE_CANDIDATE
+summary: "A rare missense may explain the seizures; it does not explain the hearing impairment."

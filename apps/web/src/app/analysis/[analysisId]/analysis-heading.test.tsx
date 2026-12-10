@@ -63,6 +63,24 @@ describe("what the page makes of an Analysis's row", () => {
     });
   });
 
+  test("states the family of a case analysis, which its widgets read from the registry", () => {
+    const analysis = create(AnalysisSchema, {
+      id: "an_1",
+      inputs: caseAnalysis("f-7", { familyExternalId: "fam-19" }),
+      createdAt: timestampFromDate(new Date("2026-08-01T00:00:00Z")),
+    });
+    expect(analysisIdentity(analysis).familyId).toBe("f-7");
+  });
+
+  test("states no family for an Analysis that is no case analysis", () => {
+    const analysis = create(AnalysisSchema, {
+      id: "an_1",
+      inputs: variant("NM_1.1", "c.332del", "hypotonia"),
+      createdAt: timestampFromDate(new Date("2026-08-01T00:00:00Z")),
+    });
+    expect(analysisIdentity(analysis).familyId).toBeNull();
+  });
+
   test("raises for a row with no created_at, rather than drawing a time it does not have", () => {
     const analysis = create(AnalysisSchema, {
       id: "an_1",

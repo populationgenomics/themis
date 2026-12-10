@@ -30,6 +30,11 @@ class MiniNode {
     return parent.childNodes[parent.childNodes.indexOf(this) + 1] ?? null;
   }
 
+  get parentElement(): MiniElement | null {
+    const parent = this.parentNode;
+    return parent instanceof MiniElement ? parent : null;
+  }
+
   appendChild(child: MiniNode): MiniNode {
     child.parentNode?.removeChild(child);
     this.childNodes.push(child);
@@ -239,22 +244,75 @@ export class MiniElement extends MiniNode {
     throw new Error(`the mini DOM cannot match ${selector}`);
   }
 
-  /** Nothing is laid out, so every element measures as an empty box at the origin. */
-  getBoundingClientRect(): {
-    width: number;
-    height: number;
-    top: number;
-    left: number;
-  } {
-    return { width: 0, height: 0, top: 0, left: 0 };
+  /** The nearest element at or above this one that `selector` matches, or null. A selector of
+   *  another shape than a tag and attribute tests fails the caller rather than guessing. */
+  closest(selector: string): MiniElement | null {
+    const matches = simpleSelector(selector);
+    for (let at: MiniNode | null = this; at !== null; at = at.parentNode) {
+      if (at instanceof MiniElement && matches(at)) return at;
+    }
+    return null;
+  }
+
+  /** Where the element lies in the window. Nothing is laid out, so every element is an empty box
+   *  at the origin until a test gives it one. */
+  box: Box = { left: 0, right: 0, top: 0, bottom: 0 };
+
+  /** The size of what the element shows: the window's, on the document's root element. Nothing is
+   *  laid out, so it is unset until a test states it. Unset is not 0: a virtualized list draws
+   *  every row in a scroller without a height, and none in one of height 0. */
+  clientWidth: number | undefined;
+  clientHeight: number | undefined;
+
+  getBoundingClientRect(): Box & { width: number; height: number } {
+    const { left, right, top, bottom } = this.box;
+    return {
+      left,
+      right,
+      top,
+      bottom,
+      width: right - left,
+      height: bottom - top,
+    };
   }
 }
 
-/** The one shape of selector react-dom asks a document with, for a resource hint: a tag and
- *  attribute tests, as in `link[rel="preload"][href="/a.png"]`. */
-const HINT_SELECTOR =
-  /^([a-z][a-z0-9]*)((?:\[[a-z-]+(?:="(?:[^"\\]|\\.)*")?\])*)$/i;
-const HINT_ATTRIBUTE = /\[([a-z-]+)(?:="((?:[^"\\]|\\.)*)")?\]/gi;
+/** A box in the window's coordinates. */
+export interface Box {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+/** A selector of an optional tag and attribute tests, as in `link[rel="preload"]`, `table` and
+ *  `[data-widget]`. */
+const SIMPLE_SELECTOR =
+  /^([a-z][a-z0-9]*)?((?:\[[a-z-]+(?:="(?:[^"\\]|\\.)*")?\])*)$/i;
+const SELECTOR_ATTRIBUTE = /\[([a-z-]+)(?:="((?:[^"\\]|\\.)*)")?\]/gi;
+
+/** Whether an element matches `selector`, which is of the shape of `SIMPLE_SELECTOR`. A selector
+ *  of any other shape fails the caller rather than guessing. */
+function simpleSelector(selector: string): (element: MiniElement) => boolean {
+  const shape = SIMPLE_SELECTOR.exec(selector);
+  if (shape === null || selector === "") {
+    throw new Error(`the mini DOM cannot match ${selector}`);
+  }
+  const tagName = shape[1]?.toUpperCase();
+  const tests = [...shape[2].matchAll(SELECTOR_ATTRIBUTE)].map(
+    ([, name, value]) => ({
+      name,
+      value: value === undefined ? undefined : unescapeSelectorValue(value),
+    }),
+  );
+  return (element) =>
+    (tagName === undefined || element.tagName === tagName) &&
+    tests.every(({ name, value }) =>
+      value === undefined
+        ? element.hasAttribute(name)
+        : element.getAttribute(name) === value,
+    );
+}
 
 /** A quoted selector value as the string it stands for: `\22 ` is the character U+0022, and `\"`
  *  the character after the backslash. */
@@ -289,30 +347,23 @@ class MiniDocument extends MiniNode {
     this.appendChild(this.documentElement);
   }
 
-  /** The first element a resource hint's selector matches, or null. A selector of any other shape
-   *  fails the caller rather than guessing. */
-  querySelector(selector: string): MiniElement | null {
-    const shape = HINT_SELECTOR.exec(selector);
-    if (shape === null) {
-      throw new Error(`the mini DOM cannot match ${selector}`);
+  /** Call the listeners this document has for the event's type: an event dispatched on the
+   *  document has no node above it to reach. */
+  dispatchEvent(event: { type: string }): boolean {
+    for (const listener of [...(this.listeners[event.type] ?? [])]) {
+      listener(event);
     }
-    const tagName = shape[1].toUpperCase();
-    const tests = [...shape[2].matchAll(HINT_ATTRIBUTE)].map(
-      ([, name, value]) => ({
-        name,
-        value: value === undefined ? undefined : unescapeSelectorValue(value),
-      }),
-    );
+    return true;
+  }
+
+  /** The first element that `selector` matches, or null: react-dom asks with a resource hint's,
+   *  as in `link[rel="preload"][href="/a.png"]`. A selector of another shape than a tag and
+   *  attribute tests fails the caller rather than guessing. */
+  querySelector(selector: string): MiniElement | null {
+    const matches = simpleSelector(selector);
     const [first] = findAll(
       this,
-      (node) =>
-        node instanceof MiniElement &&
-        node.tagName === tagName &&
-        tests.every(({ name, value }) =>
-          value === undefined
-            ? node.hasAttribute(name)
-            : node.getAttribute(name) === value,
-        ),
+      (node) => node instanceof MiniElement && matches(node),
     );
     return first instanceof MiniElement ? first : null;
   }
@@ -401,6 +452,25 @@ export function click(root: MiniNode, target: MiniElement): void {
     composedPath: () => [],
   };
   for (const listener of root.listeners.click ?? []) listener(event);
+}
+
+/** Move a mouse's pointer onto `target` from outside the page and dispatch `pointerover` to the
+ *  listeners React put on `root`, which is what React tells an element's `onPointerEnter` by. */
+export function hover(root: MiniNode, target: MiniElement): void {
+  const event = {
+    type: "pointerover",
+    target,
+    relatedTarget: null,
+    pointerType: "mouse",
+    bubbles: true,
+    cancelable: true,
+    timeStamp: 0,
+    defaultPrevented: false,
+    preventDefault() {},
+    stopPropagation() {},
+    composedPath: () => [],
+  };
+  for (const listener of root.listeners.pointerover ?? []) listener(event);
 }
 
 /** Type `value` into `target` and dispatch `input` to the listeners React put on `root`. */

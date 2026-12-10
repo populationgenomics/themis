@@ -3,6 +3,8 @@ import type {
   AccessPort,
   AnalysisPorts,
   ProjectFamiliesPort,
+  ReadsPort,
+  ReferenceGenomePort,
 } from "../../ports";
 import { createAccess as buildAccess } from "./access";
 import { AnthropicClient } from "./client";
@@ -10,13 +12,20 @@ import {
   loadAnthropicConfig,
   loadAuthServiceConfig,
   loadKmsConfig,
+  loadReadsConfig,
+  loadResourcesBucket,
   loadSampleMetadataConfig,
   loadSheafConfig,
 } from "./config";
 import { DataPlane } from "./data-plane";
 import { KmsSessionTokenDeriver, MemoizedBearerDeriver } from "./derive";
-import { createProjectFamilies as buildProjectFamilies } from "./sample-metadata";
+import { LiveReads, LiveReferenceGenome } from "./reads";
+import {
+  createProjectFamilies as buildProjectFamilies,
+  sampleMetadataClient,
+} from "./sample-metadata";
 import { Sql } from "./sql";
+import { createObjectStorage } from "./stored-file";
 import { createWorkspace } from "./workspace";
 
 // The `THEMIS_BACKEND=live` composition: the raw `AnalysisDataPlane` over the
@@ -65,6 +74,29 @@ export function createProjectFamilies(
   env: Record<string, string | undefined> = process.env,
 ): ProjectFamiliesPort {
   return buildProjectFamilies(loadSampleMetadataConfig(env));
+}
+
+/** A family's aligned reads, located through the sample metadata service and read from the
+ *  Project's dataset storage (`THEMIS_DATASET_STORAGE_TEMPLATE`). */
+export function createReads(
+  env: Record<string, string | undefined> = process.env,
+): ReadsPort {
+  const config = loadReadsConfig(env);
+  return new LiveReads(
+    sampleMetadataClient(config.sampleMetadataUrl),
+    createObjectStorage(),
+    config.datasetStorage,
+  );
+}
+
+/** The reference genome, in the resources bucket (`THEMIS_RESOURCES_BUCKET`). */
+export function createReferenceGenome(
+  env: Record<string, string | undefined> = process.env,
+): ReferenceGenomePort {
+  return new LiveReferenceGenome(
+    createObjectStorage(),
+    loadResourcesBucket(env),
+  );
 }
 
 export { createContent } from "./content";

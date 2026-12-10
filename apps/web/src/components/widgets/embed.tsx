@@ -29,6 +29,16 @@ const WidgetSurfaceContext = createContext<WidgetSurfaceValue | null>(null);
 /** Provides the revision and citation handler to every `Embed` below it. */
 export const WidgetSurface = WidgetSurfaceContext.Provider;
 
+/** The revision of the surface a widget is drawn on, for a part of a widget that reads the
+ *  Analysis's live data and so names the Analysis. */
+export function useWidgetRevision(): WidgetRevision {
+  const surface = useContext(WidgetSurfaceContext);
+  if (surface === null) {
+    throw new Error("a widget's part is drawn outside a widget surface");
+  }
+  return surface.revision;
+}
+
 export function Embed({
   path,
   problem,

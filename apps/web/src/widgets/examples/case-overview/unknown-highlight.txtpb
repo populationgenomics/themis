@@ -1,0 +1,12 @@
+# proto-file: themis/widgets/models/case_overview.proto
+# proto-message: themis.widgets.models.CaseOverview
+# family: fam-0522
+#
+# An invented family, with highlighted terms that are not plain present terms of it: one the
+# registry records as looked for and absent in the sister, one it records as present in the
+# unaffected mother and as absent in both affected siblings, and one it records for no member at
+# all. Each chip says in how many members its term is present and absent, and none is dropped.
+# Every value is invented.
+
+phenotype_summary: "Ataxia with loss of skills in both siblings. Seizures in the brother only, no hearing impairment in either sibling, and microcephaly is mentioned without being recorded."
+highlighted_term_ids: ["HP:0001251", "HP:0001250", "HP:0000407", "HP:0000252"]

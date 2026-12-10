@@ -71,8 +71,24 @@ export function ReviewedTick({
   );
 }
 
-/** The maximum length of a note, as the payloads' rules bound it. */
+/** The maximum length of a note, as the payloads' rules bound it: judgement-controls.test.ts fails
+ *  a payload whose rule on a text a user writes states another length. The editor counts UTF-16
+ *  units and the rule characters, so the editor's bound is never the looser one. */
 export const NOTE_MAX_LENGTH = 4000;
+
+/** How near its maximum length a note is before its editor says how much room is left. */
+const NOTE_COUNTED_WITHIN = 200;
+
+// A fixed locale, so the count reads the same wherever it is drawn.
+const GROUPED = new Intl.NumberFormat("en-US");
+
+/** What the editor says of the room left in a note near its maximum length. */
+function roomLeft(left: number): string {
+  if (left <= 0) {
+    return `A note holds at most ${GROUPED.format(NOTE_MAX_LENGTH)} characters, and this one is at that length.`;
+  }
+  return left === 1 ? "1 character left" : `${left} characters left`;
+}
 
 /** Why a note was kept rather than saved: what it is on changed while it was being written. */
 export const NOTE_ON_CHANGED =
@@ -98,6 +114,7 @@ export function NoteControl({
   const text = typeof view.value === "string" ? view.value : "";
   const [notice, setNotice] = useState<string | null>(null);
   const field = useId();
+  const room = useId();
   const area = useRef<HTMLTextAreaElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const editing = draft !== undefined;
@@ -127,6 +144,7 @@ export function NoteControl({
       }
       if (guard.set(draft.text.trim())) guard.setDraft(undefined);
     };
+    const left = NOTE_MAX_LENGTH - draft.text.length;
     return (
       <div className="order-last flex w-full basis-full flex-col gap-[6px] rounded-[9px] border border-user-bubble-border bg-user-bubble-bg p-[9px]">
         <label htmlFor={field} className="text-[12px] text-ink-muted">
@@ -138,6 +156,7 @@ export function NoteControl({
           id={field}
           value={draft.text}
           maxLength={NOTE_MAX_LENGTH}
+          aria-describedby={left <= NOTE_COUNTED_WITHIN ? room : undefined}
           rows={3}
           onChange={(event) =>
             guard.setDraft({ ...draft, text: event.target.value })
@@ -157,7 +176,17 @@ export function NoteControl({
             This version cannot take a note now; your text is kept until it can.
           </div>
         )}
-        <div className="flex justify-end gap-[8px]">
+        <div className="flex flex-wrap items-center justify-end gap-x-[8px] gap-y-[4px]">
+          {left <= NOTE_COUNTED_WITHIN && (
+            // Read with the field; said aloud by itself only once the note is at its length.
+            <span
+              id={room}
+              aria-live={left <= 0 ? "polite" : "off"}
+              className={`mr-auto text-[12px] tabular-nums ${left <= 0 ? "text-amber-uncertainty-heading" : "text-ink-muted"}`}
+            >
+              {roomLeft(left)}
+            </span>
+          )}
           <button
             type="button"
             onClick={() => guard.setDraft(undefined)}
@@ -168,7 +197,7 @@ export function NoteControl({
           <button
             type="button"
             onClick={save}
-            disabled={!editable || draft.text.trim() === text}
+            disabled={!editable || left < 0 || draft.text.trim() === text}
             className="rounded-button bg-primary px-[11px] py-[4px] text-[12.5px] font-medium text-primary-foreground disabled:opacity-50"
           >
             Save note

@@ -1,4 +1,4 @@
-import { describe, expect, spyOn, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import {
   mkdirSync,
   mkdtempSync,
@@ -8,25 +8,49 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { equals } from "@bufbuild/protobuf";
+import { equals, isMessage } from "@bufbuild/protobuf";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
+import {
+  click,
+  findAll,
+  install,
+  MiniElement,
+} from "@/components/minidom.test-support";
 import { drawAsset } from "@/components/widgets/draw";
+import { WidgetSurface } from "@/components/widgets/embed";
+import {
+  type AnalysisFamily,
+  AnalysisFamilyContext,
+} from "@/components/widgets/family/family";
+import { FamilySurface } from "@/components/widgets/family/family.test-support";
 import { WIDGETS } from "@/components/widgets/registry";
 import type { WidgetRevision } from "@/components/widgets/revision";
 import { WidgetStatesProvider } from "@/components/widgets/widget-state";
-import { Svcv4ClassificationSchema } from "@/models/widgets";
+import type { FamilyReads } from "@/lib/queries";
+import {
+  CandidateDiagnoses_CandidateDiagnosisSchema,
+  Svcv4ClassificationSchema,
+} from "@/models/widgets";
 import { readAny, readPayload, writePayload } from "@/widgets/asset";
-import { atListLimits } from "@/widgets/list-limits.test-support";
+import {
+  atListLimits,
+  type SetApart,
+} from "@/widgets/list-limits.test-support";
 import { payloadSchema } from "@/widgets/payloads";
 import { fbn1Classification } from "@/widgets/svcv4-classification-fixture";
 import { parseTextproto } from "@/widgets/textproto";
 import { WORKING_DOCUMENT_PATH } from "@/workspace-copy/service";
+import { FIXTURE_PROJECT } from "./adapters/fixture/access";
+import { FixtureProjectFamilies } from "./adapters/fixture/sample-metadata";
 import {
   exampleDocument,
   examplePath,
+  familyOfExamples,
+  familySets,
   listExamples,
   readExample,
+  type WidgetExample,
 } from "./widget-examples";
 
 // The widget browser's examples: every committed one reads as a payload that passes its rules and
@@ -42,62 +66,271 @@ const REVISION: WidgetRevision = {
   pinned: false,
 };
 const CHECKLIST_HEADER = "# proto-message: themis.widgets.models.Checklist\n";
+const CASE_OVERVIEW = "themis.widgets.models.CaseOverview";
+const CANDIDATE_DIAGNOSES = "themis.widgets.models.CandidateDiagnoses";
 
-function drawn(asset: Uint8Array): string {
-  const result = drawAsset({ bytes: asset, mode: "100644" }, WIDGETS);
+/** The widget that draws each payload type, by the name its outermost element carries. */
+const DRAWN_BY: Partial<Record<string, string>> = {
+  [CANDIDATE_DIAGNOSES]: "candidate-diagnoses",
+  [CASE_OVERVIEW]: "case-overview",
+  "themis.widgets.models.Checklist": "checklist",
+  "themis.widgets.models.Svcv4Classification": "svcv4-classification",
+};
+
+/** What each Candidates example of a family draws, with its first diagnosis open, that only the
+ *  family's record holds: the external id of a member one of whose samples has a call, or the
+ *  label of a phenotype term. The payload states sample ids and term ids alone. */
+const CANDIDATES_FROM_THE_FAMILY: Partial<Record<string, string>> = {
+  "candidate-diagnoses/gaps": "FAM-0417-01",
+  "candidate-diagnoses/no-evidence": "Global developmental delay",
+  "candidate-diagnoses/quad-recessive": "FAM-0522-01",
+  "candidate-diagnoses/singleton-no-strong": "FAM-0603-01",
+  "candidate-diagnoses/singleton-uncertain": "FAM-0603-01",
+  "candidate-diagnoses/trio-de-novo": "FAM-0417-01",
+  "candidate-diagnoses/unrated": "FAM-0603-01",
+  "candidate-diagnoses/verdicts": "FAM-0417-01",
+};
+
+/** What makes the copies differ in a list that a rule in CEL holds to distinct elements:
+ *  `entry.diagnoses.distinct_variants` refuses two diagnoses of an entry with the same variants, so
+ *  each copy of a diagnosis has its variants moved by as many bases as its number. */
+const SET_APART: Readonly<Record<string, SetApart>> = {
+  "themis.widgets.models.CandidateDiagnoses.Entry.diagnoses": (copy, bases) => {
+    if (!isMessage(copy, CandidateDiagnoses_CandidateDiagnosisSchema)) {
+      throw new Error("no diagnosis");
+    }
+    for (const variant of copy.variants) variant.pos += bases;
+  },
+};
+
+/** The examples with no list to lengthen. `largest-family` fills no list, and `long-summary` fills
+ *  its one list, the highlighted terms, with the eight that the contract allows. */
+const AT_THEIR_LIMITS: ReadonlySet<string> = new Set([
+  "case-overview/largest-family",
+  "case-overview/long-summary",
+]);
+
+/** The example's widget, on a surface that says which family the example is about. */
+function widget(example: WidgetExample): React.ReactNode {
+  if (example.asset === undefined) throw new Error("no asset");
+  const result = drawAsset({ bytes: example.asset, mode: "100644" }, WIDGETS);
   if (result.kind !== "drawn") throw new Error(result.reason);
-  return renderToStaticMarkup(
-    <QueryClientProvider client={new QueryClient()}>
-      <WidgetStatesProvider>
-        {result.draw({
-          path: "assets/example.binpb",
-          drawnAt: COMMIT,
-          revision: REVISION,
-          current: true,
-          onCitation: () => {},
-        })}
-      </WidgetStatesProvider>
-    </QueryClientProvider>,
+  return (
+    <WidgetStatesProvider>
+      {result.draw({
+        path: "assets/example.binpb",
+        drawnAt: COMMIT,
+        revision: REVISION,
+        current: true,
+        onCitation: () => {},
+      })}
+    </WidgetStatesProvider>
   );
+}
+
+/** The family an example is about, as its Analysis in the fixture Project names it. */
+function familyOf(example: WidgetExample): AnalysisFamily | null {
+  return example.familyId === null
+    ? null
+    : { projectId: FIXTURE_PROJECT, familyId: example.familyId };
 }
 
 describe("the committed examples", () => {
   const examples = listExamples(ROOT);
+  const ofFamilies = examples.filter((example) => example.familyId !== null);
+  const registry = new FixtureProjectFamilies();
+  /** The fixture registry, as the reads a browser makes of it. */
+  const reads: FamilyReads = {
+    listProjectFamilies: (() => {
+      throw new Error("a widget lists no families");
+    }) as FamilyReads["listProjectFamilies"],
+    describeProjectFamily: ((request: {
+      projectId: string;
+      familyId: string;
+    }) =>
+      registry.describeProjectFamily(
+        request.projectId,
+        request.familyId,
+      )) as FamilyReads["describeProjectFamily"],
+  };
 
   test("are found, at least one per widget the browser starts with", () => {
     const types = new Set(examples.map((example) => example.typeName));
+    expect(types).toContain("themis.widgets.models.CandidateDiagnoses");
+    expect(types).toContain("themis.widgets.models.CaseOverview");
     expect(types).toContain("themis.widgets.models.Checklist");
     expect(types).toContain("themis.widgets.models.Svcv4Classification");
   });
 
   test.each(
     examples.map((example) => [`${example.group}/${example.name}`, example]),
-  )("%s reads, passes its rules and draws", (_id, example) => {
+  )("%s reads, passes its rules and draws with its widget", (_id, example) => {
     expect(example.error).toBeUndefined();
-    if (example.asset === undefined) throw new Error("no asset");
-    expect(drawn(example.asset).length).toBeGreaterThan(0);
+    const drawnBy = DRAWN_BY[example.typeName];
+    if (drawnBy === undefined) {
+      throw new Error(`name the widget that draws ${example.typeName}`);
+    }
+    const markup = renderToStaticMarkup(
+      <QueryClientProvider client={new QueryClient()}>
+        <AnalysisFamilyContext.Provider value={familyOf(example)}>
+          {widget(example)}
+        </AnalysisFamilyContext.Provider>
+      </QueryClientProvider>,
+    );
+    expect(markup).toContain(`data-widget="${drawnBy}"`);
     expect(example.description).not.toBe("");
   });
 
+  /** The example's asset with its lists at their limits. `writePayload` raises on a payload failing
+   *  a rule, and on a rule it cannot evaluate. */
+  function lengthened(example: WidgetExample): Uint8Array {
+    const schema = payloadSchema(example.typeName);
+    if (schema === undefined || example.asset === undefined) {
+      throw new Error("no payload");
+    }
+    return writePayload(
+      schema,
+      atListLimits(
+        schema,
+        readPayload(readAny(example.asset), schema),
+        SET_APART,
+      ),
+    );
+  }
+
   test.each(
-    examples.map((example) => [`${example.group}/${example.name}`, example]),
+    examples
+      .map((example): [string, WidgetExample] => [
+        `${example.group}/${example.name}`,
+        example,
+      ])
+      .filter(([id]) => !AT_THEIR_LIMITS.has(id)),
   )(
     "%s with its lists at their limits still passes its rules",
     (_id, example) => {
-      const schema = payloadSchema(example.typeName);
-      if (schema === undefined || example.asset === undefined) {
-        throw new Error("no payload");
-      }
-      const longest = atListLimits(
-        schema,
-        readPayload(readAny(example.asset), schema),
-      );
-      // `writePayload` raises on a payload failing a rule, and on a rule it cannot evaluate.
-      expect(writePayload(schema, longest).length).toBeGreaterThan(
-        example.asset.length,
+      expect(lengthened(example).length).toBeGreaterThan(
+        (example.asset as Uint8Array).length,
       );
     },
   );
+
+  test.each([...AT_THEIR_LIMITS])(
+    "%s has its lists at their limits as it is committed",
+    (id) => {
+      const example = examples.find(
+        (each) => `${each.group}/${each.name}` === id,
+      );
+      if (example === undefined) throw new Error(`no example ${id}`);
+      expect(lengthened(example)).toEqual(example.asset as Uint8Array);
+    },
+  );
+
+  describe("about a family", () => {
+    let dom: ReturnType<typeof install>;
+    let React: typeof import("react");
+    let createRoot: typeof import("react-dom/client").createRoot;
+
+    beforeAll(async () => {
+      dom = install();
+      React = await import("react");
+      ({ createRoot } = await import("react-dom/client"));
+    });
+
+    afterAll(() => {
+      dom.uninstall();
+    });
+
+    const named = (typeName: string): [string, WidgetExample][] =>
+      ofFamilies
+        .filter((example) => example.typeName === typeName)
+        .map((example) => [`${example.group}/${example.name}`, example]);
+
+    /** The example's widget in the page, once the fixture registry has answered for its family
+     *  with `record`. Raises for a family the fixture registry does not hold. */
+    async function mounted(example: WidgetExample): Promise<{
+      container: MiniElement;
+      record: Awaited<ReturnType<typeof registry.describeProjectFamily>>;
+      unmount: () => Promise<void>;
+    }> {
+      const family = familyOf(example);
+      if (family === null) throw new Error("no family");
+      const record = await registry.describeProjectFamily(
+        family.projectId,
+        family.familyId,
+      );
+      const container = dom.document.createElement("div");
+      dom.document.body.appendChild(container);
+      const root = createRoot(container as unknown as Element);
+      await React.act(async () =>
+        root.render(
+          <FamilySurface family={family} reads={reads}>
+            <WidgetSurface value={{ revision: REVISION, onCitation: () => {} }}>
+              {widget(example)}
+            </WidgetSurface>
+          </FamilySurface>,
+        ),
+      );
+      for (let turn = 0; turn < 3; turn++) {
+        await React.act(
+          async () => new Promise<void>((done) => setTimeout(done, 0)),
+        );
+      }
+      return {
+        container,
+        record,
+        unmount: () => React.act(async () => root.unmount()),
+      };
+    }
+
+    test("are each a Case or a Candidates example, which the tests below cover", () => {
+      expect(
+        ofFamilies
+          .filter(
+            (example) =>
+              example.typeName !== CASE_OVERVIEW &&
+              example.typeName !== CANDIDATE_DIAGNOSES,
+          )
+          .map((example) => `${example.group}/${example.name}`),
+      ).toEqual([]);
+    });
+
+    test.each(named(CASE_OVERVIEW))(
+      "%s names its family as the fixture registry's record does",
+      async (_id, example) => {
+        const { container, record, unmount } = await mounted(example);
+        // The family's own name, which only its record holds.
+        expect(container.textContent).toContain(record.externalId);
+        await unmount();
+      },
+    );
+
+    test.each(named(CANDIDATE_DIAGNOSES))(
+      "%s draws, with its first diagnosis opened, what only its family's record holds",
+      async (id, example) => {
+        const fromRecord = CANDIDATES_FROM_THE_FAMILY[id];
+        if (fromRecord === undefined) {
+          throw new Error(
+            `state what ${id} draws that only its family's record holds`,
+          );
+        }
+        const { container, unmount } = await mounted(example);
+        const [evidence] = findAll(
+          container,
+          (node) =>
+            node instanceof MiniElement &&
+            (node.getAttribute("data-disclosure") ?? "").startsWith(
+              "Evidence for ",
+            ),
+        );
+        if (!(evidence instanceof MiniElement)) {
+          throw new Error(`${id} draws no diagnosis to open`);
+        }
+        await React.act(async () => click(container, evidence));
+        expect(container.textContent).toContain(fromRecord);
+        await unmount();
+      },
+    );
+  });
 });
 
 test("the FBN1 example is the widget tests' fixture, read back exactly", () => {
@@ -114,6 +347,111 @@ test("the FBN1 example is the widget tests' fixture, read back exactly", () => {
       fbn1Classification(),
     ),
   ).toBe(true);
+});
+
+describe("the family an example is about", () => {
+  const CASE_HEADER =
+    "# proto-file: themis/widgets/models/case_overview.proto\n# proto-message: themis.widgets.models.CaseOverview\n";
+  const BODY = 'phenotype_summary: "Seizures from infancy."\n';
+
+  test("is the one its family line names, which is no part of its description", () => {
+    const read = readExample(
+      "case-overview",
+      "trio",
+      `${CASE_HEADER}# family: fam-0417\n#\n# A trio.\n\n${BODY}`,
+    );
+    expect(read.error).toBeUndefined();
+    expect(read.familyId).toBe("fam-0417");
+    expect(read.description).toBe("A trio.");
+  });
+
+  test("is none for a file with no family line", () => {
+    const read = readExample(
+      "case-overview",
+      "bare",
+      `${CASE_HEADER}#\n# No family.\n\n${BODY}`,
+    );
+    expect(read.error).toBeUndefined();
+    expect(read.familyId).toBeNull();
+  });
+
+  test("is not read from a comment below the header", () => {
+    const read = readExample(
+      "case-overview",
+      "late",
+      `${CASE_HEADER}\n# family: fam-0417\n${BODY}`,
+    );
+    expect(read.familyId).toBeNull();
+  });
+
+  test.each([
+    ["no id", "# family:"],
+    ["two words", "# family: fam-0417 fam-0522"],
+    [
+      "an external id with a character no registry id has",
+      "# family: FAM/0417",
+    ],
+  ])(
+    "is the example's error for a family line that names %s",
+    (_what, line) => {
+      const read = readExample(
+        "case-overview",
+        "bad",
+        `${CASE_HEADER}${line}\n\n${BODY}`,
+      );
+      expect(read.asset).toBeUndefined();
+      expect(read.error).toContain('"# family:" line names no family id');
+    },
+  );
+
+  const of = (name: string, family: string | null) =>
+    readExample(
+      "case-overview",
+      name,
+      `${CASE_HEADER}${family === null ? "" : `# family: ${family}\n`}\n${BODY}`,
+    );
+
+  test("is shared by examples that open together", () => {
+    expect(familyOfExamples([of("a", "fam-0417"), of("b", "fam-0417")])).toBe(
+      "fam-0417",
+    );
+  });
+
+  test("is none for examples that name none", () => {
+    expect(familyOfExamples([of("a", null), of("b", null)])).toBeNull();
+  });
+
+  test.each([
+    ["two families", "fam-0522"],
+    ["a family and none", null],
+  ])(
+    "is refused for examples of %s, which no one Analysis is about",
+    (_what, other) => {
+      expect(() =>
+        familyOfExamples([of("a", "fam-0417"), of("b", other)]),
+      ).toThrow("several families");
+    },
+  );
+
+  test("is named in the document its examples open in", () => {
+    const files = exampleDocument("Widget example", [of("a", "fam-0417")]);
+    expect(files[WORKING_DOCUMENT_PATH]).toContain("family `fam-0417`");
+  });
+
+  test("splits a group into the sets that open together, one for each family and one for none", () => {
+    expect(
+      familySets([
+        of("a", "fam-0417"),
+        of("b", null),
+        of("c", "fam-0522"),
+        of("d", "fam-0417"),
+      ]),
+    ).toEqual([
+      { familyId: "fam-0417", count: 2 },
+      { familyId: null, count: 1 },
+      { familyId: "fam-0522", count: 1 },
+    ]);
+  });
 });
 
 describe("an example that does not draw", () => {

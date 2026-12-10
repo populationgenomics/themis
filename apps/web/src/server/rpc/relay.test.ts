@@ -54,6 +54,9 @@ async function relayingTo(answer: EarlyAnswer) {
     workspace,
     null,
     () => new FixtureProjectFamilies(),
+    () => {
+      throw new Error("this test reads no sample's reads");
+    },
     new GrantedMembership(FIXTURE_GRANTS),
     DEV_USER_EMAIL,
     POLL_TIP_BUDGET_MS,

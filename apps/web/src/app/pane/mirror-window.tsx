@@ -2,6 +2,10 @@
 
 import { useSearchParams } from "next/navigation";
 import { type ReactNode, Suspense, useEffect, useRef, useState } from "react";
+import {
+  type AnalysisFamily,
+  AnalysisFamilyContext,
+} from "@/components/widgets/family/family";
 import { useCopyClearedAnnouncements } from "@/components/workbench/clear-copy";
 import type { Citation } from "@/components/workbench/markdown";
 import { revealCitation } from "@/components/workbench/reveal";
@@ -20,6 +24,7 @@ import {
   makeCrossWindowDrag,
   mirrorWindowActions,
   mirrorWorkspace,
+  parseSnapshotFamily,
   parseSnapshotSignal,
   pinnedCommitOf,
   WINDOW_PARAM,
@@ -72,10 +77,12 @@ function MirrorWindow({
       const message = event.data;
       if (message.kind === "state") {
         let workingDocument: WorkingDocumentSignal | null;
+        let family: AnalysisFamily | null;
         try {
           workingDocument = parseSnapshotSignal(
             message.snapshot.workingDocument,
           );
+          family = parseSnapshotFamily(message.snapshot.family);
         } catch (error) {
           if (!(error instanceof IncompatibleSnapshotError)) throw error;
           console.error("a snapshot this window cannot read", error);
@@ -83,7 +90,7 @@ function MirrorWindow({
           return;
         }
         setIncompatible(false);
-        setSnapshot({ ...message.snapshot, workingDocument });
+        setSnapshot({ ...message.snapshot, workingDocument, family });
       } else if (message.kind === "main-closing") window.close();
       else if (message.kind === "drag-session")
         sessionsRef.current = addDragSession(
@@ -176,23 +183,25 @@ function MirrorWindow({
 
   return (
     <PaneShell>
-      <WorkspaceDataProvider
-        value={{
-          events: [],
-          workingDocument: workingDocument.document,
-          documentSignal: snapshot.workingDocument,
-          documentVersions: workingDocument.versions,
-          curatorEmail: userEmail,
-        }}
-      >
-        <TabArea
-          win={win}
-          controller={workspace}
-          windowActions={windowActions}
-          crossWindowDrag={crossWindowDrag}
-          onCitation={onCitation}
-        />
-      </WorkspaceDataProvider>
+      <AnalysisFamilyContext.Provider value={snapshot.family}>
+        <WorkspaceDataProvider
+          value={{
+            events: [],
+            workingDocument: workingDocument.document,
+            documentSignal: snapshot.workingDocument,
+            documentVersions: workingDocument.versions,
+            curatorEmail: userEmail,
+          }}
+        >
+          <TabArea
+            win={win}
+            controller={workspace}
+            windowActions={windowActions}
+            crossWindowDrag={crossWindowDrag}
+            onCitation={onCitation}
+          />
+        </WorkspaceDataProvider>
+      </AnalysisFamilyContext.Provider>
     </PaneShell>
   );
 }

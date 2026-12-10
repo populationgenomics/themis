@@ -1,0 +1,9 @@
+# proto-file: themis/widgets/models/case_overview.proto
+# proto-message: themis.widgets.models.CaseOverview
+#
+# A case overview in an Analysis that names no family: this file has no family line, so the
+# browser opens it in a free-form Analysis, and the widget shows the summary and says that there
+# is no family record beside it. Every value is invented.
+
+phenotype_summary: "Developmental delay and seizures in the one affected child."
+highlighted_term_ids: ["HP:0001263", "HP:0001250"]

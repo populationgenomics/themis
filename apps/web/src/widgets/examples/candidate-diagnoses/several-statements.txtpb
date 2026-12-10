@@ -1,0 +1,218 @@
+# proto-file: themis/widgets/models/candidate_diagnoses.proto
+# proto-message: themis.widgets.models.CandidateDiagnoses
+#
+# Sources that say several things where a summary line shows one place for them. A gene on five
+# panels at three confidence levels, a gene on one panel, and a gene on none. A gene with two
+# curations: one of ClinGen that its table holds twice, whose two statements name no submitter and
+# are told apart by their dates, and one of GenCC with three submitters who state three
+# classifications, each dated in the form its submitter writes, the latest first. A gene with one
+# curation, whose statement states no date, and a gene for which the source holds none. A splicing
+# variant with two consequence terms, a SpliceAI score and no score of a missense predictor, whose
+# ClinVar record is about three conditions. A variant on chrX with two consequence terms, five
+# scores and the hemizygotes of both callsets. A variant with callset counts and no joint count. No
+# family, and no calls. Invented genes, diseases, transcripts, variants, submitters and panels, so
+# the links to gnomAD and ClinVar lead nowhere.
+
+ranked {
+  id: "e1"
+  diagnoses {
+    variants {
+      chrom: "chr9"
+      pos: 70000410
+      ref: "G"
+      alt: "A"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_UNKNOWN
+      id: "v1"
+      facts {
+        annotation {
+          transcript: "NM_999971.1"
+          mane_select: true
+          hgvs_c: "NM_999971.1:c.412+5G>A"
+          hgvs_g: "NC_000009.12:g.70000410G>A"
+          consequences: "splice_donor_5th_base_variant"
+          consequences: "intron_variant"
+          gene_symbol: "TST71"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+        population {
+          joint { allele_count: 6 homozygotes: 0 frequency: 0.0000037 }
+          exomes {
+            allele_count: 5
+            allele_number: 1461000
+            homozygotes: 0
+            by_ancestry { group: "nfe" allele_count: 1 allele_number: 1110000 homozygotes: 0 }
+            by_ancestry { group: "sas" allele_count: 4 allele_number: 86000 homozygotes: 0 }
+          }
+          genomes {
+            allele_count: 1
+            allele_number: 152000
+            homozygotes: 0
+            by_ancestry { group: "nfe" allele_count: 0 allele_number: 68000 homozygotes: 0 }
+            by_ancestry { group: "sas" allele_count: 1 allele_number: 4800 homozygotes: 0 }
+          }
+          source { name: "variants" versions: "gnomAD joint archive: file gnomad-joint-example.zip" versions: "gnomad SmallVariant: 4.1" versions: "gnomad-exome SmallVariant: 4.1" }
+        }
+        scores { predictor: PREDICTOR_SPLICEAI_MAX score: 0.91 source { name: "variants" versions: "spliceAI SmallVariant: 1.3" } }
+        clinvar {
+          variation_id: "VCV999999071"
+          classification: "Pathogenic"
+          review_stars: 2
+          conditions: "Example hearing loss, autosomal recessive 71"
+          conditions: "Example neurodevelopmental syndrome 71"
+          conditions: "not provided"
+          source { name: "variants" versions: "clinvar SmallVariant: 20261005" }
+        }
+      }
+    }
+    disease: "Example neurodevelopmental syndrome 71"
+    ontology_id: "MONDO:9999971"
+    inheritance: INHERITANCE_AUTOSOMAL_DOMINANT
+    id: "d1"
+    hgnc_id: "HGNC:99971"
+    variant_evidence {
+      level: STRENGTH_MODERATE
+      reason: "A change at the fifth base of an intron with a high SpliceAI score, and no parent to show where it came from."
+    }
+    gene_facts {
+      gene_symbol: "TST71"
+      validity {
+        source: "ClinGen Gene Validity"
+        disease: "example hearing loss 71"
+        ontology_id: "MONDO:9999974"
+        statements { classification: "Definitive" date: "2023-05-02T16:00:00.000Z" }
+        statements { classification: "Moderate" date: "2019-11-20T17:00:00.000Z" }
+        inheritance: "AR"
+      }
+      validity {
+        source: "GenCC"
+        disease: "example neurodevelopmental syndrome 71"
+        ontology_id: "MONDO:9999971"
+        statements { submitter: "Example Submitter A" classification: "Strong" date: "2024-08-29T00:00:00.000000Z" }
+        statements { submitter: "Example Submitter B" classification: "Limited" date: "2018-03-30 13:31:56" }
+        statements { submitter: "Example Submitter C" classification: "Disputed Evidence" date: "2021-09-14" }
+        inheritance: "Autosomal dominant"
+      }
+      validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
+      panels { panel: "Example panel 71, of hearing loss" confidence: CONFIDENCE_GREEN inheritance: "BIALLELIC, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 72, of intellectual disability" confidence: CONFIDENCE_RED inheritance: "Unknown" }
+      panels { panel: "Example panel 73, of early-onset hearing loss" confidence: CONFIDENCE_GREEN inheritance: "BIALLELIC, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 74, of epilepsy" confidence: CONFIDENCE_AMBER inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 75, of autism" confidence: CONFIDENCE_RED inheritance: "Unknown" }
+      panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
+    }
+  }
+  phenotype_fit {
+    level: STRENGTH_MODERATE
+    reason: "Explains the delay, and leaves the hearing untested."
+  }
+}
+ranked {
+  id: "e2"
+  diagnoses {
+    variants {
+      chrom: "chrX"
+      pos: 50000720
+      ref: "C"
+      alt: "T"
+      zygosity: ZYGOSITY_HEMIZYGOUS
+      origin: ORIGIN_UNKNOWN
+      id: "v2"
+      facts {
+        annotation {
+          transcript: "NM_999972.1"
+          mane_select: true
+          hgvs_c: "NM_999972.1:c.1016C>T"
+          hgvs_p: "NP_999972.1:p.(Ala339Val)"
+          hgvs_g: "NC_000023.11:g.50000720C>T"
+          consequences: "missense_variant"
+          consequences: "splice_region_variant"
+          gene_symbol: "TST72"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+        population {
+          joint { allele_count: 40 homozygotes: 0 frequency: 0.0000331 }
+          exomes { allele_count: 31 allele_number: 1098000 homozygotes: 0 hemizygotes: 12 }
+          genomes { allele_count: 9 allele_number: 112000 homozygotes: 0 hemizygotes: 3 }
+          source { name: "variants" versions: "gnomAD joint archive: file gnomad-joint-example.zip" versions: "gnomad SmallVariant: 4.1" versions: "gnomad-exome SmallVariant: 4.1" }
+        }
+        scores {
+          predictor: PREDICTOR_ALPHAMISSENSE
+          score: 0.9894
+          policy_pick: true
+          points: "4.0"
+          source { name: "transcripts" versions: "alphaMissense SmallVariant: 20230919" }
+        }
+        scores { predictor: PREDICTOR_ALPHAMISSENSE_ISOFORM score: 0.9712 source { name: "transcripts" versions: "alphaMissense SmallVariant: 20230919" } }
+        scores { predictor: PREDICTOR_REVEL score: 0.812 source { name: "variants" versions: "REVEL SmallVariant: 20200205" } }
+        scores { predictor: PREDICTOR_ALPHAMISSENSE_MAX score: 0.9931 source { name: "variants" versions: "alphaMissense SmallVariant: 20230919" } }
+        scores { predictor: PREDICTOR_SPLICEAI_MAX score: 0.03 source { name: "variants" versions: "spliceAI SmallVariant: 1.3" } }
+        clinvar {
+          no_record: true
+          source { name: "variants" versions: "clinvar SmallVariant: 20261005" }
+        }
+      }
+    }
+    disease: "Example X-linked syndrome 72"
+    ontology_id: "MONDO:9999972"
+    inheritance: INHERITANCE_X_LINKED_RECESSIVE
+    id: "d2"
+    hgnc_id: "HGNC:99972"
+    variant_evidence {
+      level: STRENGTH_WEAK
+      reason: "Predicted damaging, and gnomAD counts hemizygous carriers."
+    }
+    gene_facts {
+      gene_symbol: "TST72"
+      validity { source: "GenCC" disease: "example X-linked syndrome 72" ontology_id: "MONDO:9999972" statements { submitter: "Example Submitter A" classification: "Moderate" } inheritance: "X-linked recessive" }
+      validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
+      panels { panel: "Example panel 72, of intellectual disability" confidence: CONFIDENCE_GREEN inheritance: "X-LINKED: hemizygous mutation in males, biallelic mutations in females" }
+      panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
+    }
+  }
+}
+ranked {
+  id: "e3"
+  diagnoses {
+    variants {
+      chrom: "chr12"
+      pos: 90000150
+      ref: "T"
+      alt: "C"
+      zygosity: ZYGOSITY_HOMOZYGOUS
+      origin: ORIGIN_UNKNOWN
+      id: "v3"
+      facts {
+        annotation {
+          transcript: "NM_999973.1"
+          mane_select: true
+          hgvs_c: "NM_999973.1:c.88T>C"
+          hgvs_p: "NP_999973.1:p.(Ser30Pro)"
+          hgvs_g: "NC_000012.12:g.90000150T>C"
+          consequences: "missense_variant"
+          gene_symbol: "TST73"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+        population {
+          exomes { allele_count: 3 allele_number: 20000 }
+          genomes { allele_count: 1 }
+          source { name: "variants" versions: "gnomad SmallVariant: 4.1" versions: "gnomad-exome SmallVariant: 4.1" }
+        }
+        scores { predictor: PREDICTOR_REVEL score: 0.41 policy_pick: true source { name: "variants" versions: "REVEL SmallVariant: 20200205" } }
+        gaps { block: BLOCK_CLINVAR reason: "The family's tables state no ClinVar columns." }
+      }
+    }
+    disease: "Example metabolic disorder 73"
+    ontology_id: "MONDO:9999973"
+    inheritance: INHERITANCE_AUTOSOMAL_RECESSIVE
+    id: "d3"
+    hgnc_id: "HGNC:99973"
+    gene_facts {
+      gene_symbol: "TST73"
+      validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
+      panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
+    }
+  }
+}
+outcome: OUTCOME_POSSIBLE_CANDIDATE
+summary: "A TST71 change at a splice site may explain the delay. Two weaker candidates follow."

@@ -1,0 +1,168 @@
+# proto-file: themis/widgets/models/candidate_diagnoses.proto
+# proto-message: themis.widgets.models.CandidateDiagnoses
+# family: fam-0417
+#
+# The ways a block of facts is missing or lacks something, each in a line that the helper writes.
+# The first variant has every block. Its population block holds the counts of gnomAD's exome
+# callset alone: the tables state no joint count of the allele, and the genome callset does not
+# hold it. Its scores are those of a missense without the policy's predictor, with the line that
+# says what the tables do not hold. One of its calls states no zygosity, one is no call, one is of a sample
+# the family does not have, and its ClinVar record names no condition. Its gene has both of its
+# blocks and no line, and its curation is of a disease with a MONDO id while the diagnosis states
+# an OMIM id. The second variant has no row in the tables, so each of its blocks has the line that
+# says so, and each block of its gene has a line too. The third has a line beside its genomic
+# HGVS, no gnomAD entry and a line for its scores, and its gene has sources that answered and hold
+# nothing of it. Invented genes, diseases and variants.
+
+ranked {
+  id: "e1"
+  diagnoses {
+    variants {
+      chrom: "chrX"
+      pos: 20000000
+      ref: "C"
+      alt: "T"
+      zygosity: ZYGOSITY_HEMIZYGOUS
+      origin: ORIGIN_MATERNAL
+      id: "v1"
+      facts {
+        calls { sample_id: "S-0417-01" genotype: "1" carries: true zygosity: ZYGOSITY_HOM_ALT depth: 21 alt_reads: 21 genotype_quality: 60 }
+        calls { sample_id: "S-0417-02" genotype: "./1" carries: true depth: 34 alt_reads: 16 }
+        calls { sample_id: "S-0417-03" genotype: "./." }
+        calls { sample_id: "S-9999-09" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 30 alt_reads: 0 genotype_quality: 99 }
+        calls_source { name: "variants" versions: "annotation tables: 0.5.1" }
+        annotation {
+          transcript: "ENST00000999991.1"
+          hgvs_c: "ENST00000999991.1:c.200G>A"
+          hgvs_g: "NC_000023.11:g.20000000C>T"
+          consequences: "missense_variant"
+          gene_symbol: "TST1"
+          source { name: "variants, transcripts" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+        population {
+          exomes {
+            allele_count: 3
+            allele_number: 1091000
+            homozygotes: 0
+            hemizygotes: 1
+            by_ancestry { group: "afr" allele_count: 0 allele_number: 52000 homozygotes: 0 }
+            by_ancestry { group: "nfe" allele_count: 3 allele_number: 812000 homozygotes: 0 }
+          }
+          source { name: "variants" versions: "gnomAD joint archive: file gnomad-joint-example.zip" versions: "gnomad SmallVariant: 4.1" versions: "gnomad-exome SmallVariant: 4.1" }
+        }
+        scores { predictor: PREDICTOR_REVEL score: 0.44 source { name: "variants" versions: "REVEL SmallVariant: 20200205" } }
+        scores { predictor: PREDICTOR_SPLICEAI_MAX score: 0.08 source { name: "variants" versions: "spliceAI SmallVariant: 1.3" } }
+        clinvar {
+          variation_id: "VCV999999041"
+          classification: "Uncertain significance"
+          review_stars: 1
+          source { name: "variants" versions: "clinvar SmallVariant: 20261005" }
+        }
+        gaps { block: BLOCK_SCORES reason: "The family's tables hold no AlphaMissense score of the predictor's main file on ENST00000999991.1." }
+      }
+    }
+    disease: "Example syndrome 1"
+    ontology_id: "OMIM:000001"
+    inheritance: INHERITANCE_X_LINKED_RECESSIVE
+    id: "d1"
+    hgnc_id: "HGNC:99991"
+    variant_evidence {
+      level: STRENGTH_WEAK
+      reason: "a missense of uncertain effect, carried by the unaffected mother"
+    }
+    gene_facts {
+      gene_symbol: "TST1"
+      validity { source: "GenCC" disease: "example syndrome 1" ontology_id: "MONDO:9999901" statements { submitter: "Example Submitter A" classification: "Limited" } inheritance: "X-linked recessive" }
+      validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
+      panels { panel: "Example panel 1" confidence: CONFIDENCE_RED inheritance: "X-LINKED: hemizygous mutation in males, biallelic mutations in females" }
+      panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
+    }
+  }
+  phenotype_fit {
+    level: STRENGTH_MODERATE
+    reason: "explains the seizures and the delay"
+  }
+}
+ranked {
+  id: "e2"
+  diagnoses {
+    variants {
+      chrom: "chr2"
+      pos: 2100000
+      ref: "G"
+      alt: "A"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_UNKNOWN
+      id: "v1"
+      facts {
+        gaps { block: BLOCK_CALLS reason: "The family's tables hold no row equal to this variant as written." }
+        gaps { block: BLOCK_ANNOTATION reason: "The family's tables hold no row equal to this variant as written." }
+        gaps { block: BLOCK_POPULATION reason: "The family's tables hold no row equal to this variant as written." }
+        gaps { block: BLOCK_SCORES reason: "The family's tables hold no row equal to this variant as written." }
+        gaps { block: BLOCK_CLINVAR reason: "The family's tables hold no row equal to this variant as written." }
+      }
+    }
+    disease: "Example syndrome 2"
+    ontology_id: "MONDO:9999902"
+    inheritance: INHERITANCE_AUTOSOMAL_DOMINANT
+    id: "d1"
+    hgnc_id: "HGNC:99992"
+    variant_evidence {
+      level: STRENGTH_WEAK
+      reason: "seen in the reads, and absent from the family's tables"
+    }
+    gene_facts {
+      gaps { block: BLOCK_VALIDITY reason: "GeneDisease.DescribeGene gave no answer (DEADLINE_EXCEEDED)." }
+      gaps { block: BLOCK_PANELS reason: "The Analysis has no snapshot of PanelApp Australia." }
+    }
+  }
+  phenotype_fit {
+    level: STRENGTH_WEAK
+    reason: "explains the delay alone"
+  }
+  rationale: "A variant that the run found in the reads and that the family's tables do not hold."
+}
+ranked {
+  id: "e3"
+  diagnoses {
+    variants {
+      chrom: "chr3"
+      pos: 3100000
+      ref: "C"
+      alt: "T"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_DE_NOVO
+      id: "v1"
+      facts {
+        calls { sample_id: "S-0417-01" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 30 alt_reads: 14 genotype_quality: 99 }
+        calls { sample_id: "S-0417-02" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 30 alt_reads: 0 genotype_quality: 99 }
+        calls { sample_id: "S-0417-03" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 0 alt_reads: 0 }
+        calls_source { name: "variants" versions: "annotation tables: 0.5.1" }
+        annotation {
+          hgvs_g: "NC_000003.12:g.3100000C>T"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+        population {
+          source { name: "variants" versions: "gnomAD joint archive: file gnomad-joint-example.zip" versions: "gnomad SmallVariant: 4.1" versions: "gnomad-exome SmallVariant: 4.1" }
+        }
+        clinvar {
+          no_record: true
+          source { name: "variants" versions: "clinvar SmallVariant: 20261005" }
+        }
+        gaps { block: BLOCK_ANNOTATION reason: "The family's tables annotate this variant on no transcript of HGNC:99993." }
+        gaps { block: BLOCK_SCORES reason: "The family's tables hold no REVEL, AlphaMissense or SpliceAI score for this variant." }
+      }
+    }
+    disease: "Example syndrome 3"
+    inheritance: INHERITANCE_AUTOSOMAL_DOMINANT
+    id: "d1"
+    hgnc_id: "HGNC:99993"
+    gene_facts {
+      gene_symbol: "TST3"
+      validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
+      panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
+    }
+  }
+}
+outcome: OUTCOME_NO_STRONG_CANDIDATE
+summary: "No candidate has the facts behind it that a call would need."

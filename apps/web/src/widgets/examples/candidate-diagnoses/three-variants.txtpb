@@ -1,0 +1,189 @@
+# proto-file: themis/widgets/models/candidate_diagnoses.proto
+# proto-message: themis.widgets.models.CandidateDiagnoses
+#
+# A diagnosis of three variants: a change that the tables hold as two rows, both from the mother,
+# in trans with a change of one row from the father. Each row is a variant with its own zygosity,
+# origin and facts, and the three state one phase. The second row has no gnomAD entry. The gene's
+# three curations are of one disease, whose MONDO id is not the id that the diagnosis states. No
+# family, so no call is matched to a member. Invented genes, diseases, transcripts and variants,
+# so the links to gnomAD lead nowhere.
+
+ranked {
+  id: "e1"
+  diagnoses {
+    id: "d1"
+    variants {
+      id: "v1"
+      chrom: "chr7"
+      pos: 2000300
+      ref: "C"
+      alt: "T"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_MATERNAL
+      facts {
+        calls { sample_id: "S-01" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 31 alt_reads: 15 genotype_quality: 99 }
+        calls { sample_id: "S-02" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 28 alt_reads: 13 genotype_quality: 99 }
+        calls { sample_id: "S-03" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 30 alt_reads: 0 genotype_quality: 90 }
+        calls_source { name: "variants" versions: "annotation tables: 0.5.1" }
+        annotation {
+          transcript: "NM_999971.1"
+          mane_select: true
+          hgvs_c: "NM_999971.1:c.100C>T"
+          hgvs_p: "NP_999971.1:p.(Arg34Trp)"
+          hgvs_g: "NC_000007.14:g.2000300C>T"
+          consequences: "missense_variant"
+          gene_symbol: "TST71"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+        population {
+          joint { allele_count: 5 homozygotes: 0 frequency: 0.000003 }
+          exomes {
+            allele_count: 3
+            allele_number: 1460000
+            homozygotes: 0
+            by_ancestry { group: "afr" allele_count: 0 allele_number: 75000 homozygotes: 0 }
+            by_ancestry { group: "nfe" allele_count: 3 allele_number: 1110000 homozygotes: 0 }
+          }
+          genomes {
+            allele_count: 2
+            allele_number: 152000
+            homozygotes: 0
+            by_ancestry { group: "afr" allele_count: 0 allele_number: 41000 homozygotes: 0 }
+            by_ancestry { group: "ami" allele_count: 1 allele_number: 900 homozygotes: 0 }
+            by_ancestry { group: "nfe" allele_count: 1 allele_number: 68000 homozygotes: 0 }
+          }
+          source { name: "variants" versions: "gnomAD joint archive: file gnomad-joint-example.zip" versions: "gnomad SmallVariant: 4.1" versions: "gnomad-exome SmallVariant: 4.1" }
+        }
+        scores {
+          predictor: PREDICTOR_ALPHAMISSENSE
+          score: 0.91
+          policy_pick: true
+          points: "2.0"
+          source { name: "transcripts" versions: "alphaMissense SmallVariant: 20230919" }
+        }
+        scores { predictor: PREDICTOR_REVEL score: 0.74 source { name: "variants" versions: "REVEL SmallVariant: 20200205" } }
+        clinvar {
+          no_record: true
+          source { name: "variants" versions: "clinvar SmallVariant: 20261005" }
+        }
+      }
+    }
+    variants {
+      id: "v2"
+      chrom: "chr7"
+      pos: 2000301
+      ref: "G"
+      alt: "A"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_MATERNAL
+      facts {
+        calls { sample_id: "S-01" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 31 alt_reads: 15 genotype_quality: 99 }
+        calls { sample_id: "S-02" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 28 alt_reads: 13 genotype_quality: 99 }
+        calls { sample_id: "S-03" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 30 alt_reads: 0 genotype_quality: 90 }
+        calls_source { name: "variants" versions: "annotation tables: 0.5.1" }
+        annotation {
+          transcript: "NM_999971.1"
+          mane_select: true
+          hgvs_c: "NM_999971.1:c.101G>A"
+          hgvs_p: "NP_999971.1:p.(Arg34Gln)"
+          hgvs_g: "NC_000007.14:g.2000301G>A"
+          consequences: "missense_variant"
+          gene_symbol: "TST71"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+        population {
+          source { name: "variants" versions: "gnomAD joint archive: file gnomad-joint-example.zip" versions: "gnomad SmallVariant: 4.1" versions: "gnomad-exome SmallVariant: 4.1" }
+        }
+        scores {
+          predictor: PREDICTOR_ALPHAMISSENSE
+          score: 0.47
+          policy_pick: true
+          points: "0.0"
+          source { name: "transcripts" versions: "alphaMissense SmallVariant: 20230919" }
+        }
+        clinvar {
+          no_record: true
+          source { name: "variants" versions: "clinvar SmallVariant: 20261005" }
+        }
+      }
+    }
+    variants {
+      id: "v3"
+      chrom: "chr7"
+      pos: 2004500
+      ref: "G"
+      alt: "A"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_PATERNAL
+      facts {
+        calls { sample_id: "S-01" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 36 alt_reads: 17 genotype_quality: 99 }
+        calls { sample_id: "S-02" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 33 alt_reads: 0 genotype_quality: 99 }
+        calls { sample_id: "S-03" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 29 alt_reads: 14 genotype_quality: 99 }
+        calls_source { name: "variants" versions: "annotation tables: 0.5.1" }
+        annotation {
+          transcript: "NM_999971.1"
+          mane_select: true
+          hgvs_c: "NM_999971.1:c.812G>A"
+          hgvs_p: "NP_999971.1:p.(Gly271Asp)"
+          hgvs_g: "NC_000007.14:g.2004500G>A"
+          consequences: "missense_variant"
+          gene_symbol: "TST71"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+        population {
+          joint { allele_count: 41 homozygotes: 0 frequency: 0.0000254 }
+          exomes {
+            allele_count: 41
+            allele_number: 1458000
+            homozygotes: 0
+            by_ancestry { group: "nfe" allele_count: 38 allele_number: 1109000 homozygotes: 0 }
+            by_ancestry { group: "sas" allele_count: 3 allele_number: 86000 homozygotes: 0 }
+          }
+          source { name: "variants" versions: "gnomAD joint archive: file gnomad-joint-example.zip" versions: "gnomad SmallVariant: 4.1" versions: "gnomad-exome SmallVariant: 4.1" }
+        }
+        scores {
+          predictor: PREDICTOR_ALPHAMISSENSE
+          score: 0.88
+          policy_pick: true
+          points: "1.0"
+          source { name: "transcripts" versions: "alphaMissense SmallVariant: 20230919" }
+        }
+        scores { predictor: PREDICTOR_REVEL score: 0.69 source { name: "variants" versions: "REVEL SmallVariant: 20200205" } }
+        clinvar {
+          variation_id: "VCV999999711"
+          classification: "Likely pathogenic"
+          review_stars: 2
+          conditions: "Example enzyme deficiency, type 1"
+          source { name: "variants" versions: "clinvar SmallVariant: 20261005" }
+        }
+      }
+    }
+    phase: PHASE_TRANS
+    disease: "Example enzyme deficiency"
+    ontology_id: "MONDO:9999970"
+    inheritance: INHERITANCE_AUTOSOMAL_RECESSIVE
+    hgnc_id: "HGNC:99971"
+    variant_evidence {
+      level: STRENGTH_MODERATE
+      reason: "Two adjacent changes of one codon on the copy from the mother, and a missense with a ClinVar record on the copy from the father. No functional study of the two together."
+    }
+    explained_term_ids: "HP:0001250"
+    gene_facts {
+      gene_symbol: "TST71"
+      validity { source: "ClinGen Gene Validity" disease: "example enzyme deficiency, type 1" ontology_id: "MONDO:9999971" statements { classification: "Definitive" } inheritance: "AR" }
+      validity { source: "GenCC" disease: "example enzyme deficiency, type 1" ontology_id: "MONDO:9999971" statements { submitter: "Example Submitter A" classification: "Supportive" } inheritance: "Autosomal recessive" }
+      validity { source: "GenCC" disease: "example enzyme deficiency, type 1" ontology_id: "MONDO:9999971" statements { submitter: "Example Submitter A" classification: "Strong" } inheritance: "Autosomal recessive" }
+      validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
+      panels { panel: "Example panel 1, of metabolic disorders" confidence: CONFIDENCE_GREEN inheritance: "BIALLELIC, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 2, of genetic epilepsy" confidence: CONFIDENCE_AMBER inheritance: "BIALLELIC, autosomal or pseudoautosomal" }
+      panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
+    }
+  }
+  phenotype_fit {
+    level: STRENGTH_STRONG
+    reason: "Explains the seizures and the raised metabolite that the registry records."
+  }
+  rationale: "The two adjacent changes lie on the copy from the mother and the third change on the copy from the father, so between them the three are on both copies."
+}
+outcome: OUTCOME_POSSIBLE_CANDIDATE
+summary: "Three changes in TST71, on both copies between them, may explain the seizures."

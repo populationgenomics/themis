@@ -68,6 +68,59 @@ export interface SampleMetadataConfig {
   sampleMetadataUrl: string;
 }
 
+/** What the reads view's routes serve a family's aligned reads from: the sample metadata service,
+ *  which says where a sample's reads lie, and the rule that names the one storage they may lie in. */
+export interface ReadsConfig {
+  sampleMetadataUrl: string;
+  datasetStorage: DatasetStorageTemplate;
+}
+
+const PROJECT_PLACEHOLDER = "{project}";
+const STORAGE_SCHEME = "gs://";
+/** A Cloud Storage bucket's name. */
+const BUCKET_NAME = /^[a-z0-9][a-z0-9._-]*$/;
+/** `ProjectGrant.id` (schema/proto/themis/rpc/auth.proto). */
+const PROJECT_ID = /^[a-z0-9][a-z0-9-]*$/;
+
+/** The site's rule for naming the storage of a Project's dataset: `gs://<bucket name>`, the name
+ *  holding `{project}` once, where the Project's id goes. The rule the sandbox worker reads the same
+ *  setting by (themis/services/sandbox_worker/dataset_storage.py). */
+export class DatasetStorageTemplate {
+  private constructor(
+    private readonly before: string,
+    private readonly after: string,
+  ) {}
+
+  /** Raises for a template that does not hold the placeholder exactly once, or that is not
+   *  `gs://` and a bucket name with nothing below it. */
+  static parse(template: string): DatasetStorageTemplate {
+    const parts = template.split(PROJECT_PLACEHOLDER);
+    const name = template.slice(STORAGE_SCHEME.length);
+    if (
+      parts.length !== 2 ||
+      !template.startsWith(STORAGE_SCHEME) ||
+      !BUCKET_NAME.test(name.replace(PROJECT_PLACEHOLDER, "p"))
+    ) {
+      throw new Error(
+        `a dataset storage template is ${STORAGE_SCHEME}<bucket name> with ${PROJECT_PLACEHOLDER} once in the name and nothing below the bucket (got ${JSON.stringify(template)})`,
+      );
+    }
+    return new DatasetStorageTemplate(
+      parts[0].slice(STORAGE_SCHEME.length),
+      parts[1],
+    );
+  }
+
+  /** The bucket that holds the dataset of Project `projectId`. Raises for an id that is no Project
+   *  id of the auth contract's form. */
+  bucketOf(projectId: string): string {
+    if (!PROJECT_ID.test(projectId)) {
+      throw new Error("a Project id is a lowercase slug");
+    }
+    return `${this.before}${projectId}${this.after}`;
+  }
+}
+
 function required(env: EnvLike, name: string): string {
   const value = env[name];
   if (value === undefined || value === "") {
@@ -202,6 +255,34 @@ export function loadSheafConfig(env: EnvLike = process.env): SheafConfig {
  *  policy admits (lib/csp.ts). */
 export function loadCorpusBucket(env: EnvLike = process.env): string {
   return required(env, "THEMIS_FULLTEXT_BUCKET");
+}
+
+/** Read + validate what the family reads are served from. Only the reads routes read it, on their
+ *  first call. */
+export function loadReadsConfig(env: EnvLike = process.env): ReadsConfig {
+  const name = "THEMIS_DATASET_STORAGE_TEMPLATE";
+  let datasetStorage: DatasetStorageTemplate;
+  try {
+    datasetStorage = DatasetStorageTemplate.parse(required(env, name));
+  } catch (error) {
+    if (!(error instanceof Error)) throw error;
+    throw new Error(`${name}: ${error.message}`);
+  }
+  return {
+    sampleMetadataUrl: loadSampleMetadataConfig(env).sampleMetadataUrl,
+    datasetStorage,
+  };
+}
+
+/** The resources bucket, which holds the reference genome the reads view reads. */
+export function loadResourcesBucket(env: EnvLike = process.env): string {
+  const bucket = required(env, "THEMIS_RESOURCES_BUCKET");
+  if (!BUCKET_NAME.test(bucket)) {
+    throw new Error(
+      `THEMIS_RESOURCES_BUCKET is not a bucket name (got ${JSON.stringify(bucket)})`,
+    );
+  }
+  return bucket;
 }
 
 /** Sheaf's bucket: where the sheaf service keeps every workspace repository, and so where the pack

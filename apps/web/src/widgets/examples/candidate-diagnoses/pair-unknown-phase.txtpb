@@ -1,0 +1,46 @@
+# proto-file: themis/widgets/models/candidate_diagnoses.proto
+# proto-message: themis.widgets.models.CandidateDiagnoses
+#
+# A pair of heterozygous variants whose phase the data do not show, as where one parent has no
+# sequencing data. Invented values.
+
+ranked {
+  id: "e1"
+  diagnoses {
+    variants {
+      chrom: "chr7"
+      pos: 2000300
+      ref: "C"
+      alt: "T"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_MATERNAL
+      id: "v1"
+    }
+    variants {
+      chrom: "chr7"
+      pos: 2061800
+      ref: "GA"
+      alt: "G"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_UNKNOWN
+      id: "v2"
+    }
+    phase: PHASE_UNKNOWN
+    disease: "Example enzyme deficiency"
+    ontology_id: "ORPHA:000000"
+    inheritance: INHERITANCE_AUTOSOMAL_RECESSIVE
+    id: "d1"
+    variant_evidence {
+      level: STRENGTH_WEAK
+      reason: "two rare variants of which neither is shown to lie on the other copy"
+    }
+  }
+  phenotype_fit {
+    level: STRENGTH_MODERATE
+    reason: "explains the metabolic findings and leaves the hearing loss open"
+  }
+  rationale: "Both variants are rare and predicted damaging, and the enzyme deficiency fits the metabolic findings."
+  against: "No parent is sequenced and no read spans both variants, so the two may lie on one copy."
+}
+outcome: OUTCOME_POSSIBLE_CANDIDATE
+summary: "A pair of rare variants may explain the metabolic findings if they lie in trans, which the data do not show."

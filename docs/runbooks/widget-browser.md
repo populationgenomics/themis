@@ -25,11 +25,12 @@ backend, which signs you in as a local dev user and keeps everything in memory; 
 backend. The dev server reloads a changed component by itself. To stop it, press Ctrl-C in the terminal it runs in; if
 Claude started it in the background, ask Claude to stop it.
 
-Each example is a card: click it to open that example. Each widget type also has an **Open all** button. Opening makes a
-new Analysis in the `fixture-cohort` Project whose working document holds the examples, and takes you to it. Ticks and
-notes you make there are published to that Analysis's repository as they would be on a real one, but the repository
-lives in the server's memory and is gone when the server stops. To start again from a clean copy, open the example
-again.
+Each example is a card: click it to open that example. Each widget type also has an **Open all** button. The two widgets
+of a case analysis have one button for each family that their examples are about, such as "Open the 4 of fam-0417",
+because an Analysis is about one family (§"The examples"). Opening makes a new Analysis in the `fixture-cohort` Project
+whose working document holds the examples, and takes you to it. Ticks and notes you make there are published to that
+Analysis's repository as they would be on a real one, but the repository lives in the server's memory and is gone when
+the server stops. To start again from a clean copy, open the example again.
 
 ## The examples
 
@@ -49,6 +50,22 @@ items {
 }
 ```
 
+An example of the Case or the Candidates widget has one more header line, `# family: <family id>`, after the two that
+name its schema:
+
+```text
+# proto-file: themis/widgets/models/case_overview.proto
+# proto-message: themis.widgets.models.CaseOverview
+# family: fam-0417
+```
+
+A payload of a case analysis names no family, because its widget reads the family of its Analysis from the sample
+registry ([`analysis-scenarios.md`](../design/analysis-scenarios.md) §"The family in a record and in the registry"). The
+line says which family of the fixture's registry the example is about, by the registry's id, and the browser opens the
+example in a case analysis of that family. The card shows the family. An example without the line opens in an Analysis
+that names no family, where the widget draws the agent's fields and says that it has no family to read. A line that
+names no family id is reported on the card, as a file that does not read is.
+
 The browser reads the files each time you open an example, so an edited example shows the next time you open it. It
 reads only files one folder deep with the `.txtpb` extension; a file anywhere else is not listed. A name uses letters,
 digits, `-`, `_` and `.`, since it becomes the path the working document embeds. A file that does not read, a misspelt
@@ -66,6 +83,16 @@ uv run pytest themis/widgets/tests/test_examples.py          # from the reposito
 The first reads every example as the browser does and draws it; the second reads it with protobuf's own text-format
 parser, so the files stay in the standard format. The repository is mirrored publicly, so an example holds invented text
 and never content from a real case or a real session.
+
+A Candidates example that names a family also has reads. "Show reads" on a variant opens the family's aligned reads
+there, and offline those come from `apps/web/fixtures/reads/`: one small CRAM for each sample, with invented reads that
+show the calls the examples state. After you add a Candidates example with a family, or change the variants or the calls
+of one, write the reads again and commit what changes:
+
+```sh
+bun run scripts/reads-fixture.ts                             # in apps/web; needs samtools on PATH
+bun test src/server/adapters/fixture/reads-seed.test.ts      # fails while an example's variant has no reads
+```
 
 ## Seeing the page with Claude
 
@@ -93,10 +120,20 @@ The commands take [Playwright selectors](https://playwright.dev/docs/other-locat
 `text=Open all 3` and `role=checkbox[name="Reviewed: the routing"]`. Prefer the handles the pages carry for this:
 
 - a card on the widget browser: `[data-example="<widget>/<name>"]`, and a widget's **Open all**:
-  `[data-open-all="<widget>"]`;
-- a widget: `[data-widget="checklist"]`, `[data-widget="svcv4-classification"]`;
+  `[data-open-all="<widget>"]`. Where a widget has a button for each family, add the family:
+  `[data-open-all="candidate-diagnoses"][data-family="fam-0417"]`, with `[data-family=""]` for the examples of no
+  family;
+- a widget: `[data-widget="checklist"]`, `[data-widget="svcv4-classification"]`, `[data-widget="case-overview"]`,
+  `[data-widget="candidate-diagnoses"]`;
 - a part of the SVCv4 classification: `[data-section="…"]`, one of `summary`, `ruler`, `routing`, `codes` and
-  `alternatives`.
+  `alternatives`;
+- a part of the Case widget: `[data-section="…"]`, among them `summary`, `terms`, `pedigree`, `data` and, once its row
+  is opened, `family-record`; a member in the pedigree: `[data-member="<participant id>"]`;
+- an entry of the Candidates widget: `[data-entry="<rank>"]`. Its other parts are `[data-section="…"]` again: `outcome`
+  and `set-aside` on the widget, `rationale` in an opened entry, `evidence` in an opened diagnosis and `all-evidence` in
+  an opened variant;
+- the reads view: `[data-control="show-reads"]` is the button on a variant, and `[data-section="reads"]` the view it
+  opens.
 
 Do not select by an `id` that looks generated, such as `_r_k_`: React makes those, and they change between renders and
 builds. Text changes when the copy does, so a handle is the steadier choice.

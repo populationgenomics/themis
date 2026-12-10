@@ -1,0 +1,244 @@
+# proto-file: themis/widgets/models/candidate_diagnoses.proto
+# proto-message: themis.widgets.models.CandidateDiagnoses
+#
+# What a run and the sources write in their own words, and how the widget draws it: two ratings
+# with reasons of a few lines each; a curation's mode of inheritance as an abbreviation, in words
+# and in a text of the source's own, each drawn as its source wrote it; a gene on fourteen panels
+# of every confidence level; points with a fraction, below zero and at zero; callsets that state
+# no allele number, with an ancestry group that states none; a ClinVar record whose only
+# conditions are ClinVar's words for none, and one that names a condition beside them; three
+# citations of two papers; and fourteen candidates set aside, some named by a phrase or as several
+# in one line. No family, so no call is matched to a member. Invented genes, diseases and
+# variants.
+
+ranked {
+  id: "e1"
+  diagnoses {
+    id: "d1"
+    variants {
+      id: "v1"
+      chrom: "chr3"
+      pos: 48000100
+      ref: "C"
+      alt: "T"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_UNKNOWN
+      facts {
+        annotation {
+          transcript: "NM_000000.1"
+          mane_select: true
+          hgvs_c: "NM_000000.1:c.410C>T"
+          hgvs_p: "NP_000000.1:p.(Ala137Val)"
+          hgvs_g: "NC_000003.12:g.48000100C>T"
+          consequences: "missense_variant"
+          gene_symbol: "TST2"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+        population {
+          joint { allele_count: 12 homozygotes: 0 frequency: 0.0000075 }
+          exomes {
+            allele_count: 11
+            homozygotes: 0
+            by_ancestry { group: "nfe" allele_count: 8 homozygotes: 0 }
+            by_ancestry { group: "sas" allele_count: 3 allele_number: 81900 homozygotes: 0 }
+          }
+          genomes {
+            allele_count: 1
+            homozygotes: 0
+            by_ancestry { group: "ami" allele_count: 0 allele_number: 900 homozygotes: 0 }
+            by_ancestry { group: "nfe" allele_count: 1 homozygotes: 0 }
+            by_ancestry { group: "sas" allele_count: 0 allele_number: 9100 homozygotes: 0 }
+          }
+          source { name: "variants" versions: "gnomAD joint archive: file gnomad-joint-example.zip" versions: "gnomad SmallVariant: 4.1" versions: "gnomad-exome SmallVariant: 4.1" }
+        }
+        scores {
+          predictor: PREDICTOR_ALPHAMISSENSE
+          score: 0.71
+          policy_pick: true
+          points: "0.5"
+          source { name: "transcripts" versions: "alphaMissense SmallVariant: 20230919" }
+        }
+        scores { predictor: PREDICTOR_REVEL score: 0.612 source { name: "variants" versions: "REVEL SmallVariant: 20200205" } }
+        clinvar {
+          variation_id: "VCV999999101"
+          classification: "Uncertain significance"
+          review_stars: 1
+          conditions: "not provided"
+          conditions: "not specified"
+          source { name: "variants" versions: "clinvar SmallVariant: 20261005" }
+        }
+      }
+    }
+    variants {
+      id: "v2"
+      chrom: "chr3"
+      pos: 48010200
+      ref: "G"
+      alt: "A"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_UNKNOWN
+      facts {
+        annotation {
+          transcript: "NM_000000.1"
+          mane_select: true
+          hgvs_c: "NM_000000.1:c.1220G>A"
+          hgvs_p: "NP_000000.1:p.(Arg407Gln)"
+          hgvs_g: "NC_000003.12:g.48010200G>A"
+          consequences: "missense_variant"
+          gene_symbol: "TST2"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+        population {
+          joint { allele_count: 40 homozygotes: 0 frequency: 0.0000248 }
+          exomes {
+            allele_count: 36
+            allele_number: 1457688
+            homozygotes: 0
+          }
+          genomes {
+            allele_count: 4
+            allele_number: 152312
+            homozygotes: 0
+          }
+          source { name: "variants" versions: "gnomAD joint archive: file gnomad-joint-example.zip" versions: "gnomad SmallVariant: 4.1" versions: "gnomad-exome SmallVariant: 4.1" }
+        }
+        scores {
+          predictor: PREDICTOR_ALPHAMISSENSE
+          score: 0.12
+          policy_pick: true
+          points: "-1.0"
+          source { name: "transcripts" versions: "alphaMissense SmallVariant: 20230919" }
+        }
+        clinvar {
+          variation_id: "VCV999999102"
+          classification: "Conflicting classifications of pathogenicity"
+          review_stars: 1
+          conditions: "Example neurodevelopmental disorder"
+          conditions: "not provided"
+          source { name: "variants" versions: "clinvar SmallVariant: 20261005" }
+        }
+      }
+    }
+    phase: PHASE_UNKNOWN
+    disease: "Example neurodevelopmental disorder"
+    ontology_id: "MONDO:9999901"
+    inheritance: INHERITANCE_AUTOSOMAL_RECESSIVE
+    hgnc_id: "HGNC:99992"
+    variant_evidence {
+      level: STRENGTH_MODERATE
+      reason: "Two rare missense in a gene of a recessive disease, one predicted damaging and one of uncertain effect. No parent is sequenced, so the phase is unknown, and ClinVar holds a record of the first that names no condition and of the second with conflicting classifications."
+    }
+    gene_facts {
+      gene_symbol: "TST2"
+      validity { source: "ClinGen Gene Validity" disease: "example neurodevelopmental disorder" ontology_id: "MONDO:9999901" statements { classification: "Definitive" } inheritance: "AR" }
+      validity { source: "GenCC" disease: "example neurodevelopmental disorder" ontology_id: "MONDO:9999901" statements { submitter: "Example Submitter A" classification: "Strong" } inheritance: "Autosomal recessive" }
+      validity { source: "GenCC" disease: "example epilepsy, X-linked" ontology_id: "MONDO:9999903" statements { submitter: "Example Submitter A" classification: "Limited" } inheritance: "XL" }
+      validity { source: "GenCC" disease: "example movement disorder" ontology_id: "MONDO:9999904" statements { submitter: "Example Submitter A" classification: "Supportive" } inheritance: "Undetermined mode of inheritance" }
+      validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
+      panels { panel: "Example panel 1, of intellectual disability" confidence: CONFIDENCE_GREEN inheritance: "BIALLELIC, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 2, of genetic epilepsy" confidence: CONFIDENCE_GREEN inheritance: "BIALLELIC, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 3, of microcephaly" confidence: CONFIDENCE_AMBER inheritance: "BIALLELIC, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 4, of hypotonia in infancy" confidence: CONFIDENCE_GREEN inheritance: "BIALLELIC, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 5, of cerebral palsy" confidence: CONFIDENCE_RED inheritance: "Unknown" }
+      panels { panel: "Example panel 6, of fetal anomalies" confidence: CONFIDENCE_GREEN inheritance: "BIALLELIC, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 7, of regression" confidence: CONFIDENCE_AMBER inheritance: "BIALLELIC, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 8, of ataxia" confidence: CONFIDENCE_RED inheritance: "Unknown" }
+      panels { panel: "Example panel 9, of leukodystrophy" confidence: CONFIDENCE_GREEN inheritance: "BIALLELIC, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 10, of early-onset dystonia" confidence: CONFIDENCE_AMBER inheritance: "BIALLELIC, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 11, of mendeliome" confidence: CONFIDENCE_GREEN inheritance: "BIALLELIC, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 12, of incidentalome" confidence: CONFIDENCE_NO_LIST inheritance: "Unknown" }
+      panels { panel: "Example panel 13, of macrocephaly" confidence: CONFIDENCE_RED inheritance: "Unknown" }
+      panels { panel: "Example panel 14, of callosome" confidence: CONFIDENCE_GREEN inheritance: "BIALLELIC, autosomal or pseudoautosomal" }
+      panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
+    }
+  }
+  phenotype_fit {
+    level: STRENGTH_MODERATE
+    reason: "Explains the developmental delay, the seizures and the hypotonia that the registry records for the affected member. The hearing impairment is not a feature of the disease, and the microcephaly is reported in a minority of the published cases."
+  }
+  rationale: "The gene's disease matches the main features recorded, and the affected member carries two rare variants in it. Either would need the other to be on the second copy."
+  against: "The phase is unknown, and one of the two variants scores as tolerated."
+  citations {
+    doc_id: "11111111-1111-4111-8111-111111111111"
+    quote: "The tab strip lists this paper"
+  }
+  citations {
+    doc_id: "22222222-2222-4222-8222-222222222222"
+  }
+  citations {
+    doc_id: "11111111-1111-4111-8111-111111111111"
+    quote: "A second passage of the first paper, cited for the microcephaly in a minority of cases"
+  }
+}
+ranked {
+  id: "e2"
+  diagnoses {
+    id: "d1"
+    variants {
+      id: "v1"
+      chrom: "chr11"
+      pos: 6400300
+      ref: "A"
+      alt: "G"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_UNKNOWN
+      facts {
+        annotation {
+          transcript: "NM_000001.1"
+          mane_select: true
+          hgvs_c: "NM_000001.1:c.77A>G"
+          hgvs_p: "NP_000001.1:p.(Asn26Ser)"
+          hgvs_g: "NC_000011.10:g.6400300A>G"
+          consequences: "missense_variant"
+          gene_symbol: "TST3"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+        scores {
+          predictor: PREDICTOR_ALPHAMISSENSE
+          score: 0.5
+          policy_pick: true
+          points: "0.0"
+          source { name: "transcripts" versions: "alphaMissense SmallVariant: 20230919" }
+        }
+        population {
+          source { name: "variants" versions: "gnomAD joint archive: file gnomad-joint-example.zip" versions: "gnomad SmallVariant: 4.1" versions: "gnomad-exome SmallVariant: 4.1" }
+        }
+      }
+    }
+    disease: "Example epilepsy, dominant"
+    ontology_id: "MONDO:9999902"
+    inheritance: INHERITANCE_AUTOSOMAL_DOMINANT
+    hgnc_id: "HGNC:99993"
+    variant_evidence {
+      level: STRENGTH_WEAK
+      reason: "A missense with no population entry and no predictor score in the family's tables. Its inheritance cannot be read without a parent's sample, and the gene's curation for this disease is limited."
+    }
+    gene_facts {
+      gene_symbol: "TST3"
+      validity { source: "ClinGen Gene Validity" disease: "example epilepsy, dominant" ontology_id: "MONDO:9999902" statements { classification: "Limited" } inheritance: "AD" }
+      validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
+      panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
+    }
+  }
+  phenotype_fit {
+    level: STRENGTH_WEAK
+    reason: "Explains the seizures alone. The delay, the hypotonia, the microcephaly and the hearing impairment are left open, and the age of onset recorded is earlier than the disease's usual one."
+  }
+  rationale: "Kept on the list because the seizures are the presenting feature and the variant is absent from the population data."
+}
+outcome: OUTCOME_POSSIBLE_CANDIDATE
+summary: "A pair of rare TST2 missense of unknown phase is a possible cause; a parent's sample would settle it."
+set_aside { candidate: "TST4, no qualifying variant" reason: "checked as a gene of the phenotype" }
+set_aside { candidate: "TST5 c.100A>G, heterozygous" reason: "one allele in a recessive gene, and no second variant" }
+set_aside { candidate: "Three missense in genes of dominant epilepsy (TST6, TST7 and TST8), each inherited from the unaffected parent whose sample the registry lists under another family" reason: "a phrase about several candidates in one line" }
+set_aside { candidate: "TST9 c.2T>C" reason: "too common in the population data for a dominant disease" }
+set_aside { candidate: "chr7:1,000,000-1,400,000 duplication" reason: "a region, covering no gene of the phenotype" }
+set_aside { candidate: "TST10, TST11, TST12, TST13 and TST14: no qualifying variant in any of the genes of the panel" reason: "several genes in one line" }
+set_aside { candidate: "TST15 c.300del" reason: "a frameshift in a gene without a disease" }
+set_aside { candidate: "TST16" reason: "no qualifying variant" }
+set_aside { candidate: "TST17 c.44C>T" reason: "classified benign in ClinVar" }
+set_aside { candidate: "TST18 c.890G>A" reason: "inherited from an unaffected parent in a dominant gene" }
+set_aside { candidate: "TST19" reason: "no qualifying variant" }
+set_aside { candidate: "TST20 c.12dup" reason: "a call with few alternate reads" }
+set_aside { candidate: "TST21" reason: "no qualifying variant" }
+set_aside { candidate: "TST22 c.501C>G" reason: "a synonymous change with no predicted effect on splicing" }

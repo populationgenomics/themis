@@ -1,0 +1,78 @@
+# proto-file: themis/widgets/models/candidate_diagnoses.proto
+# proto-message: themis.widgets.models.CandidateDiagnoses
+#
+# Variants in mitochondrial DNA: one carried by a share of the copies of the mitochondrial genome,
+# and below it an alternative carried by every sampled copy. The first has the facts of a variant
+# on chrM that names no gene: calls that state no number of copies, its genomic HGVS, and a line
+# for the population block, which holds counts of the nuclear genome alone. Invented values.
+
+ranked {
+  id: "e1"
+  diagnoses {
+    variants {
+      chrom: "chrM"
+      pos: 6100
+      ref: "C"
+      alt: "A"
+      zygosity: ZYGOSITY_HETEROPLASMIC
+      origin: ORIGIN_UNKNOWN
+      id: "v1"
+      facts {
+        calls { sample_id: "s-1" genotype: "./1" carries: true depth: 2100 alt_reads: 700 }
+        calls { sample_id: "s-2" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 1900 alt_reads: 0 }
+        calls_source { name: "variants" versions: "annotation tables: 0.5.1" }
+        annotation {
+          hgvs_g: "NC_012920.1:m.6100C>A"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+        clinvar {
+          no_record: true
+          source { name: "variants" versions: "clinvar SmallVariant: 20261005" }
+        }
+        gaps { block: BLOCK_ANNOTATION reason: "The diagnosis names no gene, so there is no transcript to annotate on." }
+        gaps { block: BLOCK_POPULATION reason: "This block holds gnomAD's counts of the nuclear genome, and this variant is on chrM." }
+        gaps { block: BLOCK_SCORES reason: "The family's tables hold no REVEL, AlphaMissense or SpliceAI score for this variant." }
+      }
+    }
+    disease: "Example mitochondrial liver disorder"
+    ontology_id: "MONDO:9999901"
+    inheritance: INHERITANCE_MITOCHONDRIAL
+    id: "d1"
+    variant_evidence {
+      level: STRENGTH_MODERATE
+      reason: "carried by about a third of the reads, in a gene of the mitochondrial genome"
+    }
+  }
+  phenotype_fit {
+    level: STRENGTH_STRONG
+    reason: "explains the raised liver enzymes and the poor weight gain"
+  }
+}
+ranked {
+  id: "e2"
+  diagnoses {
+    variants {
+      chrom: "chrM"
+      pos: 15100
+      ref: "C"
+      alt: "G"
+      zygosity: ZYGOSITY_HOMOPLASMIC
+      origin: ORIGIN_MATERNAL
+      id: "v1"
+    }
+    disease: "Example kidney tubule disorder"
+    ontology_id: "ORPHA:000001"
+    inheritance: INHERITANCE_MITOCHONDRIAL
+    id: "d1"
+    variant_evidence {
+      level: STRENGTH_WEAK
+      reason: "homoplasmic in the unaffected mother too"
+    }
+  }
+  phenotype_fit {
+    level: STRENGTH_WEAK
+    reason: "no kidney finding is recorded"
+  }
+}
+outcome: OUTCOME_POSSIBLE_CANDIDATE
+summary: "A heteroplasmic variant may explain the liver findings; the share of copies that carry it in the liver is not known."

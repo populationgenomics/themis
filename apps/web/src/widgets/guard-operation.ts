@@ -38,8 +38,9 @@ export interface GuardAddress {
   guard: string;
 }
 
-/** A guard's value: a tick, or a user's text. */
-export type GuardValue = boolean | string;
+/** A guard's value: a tick, a user's text, or the number of the member of its enum a user chose,
+ *  where 0 is no choice. */
+export type GuardValue = boolean | string | number;
 
 /** How an address reads in a commit message and a state key, e.g. `codes[POP_FRQ].reviewed`. */
 export function addressName(address: GuardAddress): string {
@@ -62,9 +63,9 @@ export class AddressError extends Error {
  *  the guard's field, its value, and whether the element was matched by its key. Undefined when the
  *  payload has no such element. Raises `AddressError` when the address does not fit the schema: a
  *  step naming no message field, a key on a singular field or none on a list, or a guard naming no
- *  plain tick or text guard of the element. A guard with presence, a proto3 `optional` or a message,
- *  is refused, since a tick or text cannot say it is unset. Raises `AssetError` when two elements of
- *  a list share the key a step names, which the agent's hook refuses. */
+ *  plain tick, text or enum guard of the element. A guard with presence, a proto3 `optional` or a
+ *  message, is refused, since a tick, text or member cannot say it is unset. Raises `AssetError`
+ *  when two elements of a list share the key a step names, which the agent's hook refuses. */
 function guardIn(
   schema: DescMessage,
   payload: Message,
@@ -94,17 +95,22 @@ function guardIn(
   if (
     field === undefined ||
     !isGuard(field) ||
-    field.fieldKind !== "scalar" ||
+    (field.fieldKind !== "scalar" && field.fieldKind !== "enum") ||
     field.proto.proto3Optional
   ) {
     throw new AddressError(
-      `${addressName(address)}: ${holder.desc.typeName} has no plain scalar guard ${address.guard}`,
+      `${addressName(address)}: ${holder.desc.typeName} has no plain scalar or enum guard ${address.guard}`,
     );
   }
   const value = holder.get(field);
-  if (typeof value !== "boolean" && typeof value !== "string") {
+  // A scalar guard holds a tick or text; a number is the value of an enum guard alone.
+  const held =
+    field.fieldKind === "enum"
+      ? typeof value === "number"
+      : typeof value === "boolean" || typeof value === "string";
+  if (!held) {
     throw new AddressError(
-      `${addressName(address)}: the guard ${address.guard} is neither a tick nor text`,
+      `${addressName(address)}: the guard ${address.guard} is neither a tick, text nor an enum`,
     );
   }
   const last = address.steps[address.steps.length - 1];
@@ -112,7 +118,7 @@ function guardIn(
     element: holder.message,
     elementSchema: holder.desc,
     field,
-    value,
+    value: value as GuardValue,
     keyed: last?.key !== undefined,
   };
 }
@@ -204,11 +210,35 @@ export interface SetGuard {
   value: GuardValue;
 }
 
+/** The member of `field`'s enum numbered `value`. Raises `AssetError` for a number the enum
+ *  declares no member for, which no user chose. */
+function chosenMember(field: DescField, name: string, value: number): string {
+  if (field.fieldKind !== "enum") {
+    throw new AssetError(`${name} holds no member of an enum`);
+  }
+  const member = field.enum.values.find((each) => each.number === value);
+  if (member === undefined) {
+    throw new AssetError(
+      `${name} holds a member of ${field.enum.typeName}, which has none numbered ${value}`,
+    );
+  }
+  return member.name;
+}
+
 /** The message of the commit a guard change writes, naming the asset and the guard. */
-function setGuardMessage({ path, address, value }: SetGuard): string {
+function setGuardMessage(
+  { path, address, value }: SetGuard,
+  field: DescField,
+): string {
   const name = addressName(address);
   if (typeof value === "boolean") {
     return `${value ? "Tick" : "Untick"} ${name} in ${path}`;
+  }
+  if (typeof value === "number") {
+    const member = chosenMember(field, name, value);
+    return value === 0
+      ? `Clear ${name} in ${path}`
+      : `Set ${name} to ${member} in ${path}`;
   }
   return value === "" ? `Clear ${name} in ${path}` : `Write ${name} in ${path}`;
 }
@@ -218,7 +248,7 @@ function setGuardMessage({ path, address, value }: SetGuard): string {
  *  that value, so there is nothing to publish. Raises `AssetError` when the path is not one an asset
  *  may be at, the entry is not a regular file, the bytes are no payload this build knows that
  *  passes its rules, the payload has no element at the address, or the value is not of the guard's
- *  type. */
+ *  type: a number is the value of an enum guard, and names a member the enum declares. */
 export function setGuardFile(
   asset: Uint8Array,
   mode: string,
@@ -249,10 +279,11 @@ export function setGuardFile(
       `${addressName(change.address)} holds a ${typeof found.value}, not a ${typeof change.value}`,
     );
   }
+  const message = setGuardMessage(change, found.field);
   if (found.value === change.value) return undefined;
   reflect(found.elementSchema, found.element).set(found.field, change.value);
   return {
-    message: setGuardMessage(change),
+    message,
     files: [{ path: change.path, bytes: writePayload(schema, payload) }],
   };
 }

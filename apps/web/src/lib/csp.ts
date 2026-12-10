@@ -64,6 +64,18 @@ function bucketSource(bucket: string, variable: string): string {
   return `https://storage.googleapis.com/${bucket}/`;
 }
 
+/**
+ * The two stylesheets that igv.js, which draws the reads view, adds to a document as `style`
+ * elements when its module is evaluated: its colour picker's and its circular view's. It gives
+ * them no nonce and has no option that leaves both out, so each is admitted by the hash of its
+ * text, which admits that text and no other. csp.test.ts works the hashes out again from the
+ * installed package.
+ */
+export const IGV_STYLE_HASHES: readonly string[] = [
+  "'sha256-ITHmamcImsZ/Je1xrdtDLZVvRSpj1Zokb6uHXORB824='",
+  "'sha256-NTwDUA6nIvRRpI2lIBtHJqkV0TlTj4HVmI6vI81fIfM='",
+];
+
 /** 16 bytes from the CSPRNG, base64. */
 export function mintNonce(): string {
   return btoa(
@@ -78,10 +90,14 @@ export function policy(nonce: string, options: PolicyOptions): string {
     "default-src 'self'",
     // First of the `script-src*` directives: Next picks the one it reads the nonce from by prefix,
     // so a `script-src-elem` or `script-src-attr` ahead of this would leave every page unsigned.
-    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${options.development ? " 'unsafe-eval'" : ""}`,
+    // 'wasm-unsafe-eval': the reads view's CRAM reader (igv.js) compiles its codecs from WebAssembly
+    // it carries; the keyword admits compiling WebAssembly and no `eval` of script.
+    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic' 'wasm-unsafe-eval'${options.development ? " 'unsafe-eval'" : ""}`,
+    // The hashes stay out of the development policy: a browser ignores 'unsafe-inline' in a
+    // directive that names a hash.
     options.development
       ? "style-src 'self' 'unsafe-inline'"
-      : `style-src 'self' 'nonce-${nonce}'`,
+      : `style-src 'self' 'nonce-${nonce}' ${IGV_STYLE_HASHES.join(" ")}`,
     // Server-rendered `style` attributes, which `style-src` does not govern and no nonce applies to
     // (next/font emits `style="color:transparent"`). React's client writes styles through CSSOM,
     // which CSP does not govern at all.

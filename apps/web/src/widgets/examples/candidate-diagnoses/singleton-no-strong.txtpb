@@ -1,0 +1,306 @@
+# proto-file: themis/widgets/models/candidate_diagnoses.proto
+# proto-message: themis.widgets.models.CandidateDiagnoses
+# family: fam-0603
+#
+# The entries of singleton-uncertain under the call "no strong candidate", to compare the two
+# calls on one list. An invented family; the genes, the diseases and the variants are invented as
+# well, so the links to gnomAD and ClinVar lead nowhere.
+
+ranked {
+  id: "e1"
+  diagnoses {
+    variants {
+      chrom: "chr11"
+      pos: 110000000
+      ref: "C"
+      alt: "T"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_UNKNOWN
+      id: "v1"
+      facts {
+        calls { sample_id: "S-0603-01" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 92 alt_reads: 44 genotype_quality: 99 }
+        calls_source { name: "variants" versions: "annotation tables: 0.5.1" }
+        annotation {
+          transcript: "NM_999951.1"
+          mane_select: true
+          hgvs_c: "NM_999951.1:c.1450C>T"
+          hgvs_p: "NP_999951.1:p.(Arg484Cys)"
+          hgvs_g: "NC_000011.10:g.110000000C>T"
+          consequences: "missense_variant"
+          gene_symbol: "TST51"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+        population {
+          source { name: "variants" versions: "gnomAD joint archive: file gnomad-joint-example.zip" versions: "gnomad SmallVariant: 4.1" versions: "gnomad-exome SmallVariant: 4.1" }
+        }
+        scores {
+          predictor: PREDICTOR_ALPHAMISSENSE
+          score: 0.83
+          policy_pick: true
+          points: "1.0"
+          source { name: "transcripts" versions: "alphaMissense SmallVariant: 20230919" }
+        }
+        scores { predictor: PREDICTOR_REVEL score: 0.81 source { name: "variants" versions: "REVEL SmallVariant: 20200205" } }
+        scores { predictor: PREDICTOR_SPLICEAI_MAX score: 0.03 source { name: "variants" versions: "spliceAI SmallVariant: 1.3" } }
+        clinvar {
+          no_record: true
+          source { name: "variants" versions: "clinvar SmallVariant: 20261005" }
+        }
+      }
+    }
+    disease: "Example connective tissue disorder 1"
+    ontology_id: "OMIM:000001"
+    inheritance: INHERITANCE_AUTOSOMAL_DOMINANT
+    id: "d1"
+    hgnc_id: "HGNC:99951"
+    variant_evidence {
+      level: STRENGTH_MODERATE
+      reason: "without a gnomAD entry and predicted damaging; its inheritance is unknown, since no parent is sequenced"
+    }
+    explained_term_ids: "HP:0002761"
+    explained_term_ids: "HP:0003326"
+    gene_facts {
+      gene_symbol: "TST51"
+      validity { source: "ClinGen Gene Validity" disease: "example connective tissue disorder 1" ontology_id: "MONDO:9999901" statements { classification: "Definitive" } inheritance: "AD" }
+      validity { source: "GenCC" disease: "example connective tissue disorder 1" ontology_id: "MONDO:9999901" statements { submitter: "Example Submitter A" classification: "Definitive" } inheritance: "Autosomal dominant" }
+      validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
+      panels { panel: "Example panel 1, of aortopathy and connective tissue disorders" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, NOT imprinted" }
+      panels { panel: "Example panel 2, of joint hypermobility" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, NOT imprinted" }
+      panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
+    }
+  }
+  phenotype_fit {
+    level: STRENGTH_MODERATE
+    reason: "the hypermobility and the myalgia fit; the weakness and the fatigue are left open"
+  }
+  unexplained_term_ids: "HP:0003701"
+  unexplained_term_ids: "HP:0012378"
+  rationale: "Joint hypermobility is the main feature of the gene's disease, and it is recorded in the affected member. The missense has no gnomAD entry and is predicted damaging."
+  against: "Most variants reported for the disease are of another kind than this missense, and its inheritance cannot be checked without a parent's sample."
+}
+ranked {
+  id: "e2"
+  diagnoses {
+    variants {
+      chrom: "chr12"
+      pos: 120000000
+      ref: "G"
+      alt: "A"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_UNKNOWN
+      id: "v2"
+      facts {
+        calls { sample_id: "S-0603-01" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 71 alt_reads: 33 genotype_quality: 99 }
+        calls_source { name: "variants" versions: "annotation tables: 0.5.1" }
+        annotation {
+          transcript: "NM_999952.1"
+          mane_select: true
+          hgvs_c: "NM_999952.1:c.2000G>A"
+          hgvs_p: "NP_999952.1:p.(Gly667Asp)"
+          hgvs_g: "NC_000012.12:g.120000000G>A"
+          consequences: "missense_variant"
+          gene_symbol: "TST52"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+        population {
+          joint { allele_count: 88 homozygotes: 0 frequency: 0.00005466 }
+          exomes {
+            allele_count: 78
+            allele_number: 1457728
+            homozygotes: 0
+            by_ancestry { group: "amr" allele_count: 16 allele_number: 54000 homozygotes: 0 }
+            by_ancestry { group: "nfe" allele_count: 62 allele_number: 1060200 homozygotes: 0 }
+          }
+          genomes {
+            allele_count: 10
+            allele_number: 152312
+            homozygotes: 0
+            by_ancestry { group: "ami" allele_count: 0 allele_number: 900 homozygotes: 0 }
+            by_ancestry { group: "amr" allele_count: 2 allele_number: 6000 homozygotes: 0 }
+            by_ancestry { group: "nfe" allele_count: 8 allele_number: 117800 homozygotes: 0 }
+          }
+          source { name: "variants" versions: "gnomAD joint archive: file gnomad-joint-example.zip" versions: "gnomad SmallVariant: 4.1" versions: "gnomad-exome SmallVariant: 4.1" }
+        }
+        scores {
+          predictor: PREDICTOR_ALPHAMISSENSE
+          score: 0.57
+          policy_pick: true
+          points: "0.0"
+          source { name: "transcripts" versions: "alphaMissense SmallVariant: 20230919" }
+        }
+        scores { predictor: PREDICTOR_REVEL score: 0.66 source { name: "variants" versions: "REVEL SmallVariant: 20200205" } }
+        clinvar {
+          no_record: true
+          source { name: "variants" versions: "clinvar SmallVariant: 20261005" }
+        }
+      }
+    }
+    variants {
+      chrom: "chr12"
+      pos: 120029000
+      ref: "G"
+      alt: "A"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_UNKNOWN
+      id: "v3"
+      facts {
+        calls { sample_id: "S-0603-01" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 48 alt_reads: 12 genotype_quality: 31 }
+        calls_source { name: "variants" versions: "annotation tables: 0.5.1" }
+        annotation {
+          transcript: "NM_999952.1"
+          mane_select: true
+          hgvs_c: "NM_999952.1:c.5201G>A"
+          hgvs_p: "NP_999952.1:p.(Trp1734*)"
+          hgvs_g: "NC_000012.12:g.120029000G>A"
+          consequences: "stop_gained"
+          gene_symbol: "TST52"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+        population {
+          joint { allele_count: 211 homozygotes: 1 frequency: 0.0001505 }
+          exomes {
+            allele_count: 187
+            allele_number: 1249806
+            homozygotes: 1
+            by_ancestry { group: "eas" allele_count: 28 allele_number: 36900 homozygotes: 0 }
+            by_ancestry { group: "nfe" allele_count: 159 allele_number: 918000 homozygotes: 1 }
+          }
+          genomes {
+            allele_count: 24
+            allele_number: 152312
+            homozygotes: 0
+            by_ancestry { group: "ami" allele_count: 0 allele_number: 900 homozygotes: 0 }
+            by_ancestry { group: "eas" allele_count: 3 allele_number: 4100 homozygotes: 0 }
+            by_ancestry { group: "nfe" allele_count: 21 allele_number: 102000 homozygotes: 0 }
+          }
+          source { name: "variants" versions: "gnomAD joint archive: file gnomad-joint-example.zip" versions: "gnomad SmallVariant: 4.1" versions: "gnomad-exome SmallVariant: 4.1" }
+        }
+        clinvar {
+          variation_id: "VCV999999021"
+          classification: "Pathogenic"
+          review_stars: 1
+          conditions: "Example connective tissue disorder 2"
+          source { name: "variants" versions: "clinvar SmallVariant: 20261005" }
+        }
+        gaps { block: BLOCK_SCORES reason: "The family's tables hold no REVEL, AlphaMissense or SpliceAI score for this variant." }
+      }
+    }
+    phase: PHASE_UNKNOWN
+    disease: "Example connective tissue disorder 2"
+    ontology_id: "OMIM:000002"
+    inheritance: INHERITANCE_AUTOSOMAL_RECESSIVE
+    id: "d2"
+    hgnc_id: "HGNC:99952"
+    variant_evidence {
+      level: STRENGTH_WEAK
+      reason: "the nonsense call is doubtful in a stretch that the genome holds twice, the missense is of uncertain effect, and the phase is unknown"
+    }
+    explained_term_ids: "HP:0002761"
+    explained_term_ids: "HP:0003326"
+    explained_term_ids: "HP:0003701"
+    gene_facts {
+      gene_symbol: "TST52"
+      validity { source: "ClinGen Gene Validity" disease: "example connective tissue disorder 2" ontology_id: "MONDO:9999902" statements { classification: "Definitive" } inheritance: "AR" }
+      validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
+      panels { panel: "Example panel 2, of joint hypermobility" confidence: CONFIDENCE_GREEN inheritance: "BIALLELIC, autosomal or pseudoautosomal" }
+      panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
+    }
+  }
+  phenotype_fit {
+    level: STRENGTH_MODERATE
+    reason: "the hypermobility, the myalgia and the weakness fit; the fatigue is left open"
+  }
+  unexplained_term_ids: "HP:0012378"
+  rationale: "The gene's disease would explain the hypermobility and, unlike the first entry's, the weakness. The affected member carries two rare heterozygous TST52 variants, a missense and a nonsense."
+  against: "With no parent sequenced the two may lie on one copy. The nonsense lies in a stretch that the genome holds twice, where short reads are placed wrongly, and its call has few alternate reads."
+}
+ranked {
+  id: "e3"
+  diagnoses {
+    variants {
+      chrom: "chr14"
+      pos: 100000000
+      ref: "G"
+      alt: "A"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_UNKNOWN
+      id: "v4"
+      facts {
+        calls { sample_id: "S-0603-01" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 104 alt_reads: 49 genotype_quality: 99 }
+        calls_source { name: "variants" versions: "annotation tables: 0.5.1" }
+        annotation {
+          transcript: "NM_999953.1"
+          mane_select: true
+          hgvs_c: "NM_999953.1:c.800G>A"
+          hgvs_p: "NP_999953.1:p.(Ser267Asn)"
+          hgvs_g: "NC_000014.9:g.100000000G>A"
+          consequences: "missense_variant"
+          gene_symbol: "TST53"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+        population {
+          joint { allele_count: 4 homozygotes: 0 frequency: 0.000002478 }
+          exomes {
+            allele_count: 4
+            allele_number: 1613880
+            homozygotes: 0
+            by_ancestry { group: "nfe" allele_count: 4 allele_number: 1179900 homozygotes: 0 }
+          }
+          source { name: "variants" versions: "gnomAD joint archive: file gnomad-joint-example.zip" versions: "gnomad SmallVariant: 4.1" versions: "gnomad-exome SmallVariant: 4.1" }
+        }
+        scores {
+          predictor: PREDICTOR_ALPHAMISSENSE
+          score: 0.81
+          policy_pick: true
+          points: "1.0"
+          source { name: "transcripts" versions: "alphaMissense SmallVariant: 20230919" }
+        }
+        scores { predictor: PREDICTOR_REVEL score: 0.79 source { name: "variants" versions: "REVEL SmallVariant: 20200205" } }
+        clinvar {
+          variation_id: "VCV999999031"
+          classification: "Conflicting classifications of pathogenicity"
+          review_stars: 1
+          conditions: "Example connective tissue disorder 3"
+          conditions: "not provided"
+          source { name: "variants" versions: "clinvar SmallVariant: 20261005" }
+        }
+      }
+    }
+    disease: "Example connective tissue disorder 3"
+    ontology_id: "OMIM:000003"
+    inheritance: INHERITANCE_AUTOSOMAL_DOMINANT
+    id: "d3"
+    hgnc_id: "HGNC:99953"
+    variant_evidence {
+      level: STRENGTH_MODERATE
+      reason: "a rare missense that is predicted damaging; ClinVar's classifications of it conflict"
+    }
+    explained_term_ids: "HP:0002761"
+    gene_facts {
+      gene_symbol: "TST53"
+      validity { source: "ClinGen Gene Validity" disease: "example connective tissue disorder 3" ontology_id: "MONDO:9999903" statements { classification: "Definitive" } inheritance: "AD" }
+      validity { source: "GenCC" disease: "example connective tissue disorder 3" ontology_id: "MONDO:9999903" statements { submitter: "Example Submitter A" classification: "Definitive" } inheritance: "Autosomal dominant" }
+      validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
+      panels { panel: "Example panel 1, of aortopathy and connective tissue disorders" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, NOT imprinted" }
+      panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
+    }
+  }
+  phenotype_fit {
+    level: STRENGTH_WEAK
+    reason: "explains the hypermobility alone; scoliosis, a main feature of the disease, is recorded absent"
+  }
+  unexplained_term_ids: "HP:0003326"
+  unexplained_term_ids: "HP:0003701"
+  unexplained_term_ids: "HP:0012378"
+  rationale: "The missense is rare and predicted damaging, and hypermobility is a feature of the gene's disease."
+  against: "Scoliosis, a main feature of the disease, is recorded absent, and hypermobility alone is not specific to it."
+}
+outcome: OUTCOME_NO_STRONG_CANDIDATE
+summary: "No candidate is convincing: a heterozygous TST51 missense of uncertain significance fits best, and without a parent's sample neither its inheritance nor the phase of the TST52 pair can be settled."
+set_aside { candidate: "TST54, no qualifying variant" reason: "checked as a gene of the phenotype: no variant in the small-variant or copy-number calls" }
+set_aside { candidate: "TST55 c.2240G>A p.(Arg747His), heterozygous" reason: "too common in gnomAD for a dominant disease" }
+set_aside { candidate: "TST56 c.1012G>A p.(Gly338Arg), heterozygous" reason: "one allele in a recessive gene, and no second variant in any call set" }
+set_aside { candidate: "TST57 c.1433G>A p.(Arg478Gln), heterozygous" reason: "one allele in a recessive gene of muscle disease" }
+set_aside { candidate: "TST58 c.1108G>A p.(Asp370Asn), heterozygous" reason: "classified benign in ClinVar" }
+set_aside { candidate: "TST59, no qualifying variant" reason: "checked as a gene of muscle weakness: no exon deletion or duplication in the copy-number calls" }
+set_aside { candidate: "TST60 c.2902G>A p.(Ala968Thr), heterozygous" reason: "a missense predicted benign, in a gene whose disease does not fit the phenotype" }

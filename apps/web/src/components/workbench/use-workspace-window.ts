@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { AnalysisFamily } from "@/components/widgets/family/family";
 import { openViaRegistry, REGISTRY } from "./content-kinds";
 import {
   addDragSession,
@@ -51,9 +52,12 @@ export interface WorkspaceWindows {
   focusWindow(winId: string): boolean;
 }
 
+/** `family` is the family of the Analysis this window shows, or null where it names none: a mirror
+ *  learns it from the snapshot, as it learns everything else about the Analysis. */
 export function useWorkspaceWindow(
   controller: WorkspaceModelController,
   workingDocument: WorkingDocumentSignal | null,
+  family: AnalysisFamily | null,
 ): WorkspaceWindows {
   // One channel id for the whole session, stable from first render so a child URL can carry it.
   const [channelId] = useState(() =>
@@ -70,6 +74,8 @@ export function useWorkspaceWindow(
   controllerRef.current = controller;
   const workingDocRef = useRef(workingDocument);
   workingDocRef.current = workingDocument;
+  const familyRef = useRef(family);
+  familyRef.current = family;
 
   // A child window closed: reparent its pinned tabs into main's active pane, drop its closable tabs,
   // and forget its handle. Triggered by the `handle.closed` poll — never a child message, since a
@@ -227,6 +233,7 @@ export function useWorkspaceWindow(
           snapshot: buildSnapshot(
             controllerRef.current.state,
             workingDocRef.current,
+            familyRef.current,
           ),
         } satisfies WorkspaceMessage);
       else if (message.kind === "command")
@@ -268,9 +275,9 @@ export function useWorkspaceWindow(
   useEffect(() => {
     channelRef.current?.postMessage({
       kind: "state",
-      snapshot: buildSnapshot(controller.state, workingDocument),
+      snapshot: buildSnapshot(controller.state, workingDocument, family),
     } satisfies WorkspaceMessage);
-  }, [controller.state, workingDocument]);
+  }, [controller.state, workingDocument, family]);
 
   // Reconcile handles: a window that left the state (a child that moved its last tab out, so the
   // reducer pruned it) has its browser window closed and its handle forgotten.

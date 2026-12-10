@@ -5,8 +5,13 @@ import { GET as getMarkdown } from "@/app/api/papers/[id]/markdown/route";
 import { GET as getPdf } from "@/app/api/papers/[id]/pdf/route";
 import { GetAccessResponseSchema } from "@/gen/themis/rpc/auth_pb";
 import { buildGate, type Gate } from "@/server/admission";
-import { UnauthenticatedError } from "@/server/errors";
+import {
+  RegistryFaultError,
+  RegistryUnavailableError,
+  UnauthenticatedError,
+} from "@/server/errors";
 import type { LiteraturePort } from "@/server/ports";
+import { run } from "./http";
 
 // The paper-content routes and the `run` boundary they share: happy-path bytes and egress headers
 // from the literature port, and compact `{error:{code,message}}` responses when admission or
@@ -195,4 +200,94 @@ describe("the paper-content routes", () => {
       expect(await res.json()).toEqual({ error: { code, message } });
     },
   );
+});
+
+describe("a failure of the sample registry behind a route", () => {
+  test("a fault in the registry's records answers 409, and the registry's message stays in the log", async () => {
+    const logged: unknown[][] = [];
+    const wasWarn = console.warn;
+    console.warn = (...line: unknown[]) => logged.push(line);
+    let res: Response;
+    try {
+      res = await run(async () => {
+        throw new RegistryFaultError(
+          "record '21' of kind FILE_SET_KIND_ALIGNED_READS in family 'f-1': lists a sample more than once",
+        );
+      });
+    } finally {
+      console.warn = wasWarn;
+    }
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({
+      error: {
+        code: "failed_precondition",
+        message: "the sample registry's record is faulty",
+      },
+    });
+    expect(logged.flat().map(String).join(" ")).toContain(
+      "record '21' of kind FILE_SET_KIND_ALIGNED_READS in family 'f-1': lists a sample more than once",
+    );
+  });
+
+  test("a registry that gave no answer answers 503, and why stays in the log", async () => {
+    const wasError = console.error;
+    console.error = () => {};
+    let res: Response;
+    try {
+      res = await run(async () => {
+        throw new RegistryUnavailableError("upstream 10.0.0.7 refused");
+      });
+    } finally {
+      console.error = wasError;
+    }
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({
+      error: {
+        code: "unavailable",
+        message: "the sample registry gave no usable answer",
+      },
+    });
+  });
+
+  test("a fault raised in another module graph is still a 409", async () => {
+    const wasWarn = console.warn;
+    console.warn = () => {};
+    let res: Response;
+    try {
+      res = await run(async () => {
+        throw Object.assign(new Error("family 'f-1': too many file sets"), {
+          name: "RegistryFaultError",
+        });
+      });
+    } finally {
+      console.warn = wasWarn;
+    }
+    expect(res.status).toBe(409);
+  });
+});
+
+describe("the log of an error that no route expects", () => {
+  test("is one line with the error's class, its message and its stack as text", async () => {
+    const logged: unknown[][] = [];
+    const wasError = console.error;
+    console.error = (...line: unknown[]) => logged.push(line);
+    try {
+      await run(async () => {
+        throw new TypeError("the record has no field 'size'");
+      });
+    } finally {
+      console.error = wasError;
+    }
+
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toHaveLength(1);
+    const line = JSON.parse(String(logged[0][0]));
+    expect(line).toMatchObject({
+      severity: "ERROR",
+      message: "unhandled route error",
+      error: "TypeError",
+      detail: "the record has no field 'size'",
+    });
+    expect(line.stack).toContain("http.test.ts");
+  });
 });

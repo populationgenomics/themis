@@ -1,0 +1,476 @@
+# proto-file: themis/widgets/models/candidate_diagnoses.proto
+# proto-message: themis.widgets.models.CandidateDiagnoses
+#
+# Diagnoses of many variants. The first has eight on the two copies of one gene, of every origin:
+# two rows of one change, a frameshift, a splice change, a missense on a transcript that the run
+# named, a deletion, a synonymous change that is from a parent the data do not tell apart, and a
+# variant that the tables hold no row of. Its gene has four curations, of two diseases whose MONDO
+# ids are not the id that the diagnosis states. The second has three homozygous variants beside
+# the maternal isodisomy that made them so. A diagnosis of more than two variants draws its
+# variants' cards folded. No family, so no call is matched to a member. Invented genes, diseases,
+# transcripts and variants, so the links to gnomAD and ClinVar lead nowhere.
+
+ranked {
+  id: "e1"
+  diagnoses {
+    id: "d1"
+    variants {
+      id: "v1"
+      chrom: "chr2"
+      pos: 30000100
+      ref: "C"
+      alt: "T"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_MATERNAL
+      facts {
+        calls { sample_id: "S-01" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 34 alt_reads: 16 genotype_quality: 99 }
+        calls { sample_id: "S-02" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 31 alt_reads: 15 genotype_quality: 99 }
+        calls { sample_id: "S-03" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 29 alt_reads: 0 genotype_quality: 96 }
+        calls_source { name: "variants" versions: "annotation tables: 0.5.1" }
+        annotation {
+          transcript: "NM_999981.1"
+          mane_select: true
+          hgvs_c: "NM_999981.1:c.100C>T"
+          hgvs_p: "NP_999981.1:p.(Arg34Trp)"
+          hgvs_g: "NC_000002.12:g.30000100C>T"
+          consequences: "missense_variant"
+          gene_symbol: "TST81"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+        population {
+          joint { allele_count: 9 homozygotes: 0 frequency: 0.0000056 }
+          exomes {
+            allele_count: 8
+            allele_number: 1459000
+            homozygotes: 0
+            by_ancestry { group: "nfe" allele_count: 8 allele_number: 1109000 homozygotes: 0 }
+          }
+          genomes {
+            allele_count: 1
+            allele_number: 152100
+            homozygotes: 0
+            by_ancestry { group: "ami" allele_count: 0 allele_number: 900 homozygotes: 0 }
+            by_ancestry { group: "nfe" allele_count: 1 allele_number: 68000 homozygotes: 0 }
+          }
+          source { name: "variants" versions: "gnomAD joint archive: file gnomad-joint-example.zip" versions: "gnomad SmallVariant: 4.1" versions: "gnomad-exome SmallVariant: 4.1" }
+        }
+        scores {
+          predictor: PREDICTOR_ALPHAMISSENSE
+          score: 0.93
+          policy_pick: true
+          points: "2.0"
+          source { name: "transcripts" versions: "alphaMissense SmallVariant: 20230919" }
+        }
+        scores { predictor: PREDICTOR_REVEL score: 0.81 source { name: "variants" versions: "REVEL SmallVariant: 20200205" } }
+        clinvar {
+          no_record: true
+          source { name: "variants" versions: "clinvar SmallVariant: 20261005" }
+        }
+      }
+    }
+    variants {
+      id: "v2"
+      chrom: "chr2"
+      pos: 30000101
+      ref: "G"
+      alt: "A"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_MATERNAL
+      facts {
+        calls { sample_id: "S-01" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 34 alt_reads: 16 genotype_quality: 99 }
+        calls { sample_id: "S-02" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 31 alt_reads: 15 genotype_quality: 99 }
+        calls { sample_id: "S-03" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 29 alt_reads: 0 genotype_quality: 96 }
+        calls_source { name: "variants" versions: "annotation tables: 0.5.1" }
+        annotation {
+          transcript: "NM_999981.1"
+          mane_select: true
+          hgvs_c: "NM_999981.1:c.101G>A"
+          hgvs_p: "NP_999981.1:p.(Arg34Gln)"
+          hgvs_g: "NC_000002.12:g.30000101G>A"
+          consequences: "missense_variant"
+          gene_symbol: "TST81"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+        population {
+          source { name: "variants" versions: "gnomAD joint archive: file gnomad-joint-example.zip" versions: "gnomad SmallVariant: 4.1" versions: "gnomad-exome SmallVariant: 4.1" }
+        }
+        scores {
+          predictor: PREDICTOR_ALPHAMISSENSE
+          score: 0.44
+          policy_pick: true
+          points: "0.0"
+          source { name: "transcripts" versions: "alphaMissense SmallVariant: 20230919" }
+        }
+        clinvar {
+          no_record: true
+          source { name: "variants" versions: "clinvar SmallVariant: 20261005" }
+        }
+      }
+    }
+    variants {
+      id: "v3"
+      chrom: "chr2"
+      pos: 30002200
+      ref: "AT"
+      alt: "A"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_MATERNAL
+      facts {
+        calls { sample_id: "S-01" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 30 alt_reads: 13 genotype_quality: 99 }
+        calls { sample_id: "S-02" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 33 alt_reads: 17 genotype_quality: 99 }
+        calls { sample_id: "S-03" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 31 alt_reads: 0 genotype_quality: 99 }
+        calls_source { name: "variants" versions: "annotation tables: 0.5.1" }
+        annotation {
+          transcript: "NM_999981.1"
+          mane_select: true
+          hgvs_c: "NM_999981.1:c.412del"
+          hgvs_p: "NP_999981.1:p.(Ser138Profs*9)"
+          hgvs_g: "NC_000002.12:g.30002201del"
+          consequences: "frameshift_variant"
+          gene_symbol: "TST81"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+        population {
+          joint { allele_count: 2 homozygotes: 0 frequency: 0.0000014 }
+          exomes {
+            allele_count: 2
+            allele_number: 1457000
+            homozygotes: 0
+            by_ancestry { group: "eas" allele_count: 2 allele_number: 44000 homozygotes: 0 }
+          }
+          source { name: "variants" versions: "gnomAD joint archive: file gnomad-joint-example.zip" versions: "gnomad SmallVariant: 4.1" versions: "gnomad-exome SmallVariant: 4.1" }
+        }
+        clinvar {
+          variation_id: "VCV999999813"
+          classification: "Pathogenic"
+          review_stars: 2
+          conditions: "Example neurodegeneration, type 1"
+          source { name: "variants" versions: "clinvar SmallVariant: 20261005" }
+        }
+        gaps { block: BLOCK_SCORES reason: "The family's tables hold no REVEL, AlphaMissense or SpliceAI score for this variant." }
+      }
+    }
+    variants {
+      id: "v4"
+      chrom: "chr2"
+      pos: 30004000
+      ref: "G"
+      alt: "A"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_PATERNAL
+      facts {
+        calls { sample_id: "S-01" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 28 alt_reads: 14 genotype_quality: 99 }
+        calls { sample_id: "S-02" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 32 alt_reads: 0 genotype_quality: 99 }
+        calls { sample_id: "S-03" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 27 alt_reads: 12 genotype_quality: 99 }
+        calls_source { name: "variants" versions: "annotation tables: 0.5.1" }
+        annotation {
+          transcript: "NM_999981.1"
+          mane_select: true
+          hgvs_c: "NM_999981.1:c.600+1G>A"
+          hgvs_g: "NC_000002.12:g.30004000G>A"
+          consequences: "splice_donor_variant" consequences: "intron_variant"
+          gene_symbol: "TST81"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+        population {
+          source { name: "variants" versions: "gnomAD joint archive: file gnomad-joint-example.zip" versions: "gnomad SmallVariant: 4.1" versions: "gnomad-exome SmallVariant: 4.1" }
+        }
+        scores { predictor: PREDICTOR_SPLICEAI_MAX score: 0.97 source { name: "variants" versions: "spliceAI SmallVariant: 1.3" } }
+        clinvar {
+          no_record: true
+          source { name: "variants" versions: "clinvar SmallVariant: 20261005" }
+        }
+      }
+    }
+    variants {
+      id: "v5"
+      chrom: "chr2"
+      pos: 30004500
+      ref: "C"
+      alt: "G"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_PATERNAL
+      transcript {
+        accession: "ENST00000999981.2"
+        reason: "The exon that holds the variant is in this transcript, which is the one expressed in brain, and not in the MANE Select transcript."
+      }
+      facts {
+        calls { sample_id: "S-01" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 35 alt_reads: 18 genotype_quality: 99 }
+        calls { sample_id: "S-02" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 30 alt_reads: 0 genotype_quality: 99 }
+        calls { sample_id: "S-03" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 33 alt_reads: 15 genotype_quality: 99 }
+        calls_source { name: "variants" versions: "annotation tables: 0.5.1" }
+        annotation {
+          transcript: "ENST00000999981.2"
+          hgvs_c: "ENST00000999981.2:c.655C>G"
+          hgvs_p: "ENSP00000999981.2:p.(Pro219Ala)"
+          hgvs_g: "NC_000002.12:g.30004500C>G"
+          consequences: "missense_variant"
+          gene_symbol: "TST81"
+          source { name: "variants, transcripts" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+        population {
+          joint { allele_count: 310 homozygotes: 1 frequency: 0.000192 }
+          exomes {
+            allele_count: 271
+            allele_number: 1460000
+            homozygotes: 1
+            by_ancestry { group: "fin" allele_count: 40 allele_number: 53000 homozygotes: 0 }
+            by_ancestry { group: "nfe" allele_count: 231 allele_number: 1110000 homozygotes: 1 }
+          }
+          genomes {
+            allele_count: 39
+            allele_number: 152200
+            homozygotes: 0
+            by_ancestry { group: "ami" allele_count: 0 allele_number: 900 homozygotes: 0 }
+            by_ancestry { group: "fin" allele_count: 9 allele_number: 10600 homozygotes: 0 }
+            by_ancestry { group: "nfe" allele_count: 30 allele_number: 68000 homozygotes: 0 }
+          }
+          source { name: "variants" versions: "gnomAD joint archive: file gnomad-joint-example.zip" versions: "gnomad SmallVariant: 4.1" versions: "gnomad-exome SmallVariant: 4.1" }
+        }
+        scores {
+          predictor: PREDICTOR_ALPHAMISSENSE
+          score: 0.21
+          policy_pick: true
+          points: "-1.0"
+          source { name: "transcripts" versions: "alphaMissense SmallVariant: 20230919" }
+        }
+        scores { predictor: PREDICTOR_REVEL score: 0.33 source { name: "variants" versions: "REVEL SmallVariant: 20200205" } }
+        clinvar {
+          variation_id: "VCV999999815"
+          classification: "Conflicting classifications of pathogenicity"
+          review_stars: 1
+          conditions: "Example neurodegeneration, type 2"
+          conditions: "not provided"
+          source { name: "variants" versions: "clinvar SmallVariant: 20261005" }
+        }
+      }
+    }
+    variants {
+      id: "v6"
+      chrom: "chr2"
+      pos: 30006000
+      ref: "A"
+      alt: "<DEL>"
+      end: 30007200
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_PATERNAL
+      facts {
+        calls { sample_id: "S-01" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET genotype_quality: 71 }
+        calls { sample_id: "S-02" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF genotype_quality: 88 }
+        calls { sample_id: "S-03" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET genotype_quality: 64 }
+        calls_source { name: "sv" versions: "annotation tables: 0.5.1" }
+        gaps { block: BLOCK_ANNOTATION reason: "No source of this block covers a structural variant." }
+        gaps { block: BLOCK_POPULATION reason: "No source of this block covers a structural variant." }
+        gaps { block: BLOCK_SCORES reason: "No source of this block covers a structural variant." }
+        gaps { block: BLOCK_CLINVAR reason: "No source of this block covers a structural variant." }
+      }
+    }
+    variants {
+      id: "v7"
+      chrom: "chr2"
+      pos: 30008000
+      ref: "T"
+      alt: "C"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_INHERITED
+      facts {
+        calls { sample_id: "S-01" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 32 alt_reads: 15 genotype_quality: 99 }
+        calls { sample_id: "S-02" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 29 alt_reads: 14 genotype_quality: 99 }
+        calls { sample_id: "S-03" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 34 alt_reads: 18 genotype_quality: 99 }
+        calls_source { name: "variants" versions: "annotation tables: 0.5.1" }
+        annotation {
+          transcript: "NM_999981.1"
+          mane_select: true
+          hgvs_c: "NM_999981.1:c.900T>C"
+          hgvs_p: "NP_999981.1:p.(Asp300=)"
+          hgvs_g: "NC_000002.12:g.30008000T>C"
+          consequences: "splice_region_variant" consequences: "synonymous_variant"
+          gene_symbol: "TST81"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+        population {
+          joint { allele_count: 48210 homozygotes: 902 frequency: 0.0299 }
+          exomes {
+            allele_count: 43900
+            allele_number: 1461000
+            homozygotes: 820
+            by_ancestry { group: "afr" allele_count: 900 allele_number: 75000 homozygotes: 6 }
+            by_ancestry { group: "nfe" allele_count: 43000 allele_number: 1110000 homozygotes: 814 }
+          }
+          genomes {
+            allele_count: 4310
+            allele_number: 152300
+            homozygotes: 82
+            by_ancestry { group: "afr" allele_count: 510 allele_number: 41000 homozygotes: 4 }
+            by_ancestry { group: "ami" allele_count: 0 allele_number: 900 homozygotes: 0 }
+            by_ancestry { group: "nfe" allele_count: 3800 allele_number: 68000 homozygotes: 78 }
+          }
+          source { name: "variants" versions: "gnomAD joint archive: file gnomad-joint-example.zip" versions: "gnomad SmallVariant: 4.1" versions: "gnomad-exome SmallVariant: 4.1" }
+        }
+        scores { predictor: PREDICTOR_SPLICEAI_MAX score: 0.31 source { name: "variants" versions: "spliceAI SmallVariant: 1.3" } }
+        clinvar {
+          variation_id: "VCV999999817"
+          classification: "Benign"
+          review_stars: 2
+          conditions: "not specified"
+          source { name: "variants" versions: "clinvar SmallVariant: 20261005" }
+        }
+      }
+    }
+    variants {
+      id: "v8"
+      chrom: "chr2"
+      pos: 30009000
+      ref: "G"
+      alt: "T"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_UNKNOWN
+      facts {
+        gaps { block: BLOCK_CALLS reason: "The family's tables hold no row equal to this variant as written." }
+        gaps { block: BLOCK_ANNOTATION reason: "The family's tables hold no row equal to this variant as written." }
+        gaps { block: BLOCK_POPULATION reason: "The family's tables hold no row equal to this variant as written." }
+        gaps { block: BLOCK_SCORES reason: "The family's tables hold no row equal to this variant as written." }
+        gaps { block: BLOCK_CLINVAR reason: "The family's tables hold no row equal to this variant as written." }
+      }
+    }
+    phase: PHASE_TRANS
+    disease: "Example neurodegeneration"
+    ontology_id: "MONDO:9999980"
+    inheritance: INHERITANCE_AUTOSOMAL_RECESSIVE
+    hgnc_id: "HGNC:99981"
+    variant_evidence {
+      level: STRENGTH_MODERATE
+      reason: "Three changes on the copy from the mother and three on the copy from the father, a frameshift and a splice change among them. Two further changes are of no shown effect or of unknown origin."
+    }
+    explained_term_ids: "HP:0001250"
+    explained_term_ids: "HP:0001263"
+    gene_facts {
+      gene_symbol: "TST81"
+      validity { source: "ClinGen Gene Validity" disease: "example neurodegeneration, type 1" ontology_id: "MONDO:9999981" statements { classification: "Definitive" date: "2020-02-18T17:00:00.000Z" } inheritance: "AR" }
+      validity { source: "GenCC" disease: "example neurodegeneration, type 1" ontology_id: "MONDO:9999981" statements { submitter: "Example Submitter A" classification: "Strong" date: "2019-06-11 09:02:44" } inheritance: "Autosomal recessive" }
+      validity { source: "GenCC" disease: "example neurodegeneration, type 2" ontology_id: "MONDO:9999982" statements { submitter: "Example Submitter A" classification: "Disputed Evidence" date: "2023-10-05T00:00:00.000000Z" } statements { submitter: "Example Submitter B" classification: "Limited" date: "2017-12-01 10:15:30" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example neurodegeneration, type 2" ontology_id: "MONDO:9999982" statements { submitter: "Example Submitter A" classification: "Moderate" date: "2021-04-27 11:45:00" } inheritance: "Autosomal recessive" }
+      validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
+      panels { panel: "Example panel 1, of leukodystrophy" confidence: CONFIDENCE_GREEN inheritance: "BIALLELIC, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 2, of intellectual disability" confidence: CONFIDENCE_GREEN inheritance: "BIALLELIC, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 3, of ataxia" confidence: CONFIDENCE_RED inheritance: "Unknown" }
+      panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
+    }
+  }
+  phenotype_fit {
+    level: STRENGTH_MODERATE
+    reason: "Explains the seizures and the delay, and leaves the hearing impairment open."
+  }
+  rationale: "Between them the eight changes lie on both copies of TST81: the frameshift from the mother and the splice change from the father each remove the gene's product on their copy."
+  against: "Two of the eight are unlikely to matter, and one is not in the family's tables."
+}
+ranked {
+  id: "e2"
+  diagnoses {
+    id: "d1"
+    variants {
+      id: "v1"
+      chrom: "chr11"
+      pos: 5000100
+      ref: "G"
+      alt: "A"
+      zygosity: ZYGOSITY_HOMOZYGOUS
+      origin: ORIGIN_MATERNAL
+      facts {
+        calls { sample_id: "S-01" genotype: "1/1" carries: true zygosity: ZYGOSITY_HOM_ALT depth: 33 alt_reads: 33 genotype_quality: 99 }
+        calls { sample_id: "S-02" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 30 alt_reads: 14 genotype_quality: 99 }
+        calls { sample_id: "S-03" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 31 alt_reads: 0 genotype_quality: 99 }
+        calls_source { name: "variants" versions: "annotation tables: 0.5.1" }
+        annotation {
+          transcript: "NM_999982.1"
+          mane_select: true
+          hgvs_c: "NM_999982.1:c.250G>A"
+          hgvs_p: "NP_999982.1:p.(Gly84Ser)"
+          hgvs_g: "NC_000011.10:g.5000100G>A"
+          consequences: "missense_variant"
+          gene_symbol: "TST82"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+        population {
+          joint { allele_count: 14 homozygotes: 0 frequency: 0.0000087 }
+          genomes {
+            allele_count: 14
+            allele_number: 152000
+            homozygotes: 0
+            by_ancestry { group: "afr" allele_count: 14 allele_number: 41000 homozygotes: 0 }
+            by_ancestry { group: "ami" allele_count: 0 allele_number: 900 homozygotes: 0 }
+          }
+          source { name: "variants" versions: "gnomAD joint archive: file gnomad-joint-example.zip" versions: "gnomad SmallVariant: 4.1" versions: "gnomad-exome SmallVariant: 4.1" }
+        }
+        scores {
+          predictor: PREDICTOR_ALPHAMISSENSE
+          score: 0.96
+          policy_pick: true
+          points: "3.0"
+          source { name: "transcripts" versions: "alphaMissense SmallVariant: 20230919" }
+        }
+        clinvar {
+          no_record: true
+          source { name: "variants" versions: "clinvar SmallVariant: 20261005" }
+        }
+      }
+    }
+    variants {
+      id: "v2"
+      chrom: "chr11"
+      pos: 5000400
+      ref: "C"
+      alt: "T"
+      zygosity: ZYGOSITY_HOMOZYGOUS
+      origin: ORIGIN_MATERNAL
+    }
+    variants {
+      id: "v3"
+      chrom: "chr11"
+      pos: 5003000
+      ref: "T"
+      alt: "G"
+      zygosity: ZYGOSITY_HOMOZYGOUS
+      origin: ORIGIN_MATERNAL
+    }
+    variants {
+      id: "upd"
+      chrom: "chr11"
+      pos: 1
+      ref: "N"
+      alt: "<UPD>"
+      end: 135086622
+      parent_of_origin: PARENT_OF_ORIGIN_MATERNAL
+      disomy: DISOMY_ISODISOMY
+      facts {
+        gaps { block: BLOCK_CALLS reason: "No source of this block covers a uniparental disomy." }
+        gaps { block: BLOCK_ANNOTATION reason: "No source of this block covers a uniparental disomy." }
+        gaps { block: BLOCK_POPULATION reason: "No source of this block covers a uniparental disomy." }
+        gaps { block: BLOCK_SCORES reason: "No source of this block covers a uniparental disomy." }
+        gaps { block: BLOCK_CLINVAR reason: "No source of this block covers a uniparental disomy." }
+      }
+    }
+    phase: PHASE_TRANS
+    disease: "Example haemoglobin disorder"
+    ontology_id: "MONDO:9999983"
+    inheritance: INHERITANCE_AUTOSOMAL_RECESSIVE
+    hgnc_id: "HGNC:99982"
+    variant_evidence {
+      level: STRENGTH_WEAK
+      reason: "Three changes that only the mother carries, each on both copies through a maternal isodisomy of chromosome 11."
+    }
+    gene_facts {
+      gene_symbol: "TST82"
+      validity { source: "ClinGen Gene Validity" disease: "example haemoglobin disorder" ontology_id: "MONDO:9999983" statements { classification: "Limited" date: "2024-06-12T16:00:00.000Z" } inheritance: "AR" }
+      validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
+      panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
+    }
+  }
+  phenotype_fit {
+    level: STRENGTH_WEAK
+    reason: "Explains the anaemia alone."
+  }
+  rationale: "An alternative that rests on the disomy: every variant of the mother's copy of the gene is on both of the child's copies."
+}
+outcome: OUTCOME_POSSIBLE_CANDIDATE
+summary: "Eight changes on the two copies of TST81 may explain the seizures and the delay; a maternal isodisomy of chromosome 11 is a weaker alternative."

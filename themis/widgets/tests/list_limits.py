@@ -7,57 +7,85 @@ that costs too much. `at_list_limits` makes the longest payload a contract admit
 from __future__ import annotations
 
 import string
+import types
+from collections.abc import Callable, Mapping
 
 from google.protobuf import descriptor, message
 
 from buf.validate import validate_pb2
 from themis.widgets import ownership
 
-# A key keeps its shape: each letter or digit is replaced within its own alphabet, anything else stays.
+# A value keeps its shape: each letter or digit is replaced within its own alphabet, anything else stays.
 _ALPHABETS = (string.ascii_uppercase, string.ascii_lowercase, string.digits)
 
+# What makes a copy of a list's first element differ from the first and from the other copies: it is given the copy
+# and the copy's number, from 1, and changes the copy in place.
+SetApart = Callable[[message.Message, int], None]
 
-def at_list_limits[Payload: message.Message](payload: Payload) -> Payload:
+_NO_LIST: Mapping[str, SetApart] = types.MappingProxyType({})
+
+
+def at_list_limits[Payload: message.Message](
+    payload: Payload, *, set_apart: Mapping[str, SetApart] = _NO_LIST
+) -> Payload:
     """A copy of `payload` in which every list holding an element is as long as its `max_items` allows.
 
-    Each list's first element is repeated, the lists beneath it filled the same way. Where the contract marks an
-    `element_key` on the element, each copy gets a key of its own, in the shape of the first element's. A list
-    `payload` leaves empty, and one the contract states no `max_items` for, stays as it is.
+    Each list's first element is repeated, the lists beneath it filled the same way. A list `payload` leaves empty,
+    and one the contract states no `max_items` for, stays as it is.
+
+    The copies differ where the contract's declarations hold a list to distinct elements. Where the contract marks an
+    `element_key` on the element, each copy gets a key of its own, and in a list with `repeated.unique` each copy is a
+    value of its own, both in the shape of the first element's.
+
+    Args:
+        payload: The payload to lengthen.
+        set_apart: For a list that a rule in CEL holds to distinct elements, which no declaration states: the list
+            field's full name, with what makes each copy differ as the rule asks.
 
     Raises:
-        NotImplementedError: If `payload` fills a map, which this does not lengthen.
-        ValueError: If a keyed list needs more keys than the shape of its first element's key has.
+        NotImplementedError: If `payload` fills a map or a list of distinct enum members, which this does not
+            lengthen.
+        ValueError: If a list of distinct keys or values needs more of them than the shape of its first one has.
     """
     filled = type(payload)()
     filled.CopyFrom(payload)
-    _fill(filled)
+    _fill(filled, set_apart)
     return filled
 
 
-def _fill(msg: message.Message) -> None:
+def _fill(msg: message.Message, set_apart: Mapping[str, SetApart]) -> None:
     for field, value in msg.ListFields():
         if not field.is_repeated:
             if field.message_type is not None:
-                _fill(value)
+                _fill(value, set_apart)
             continue
         if field.message_type is not None and field.message_type.GetOptions().map_entry:
             raise NotImplementedError(f'{field.full_name} is a map')
-        if field.message_type is not None:
-            for element in value:
-                _fill(element)
         # grpcio-tools types the extension as a bare FieldDescriptor, not the handle Extensions[] expects.
-        limit = field.GetOptions().Extensions[validate_pb2.field].repeated.max_items  # pyright: ignore[reportArgumentType]
+        rules = field.GetOptions().Extensions[validate_pb2.field].repeated  # pyright: ignore[reportArgumentType]
+        if field.message_type is None:
+            if rules.unique and field.enum_type is not None:
+                raise NotImplementedError(f'{field.full_name} is a list of distinct enum members')
+            taken = set(value)
+            latest = value[0]
+            while len(value) < rules.max_items:
+                if rules.unique:
+                    latest = _next_free(latest, taken)
+                value.append(latest)
+            continue
+        for element in value:
+            _fill(element, set_apart)
         key = _key_of(field)
         taken = set() if key is None else {getattr(element, key.name) for element in value}
         latest = None if key is None else getattr(value[0], key.name)
-        while len(value) < limit:
+        differ = set_apart.get(field.full_name)
+        for number in range(1, rules.max_items - len(value) + 1):
             value.append(value[0])
             if key is not None:
-                latest = _after(latest)
-                while latest in taken:
-                    latest = _after(latest)
-                taken.add(latest)
+                latest = _next_free(latest, taken)
                 setattr(value[-1], key.name, latest)
+            if differ is not None:
+                differ(value[-1], number)
 
 
 def _key_of(field: descriptor.FieldDescriptor) -> descriptor.FieldDescriptor | None:
@@ -68,17 +96,26 @@ def _key_of(field: descriptor.FieldDescriptor) -> descriptor.FieldDescriptor | N
     return keys[0] if keys else None
 
 
-def _after(key: object) -> str | int:
-    """The key after `key` among those of its shape, counting up from its last letter or digit.
+def _next_free(value: object, taken: set[object]) -> str | int:
+    """The first value after `value`, among those of its shape, that `taken` does not hold, which then holds it."""
+    following = _after(value)
+    while following in taken:
+        following = _after(following)
+    taken.add(following)
+    return following
+
+
+def _after(value: object) -> str | int:
+    """The value after `value` among those of its shape, counting up from its last letter or digit.
 
     Raises:
-        ValueError: If `key` is the last of its shape, or of a type that has no next key.
+        ValueError: If `value` is the last of its shape, or of a type that has no next value.
     """
-    if isinstance(key, int) and not isinstance(key, bool):
-        return key + 1
-    if not isinstance(key, str):
-        raise ValueError(f'no key follows {key!r}')
-    characters = list(key)
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value + 1
+    if not isinstance(value, str):
+        raise ValueError(f'no value follows {value!r}')
+    characters = list(value)
     for index in reversed(range(len(characters))):
         alphabet = next((each for each in _ALPHABETS if characters[index] in each), None)
         if alphabet is None:
@@ -87,4 +124,4 @@ def _after(key: object) -> str | int:
         characters[index] = alphabet[place % len(alphabet)]
         if place < len(alphabet):
             return ''.join(characters)
-    raise ValueError(f'no key of the shape of {key!r} is left')
+    raise ValueError(f'no value of the shape of {value!r} is left')

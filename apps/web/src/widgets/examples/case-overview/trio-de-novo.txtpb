@@ -1,0 +1,9 @@
+# proto-file: themis/widgets/models/case_overview.proto
+# proto-message: themis.widgets.models.CaseOverview
+# family: fam-0417
+#
+# An invented family: a genome trio of an affected son and his unaffected parents. Five of the
+# son's eight present terms are highlighted. Every value is invented.
+
+phenotype_summary: "Seizures from infancy with developmental delay, hypotonia and microcephaly, and sensorineural hearing impairment."
+highlighted_term_ids: ["HP:0001250", "HP:0001263", "HP:0001290", "HP:0000252", "HP:0000407"]

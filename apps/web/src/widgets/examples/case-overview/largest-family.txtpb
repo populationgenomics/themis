@@ -1,0 +1,9 @@
+# proto-file: themis/widgets/models/case_overview.proto
+# proto-message: themis.widgets.models.CaseOverview
+# family: fam-0964
+#
+# An invented family, the largest the registry can answer: sixty-four members over four
+# generations, a third of them sequenced, and one member recorded with 128 terms, which are the
+# fixture's own and name no real finding. No term is highlighted. Every value is invented.
+
+phenotype_summary: "Hearing impairment in thirteen members across four generations of a large family, with no other finding recorded in common."

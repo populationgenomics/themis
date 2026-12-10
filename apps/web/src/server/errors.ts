@@ -151,6 +151,59 @@ export class RegistryUnavailableError extends Error {
   }
 }
 
+/** What an error of ours keeps of a failure of the storage client. The three errors below carry
+ *  this and no cause: the client's error holds storage's whole response, and its message is
+ *  storage's text, which can name an account or where an object lies. */
+export interface StorageFault {
+  /** The HTTP status storage answered with; absent where it gave no answer. */
+  readonly status?: number;
+  /** A code for why: storage's reason for its answer (`forbidden`, `notFound`), or the system's
+   *  code for a call that got no answer (`ENOTFOUND`, `ECONNRESET`). Letters, digits and
+   *  underscores alone, so it holds neither an address nor a path. */
+  readonly reason?: string;
+  /** How long the web service waited, in milliseconds, where it gave up waiting for an answer. */
+  readonly deadlineMs?: number;
+}
+
+/** Thrown when storage holds no object where a record places a file: the registry's record of a
+ *  sample's reads. A fault of that record, and none of the caller's. Maps to 404, as a file that
+ *  does not exist; the message stays server-side. */
+export class StorageMissingError extends Error {
+  constructor(
+    message: string,
+    readonly fault: StorageFault,
+  ) {
+    super(message);
+    this.name = "StorageMissingError";
+  }
+}
+
+/** Thrown when storage refuses the web service's own read of an object: the credential it
+ *  presented is not accepted, or its account may not read the object. The usual cause is a read
+ *  grant that was never made on the storage. Maps to 502; the message stays server-side. */
+export class StorageRefusedError extends Error {
+  constructor(
+    message: string,
+    readonly fault: StorageFault,
+  ) {
+    super(message);
+    this.name = "StorageRefusedError";
+  }
+}
+
+/** Thrown when storage gave no usable answer to a read of an object: it could not be reached, it
+ *  failed, or it did not answer in time. Asking again later may succeed. Maps to 503; the message
+ *  stays server-side. */
+export class StorageUnavailableError extends Error {
+  constructor(
+    message: string,
+    readonly fault: StorageFault,
+  ) {
+    super(message);
+    this.name = "StorageUnavailableError";
+  }
+}
+
 function named(error: unknown, name: string): error is Error {
   return error instanceof Error && error.name === name;
 }
@@ -219,4 +272,22 @@ export function isRegistryUnavailableError(
   error: unknown,
 ): error is RegistryUnavailableError {
   return named(error, "RegistryUnavailableError");
+}
+
+export function isStorageMissingError(
+  error: unknown,
+): error is StorageMissingError {
+  return named(error, "StorageMissingError");
+}
+
+export function isStorageRefusedError(
+  error: unknown,
+): error is StorageRefusedError {
+  return named(error, "StorageRefusedError");
+}
+
+export function isStorageUnavailableError(
+  error: unknown,
+): error is StorageUnavailableError {
+  return named(error, "StorageUnavailableError");
 }

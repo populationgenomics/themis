@@ -1,3 +1,4 @@
+import type { AnalysisFamily } from "@/components/widgets/family/family";
 import { openViaRegistry, REGISTRY } from "./content-kinds";
 import { type DragSession, type LiveSessions, resolveSession } from "./tab-dnd";
 import type { WorkspaceModelController } from "./use-workspace-model";
@@ -103,6 +104,26 @@ function parseReadTip(
   return refuse("has a tip that is not a tip state");
 }
 
+/** The family of the main window's Analysis in a snapshot another window broadcast, checked as the
+ *  signal is: null for an Analysis that names none. Raises `IncompatibleSnapshotError` on any other
+ *  shape, a snapshot that carries no such field among them. */
+export function parseSnapshotFamily(value: unknown): AnalysisFamily | null {
+  if (value === null) return null;
+  const family =
+    typeof value === "object" && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : {};
+  if (
+    typeof family.projectId !== "string" ||
+    typeof family.familyId !== "string"
+  ) {
+    throw new IncompatibleSnapshotError(
+      `the snapshot's family is neither a family nor null: ${JSON.stringify(value)}`,
+    );
+  }
+  return { projectId: family.projectId, familyId: family.familyId };
+}
+
 /** The whole mirrored workspace: structure (windows/panes/tabs) plus small signals. No conversation
  *  transcript, no paper bytes, no working-document body. */
 export interface WorkspaceSnapshot {
@@ -114,6 +135,9 @@ export interface WorkspaceSnapshot {
   openPapers: string[];
   /** Null until main's first Poll answers. */
   workingDocument: WorkingDocumentSignal | null;
+  /** The family whose case the main window's Analysis is, which a working document's widgets read
+   *  from the sample registry; null for an Analysis that names none. */
+  family: AnalysisFamily | null;
 }
 
 /** A user action in any window, applied by main to the authoritative controller. `openTab` is a
@@ -176,10 +200,12 @@ export function makeCrossWindowDrag(
   };
 }
 
-/** The snapshot main broadcasts: the reducer's structure + signals, plus the working-doc signal. */
+/** The snapshot main broadcasts: the reducer's structure + signals, plus the working-doc signal and
+ *  the family of main's Analysis. */
 export function buildSnapshot(
   state: WorkspaceState,
   workingDocument: WorkingDocumentSignal | null,
+  family: AnalysisFamily | null,
 ): WorkspaceSnapshot {
   return {
     windows: state.windows,
@@ -189,6 +215,7 @@ export function buildSnapshot(
     highlights: state.highlights,
     openPapers: state.openPapers,
     workingDocument,
+    family,
   };
 }
 

@@ -1,9 +1,13 @@
 "use client";
 
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import { AppBar } from "@/components/app-bar";
 import { BackLink } from "@/components/back-link";
 import { useGroupRef } from "@/components/ui/resizable";
+import {
+  type AnalysisFamily,
+  AnalysisFamilyContext,
+} from "@/components/widgets/family/family";
 import { AnalysisIdentifiersMenu } from "@/components/workbench/analysis-identifiers-menu";
 import { useCopyClearedAnnouncements } from "@/components/workbench/clear-copy";
 import { REGISTRY } from "@/components/workbench/content-kinds";
@@ -61,6 +65,11 @@ export function Workbench({
 }) {
   const analysisId = analysis.id;
   const managed = isManagedSession(analysis.sessionId);
+  const { projectId, familyId } = analysis;
+  const analysisFamily = useMemo<AnalysisFamily | null>(
+    () => (familyId === null ? null : { projectId, familyId }),
+    [projectId, familyId],
+  );
   const workspace = useWorkspaceModelController();
   const mainWindow = workspace.state.windows.find(
     (w) => w.id === workspace.state.mainId,
@@ -143,6 +152,7 @@ export function Workbench({
   const { windowActions, crossWindowDrag, focusWindow } = useWorkspaceWindow(
     workspace,
     workingDocumentSignal,
+    analysisFamily,
   );
 
   // A `:paper`/`:quote` click reveals the paper beside its source (see reveal.ts). When the paper is
@@ -200,67 +210,71 @@ export function Workbench({
         }
       />
       <div className="relative flex min-h-0 flex-1 flex-col">
-        <WorkspaceDataProvider
-          value={{
-            events,
-            workingDocument: workingDocument.document,
-            documentSignal: workingDocumentSignal,
-            documentVersions: workingDocument.versions,
-            curatorEmail: userEmail,
-          }}
-        >
-          {(() => {
-            // Four states the region must not collapse into one: a run with no conversation here,
-            // a run whose conversation has never been read, a run whose conversation has stopped
-            // advancing, and a run that has yet to speak. Only the last is empty.
-            const conversation = !managed ? (
-              <ConversationNotice>
-                This run is driven outside the workbench, so it has no
-                conversation here and cannot be steered from this page. Its
-                working document updates as it commits.
-              </ConversationNotice>
-            ) : poll.isLoadingError ? (
-              <ConversationNotice>
-                This run&rsquo;s conversation could not be read. The workbench
-                keeps retrying; what the agent has done is unaffected, and its
-                working document is unchanged by this.
-              </ConversationNotice>
-            ) : (
-              <ConversationPane
-                analysisId={analysisId}
-                events={events}
-                pending={steering.pending}
-                stale={poll.isRefetchError}
-                onCitation={(citation) =>
-                  reveal({ kind: "conversation" }, citation)
-                }
-                composer={<SteerComposer steering={steering} />}
-              />
-            );
-            if (tabAreaEmpty)
-              return <div className="flex min-h-0 flex-1">{conversation}</div>;
-            return (
-              <ConversationSplit
-                edge={edge}
-                groupRef={groupRef}
-                onLayoutChanged={onLayoutChanged}
-                defaultConversationRatio={defaultConversationRatio}
-                conversation={conversation}
-                tabArea={
-                  <TabArea
-                    win={mainWindow}
-                    controller={workspace}
-                    windowActions={windowActions}
-                    crossWindowDrag={crossWindowDrag}
-                    onCitation={(winId, paneId, citation) =>
-                      reveal({ kind: "document", winId, paneId }, citation)
-                    }
-                  />
-                }
-              />
-            );
-          })()}
-        </WorkspaceDataProvider>
+        <AnalysisFamilyContext.Provider value={analysisFamily}>
+          <WorkspaceDataProvider
+            value={{
+              events,
+              workingDocument: workingDocument.document,
+              documentSignal: workingDocumentSignal,
+              documentVersions: workingDocument.versions,
+              curatorEmail: userEmail,
+            }}
+          >
+            {(() => {
+              // Four states the region must not collapse into one: a run with no conversation here,
+              // a run whose conversation has never been read, a run whose conversation has stopped
+              // advancing, and a run that has yet to speak. Only the last is empty.
+              const conversation = !managed ? (
+                <ConversationNotice>
+                  This run is driven outside the workbench, so it has no
+                  conversation here and cannot be steered from this page. Its
+                  working document updates as it commits.
+                </ConversationNotice>
+              ) : poll.isLoadingError ? (
+                <ConversationNotice>
+                  This run&rsquo;s conversation could not be read. The workbench
+                  keeps retrying; what the agent has done is unaffected, and its
+                  working document is unchanged by this.
+                </ConversationNotice>
+              ) : (
+                <ConversationPane
+                  analysisId={analysisId}
+                  events={events}
+                  pending={steering.pending}
+                  stale={poll.isRefetchError}
+                  onCitation={(citation) =>
+                    reveal({ kind: "conversation" }, citation)
+                  }
+                  composer={<SteerComposer steering={steering} />}
+                />
+              );
+              if (tabAreaEmpty)
+                return (
+                  <div className="flex min-h-0 flex-1">{conversation}</div>
+                );
+              return (
+                <ConversationSplit
+                  edge={edge}
+                  groupRef={groupRef}
+                  onLayoutChanged={onLayoutChanged}
+                  defaultConversationRatio={defaultConversationRatio}
+                  conversation={conversation}
+                  tabArea={
+                    <TabArea
+                      win={mainWindow}
+                      controller={workspace}
+                      windowActions={windowActions}
+                      crossWindowDrag={crossWindowDrag}
+                      onCitation={(winId, paneId, citation) =>
+                        reveal({ kind: "document", winId, paneId }, citation)
+                      }
+                    />
+                  }
+                />
+              );
+            })()}
+          </WorkspaceDataProvider>
+        </AnalysisFamilyContext.Provider>
       </div>
     </div>
   );

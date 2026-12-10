@@ -8,7 +8,11 @@ import { drawAsset } from "@/components/widgets/draw";
 import { WIDGETS } from "@/components/widgets/registry";
 import { selectedBackend } from "@/server/backend";
 import { userContext } from "@/server/context";
-import { listExamples, type WidgetExample } from "@/server/widget-examples";
+import {
+  familySets,
+  listExamples,
+  type WidgetExample,
+} from "@/server/widget-examples";
 import { payloadTypeNames } from "@/widgets/payloads";
 import { openExamples } from "./actions";
 
@@ -83,16 +87,28 @@ export default async function WidgetBrowserPage() {
                     </IdentifierTag>
                   ))}
                 <span className="flex-1" />
-                <form action={openExamples}>
-                  <input type="hidden" name="group" value={group} />
-                  <button
-                    type="submit"
-                    data-open-all={group}
-                    className="rounded-button border border-line-primary bg-white px-[10px] py-[4px] text-[12.5px] text-ink-label hover:bg-surface-idle"
-                  >
-                    Open all {members.length}
-                  </button>
-                </form>
+                {/* An Analysis is about one family, so a group whose examples are about several
+                    opens in as many documents. */}
+                {familySets(members).map(({ familyId, count }, _, sets) => (
+                  <form key={familyId ?? ""} action={openExamples}>
+                    <input type="hidden" name="group" value={group} />
+                    <input type="hidden" name="family" value={familyId ?? ""} />
+                    <button
+                      type="submit"
+                      data-open-all={group}
+                      data-family={
+                        sets.length === 1 ? undefined : (familyId ?? "")
+                      }
+                      className="rounded-button border border-line-primary bg-white px-[10px] py-[4px] text-[12.5px] text-ink-label hover:bg-surface-idle"
+                    >
+                      {sets.length === 1
+                        ? `Open all ${count}`
+                        : familyId === null
+                          ? `Open the ${count} of no family`
+                          : `Open the ${count} of ${familyId}`}
+                    </button>
+                  </form>
+                ))}
               </div>
               <ul className="grid grid-cols-[repeat(auto-fill,minmax(340px,1fr))] gap-[14px]">
                 {members.map((example) => (
@@ -160,8 +176,11 @@ function ExampleCard({ example }: { example: WidgetExample }) {
             </span>
           )}
         </span>
-        <span className="mt-auto pt-[2px] font-mono text-[10.5px] text-ink-faintest">
-          examples/{example.group}/{example.name}.txtpb
+        <span className="mt-auto flex flex-col pt-[2px] font-mono text-[10.5px] text-ink-faintest">
+          <span>
+            examples/{example.group}/{example.name}.txtpb
+          </span>
+          {example.familyId !== null && <span>family {example.familyId}</span>}
         </span>
       </button>
     </form>

@@ -1,0 +1,10 @@
+# proto-file: themis/widgets/models/case_overview.proto
+# proto-message: themis.widgets.models.CaseOverview
+# family: fam-0788
+#
+# An invented family of four generations with cataract: seventeen members, six of them
+# affected, three who married in, three of unknown status and one of unknown sex, and eight who
+# were never sequenced. Exome and genome in one family. Every value is invented.
+
+phenotype_summary: "Cataract in six members over four generations, with myopia in five of them. Nystagmus in one member and visual impairment in one."
+highlighted_term_ids: ["HP:0000518", "HP:0000545", "HP:0000505", "HP:0000639", "HP:0000365"]

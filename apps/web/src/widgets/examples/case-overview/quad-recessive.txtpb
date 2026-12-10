@@ -1,0 +1,11 @@
+# proto-file: themis/widgets/models/case_overview.proto
+# proto-message: themis.widgets.models.CaseOverview
+# family: fam-0522
+#
+# An invented family: a genome quad of an affected brother and sister and their unaffected
+# parents. The two share most terms and differ in a few: the registry records visual impairment as
+# present in the brother and as absent in the sister, and muscle weakness the other way round. The
+# mother has an age of onset of her own, so the heading lists three. Every value is invented.
+
+phenotype_summary: "Ataxia with loss of skills and dysarthria in both siblings. Seizures and visual impairment in the brother only, and muscle weakness in the sister only."
+highlighted_term_ids: ["HP:0001251", "HP:0002376", "HP:0001260", "HP:0002123", "HP:0000505", "HP:0001324"]

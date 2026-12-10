@@ -29,6 +29,10 @@ export interface AnalysisIdentity {
    *  until `ReaderTime` reformats it on the reader's clock. */
   created: { iso: string; pinnedLabel: string };
   projectId: string;
+  /** The family of the Project's dataset whose case the Analysis is, by the registry's id: what the
+   *  widgets of its working document read the family's record for. Null for an Analysis that is no
+   *  case analysis. */
+  familyId: string | null;
   /** The session the run's agent runs in; whether the platform holds it, and so whether the run has
    *  a conversation here, is read off it (lib/harness.ts). */
   sessionId: string;
@@ -50,6 +54,10 @@ export function analysisIdentity(analysis: Analysis): AnalysisIdentity {
     listedUnder: inputs.scenario.case ?? null,
     created: { iso, pinnedLabel: timeAgo(iso) },
     projectId: analysis.projectId,
+    familyId:
+      inputs.scenario.case === "caseAnalysis"
+        ? inputs.scenario.value.familyId
+        : null,
     sessionId: analysis.sessionId,
   };
 }

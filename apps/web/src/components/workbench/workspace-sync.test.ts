@@ -14,6 +14,7 @@ import {
   IncompatibleSnapshotError,
   mirrorWindowActions,
   mirrorWorkspace,
+  parseSnapshotFamily,
   parseSnapshotSignal,
   pinnedCommitOf,
   type WorkingDocumentSignal,
@@ -76,6 +77,7 @@ function snapshotWith(windows: Win[]): WorkspaceSnapshot {
       unavailable: false,
       damaged: false,
     },
+    family: null,
   };
 }
 
@@ -93,7 +95,7 @@ describe("buildSnapshot", () => {
       unavailable: false,
       damaged: false,
     } as const;
-    const snapshot = buildSnapshot(state, signal);
+    const snapshot = buildSnapshot(state, signal, null);
     expect(snapshot.windows).toBe(state.windows);
     expect(snapshot.highlights).toEqual({ "paper:x": "a quote" });
     expect(snapshot.openPapers).toEqual(["paper:x"]);
@@ -102,6 +104,39 @@ describe("buildSnapshot", () => {
     // that on the signal itself — a whole-snapshot substring check would instead trip on an unrelated
     // `hasMarkdown` field the moment a paper tab enters the fixture, testing the fixture, not the rule.
     expect(snapshot.workingDocument).not.toHaveProperty("markdown");
+  });
+
+  test("carries the family of main's Analysis, which a mirror's widgets read the registry for", () => {
+    const snapshot = buildSnapshot(INITIAL_WORKSPACE_STATE, null, {
+      projectId: "ds-a",
+      familyId: "f-7",
+    });
+    expect(snapshot.family).toEqual({ projectId: "ds-a", familyId: "f-7" });
+  });
+});
+
+describe("a snapshot's family", () => {
+  test("of this build reads as it was sent", () => {
+    expect(
+      parseSnapshotFamily(
+        structuredClone({ projectId: "ds-a", familyId: "f-7" }),
+      ),
+    ).toEqual({ projectId: "ds-a", familyId: "f-7" });
+  });
+
+  test("is none for an Analysis that names no family", () => {
+    expect(parseSnapshotFamily(null)).toBeNull();
+  });
+
+  test.each([
+    ["an older build's snapshot, which carries none", undefined],
+    ["a family with no Project", { familyId: "f-7" }],
+    ["a family with no id", { projectId: "ds-a" }],
+    ["no object at all", "f-7"],
+  ])("from %s is refused as another build's", (_what, family) => {
+    expect(() => parseSnapshotFamily(family)).toThrow(
+      IncompatibleSnapshotError,
+    );
   });
 });
 

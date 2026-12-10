@@ -1,0 +1,117 @@
+# proto-file: themis/widgets/models/candidate_diagnoses.proto
+# proto-message: themis.widgets.models.CandidateDiagnoses
+#
+# A ClinVar record of many conditions: the tables' record names 63, and the record holds each of
+# them, because a list of a source has no upper limit. No family. Invented genes, diseases,
+# transcripts and variants, so the links to gnomAD and ClinVar lead nowhere.
+
+ranked {
+  id: "e1"
+  diagnoses {
+    id: "d1"
+    variants {
+      id: "v1"
+      chrom: "chr14"
+      pos: 40000500
+      ref: "A"
+      alt: "G"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_UNKNOWN
+      facts {
+        annotation {
+          transcript: "NM_999991.1"
+          mane_select: true
+          hgvs_c: "NM_999991.1:c.730A>G"
+          hgvs_p: "NP_999991.1:p.(Thr244Ala)"
+          hgvs_g: "NC_000014.9:g.40000500A>G"
+          consequences: "missense_variant"
+          gene_symbol: "TST91"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+        clinvar {
+          variation_id: "VCV999999910"
+          classification: "Pathogenic/Likely pathogenic"
+          review_stars: 2
+          conditions: "Example condition 1"
+          conditions: "Example condition 2"
+          conditions: "Example condition 3"
+          conditions: "Example condition 4"
+          conditions: "Example condition 5"
+          conditions: "Example condition 6"
+          conditions: "Example condition 7"
+          conditions: "Example condition 8"
+          conditions: "Example condition 9"
+          conditions: "Example condition 10"
+          conditions: "Example condition 11"
+          conditions: "Example condition 12"
+          conditions: "Example condition 13"
+          conditions: "Example condition 14"
+          conditions: "Example condition 15"
+          conditions: "Example condition 16"
+          conditions: "Example condition 17"
+          conditions: "Example condition 18"
+          conditions: "Example condition 19"
+          conditions: "Example condition 20"
+          conditions: "Example condition 21"
+          conditions: "Example condition 22"
+          conditions: "Example condition 23"
+          conditions: "Example condition 24"
+          conditions: "Example condition 25"
+          conditions: "Example condition 26"
+          conditions: "Example condition 27"
+          conditions: "Example condition 28"
+          conditions: "Example condition 29"
+          conditions: "Example condition 30"
+          conditions: "Example condition 31"
+          conditions: "Example condition 32"
+          conditions: "Example condition 33"
+          conditions: "Example condition 34"
+          conditions: "Example condition 35"
+          conditions: "Example condition 36"
+          conditions: "Example condition 37"
+          conditions: "Example condition 38"
+          conditions: "Example condition 39"
+          conditions: "Example condition 40"
+          conditions: "Example condition 41"
+          conditions: "Example condition 42"
+          conditions: "Example condition 43"
+          conditions: "Example condition 44"
+          conditions: "Example condition 45"
+          conditions: "Example condition 46"
+          conditions: "Example condition 47"
+          conditions: "Example condition 48"
+          conditions: "Example condition 49"
+          conditions: "Example condition 50"
+          conditions: "Example condition 51"
+          conditions: "Example condition 52"
+          conditions: "Example condition 53"
+          conditions: "Example condition 54"
+          conditions: "Example condition 55"
+          conditions: "Example condition 56"
+          conditions: "Example condition 57"
+          conditions: "Example condition 58"
+          conditions: "Example condition 59"
+          conditions: "Example condition 60"
+          conditions: "Example condition 61"
+          conditions: "Example condition 62"
+          conditions: "Example condition 63"
+          source { name: "variants" versions: "clinvar SmallVariant: 20261005" }
+        }
+      }
+    }
+    disease: "Example cardiomyopathy"
+    ontology_id: "MONDO:9999991"
+    inheritance: INHERITANCE_AUTOSOMAL_DOMINANT
+    hgnc_id: "HGNC:99991"
+    variant_evidence {
+      level: STRENGTH_MODERATE
+      reason: "A missense that ClinVar records for many conditions, with no parent to show where it came from."
+    }
+  }
+  phenotype_fit {
+    level: STRENGTH_MODERATE
+    reason: "Explains the heart findings."
+  }
+}
+outcome: OUTCOME_POSSIBLE_CANDIDATE
+summary: "A TST91 missense with a long ClinVar record may explain the heart findings."

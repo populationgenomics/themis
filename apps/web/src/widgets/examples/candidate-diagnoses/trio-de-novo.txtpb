@@ -1,0 +1,474 @@
+# proto-file: themis/widgets/models/candidate_diagnoses.proto
+# proto-message: themis.widgets.models.CandidateDiagnoses
+# family: fam-0417
+#
+# A trio's list: two diagnoses claimed together on top, a single-gene recessive alternative, a weak
+# X-linked candidate, and six candidates set aside. Every block of facts is filled, but for the
+# scores of the frameshift, which has a line in their place. One GenCC curation of the first gene
+# has three submitters who state three classifications. The calls of the X-linked variant are as a
+# caller can write them: the son's genotype has two alleles and the father's has one, and the
+# annotation of that variant holds three consequence terms. An invented family; the genes, the
+# diseases and the variants are invented as well, so the links to gnomAD and ClinVar lead nowhere.
+
+ranked {
+  id: "e1"
+  diagnoses {
+    variants {
+      chrom: "chr5"
+      pos: 50000000
+      ref: "G"
+      alt: "A"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_DE_NOVO
+      id: "v1"
+      facts {
+        calls { sample_id: "S-0417-01" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 38 alt_reads: 17 genotype_quality: 99 }
+        calls { sample_id: "S-0417-02" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 41 alt_reads: 0 genotype_quality: 99 }
+        calls { sample_id: "S-0417-03" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 35 alt_reads: 0 genotype_quality: 99 }
+        calls_source { name: "variants" versions: "annotation tables: 0.5.1" }
+        annotation {
+          transcript: "NM_999931.1"
+          mane_select: true
+          hgvs_c: "NM_999931.1:c.500G>A"
+          hgvs_p: "NP_999931.1:p.(Gly167Glu)"
+          hgvs_g: "NC_000005.10:g.50000000G>A"
+          consequences: "missense_variant"
+          gene_symbol: "TST31"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+        population {
+          source { name: "variants" versions: "gnomAD joint archive: file gnomad-joint-example.zip" versions: "gnomad SmallVariant: 4.1" versions: "gnomad-exome SmallVariant: 4.1" }
+        }
+        scores {
+          predictor: PREDICTOR_ALPHAMISSENSE
+          score: 0.98
+          policy_pick: true
+          points: "3.0"
+          source { name: "transcripts" versions: "alphaMissense SmallVariant: 20230919" }
+        }
+        scores { predictor: PREDICTOR_REVEL score: 0.94 source { name: "variants" versions: "REVEL SmallVariant: 20200205" } }
+        scores { predictor: PREDICTOR_SPLICEAI_MAX score: 0.02 source { name: "variants" versions: "spliceAI SmallVariant: 1.3" } }
+        clinvar {
+          variation_id: "VCV999999001"
+          classification: "Likely pathogenic"
+          review_stars: 1
+          conditions: "Example epilepsy syndrome 1"
+          conditions: "Example seizure disorder, self-limited"
+          source { name: "variants" versions: "clinvar SmallVariant: 20261005" }
+        }
+      }
+    }
+    disease: "Example epilepsy syndrome 1"
+    ontology_id: "MONDO:9999901"
+    inheritance: INHERITANCE_AUTOSOMAL_DOMINANT
+    id: "d1"
+    hgnc_id: "HGNC:99931"
+    variant_evidence {
+      level: STRENGTH_STRONG
+      reason: "in neither parent, without a gnomAD entry and predicted damaging"
+    }
+    explained_term_ids: "HP:0001250"
+    explained_term_ids: "HP:0001263"
+    explained_term_ids: "HP:0001290"
+    explained_term_ids: "HP:0000252"
+    gene_facts {
+      gene_symbol: "TST31"
+      validity { source: "ClinGen Gene Validity" disease: "example epilepsy syndrome 1" ontology_id: "MONDO:9999901" statements { classification: "Definitive" date: "2022-03-15T16:00:00.000Z" } inheritance: "AD" }
+      validity {
+        source: "GenCC"
+        disease: "example epilepsy syndrome 1"
+        ontology_id: "MONDO:9999901"
+        statements { submitter: "Example Submitter A" classification: "Definitive" date: "2019-06-11 09:02:44" }
+        statements { submitter: "Example Submitter B" classification: "Disputed Evidence" date: "2024-02-08T00:00:00.000000Z" }
+        statements { submitter: "Example Submitter C" classification: "Supportive" date: "2021-09-14" }
+        inheritance: "Autosomal dominant"
+      }
+      validity { source: "GenCC" disease: "example seizure disorder, self-limited" ontology_id: "MONDO:9999905" statements { submitter: "Example Submitter A" classification: "Strong" date: "2020-11-23 14:20:07" } inheritance: "Autosomal dominant" }
+      validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
+      panels { panel: "Example panel 1, of early-onset dementia" confidence: CONFIDENCE_RED inheritance: "Unknown" }
+      panels { panel: "Example panel 2, of genetic epilepsy" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 3, of intellectual disability" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
+    }
+  }
+  diagnoses {
+    variants {
+      chrom: "chr6"
+      pos: 60000060
+      ref: "AC"
+      alt: "A"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_MATERNAL
+      id: "v2"
+      facts {
+        calls { sample_id: "S-0417-01" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 33 alt_reads: 15 genotype_quality: 99 }
+        calls { sample_id: "S-0417-02" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 36 alt_reads: 19 genotype_quality: 99 }
+        calls { sample_id: "S-0417-03" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 30 alt_reads: 0 genotype_quality: 99 }
+        calls_source { name: "variants" versions: "annotation tables: 0.5.1" }
+        annotation {
+          transcript: "NM_999932.1"
+          mane_select: true
+          hgvs_c: "NM_999932.1:c.412del"
+          hgvs_p: "NP_999932.1:p.(Gln138Serfs*9)"
+          hgvs_g: "NC_000006.12:g.60000061del"
+          consequences: "frameshift_variant"
+          gene_symbol: "TST32"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+        population {
+          joint { allele_count: 812 homozygotes: 0 frequency: 0.0005031 }
+          exomes {
+            allele_count: 716
+            allele_number: 1461558
+            homozygotes: 0
+            by_ancestry { group: "amr" allele_count: 36 allele_number: 54000 homozygotes: 0 }
+            by_ancestry { group: "eas" allele_count: 2 allele_number: 40320 homozygotes: 0 }
+            by_ancestry { group: "nfe" allele_count: 616 allele_number: 1062000 homozygotes: 0 }
+            by_ancestry { group: "remaining" allele_count: 62 allele_number: 296163 homozygotes: 0 }
+          }
+          genomes {
+            allele_count: 96
+            allele_number: 152312
+            homozygotes: 0
+            by_ancestry { group: "ami" allele_count: 0 allele_number: 900 homozygotes: 0 }
+            by_ancestry { group: "amr" allele_count: 4 allele_number: 6000 homozygotes: 0 }
+            by_ancestry { group: "eas" allele_count: 0 allele_number: 4480 homozygotes: 0 }
+            by_ancestry { group: "nfe" allele_count: 84 allele_number: 118000 homozygotes: 0 }
+            by_ancestry { group: "remaining" allele_count: 8 allele_number: 32907 homozygotes: 0 }
+          }
+          source { name: "variants" versions: "gnomAD joint archive: file gnomad-joint-example.zip" versions: "gnomad SmallVariant: 4.1" versions: "gnomad-exome SmallVariant: 4.1" }
+        }
+        clinvar {
+          variation_id: "VCV999999002"
+          classification: "Pathogenic"
+          review_stars: 3
+          conditions: "Example hearing loss"
+          source { name: "variants" versions: "clinvar SmallVariant: 20261005" }
+        }
+        gaps { block: BLOCK_SCORES reason: "The family's tables hold no REVEL, AlphaMissense or SpliceAI score for this variant." }
+      }
+    }
+    variants {
+      chrom: "chr6"
+      pos: 60000000
+      ref: "A"
+      alt: "G"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_PATERNAL
+      id: "v3"
+      facts {
+        calls { sample_id: "S-0417-01" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 34 alt_reads: 16 genotype_quality: 99 }
+        calls { sample_id: "S-0417-02" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 37 alt_reads: 0 genotype_quality: 99 }
+        calls { sample_id: "S-0417-03" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 29 alt_reads: 13 genotype_quality: 99 }
+        calls_source { name: "variants" versions: "annotation tables: 0.5.1" }
+        annotation {
+          transcript: "NM_999932.1"
+          mane_select: true
+          hgvs_c: "NM_999932.1:c.352A>G"
+          hgvs_p: "NP_999932.1:p.(Ile118Val)"
+          hgvs_g: "NC_000006.12:g.60000000A>G"
+          consequences: "missense_variant"
+          gene_symbol: "TST32"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+        population {
+          joint { allele_count: 2420 homozygotes: 3 frequency: 0.0014995 }
+          exomes {
+            allele_count: 2130
+            allele_number: 1461588
+            homozygotes: 3
+            by_ancestry { group: "fin" allele_count: 273 allele_number: 57600 homozygotes: 1 }
+            by_ancestry { group: "nfe" allele_count: 1857 allele_number: 1062000 homozygotes: 2 }
+          }
+          genomes {
+            allele_count: 290
+            allele_number: 152312
+            homozygotes: 0
+            by_ancestry { group: "ami" allele_count: 0 allele_number: 900 homozygotes: 0 }
+            by_ancestry { group: "fin" allele_count: 37 allele_number: 6400 homozygotes: 0 }
+            by_ancestry { group: "nfe" allele_count: 253 allele_number: 118000 homozygotes: 0 }
+          }
+          source { name: "variants" versions: "gnomAD joint archive: file gnomad-joint-example.zip" versions: "gnomad SmallVariant: 4.1" versions: "gnomad-exome SmallVariant: 4.1" }
+        }
+        scores {
+          predictor: PREDICTOR_ALPHAMISSENSE
+          score: 0.62
+          policy_pick: true
+          points: "0.0"
+          source { name: "transcripts" versions: "alphaMissense SmallVariant: 20230919" }
+        }
+        scores { predictor: PREDICTOR_REVEL score: 0.71 source { name: "variants" versions: "REVEL SmallVariant: 20200205" } }
+        clinvar {
+          variation_id: "VCV999999003"
+          classification: "Pathogenic/Likely pathogenic"
+          review_stars: 2
+          conditions: "Example hearing loss"
+          conditions: "not provided"
+          source { name: "variants" versions: "clinvar SmallVariant: 20261005" }
+        }
+      }
+    }
+    phase: PHASE_TRANS
+    disease: "Example hearing loss 1"
+    ontology_id: "MONDO:9999902"
+    inheritance: INHERITANCE_AUTOSOMAL_RECESSIVE
+    id: "d2"
+    hgnc_id: "HGNC:99932"
+    variant_evidence {
+      level: STRENGTH_STRONG
+      reason: "a frameshift in trans with a missense, one from each parent"
+    }
+    explained_term_ids: "HP:0000407"
+    gene_facts {
+      gene_symbol: "TST32"
+      validity { source: "ClinGen Gene Validity" disease: "example hearing loss" ontology_id: "MONDO:9999906" statements { classification: "Definitive" date: "2018-10-30T16:00:00.000Z" } inheritance: "AR" }
+      validity { source: "GenCC" disease: "example hearing loss 1" ontology_id: "MONDO:9999902" statements { submitter: "Example Submitter A" classification: "Definitive" date: "2020-11-23 14:20:07" } inheritance: "Autosomal recessive" }
+      validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
+      panels { panel: "Example panel 4, of deafness" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
+    }
+  }
+  phenotype_fit {
+    level: STRENGTH_STRONG
+    reason: "TST31 explains the seizures, the delay and the hypotonia, and TST32 the hearing impairment"
+  }
+  rationale: "The TST31 variant is in neither parent, and the main features of its disease are recorded in the affected child. TST31 does not explain the hearing impairment; the TST32 pair, one variant from each parent, does."
+  against: "Two diagnoses are a less economical explanation than one, and gnomAD holds three homozygotes of the TST32 missense."
+  citations {
+    doc_id: "11111111-1111-4111-8111-111111111111"
+    quote: "The tab strip lists this paper"
+  }
+  citations {
+    doc_id: "22222222-2222-4222-8222-222222222222"
+  }
+}
+ranked {
+  id: "e2"
+  diagnoses {
+    variants {
+      chrom: "chr7"
+      pos: 70000000
+      ref: "C"
+      alt: "T"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_MATERNAL
+      id: "v4"
+      facts {
+        calls { sample_id: "S-0417-01" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 40 alt_reads: 21 genotype_quality: 99 }
+        calls { sample_id: "S-0417-02" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 38 alt_reads: 18 genotype_quality: 99 }
+        calls { sample_id: "S-0417-03" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 36 alt_reads: 0 genotype_quality: 99 }
+        calls_source { name: "variants" versions: "annotation tables: 0.5.1" }
+        annotation {
+          transcript: "NM_999933.1"
+          mane_select: true
+          hgvs_c: "NM_999933.1:c.610C>T"
+          hgvs_p: "NP_999933.1:p.(Pro204Ser)"
+          hgvs_g: "NC_000007.14:g.70000000C>T"
+          consequences: "missense_variant"
+          gene_symbol: "TST33"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+        population {
+          joint { allele_count: 6 homozygotes: 0 frequency: 0.000003722 }
+          exomes {
+            allele_count: 6
+            allele_number: 1612000
+            homozygotes: 0
+            by_ancestry { group: "nfe" allele_count: 5 allele_number: 1179000 homozygotes: 0 }
+            by_ancestry { group: "sas" allele_count: 1 allele_number: 91000 homozygotes: 0 }
+          }
+          source { name: "variants" versions: "gnomAD joint archive: file gnomad-joint-example.zip" versions: "gnomad SmallVariant: 4.1" versions: "gnomad-exome SmallVariant: 4.1" }
+        }
+        scores {
+          predictor: PREDICTOR_ALPHAMISSENSE
+          score: 0.71
+          policy_pick: true
+          points: "0.0"
+          source { name: "transcripts" versions: "alphaMissense SmallVariant: 20230919" }
+        }
+        scores { predictor: PREDICTOR_REVEL score: 0.68 source { name: "variants" versions: "REVEL SmallVariant: 20200205" } }
+        clinvar {
+          no_record: true
+          source { name: "variants" versions: "clinvar SmallVariant: 20261005" }
+        }
+      }
+    }
+    variants {
+      chrom: "chr7"
+      pos: 70000300
+      ref: "G"
+      alt: "A"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_PATERNAL
+      id: "v5"
+      facts {
+        calls { sample_id: "S-0417-01" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 31 alt_reads: 14 genotype_quality: 99 }
+        calls { sample_id: "S-0417-02" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 33 alt_reads: 0 genotype_quality: 99 }
+        calls { sample_id: "S-0417-03" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 34 alt_reads: 15 genotype_quality: 99 }
+        calls_source { name: "variants" versions: "annotation tables: 0.5.1" }
+        annotation {
+          transcript: "NM_999933.1"
+          mane_select: true
+          hgvs_c: "NM_999933.1:c.910G>A"
+          hgvs_p: "NP_999933.1:p.(Ala304Thr)"
+          hgvs_g: "NC_000007.14:g.70000300G>A"
+          consequences: "missense_variant"
+          gene_symbol: "TST33"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+        population {
+          joint { allele_count: 31 homozygotes: 0 frequency: 0.00001923 }
+          exomes {
+            allele_count: 28
+            allele_number: 1459688
+            homozygotes: 0
+            by_ancestry { group: "afr" allele_count: 8 allele_number: 67500 homozygotes: 0 }
+            by_ancestry { group: "nfe" allele_count: 20 allele_number: 1061100 homozygotes: 0 }
+          }
+          genomes {
+            allele_count: 3
+            allele_number: 152312
+            homozygotes: 0
+            by_ancestry { group: "ami" allele_count: 0 allele_number: 900 homozygotes: 0 }
+            by_ancestry { group: "afr" allele_count: 1 allele_number: 7500 homozygotes: 0 }
+            by_ancestry { group: "nfe" allele_count: 2 allele_number: 117900 homozygotes: 0 }
+          }
+          source { name: "variants" versions: "gnomAD joint archive: file gnomad-joint-example.zip" versions: "gnomad SmallVariant: 4.1" versions: "gnomad-exome SmallVariant: 4.1" }
+        }
+        scores {
+          predictor: PREDICTOR_ALPHAMISSENSE
+          score: 0.48
+          policy_pick: true
+          points: "0.0"
+          source { name: "transcripts" versions: "alphaMissense SmallVariant: 20230919" }
+        }
+        scores { predictor: PREDICTOR_REVEL score: 0.55 source { name: "variants" versions: "REVEL SmallVariant: 20200205" } }
+        clinvar {
+          no_record: true
+          source { name: "variants" versions: "clinvar SmallVariant: 20261005" }
+        }
+      }
+    }
+    phase: PHASE_TRANS
+    disease: "Example epilepsy syndrome 2"
+    ontology_id: "MONDO:9999903"
+    inheritance: INHERITANCE_AUTOSOMAL_RECESSIVE
+    id: "d3"
+    hgnc_id: "HGNC:99933"
+    variant_evidence {
+      level: STRENGTH_MODERATE
+      reason: "two missense in trans, neither with a ClinVar record and neither strongly predicted damaging"
+    }
+    explained_term_ids: "HP:0001250"
+    explained_term_ids: "HP:0000407"
+    explained_term_ids: "HP:0001263"
+    gene_facts {
+      gene_symbol: "TST33"
+      validity { source: "ClinGen Gene Validity" disease: "example epilepsy syndrome 2" ontology_id: "MONDO:9999903" statements { classification: "Definitive" date: "2021-07-06T16:00:00.000Z" } inheritance: "AR" }
+      validity { source: "GenCC" disease: "example epilepsy syndrome 2" ontology_id: "MONDO:9999903" statements { submitter: "Example Submitter A" classification: "Strong" date: "2019-06-11 09:02:44" } inheritance: "Autosomal recessive" }
+      validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
+      panels { panel: "Example panel 2, of genetic epilepsy" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 4, of deafness" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
+    }
+  }
+  phenotype_fit {
+    level: STRENGTH_MODERATE
+    reason: "explains the seizures and the hearing impairment together; an abnormal facial shape, a feature of the disease, is recorded absent"
+  }
+  unexplained_term_ids: "HP:0001290"
+  unexplained_term_ids: "HP:0000252"
+  rationale: "One gene would explain both the seizures and the hearing impairment. The two missense are in trans, one from each parent."
+  against: "Neither variant has a ClinVar record, and the de novo variant of the first entry explains the seizures on stronger evidence."
+}
+ranked {
+  id: "e3"
+  diagnoses {
+    variants {
+      chrom: "chrX"
+      pos: 40000000
+      ref: "C"
+      alt: "T"
+      zygosity: ZYGOSITY_HEMIZYGOUS
+      origin: ORIGIN_MATERNAL
+      id: "v6"
+      facts {
+        calls { sample_id: "S-0417-01" genotype: "1/1" carries: true zygosity: ZYGOSITY_HOM_ALT depth: 19 alt_reads: 19 genotype_quality: 60 }
+        calls { sample_id: "S-0417-02" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 36 alt_reads: 17 genotype_quality: 99 }
+        calls { sample_id: "S-0417-03" genotype: "0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 17 alt_reads: 0 genotype_quality: 51 }
+        calls_source { name: "variants" versions: "annotation tables: 0.5.1" }
+        annotation {
+          transcript: "NM_999934.1"
+          mane_select: true
+          hgvs_c: "NM_999934.1:c.250C>T"
+          hgvs_p: "NP_999934.1:p.(Leu84Phe)"
+          hgvs_g: "NC_000023.11:g.40000000C>T"
+          consequences: "missense_variant"
+          consequences: "splice_region_variant"
+          consequences: "NMD_transcript_variant"
+          gene_symbol: "TST34"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+        population {
+          joint { allele_count: 5 homozygotes: 0 frequency: 0.000004132 }
+          exomes {
+            allele_count: 5
+            allele_number: 1210000
+            homozygotes: 0
+            hemizygotes: 2
+            by_ancestry { group: "eas" allele_count: 1 allele_number: 33000 homozygotes: 0 }
+            by_ancestry { group: "nfe" allele_count: 4 allele_number: 890000 homozygotes: 0 }
+          }
+          source { name: "variants" versions: "gnomAD joint archive: file gnomad-joint-example.zip" versions: "gnomad SmallVariant: 4.1" versions: "gnomad-exome SmallVariant: 4.1" }
+        }
+        scores {
+          predictor: PREDICTOR_ALPHAMISSENSE
+          score: 0.22
+          policy_pick: true
+          points: "0.0"
+          source { name: "transcripts" versions: "alphaMissense SmallVariant: 20230919" }
+        }
+        scores { predictor: PREDICTOR_REVEL score: 0.41 source { name: "variants" versions: "REVEL SmallVariant: 20200205" } }
+        clinvar {
+          no_record: true
+          source { name: "variants" versions: "clinvar SmallVariant: 20261005" }
+        }
+      }
+    }
+    disease: "Example epilepsy syndrome 3"
+    ontology_id: "MONDO:9999904"
+    inheritance: INHERITANCE_X_LINKED_RECESSIVE
+    id: "d4"
+    hgnc_id: "HGNC:99934"
+    variant_evidence {
+      level: STRENGTH_WEAK
+      reason: "a missense of low predicted effect that gnomAD holds five times"
+    }
+    explained_term_ids: "HP:0001250"
+    explained_term_ids: "HP:0001263"
+    gene_facts {
+      gene_symbol: "TST34"
+      validity { source: "ClinGen Gene Validity" disease: "example X-linked neurodevelopmental disorder" ontology_id: "MONDO:9999907" statements { classification: "Definitive" date: "2023-01-24T17:00:00.000Z" } inheritance: "XL" }
+      validity { source: "GenCC" disease: "example epilepsy syndrome 3" ontology_id: "MONDO:9999904" statements { submitter: "Example Submitter A" classification: "Supportive" date: "2022-05-19" } inheritance: "X-linked recessive" }
+      validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
+      panels { panel: "Example panel 2, of genetic epilepsy" confidence: CONFIDENCE_GREEN inheritance: "X-LINKED: hemizygous mutation in males, biallelic mutations in females" }
+      panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
+    }
+  }
+  phenotype_fit {
+    level: STRENGTH_MODERATE
+    reason: "explains the seizures and the delay, and leaves the hearing impairment open"
+  }
+  unexplained_term_ids: "HP:0000407"
+  unexplained_term_ids: "HP:0000252"
+  rationale: "A hemizygous missense in the affected son, inherited from his unaffected mother, fits X-linked recessive inheritance."
+  against: "The variant is predicted to have little effect, gnomAD holds the allele, and the gene does not explain the hearing impairment."
+}
+outcome: OUTCOME_STRONG_CANDIDATE
+summary: "A de novo TST31 missense explains the seizures and a TST32 pair the hearing impairment; a TST33 pair is a single-gene alternative with weaker support."
+set_aside { candidate: "TST35 c.520A>G p.(Ile174Val), maternal" reason: "inherited from the unaffected mother and predicted benign" }
+set_aside { candidate: "TST36, no qualifying variant" reason: "checked as a gene of the phenotype: no variant in the small-variant, structural or copy-number calls" }
+set_aside { candidate: "TST37 c.2710C>T p.(Gln904*), maternal" reason: "a truncation in the last exon, inherited from the unaffected mother" }
+set_aside { candidate: "TST38 c.1150G>A p.(Val384Met), paternal" reason: "one allele in a recessive gene, and no second variant in any call set" }
+set_aside { candidate: "TST39 c.3G>A p.(Met1?), paternal" reason: "a dominant gene, and the father who carries the variant is unaffected" }
+set_aside { candidate: "chr8:10,000,000-11,500,000 deletion, maternal" reason: "a deletion of 1.5 Mb that holds no gene of the phenotype, inherited from the unaffected mother" }

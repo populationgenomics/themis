@@ -1,0 +1,304 @@
+# proto-file: themis/widgets/models/candidate_diagnoses.proto
+# proto-message: themis.widgets.models.CandidateDiagnoses
+#
+# The longest list the record admits: ten entries, among them two of several diagnoses, pairs in
+# trans, in cis and of unknown phase, every zygosity, origin and mode of inheritance, and every
+# level of both ratings. Invented values.
+
+ranked {
+  id: "e1"
+  diagnoses {
+    id: "d1"
+    variants {
+      id: "v1"
+      chrom: "chr1"
+      pos: 1000100
+      ref: "C"
+      alt: "T"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_DE_NOVO
+    }
+    disease: "Example cardiomyopathy"
+    ontology_id: "MONDO:9999900"
+    inheritance: INHERITANCE_AUTOSOMAL_DOMINANT
+    variant_evidence {
+      level: STRENGTH_STRONG
+      reason: "a known founder variant"
+    }
+  }
+  phenotype_fit {
+    level: STRENGTH_STRONG
+    reason: "explains the heart findings of both affected members"
+  }
+  rationale: "The only variant that both affected members carry and no unaffected member does."
+}
+ranked {
+  id: "e2"
+  diagnoses {
+    id: "d1"
+    variants {
+      id: "v1"
+      chrom: "chr3"
+      pos: 2000200
+      ref: "G"
+      alt: "A"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_MATERNAL
+    }
+    variants {
+      id: "v2"
+      chrom: "chr3"
+      pos: 2015600
+      ref: "TCA"
+      alt: "T"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_PATERNAL
+    }
+    phase: PHASE_TRANS
+    disease: "Example retinal dystrophy"
+    ontology_id: "ORPHA:000000"
+    inheritance: INHERITANCE_AUTOSOMAL_RECESSIVE
+    variant_evidence {
+      level: STRENGTH_MODERATE
+      reason: "a frameshift in trans with a missense of uncertain effect"
+    }
+  }
+  phenotype_fit {
+    level: STRENGTH_MODERATE
+    reason: "explains the night blindness alone"
+  }
+}
+ranked {
+  id: "e3"
+  diagnoses {
+    id: "d1"
+    variants {
+      id: "v1"
+      chrom: "chrX"
+      pos: 3000300
+      ref: "A"
+      alt: "AT"
+      zygosity: ZYGOSITY_HEMIZYGOUS
+      origin: ORIGIN_MATERNAL
+    }
+    disease: "Example muscular dystrophy"
+    ontology_id: "OMIM:000000"
+    inheritance: INHERITANCE_X_LINKED_RECESSIVE
+    variant_evidence {
+      level: STRENGTH_WEAK
+      reason: "a frameshift in the last exon"
+    }
+  }
+  phenotype_fit {
+    level: STRENGTH_WEAK
+    reason: "no weakness is recorded"
+  }
+}
+ranked {
+  id: "e4"
+  diagnoses {
+    id: "d1"
+    variants {
+      id: "v1"
+      chrom: "chr4"
+      pos: 4000400
+      ref: "T"
+      alt: "C"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_INHERITED
+    }
+    disease: "Example kidney disorder"
+    inheritance: INHERITANCE_AUTOSOMAL_DOMINANT
+    variant_evidence {
+      level: STRENGTH_MODERATE
+      reason: "a missense at a residue where others are reported"
+    }
+  }
+  diagnoses {
+    id: "d2"
+    variants {
+      id: "v1"
+      chrom: "chrM"
+      pos: 2400
+      ref: "C"
+      alt: "A"
+      zygosity: ZYGOSITY_HOMOPLASMIC
+      origin: ORIGIN_MATERNAL
+    }
+    disease: "Example mitochondrial liver disorder"
+    ontology_id: "MONDO:9999900"
+    inheritance: INHERITANCE_MITOCHONDRIAL
+  }
+  phenotype_fit {
+    level: STRENGTH_MODERATE
+    reason: "the two between them explain the kidney findings and the liver findings"
+  }
+}
+ranked {
+  id: "e5"
+  diagnoses {
+    id: "d1"
+    variants {
+      id: "v1"
+      chrom: "chr5"
+      pos: 5000500
+      ref: "G"
+      alt: "C"
+      zygosity: ZYGOSITY_HOMOZYGOUS
+      origin: ORIGIN_BIPARENTAL
+    }
+    disease: "Example metabolic disorder"
+    ontology_id: "OMIM:000000"
+    inheritance: INHERITANCE_AUTOSOMAL_RECESSIVE
+  }
+}
+ranked {
+  id: "e6"
+  diagnoses {
+    id: "d1"
+    variants {
+      id: "v1"
+      chrom: "chrX"
+      pos: 6000600
+      ref: "C"
+      alt: "G"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_DE_NOVO
+    }
+    disease: "Example skin disorder"
+    inheritance: INHERITANCE_X_LINKED_DOMINANT
+  }
+}
+ranked {
+  id: "e7"
+  diagnoses {
+    id: "d1"
+    variants {
+      id: "v1"
+      chrom: "chr6"
+      pos: 7000700
+      ref: "A"
+      alt: "T"
+      zygosity: ZYGOSITY_HOMOZYGOUS
+      origin: ORIGIN_BIPARENTAL
+    }
+    variants {
+      id: "v2"
+      chrom: "chr6"
+      pos: 7003100
+      ref: "G"
+      alt: "GTT"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_PATERNAL
+    }
+    phase: PHASE_TRANS
+    disease: "Example anaemia"
+    ontology_id: "MONDO:9999900"
+    inheritance: INHERITANCE_AUTOSOMAL_RECESSIVE
+  }
+}
+ranked {
+  id: "e8"
+  diagnoses {
+    id: "d1"
+    variants {
+      id: "v1"
+      chrom: "chr8"
+      pos: 8000800
+      ref: "C"
+      alt: "A"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_DE_NOVO
+    }
+    disease: "Example ataxia"
+    ontology_id: "ORPHA:000000"
+    inheritance: INHERITANCE_AUTOSOMAL_DOMINANT
+  }
+  diagnoses {
+    id: "d2"
+    variants {
+      id: "v1"
+      chrom: "chr9"
+      pos: 9000900
+      ref: "T"
+      alt: "<DEL>"
+      end: 9012400
+      zygosity: ZYGOSITY_HOMOZYGOUS
+      origin: ORIGIN_BIPARENTAL
+    }
+    disease: "Example neuropathy"
+    inheritance: INHERITANCE_AUTOSOMAL_RECESSIVE
+  }
+  diagnoses {
+    id: "d3"
+    variants {
+      id: "v1"
+      chrom: "chrM"
+      pos: 9700
+      ref: "G"
+      alt: "C"
+      zygosity: ZYGOSITY_HETEROPLASMIC
+      origin: ORIGIN_MATERNAL
+    }
+    disease: "Example mitochondrial growth disorder"
+    ontology_id: "MONDO:9999900"
+    inheritance: INHERITANCE_MITOCHONDRIAL
+  }
+}
+ranked {
+  id: "e9"
+  diagnoses {
+    id: "d1"
+    variants {
+      id: "v1"
+      chrom: "chr10"
+      pos: 10001000
+      ref: "G"
+      alt: "T"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_PATERNAL
+    }
+    variants {
+      id: "v2"
+      chrom: "chr10"
+      pos: 10001900
+      ref: "A"
+      alt: "C"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_PATERNAL
+    }
+    phase: PHASE_CIS
+    disease: "Example immune deficiency"
+    inheritance: INHERITANCE_AUTOSOMAL_DOMINANT
+  }
+}
+ranked {
+  id: "e10"
+  diagnoses {
+    id: "d1"
+    variants {
+      id: "v1"
+      chrom: "chr13"
+      pos: 11001100
+      ref: "C"
+      alt: "T"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_UNKNOWN
+    }
+    variants {
+      id: "v2"
+      chrom: "chr17"
+      pos: 12001200
+      ref: "G"
+      alt: "A"
+      zygosity: ZYGOSITY_UNKNOWN
+      origin: ORIGIN_UNKNOWN
+    }
+    phase: PHASE_UNKNOWN
+    disease: "Example hearing loss"
+    ontology_id: "OMIM:000000"
+    inheritance: INHERITANCE_AUTOSOMAL_RECESSIVE
+  }
+}
+outcome: OUTCOME_STRONG_CANDIDATE
+summary: "A founder variant explains the heart findings; nine weaker candidates are kept below it."

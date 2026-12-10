@@ -77,7 +77,7 @@ export class LiveProjectFamilies implements ProjectFamiliesPort {
 /** The service's refusal as the port's typed error. A call the caller abandoned, and every status
  *  the contract does not give these rpcs, propagates as raised: `INVALID_ARGUMENT` among them,
  *  since the BFF checks a request before it sends one. */
-function typed(error: unknown, signal: AbortSignal): unknown {
+export function typed(error: unknown, signal: AbortSignal): unknown {
   if (signal.aborted || !(error instanceof ConnectError)) return error;
   switch (error.code) {
     case Code.NotFound:
@@ -92,16 +92,22 @@ function typed(error: unknown, signal: AbortSignal): unknown {
   }
 }
 
+/** A client of the sample metadata service at `sampleMetadataUrl`, calling as the web tier. */
+export function sampleMetadataClient(
+  sampleMetadataUrl: string,
+): Client<typeof SampleMetadata> {
+  const transport = createGrpcTransport({
+    baseUrl: sampleMetadataUrl,
+    interceptors: [tracingInterceptor, idTokenInterceptor(sampleMetadataUrl)],
+  });
+  return createClient(SampleMetadata, transport);
+}
+
 /** The family port over the sample metadata service `config` names. */
 export function createProjectFamilies(
   config: SampleMetadataConfig,
 ): ProjectFamiliesPort {
-  const transport = createGrpcTransport({
-    baseUrl: config.sampleMetadataUrl,
-    interceptors: [
-      tracingInterceptor,
-      idTokenInterceptor(config.sampleMetadataUrl),
-    ],
-  });
-  return new LiveProjectFamilies(createClient(SampleMetadata, transport));
+  return new LiveProjectFamilies(
+    sampleMetadataClient(config.sampleMetadataUrl),
+  );
 }

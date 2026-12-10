@@ -1,0 +1,643 @@
+# proto-file: themis/widgets/models/candidate_diagnoses.proto
+# proto-message: themis.widgets.models.CandidateDiagnoses
+#
+# What the sources can state at the far end of what occurs: an insertion of 1,000 bases with its
+# HGVS names written out, six consequence terms, calls for 40 samples, a ClinVar record with a
+# classification of 104 characters and 41 conditions, and a gene with 120 curations and 300 panel
+# entries. The example names no family, so the calls are drawn by their samples' ids. Everything
+# is invented: the gene, the diseases, the panels, the submitters, the samples, the position and
+# the counts. The inserted sequence is the four bases ACGT, 250 times.
+
+ranked {
+  id: "e1"
+  diagnoses {
+    id: "d1"
+    variants {
+      id: "v1"
+      chrom: "chr12"
+      pos: 100000000
+      ref: "G"
+      alt:
+        "GACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+        "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+        "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+        "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+        "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+        "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+        "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+        "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+        "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+        "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+        "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+        "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+        "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_INHERITED
+      facts {
+        calls { sample_id: "S-01" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 28 alt_reads: 14 genotype_quality: 60 }
+        calls { sample_id: "S-02" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 35 alt_reads: 0 genotype_quality: 73 }
+        calls { sample_id: "S-03" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 42 alt_reads: 0 genotype_quality: 86 }
+        calls { sample_id: "S-04" genotype: "0|1" carries: true zygosity: ZYGOSITY_HET depth: 49 alt_reads: 25 genotype_quality: 99 }
+        calls { sample_id: "S-05" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 33 alt_reads: 16 genotype_quality: 72 }
+        calls { sample_id: "S-06" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 40 alt_reads: 0 genotype_quality: 85 }
+        calls { sample_id: "S-07" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 47 alt_reads: 0 genotype_quality: 98 }
+        calls { sample_id: "S-08" genotype: "0|1" carries: true zygosity: ZYGOSITY_HET depth: 31 alt_reads: 16 genotype_quality: 71 }
+        calls { sample_id: "S-09" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 38 alt_reads: 19 genotype_quality: 84 }
+        calls { sample_id: "S-10" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 45 alt_reads: 0 genotype_quality: 97 }
+        calls { sample_id: "S-11" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 29 alt_reads: 0 genotype_quality: 70 }
+        calls { sample_id: "S-12" genotype: "0|1" carries: true zygosity: ZYGOSITY_HET depth: 36 alt_reads: 19 genotype_quality: 83 }
+        calls { sample_id: "S-13" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 43 alt_reads: 21 genotype_quality: 96 }
+        calls { sample_id: "S-14" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 50 alt_reads: 0 genotype_quality: 69 }
+        calls { sample_id: "S-15" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 34 alt_reads: 0 genotype_quality: 82 }
+        calls { sample_id: "S-16" genotype: "0|1" carries: true zygosity: ZYGOSITY_HET depth: 41 alt_reads: 21 genotype_quality: 95 }
+        calls { sample_id: "S-17" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 48 alt_reads: 24 genotype_quality: 68 }
+        calls { sample_id: "S-18" genotype: "./." }
+        calls { sample_id: "S-19" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 39 alt_reads: 0 genotype_quality: 94 }
+        calls { sample_id: "S-20" genotype: "0|1" carries: true zygosity: ZYGOSITY_HET depth: 46 alt_reads: 24 genotype_quality: 67 }
+        calls { sample_id: "S-21" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 30 alt_reads: 15 genotype_quality: 80 }
+        calls { sample_id: "S-22" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 37 alt_reads: 0 genotype_quality: 93 }
+        calls { sample_id: "S-23" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 44 alt_reads: 0 genotype_quality: 66 }
+        calls { sample_id: "S-24" genotype: "0|1" carries: true zygosity: ZYGOSITY_HET depth: 28 alt_reads: 15 genotype_quality: 79 }
+        calls { sample_id: "S-25" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 35 alt_reads: 17 genotype_quality: 92 }
+        calls { sample_id: "S-26" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 42 alt_reads: 0 genotype_quality: 65 }
+        calls { sample_id: "S-27" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 49 alt_reads: 0 genotype_quality: 78 }
+        calls { sample_id: "S-28" genotype: "0|1" carries: true zygosity: ZYGOSITY_HET depth: 33 alt_reads: 17 genotype_quality: 91 }
+        calls { sample_id: "S-29" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 40 alt_reads: 20 genotype_quality: 64 }
+        calls { sample_id: "S-30" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 47 alt_reads: 0 genotype_quality: 77 }
+        calls { sample_id: "S-31" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 31 alt_reads: 0 genotype_quality: 90 }
+        calls { sample_id: "S-32" genotype: "0|1" carries: true zygosity: ZYGOSITY_HET depth: 38 alt_reads: 20 genotype_quality: 63 }
+        calls { sample_id: "S-33" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 45 alt_reads: 22 genotype_quality: 76 }
+        calls { sample_id: "S-34" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 29 alt_reads: 0 genotype_quality: 89 }
+        calls { sample_id: "S-35" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 36 alt_reads: 0 genotype_quality: 62 }
+        calls { sample_id: "S-36" genotype: "0|1" carries: true zygosity: ZYGOSITY_HET depth: 43 alt_reads: 22 genotype_quality: 75 }
+        calls { sample_id: "S-37" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 50 alt_reads: 25 genotype_quality: 88 }
+        calls { sample_id: "S-38" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 34 alt_reads: 0 genotype_quality: 61 }
+        calls { sample_id: "S-39" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 41 alt_reads: 0 genotype_quality: 74 }
+        calls { sample_id: "S-40" genotype: "0|1" carries: true zygosity: ZYGOSITY_HET depth: 48 alt_reads: 25 genotype_quality: 87 }
+        calls_source { name: "variants" versions: "annotation tables: 0.5.1" }
+        annotation {
+          transcript: "NM_999941.1"
+          mane_select: true
+          hgvs_c:
+            "NM_999941.1:c.1234_1235insACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTAC"
+            "GTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTAC"
+            "GTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTAC"
+            "GTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTAC"
+            "GTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTAC"
+            "GTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTAC"
+            "GTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTAC"
+            "GTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTAC"
+            "GTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTAC"
+            "GTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTAC"
+            "GTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTAC"
+            "GTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTAC"
+            "GTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT"
+          hgvs_p: "NP_999941.1:p.(Val412GlyfsTer28)"
+          hgvs_g:
+            "NC_000012.12:g.100000000_100000001insACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+            "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+            "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+            "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+            "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+            "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+            "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+            "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+            "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+            "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+            "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+            "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+            "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT"
+          consequences: "frameshift_variant"
+          consequences: "splice_region_variant"
+          consequences: "splice_polypyrimidine_tract_variant"
+          consequences: "coding_sequence_variant"
+          consequences: "intron_variant"
+          consequences: "NMD_transcript_variant"
+          gene_symbol: "TST41"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+        population {
+          joint { allele_count: 812 homozygotes: 0 frequency: 0.0005031 }
+          exomes {
+            allele_count: 716
+            allele_number: 1461558
+            homozygotes: 0
+            by_ancestry { group: "afr" allele_count: 0 allele_number: 40000 homozygotes: 0 }
+            by_ancestry { group: "amr" allele_count: 3 allele_number: 41700 homozygotes: 0 }
+            by_ancestry { group: "asj" allele_count: 6 allele_number: 43400 homozygotes: 0 }
+            by_ancestry { group: "eas" allele_count: 9 allele_number: 45100 homozygotes: 0 }
+            by_ancestry { group: "fin" allele_count: 12 allele_number: 46800 homozygotes: 0 }
+            by_ancestry { group: "mid" allele_count: 15 allele_number: 48500 homozygotes: 0 }
+            by_ancestry { group: "nfe" allele_count: 18 allele_number: 50200 homozygotes: 0 }
+            by_ancestry { group: "sas" allele_count: 21 allele_number: 51900 homozygotes: 0 }
+            by_ancestry { group: "remaining" allele_count: 24 allele_number: 53600 homozygotes: 0 }
+          }
+          genomes {
+            allele_count: 96
+            allele_number: 152312
+            homozygotes: 0
+            by_ancestry { group: "afr" allele_count: 0 allele_number: 4000 homozygotes: 0 }
+            by_ancestry { group: "ami" allele_count: 3 allele_number: 5700 homozygotes: 0 }
+            by_ancestry { group: "amr" allele_count: 6 allele_number: 7400 homozygotes: 0 }
+            by_ancestry { group: "asj" allele_count: 9 allele_number: 9100 homozygotes: 0 }
+            by_ancestry { group: "eas" allele_count: 12 allele_number: 10800 homozygotes: 0 }
+            by_ancestry { group: "fin" allele_count: 15 allele_number: 12500 homozygotes: 0 }
+            by_ancestry { group: "mid" allele_count: 18 allele_number: 14200 homozygotes: 0 }
+            by_ancestry { group: "nfe" allele_count: 21 allele_number: 15900 homozygotes: 0 }
+            by_ancestry { group: "sas" allele_count: 24 allele_number: 17600 homozygotes: 0 }
+            by_ancestry { group: "remaining" allele_count: 27 allele_number: 19300 homozygotes: 0 }
+          }
+          source { name: "variants" versions: "gnomAD joint archive: file gnomad-joint-example.zip" versions: "gnomad SmallVariant: 4.1" versions: "gnomad-exome SmallVariant: 4.1" }
+        }
+        scores { predictor: PREDICTOR_SPLICEAI_MAX score: 0.02 source { name: "variants" versions: "spliceAI SmallVariant: 1.3" } }
+        clinvar {
+          variation_id: "VCV999999941"
+          classification: "Conflicting classifications of pathogenicity; other; risk factor; association; drug response; protective"
+          review_stars: 1
+          conditions: "Example condition 1"
+          conditions: "Example condition 2"
+          conditions: "Example condition 3"
+          conditions: "Example condition 4"
+          conditions: "Example condition 5"
+          conditions: "Example condition 6, an invented name that runs to the length of the longest name of a condition, with a subtype and a mode of inheritance in it"
+          conditions: "Example condition 7"
+          conditions: "Example condition 8"
+          conditions: "Examplesyndrome9withoutanyspacetobreakatwithoutanyspacetobreakatwithoutanyspacetobreakatwithoutanyspacetobreakat"
+          conditions: "Example condition 10"
+          conditions: "Example condition 11"
+          conditions: "Example condition 12, an invented name that runs to the length of the longest name of a condition, with a subtype and a mode of inheritance in i"
+          conditions: "Example condition 13"
+          conditions: "Example condition 14"
+          conditions: "Example condition 15"
+          conditions: "Example condition 16"
+          conditions: "Example condition 17"
+          conditions: "Example condition 18, an invented name that runs to the length of the longest name of a condition, with a subtype and a mode of inheritance in i"
+          conditions: "Example condition 19"
+          conditions: "Example condition 20"
+          conditions: "Example condition 21"
+          conditions: "Example condition 22"
+          conditions: "Example condition 23"
+          conditions: "Example condition 24, an invented name that runs to the length of the longest name of a condition, with a subtype and a mode of inheritance in i"
+          conditions: "Example condition 25"
+          conditions: "Example condition 26"
+          conditions: "Examplesyndrome27withoutanyspacetobreakatwithoutanyspacetobreakatwithoutanyspacetobreakatwithoutanyspacetobreakat"
+          conditions: "Example condition 28"
+          conditions: "Example condition 29"
+          conditions: "Example condition 30, an invented name that runs to the length of the longest name of a condition, with a subtype and a mode of inheritance in i"
+          conditions: "Example condition 31"
+          conditions: "Example condition 32"
+          conditions: "Example condition 33"
+          conditions: "Example condition 34"
+          conditions: "Example condition 35"
+          conditions: "Example condition 36, an invented name that runs to the length of the longest name of a condition, with a subtype and a mode of inheritance in i"
+          conditions: "Example condition 37"
+          conditions: "Example condition 38"
+          conditions: "Example condition 39"
+          conditions: "Example condition 40"
+          conditions: "Example condition 41"
+          source { name: "variants" versions: "clinvar SmallVariant: 20261005" }
+        }
+      }
+    }
+    disease: "Example hearing loss 41"
+    ontology_id: "MONDO:9999941"
+    inheritance: INHERITANCE_AUTOSOMAL_DOMINANT
+    hgnc_id: "HGNC:99941"
+    variant_evidence {
+      level: STRENGTH_MODERATE
+      reason: "an invented frameshift, to show the facts of a variant at their longest"
+    }
+    gene_facts {
+      gene_symbol: "TST41"
+      validity { source: "GenCC" disease: "example disease 1 of the gene" ontology_id: "MONDO:9900001" statements { submitter: "Example Submitter A" classification: "Strong" } statements { submitter: "Example Submitter B" classification: "Moderate" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 2 of the gene" ontology_id: "MONDO:9900002" statements { submitter: "Example Submitter A" classification: "Moderate" } statements { submitter: "Example Submitter B" classification: "Limited" } statements { submitter: "Example Submitter C" classification: "Supportive" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 3 of the gene" ontology_id: "MONDO:9900003" statements { submitter: "Example Submitter A" classification: "Limited" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 4 of the gene" ontology_id: "MONDO:9900004" statements { submitter: "Example Submitter A" classification: "Supportive" } statements { submitter: "Example Submitter B" classification: "Disputed Evidence" } inheritance: "Autosomal dominant" }
+      validity { source: "ClinGen Gene Validity" disease: "example disease 5 of the gene" ontology_id: "MONDO:9900005" statements { classification: "Strong" } inheritance: "AD" }
+      validity { source: "GenCC" disease: "example disease 6 of the gene" ontology_id: "MONDO:9900006" statements { submitter: "Example Submitter A" classification: "Definitive" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 7 of the gene" ontology_id: "MONDO:9900007" statements { submitter: "Example Submitter A" classification: "Strong" } statements { submitter: "Example Submitter B" classification: "Moderate" } inheritance: "Autosomal recessive" }
+      validity { source: "GenCC" disease: "example disease 8 of the gene" ontology_id: "MONDO:9900008" statements { submitter: "Example Submitter A" classification: "Moderate" } statements { submitter: "Example Submitter B" classification: "Limited" } statements { submitter: "Example Submitter C" classification: "Supportive" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 9 of the gene" ontology_id: "MONDO:9900009" statements { submitter: "Example Submitter A" classification: "Limited" } inheritance: "Autosomal dominant" }
+      validity { source: "ClinGen Gene Validity" disease: "example disease 10 of the gene" ontology_id: "MONDO:9900010" statements { classification: "Moderate" } inheritance: "AR" }
+      validity { source: "GenCC" disease: "example disease 11 of the gene" ontology_id: "MONDO:9900011" statements { submitter: "Example Submitter A" classification: "Disputed Evidence" } statements { submitter: "Example Submitter B" classification: "Definitive" } statements { submitter: "Example Submitter C" classification: "Strong" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 12 of the gene" ontology_id: "MONDO:9900012" statements { submitter: "Example Submitter A" classification: "Definitive" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 13 of the gene" ontology_id: "MONDO:9900013" statements { submitter: "Example Submitter A" classification: "Strong" } statements { submitter: "Example Submitter B" classification: "Moderate" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 14 of the gene" ontology_id: "MONDO:9900014" statements { submitter: "Example Submitter A" classification: "Moderate" } statements { submitter: "Example Submitter B" classification: "Limited" } statements { submitter: "Example Submitter C" classification: "Supportive" } inheritance: "Autosomal recessive" }
+      validity { source: "ClinGen Gene Validity" disease: "example disease 15 of the gene" ontology_id: "MONDO:9900015" statements { classification: "Limited" } inheritance: "AD" }
+      validity { source: "GenCC" disease: "example disease 16 of the gene" ontology_id: "MONDO:9900016" statements { submitter: "Example Submitter A" classification: "Supportive" } statements { submitter: "Example Submitter B" classification: "Disputed Evidence" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 17 of the gene" ontology_id: "MONDO:9900017" statements { submitter: "Example Submitter A" classification: "Disputed Evidence" } statements { submitter: "Example Submitter B" classification: "Definitive" } statements { submitter: "Example Submitter C" classification: "Strong" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 18 of the gene" ontology_id: "MONDO:9900018" statements { submitter: "Example Submitter A" classification: "Definitive" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 19 of the gene" ontology_id: "MONDO:9900019" statements { submitter: "Example Submitter A" classification: "Strong" } statements { submitter: "Example Submitter B" classification: "Moderate" } inheritance: "Autosomal dominant" }
+      validity { source: "ClinGen Gene Validity" disease: "example disease 20 of the gene" ontology_id: "MONDO:9900020" statements { classification: "Definitive" } inheritance: "AR" }
+      validity { source: "GenCC" disease: "example disease 21 of the gene" ontology_id: "MONDO:9900021" statements { submitter: "Example Submitter A" classification: "Limited" } inheritance: "Autosomal recessive" }
+      validity { source: "GenCC" disease: "example disease 22 of the gene" ontology_id: "MONDO:9900022" statements { submitter: "Example Submitter A" classification: "Supportive" } statements { submitter: "Example Submitter B" classification: "Disputed Evidence" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 23 of the gene" ontology_id: "MONDO:9900023" statements { submitter: "Example Submitter A" classification: "Disputed Evidence" } statements { submitter: "Example Submitter B" classification: "Definitive" } statements { submitter: "Example Submitter C" classification: "Strong" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 24 of the gene" ontology_id: "MONDO:9900024" statements { submitter: "Example Submitter A" classification: "Definitive" } inheritance: "Autosomal dominant" }
+      validity { source: "ClinGen Gene Validity" disease: "example disease 25 of the gene" ontology_id: "MONDO:9900025" statements { classification: "Strong" } inheritance: "AD" }
+      validity { source: "GenCC" disease: "example disease 26 of the gene" ontology_id: "MONDO:9900026" statements { submitter: "Example Submitter A" classification: "Moderate" } statements { submitter: "Example Submitter B" classification: "Limited" } statements { submitter: "Example Submitter C" classification: "Supportive" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 27 of the gene" ontology_id: "MONDO:9900027" statements { submitter: "Example Submitter A" classification: "Limited" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 28 of the gene" ontology_id: "MONDO:9900028" statements { submitter: "Example Submitter A" classification: "Supportive" } statements { submitter: "Example Submitter B" classification: "Disputed Evidence" } inheritance: "Autosomal recessive" }
+      validity { source: "GenCC" disease: "example disease 29 of the gene" ontology_id: "MONDO:9900029" statements { submitter: "Example Submitter A" classification: "Disputed Evidence" } statements { submitter: "Example Submitter B" classification: "Definitive" } statements { submitter: "Example Submitter C" classification: "Strong" } inheritance: "Autosomal dominant" }
+      validity { source: "ClinGen Gene Validity" disease: "example disease 30 of the gene" ontology_id: "MONDO:9900030" statements { classification: "Moderate" } inheritance: "AR" }
+      validity { source: "GenCC" disease: "example disease 31 of the gene" ontology_id: "MONDO:9900031" statements { submitter: "Example Submitter A" classification: "Strong" } statements { submitter: "Example Submitter B" classification: "Moderate" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 32 of the gene" ontology_id: "MONDO:9900032" statements { submitter: "Example Submitter A" classification: "Moderate" } statements { submitter: "Example Submitter B" classification: "Limited" } statements { submitter: "Example Submitter C" classification: "Supportive" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 33 of the gene" ontology_id: "MONDO:9900033" statements { submitter: "Example Submitter A" classification: "Limited" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 34 of the gene" ontology_id: "MONDO:9900034" statements { submitter: "Example Submitter A" classification: "Supportive" } statements { submitter: "Example Submitter B" classification: "Disputed Evidence" } inheritance: "Autosomal dominant" }
+      validity { source: "ClinGen Gene Validity" disease: "example disease 35 of the gene" ontology_id: "MONDO:9900035" statements { classification: "Limited" } inheritance: "AD" }
+      validity { source: "GenCC" disease: "example disease 36 of the gene" ontology_id: "MONDO:9900036" statements { submitter: "Example Submitter A" classification: "Definitive" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 37 of the gene" ontology_id: "MONDO:9900037" statements { submitter: "Example Submitter A" classification: "Strong" } statements { submitter: "Example Submitter B" classification: "Moderate" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 38 of the gene" ontology_id: "MONDO:9900038" statements { submitter: "Example Submitter A" classification: "Moderate" } statements { submitter: "Example Submitter B" classification: "Limited" } statements { submitter: "Example Submitter C" classification: "Supportive" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 39 of the gene" ontology_id: "MONDO:9900039" statements { submitter: "Example Submitter A" classification: "Limited" } inheritance: "Autosomal dominant" }
+      validity { source: "ClinGen Gene Validity" disease: "example disease 40 of the gene" ontology_id: "MONDO:9900040" statements { classification: "Definitive" } inheritance: "AR" }
+      validity { source: "GenCC" disease: "example disease 41 of the gene" ontology_id: "MONDO:9900041" statements { submitter: "Example Submitter A" classification: "Disputed Evidence" } statements { submitter: "Example Submitter B" classification: "Definitive" } statements { submitter: "Example Submitter C" classification: "Strong" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 42 of the gene" ontology_id: "MONDO:9900042" statements { submitter: "Example Submitter A" classification: "Definitive" } inheritance: "Autosomal recessive" }
+      validity { source: "GenCC" disease: "example disease 43 of the gene" ontology_id: "MONDO:9900043" statements { submitter: "Example Submitter A" classification: "Strong" } statements { submitter: "Example Submitter B" classification: "Moderate" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 44 of the gene" ontology_id: "MONDO:9900044" statements { submitter: "Example Submitter A" classification: "Moderate" } statements { submitter: "Example Submitter B" classification: "Limited" } statements { submitter: "Example Submitter C" classification: "Supportive" } inheritance: "Autosomal dominant" }
+      validity { source: "ClinGen Gene Validity" disease: "example disease 45 of the gene" ontology_id: "MONDO:9900045" statements { classification: "Strong" } inheritance: "AD" }
+      validity { source: "GenCC" disease: "example disease 46 of the gene" ontology_id: "MONDO:9900046" statements { submitter: "Example Submitter A" classification: "Supportive" } statements { submitter: "Example Submitter B" classification: "Disputed Evidence" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 47 of the gene" ontology_id: "MONDO:9900047" statements { submitter: "Example Submitter A" classification: "Disputed Evidence" } statements { submitter: "Example Submitter B" classification: "Definitive" } statements { submitter: "Example Submitter C" classification: "Strong" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 48 of the gene" ontology_id: "MONDO:9900048" statements { submitter: "Example Submitter A" classification: "Definitive" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 49 of the gene" ontology_id: "MONDO:9900049" statements { submitter: "Example Submitter A" classification: "Strong" } statements { submitter: "Example Submitter B" classification: "Moderate" } inheritance: "Autosomal recessive" }
+      validity { source: "ClinGen Gene Validity" disease: "example disease 50 of the gene" ontology_id: "MONDO:9900050" statements { classification: "Moderate" } inheritance: "AR" }
+      validity { source: "GenCC" disease: "example disease 51 of the gene" ontology_id: "MONDO:9900051" statements { submitter: "Example Submitter A" classification: "Limited" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 52 of the gene" ontology_id: "MONDO:9900052" statements { submitter: "Example Submitter A" classification: "Supportive" } statements { submitter: "Example Submitter B" classification: "Disputed Evidence" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 53 of the gene" ontology_id: "MONDO:9900053" statements { submitter: "Example Submitter A" classification: "Disputed Evidence" } statements { submitter: "Example Submitter B" classification: "Definitive" } statements { submitter: "Example Submitter C" classification: "Strong" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 54 of the gene" ontology_id: "MONDO:9900054" statements { submitter: "Example Submitter A" classification: "Definitive" } inheritance: "Autosomal dominant" }
+      validity { source: "ClinGen Gene Validity" disease: "example disease 55 of the gene" ontology_id: "MONDO:9900055" statements { classification: "Limited" } inheritance: "AD" }
+      validity { source: "GenCC" disease: "example disease 56 of the gene" ontology_id: "MONDO:9900056" statements { submitter: "Example Submitter A" classification: "Moderate" } statements { submitter: "Example Submitter B" classification: "Limited" } statements { submitter: "Example Submitter C" classification: "Supportive" } inheritance: "Autosomal recessive" }
+      validity { source: "GenCC" disease: "example disease 57 of the gene" ontology_id: "MONDO:9900057" statements { submitter: "Example Submitter A" classification: "Limited" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 58 of the gene" ontology_id: "MONDO:9900058" statements { submitter: "Example Submitter A" classification: "Supportive" } statements { submitter: "Example Submitter B" classification: "Disputed Evidence" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 59 of the gene" ontology_id: "MONDO:9900059" statements { submitter: "Example Submitter A" classification: "Disputed Evidence" } statements { submitter: "Example Submitter B" classification: "Definitive" } statements { submitter: "Example Submitter C" classification: "Strong" } inheritance: "Autosomal dominant" }
+      validity { source: "ClinGen Gene Validity" disease: "example disease 60 of the gene" ontology_id: "MONDO:9900060" statements { classification: "Definitive" } inheritance: "AR" }
+      validity { source: "GenCC" disease: "example disease 61 of the gene" ontology_id: "MONDO:9900061" statements { submitter: "Example Submitter A" classification: "Strong" } statements { submitter: "Example Submitter B" classification: "Moderate" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 62 of the gene" ontology_id: "MONDO:9900062" statements { submitter: "Example Submitter A" classification: "Moderate" } statements { submitter: "Example Submitter B" classification: "Limited" } statements { submitter: "Example Submitter C" classification: "Supportive" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 63 of the gene" ontology_id: "MONDO:9900063" statements { submitter: "Example Submitter A" classification: "Limited" } inheritance: "Autosomal recessive" }
+      validity { source: "GenCC" disease: "example disease 64 of the gene" ontology_id: "MONDO:9900064" statements { submitter: "Example Submitter A" classification: "Supportive" } statements { submitter: "Example Submitter B" classification: "Disputed Evidence" } inheritance: "Autosomal dominant" }
+      validity { source: "ClinGen Gene Validity" disease: "example disease 65 of the gene" ontology_id: "MONDO:9900065" statements { classification: "Strong" } inheritance: "AD" }
+      validity { source: "GenCC" disease: "example disease 66 of the gene" ontology_id: "MONDO:9900066" statements { submitter: "Example Submitter A" classification: "Definitive" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 67 of the gene" ontology_id: "MONDO:9900067" statements { submitter: "Example Submitter A" classification: "Strong" } statements { submitter: "Example Submitter B" classification: "Moderate" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 68 of the gene" ontology_id: "MONDO:9900068" statements { submitter: "Example Submitter A" classification: "Moderate" } statements { submitter: "Example Submitter B" classification: "Limited" } statements { submitter: "Example Submitter C" classification: "Supportive" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 69 of the gene" ontology_id: "MONDO:9900069" statements { submitter: "Example Submitter A" classification: "Limited" } inheritance: "Autosomal dominant" }
+      validity { source: "ClinGen Gene Validity" disease: "example disease 70 of the gene" ontology_id: "MONDO:9900070" statements { classification: "Moderate" } inheritance: "AR" }
+      validity { source: "GenCC" disease: "example disease 71 of the gene" ontology_id: "MONDO:9900071" statements { submitter: "Example Submitter A" classification: "Disputed Evidence" } statements { submitter: "Example Submitter B" classification: "Definitive" } statements { submitter: "Example Submitter C" classification: "Strong" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 72 of the gene" ontology_id: "MONDO:9900072" statements { submitter: "Example Submitter A" classification: "Definitive" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 73 of the gene" ontology_id: "MONDO:9900073" statements { submitter: "Example Submitter A" classification: "Strong" } statements { submitter: "Example Submitter B" classification: "Moderate" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 74 of the gene" ontology_id: "MONDO:9900074" statements { submitter: "Example Submitter A" classification: "Moderate" } statements { submitter: "Example Submitter B" classification: "Limited" } statements { submitter: "Example Submitter C" classification: "Supportive" } inheritance: "Autosomal dominant" }
+      validity { source: "ClinGen Gene Validity" disease: "example disease 75 of the gene" ontology_id: "MONDO:9900075" statements { classification: "Limited" } inheritance: "AD" }
+      validity { source: "GenCC" disease: "example disease 76 of the gene" ontology_id: "MONDO:9900076" statements { submitter: "Example Submitter A" classification: "Supportive" } statements { submitter: "Example Submitter B" classification: "Disputed Evidence" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 77 of the gene" ontology_id: "MONDO:9900077" statements { submitter: "Example Submitter A" classification: "Disputed Evidence" } statements { submitter: "Example Submitter B" classification: "Definitive" } statements { submitter: "Example Submitter C" classification: "Strong" } inheritance: "Autosomal recessive" }
+      validity { source: "GenCC" disease: "example disease 78 of the gene" ontology_id: "MONDO:9900078" statements { submitter: "Example Submitter A" classification: "Definitive" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 79 of the gene" ontology_id: "MONDO:9900079" statements { submitter: "Example Submitter A" classification: "Strong" } statements { submitter: "Example Submitter B" classification: "Moderate" } inheritance: "Autosomal dominant" }
+      validity { source: "ClinGen Gene Validity" disease: "example disease 80 of the gene" ontology_id: "MONDO:9900080" statements { classification: "Definitive" } inheritance: "AR" }
+      validity { source: "GenCC" disease: "example disease 81 of the gene" ontology_id: "MONDO:9900081" statements { submitter: "Example Submitter A" classification: "Limited" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 82 of the gene" ontology_id: "MONDO:9900082" statements { submitter: "Example Submitter A" classification: "Supportive" } statements { submitter: "Example Submitter B" classification: "Disputed Evidence" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 83 of the gene" ontology_id: "MONDO:9900083" statements { submitter: "Example Submitter A" classification: "Disputed Evidence" } statements { submitter: "Example Submitter B" classification: "Definitive" } statements { submitter: "Example Submitter C" classification: "Strong" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 84 of the gene" ontology_id: "MONDO:9900084" statements { submitter: "Example Submitter A" classification: "Definitive" } inheritance: "Autosomal recessive" }
+      validity { source: "ClinGen Gene Validity" disease: "example disease 85 of the gene" ontology_id: "MONDO:9900085" statements { classification: "Strong" } inheritance: "AD" }
+      validity { source: "GenCC" disease: "example disease 86 of the gene" ontology_id: "MONDO:9900086" statements { submitter: "Example Submitter A" classification: "Moderate" } statements { submitter: "Example Submitter B" classification: "Limited" } statements { submitter: "Example Submitter C" classification: "Supportive" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 87 of the gene" ontology_id: "MONDO:9900087" statements { submitter: "Example Submitter A" classification: "Limited" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 88 of the gene" ontology_id: "MONDO:9900088" statements { submitter: "Example Submitter A" classification: "Supportive" } statements { submitter: "Example Submitter B" classification: "Disputed Evidence" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 89 of the gene" ontology_id: "MONDO:9900089" statements { submitter: "Example Submitter A" classification: "Disputed Evidence" } statements { submitter: "Example Submitter B" classification: "Definitive" } statements { submitter: "Example Submitter C" classification: "Strong" } inheritance: "Autosomal dominant" }
+      validity { source: "ClinGen Gene Validity" disease: "example disease 90 of the gene" ontology_id: "MONDO:9900090" statements { classification: "Moderate" } inheritance: "AR" }
+      validity { source: "GenCC" disease: "example disease 91 of the gene" ontology_id: "MONDO:9900091" statements { submitter: "Example Submitter A" classification: "Strong" } statements { submitter: "Example Submitter B" classification: "Moderate" } inheritance: "Autosomal recessive" }
+      validity { source: "GenCC" disease: "example disease 92 of the gene" ontology_id: "MONDO:9900092" statements { submitter: "Example Submitter A" classification: "Moderate" } statements { submitter: "Example Submitter B" classification: "Limited" } statements { submitter: "Example Submitter C" classification: "Supportive" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 93 of the gene" ontology_id: "MONDO:9900093" statements { submitter: "Example Submitter A" classification: "Limited" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 94 of the gene" ontology_id: "MONDO:9900094" statements { submitter: "Example Submitter A" classification: "Supportive" } statements { submitter: "Example Submitter B" classification: "Disputed Evidence" } inheritance: "Autosomal dominant" }
+      validity { source: "ClinGen Gene Validity" disease: "example disease 95 of the gene" ontology_id: "MONDO:9900095" statements { classification: "Limited" } inheritance: "AD" }
+      validity { source: "GenCC" disease: "example disease 96 of the gene" ontology_id: "MONDO:9900096" statements { submitter: "Example Submitter A" classification: "Definitive" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 97 of the gene" ontology_id: "MONDO:9900097" statements { submitter: "Example Submitter A" classification: "Strong" } statements { submitter: "Example Submitter B" classification: "Moderate" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 98 of the gene" ontology_id: "MONDO:9900098" statements { submitter: "Example Submitter A" classification: "Moderate" } statements { submitter: "Example Submitter B" classification: "Limited" } statements { submitter: "Example Submitter C" classification: "Supportive" } inheritance: "Autosomal recessive" }
+      validity { source: "GenCC" disease: "example disease 99 of the gene" ontology_id: "MONDO:9900099" statements { submitter: "Example Submitter A" classification: "Limited" } inheritance: "Autosomal dominant" }
+      validity { source: "ClinGen Gene Validity" disease: "example disease 100 of the gene" ontology_id: "MONDO:9900100" statements { classification: "Definitive" } inheritance: "AR" }
+      validity { source: "GenCC" disease: "example disease 101 of the gene" ontology_id: "MONDO:9900101" statements { submitter: "Example Submitter A" classification: "Disputed Evidence" } statements { submitter: "Example Submitter B" classification: "Definitive" } statements { submitter: "Example Submitter C" classification: "Strong" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 102 of the gene" ontology_id: "MONDO:9900102" statements { submitter: "Example Submitter A" classification: "Definitive" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 103 of the gene" ontology_id: "MONDO:9900103" statements { submitter: "Example Submitter A" classification: "Strong" } statements { submitter: "Example Submitter B" classification: "Moderate" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 104 of the gene" ontology_id: "MONDO:9900104" statements { submitter: "Example Submitter A" classification: "Moderate" } statements { submitter: "Example Submitter B" classification: "Limited" } statements { submitter: "Example Submitter C" classification: "Supportive" } inheritance: "Autosomal dominant" }
+      validity { source: "ClinGen Gene Validity" disease: "example disease 105 of the gene" ontology_id: "MONDO:9900105" statements { classification: "Strong" } inheritance: "AD" }
+      validity { source: "GenCC" disease: "example disease 106 of the gene" ontology_id: "MONDO:9900106" statements { submitter: "Example Submitter A" classification: "Supportive" } statements { submitter: "Example Submitter B" classification: "Disputed Evidence" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 107 of the gene" ontology_id: "MONDO:9900107" statements { submitter: "Example Submitter A" classification: "Disputed Evidence" } statements { submitter: "Example Submitter B" classification: "Definitive" } statements { submitter: "Example Submitter C" classification: "Strong" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 108 of the gene" ontology_id: "MONDO:9900108" statements { submitter: "Example Submitter A" classification: "Definitive" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 109 of the gene" ontology_id: "MONDO:9900109" statements { submitter: "Example Submitter A" classification: "Strong" } statements { submitter: "Example Submitter B" classification: "Moderate" } inheritance: "Autosomal dominant" }
+      validity { source: "ClinGen Gene Validity" disease: "example disease 110 of the gene" ontology_id: "MONDO:9900110" statements { classification: "Moderate" } inheritance: "AR" }
+      validity { source: "GenCC" disease: "example disease 111 of the gene" ontology_id: "MONDO:9900111" statements { submitter: "Example Submitter A" classification: "Limited" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 112 of the gene" ontology_id: "MONDO:9900112" statements { submitter: "Example Submitter A" classification: "Supportive" } statements { submitter: "Example Submitter B" classification: "Disputed Evidence" } inheritance: "Autosomal recessive" }
+      validity { source: "GenCC" disease: "example disease 113 of the gene" ontology_id: "MONDO:9900113" statements { submitter: "Example Submitter A" classification: "Disputed Evidence" } statements { submitter: "Example Submitter B" classification: "Definitive" } statements { submitter: "Example Submitter C" classification: "Strong" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 114 of the gene" ontology_id: "MONDO:9900114" statements { submitter: "Example Submitter A" classification: "Definitive" } inheritance: "Autosomal dominant" }
+      validity { source: "ClinGen Gene Validity" disease: "example disease 115 of the gene" ontology_id: "MONDO:9900115" statements { classification: "Limited" } inheritance: "AD" }
+      validity { source: "GenCC" disease: "example disease 116 of the gene" ontology_id: "MONDO:9900116" statements { submitter: "Example Submitter A" classification: "Moderate" } statements { submitter: "Example Submitter B" classification: "Limited" } statements { submitter: "Example Submitter C" classification: "Supportive" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 117 of the gene" ontology_id: "MONDO:9900117" statements { submitter: "Example Submitter A" classification: "Limited" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 118 of the gene" ontology_id: "MONDO:9900118" statements { submitter: "Example Submitter A" classification: "Supportive" } statements { submitter: "Example Submitter B" classification: "Disputed Evidence" } inheritance: "Autosomal dominant" }
+      validity { source: "GenCC" disease: "example disease 119 of the gene" ontology_id: "MONDO:9900119" statements { submitter: "Example Submitter A" classification: "Disputed Evidence" } statements { submitter: "Example Submitter B" classification: "Definitive" } statements { submitter: "Example Submitter C" classification: "Strong" } inheritance: "Autosomal recessive" }
+      validity { source: "ClinGen Gene Validity" disease: "example disease 120 of the gene" ontology_id: "MONDO:9900120" statements { classification: "Definitive" } inheritance: "AR" }
+      validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
+      panels { panel: "Example panel 1, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 2, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "Unknown" }
+      panels { panel: "Example panel 3, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 4, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 5, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "Unknown" }
+      panels { panel: "Example panel 6, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 7, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 8, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "Unknown" }
+      panels { panel: "Example panel 9, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 10, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 11, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "Unknown" }
+      panels { panel: "Example panel 12, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 13, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 14, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "Unknown" }
+      panels { panel: "Example panel 15, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 16, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 17, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "Unknown" }
+      panels { panel: "Example panel 18, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 19, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 20, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "Unknown" }
+      panels { panel: "Example panel 21, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 22, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 23, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "Unknown" }
+      panels { panel: "Example panel 24, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 25, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 26, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "Unknown" }
+      panels { panel: "Example panel 27, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 28, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 29, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "Unknown" }
+      panels { panel: "Example panel 30, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 31, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 32, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "Unknown" }
+      panels { panel: "Example panel 33, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 34, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 35, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "Unknown" }
+      panels { panel: "Example panel 36, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 37, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 38, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "Unknown" }
+      panels { panel: "Example panel 39, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 40, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 41, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "Unknown" }
+      panels { panel: "Example panel 42, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 43, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 44, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "Unknown" }
+      panels { panel: "Example panel 45, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 46, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 47, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "Unknown" }
+      panels { panel: "Example panel 48, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 49, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 50, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "Unknown" }
+      panels { panel: "Example panel 51, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 52, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 53, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "Unknown" }
+      panels { panel: "Example panel 54, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 55, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 56, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "Unknown" }
+      panels { panel: "Example panel 57, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 58, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 59, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "Unknown" }
+      panels { panel: "Example panel 60, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 61, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 62, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "Unknown" }
+      panels { panel: "Example panel 63, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 64, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 65, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "Unknown" }
+      panels { panel: "Example panel 66, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 67, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 68, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "Unknown" }
+      panels { panel: "Example panel 69, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 70, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 71, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "Unknown" }
+      panels { panel: "Example panel 72, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 73, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 74, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "Unknown" }
+      panels { panel: "Example panel 75, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 76, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 77, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "Unknown" }
+      panels { panel: "Example panel 78, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 79, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 80, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "Unknown" }
+      panels { panel: "Example panel 81, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 82, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 83, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "Unknown" }
+      panels { panel: "Example panel 84, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 85, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 86, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "Unknown" }
+      panels { panel: "Example panel 87, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 88, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 89, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "Unknown" }
+      panels { panel: "Example panel 90, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 91, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 92, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "Unknown" }
+      panels { panel: "Example panel 93, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 94, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 95, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "Unknown" }
+      panels { panel: "Example panel 96, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 97, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 98, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "Unknown" }
+      panels { panel: "Example panel 99, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 100, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 101, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "Unknown" }
+      panels { panel: "Example panel 102, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 103, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 104, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "Unknown" }
+      panels { panel: "Example panel 105, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 106, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 107, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "Unknown" }
+      panels { panel: "Example panel 108, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 109, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 110, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "Unknown" }
+      panels { panel: "Example panel 111, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 112, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 113, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "Unknown" }
+      panels { panel: "Example panel 114, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 115, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 116, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "Unknown" }
+      panels { panel: "Example panel 117, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 118, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 119, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "Unknown" }
+      panels { panel: "Example panel 120, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 121, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 122, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "Unknown" }
+      panels { panel: "Example panel 123, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 124, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 125, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "Unknown" }
+      panels { panel: "Example panel 126, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 127, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 128, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "Unknown" }
+      panels { panel: "Example panel 129, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 130, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 131, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "Unknown" }
+      panels { panel: "Example panel 132, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 133, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 134, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "Unknown" }
+      panels { panel: "Example panel 135, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 136, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 137, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "Unknown" }
+      panels { panel: "Example panel 138, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 139, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 140, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "Unknown" }
+      panels { panel: "Example panel 141, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 142, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 143, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "Unknown" }
+      panels { panel: "Example panel 144, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 145, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 146, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "Unknown" }
+      panels { panel: "Example panel 147, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 148, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 149, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "Unknown" }
+      panels { panel: "Example panel 150, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 151, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 152, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "Unknown" }
+      panels { panel: "Example panel 153, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 154, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 155, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "Unknown" }
+      panels { panel: "Example panel 156, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 157, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 158, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "Unknown" }
+      panels { panel: "Example panel 159, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 160, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 161, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "Unknown" }
+      panels { panel: "Example panel 162, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 163, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 164, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "Unknown" }
+      panels { panel: "Example panel 165, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 166, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 167, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "Unknown" }
+      panels { panel: "Example panel 168, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 169, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 170, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "Unknown" }
+      panels { panel: "Example panel 171, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 172, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 173, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "Unknown" }
+      panels { panel: "Example panel 174, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 175, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 176, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "Unknown" }
+      panels { panel: "Example panel 177, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 178, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 179, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "Unknown" }
+      panels { panel: "Example panel 180, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 181, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 182, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "Unknown" }
+      panels { panel: "Example panel 183, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 184, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 185, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "Unknown" }
+      panels { panel: "Example panel 186, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 187, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 188, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "Unknown" }
+      panels { panel: "Example panel 189, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 190, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 191, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "Unknown" }
+      panels { panel: "Example panel 192, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 193, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 194, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "Unknown" }
+      panels { panel: "Example panel 195, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 196, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 197, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "Unknown" }
+      panels { panel: "Example panel 198, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 199, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 200, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "Unknown" }
+      panels { panel: "Example panel 201, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 202, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 203, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "Unknown" }
+      panels { panel: "Example panel 204, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 205, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 206, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "Unknown" }
+      panels { panel: "Example panel 207, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 208, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 209, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "Unknown" }
+      panels { panel: "Example panel 210, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 211, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 212, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "Unknown" }
+      panels { panel: "Example panel 213, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 214, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 215, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "Unknown" }
+      panels { panel: "Example panel 216, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 217, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 218, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "Unknown" }
+      panels { panel: "Example panel 219, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 220, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 221, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "Unknown" }
+      panels { panel: "Example panel 222, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 223, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 224, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "Unknown" }
+      panels { panel: "Example panel 225, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 226, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 227, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "Unknown" }
+      panels { panel: "Example panel 228, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 229, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 230, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "Unknown" }
+      panels { panel: "Example panel 231, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 232, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 233, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "Unknown" }
+      panels { panel: "Example panel 234, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 235, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 236, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "Unknown" }
+      panels { panel: "Example panel 237, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 238, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 239, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "Unknown" }
+      panels { panel: "Example panel 240, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 241, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 242, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "Unknown" }
+      panels { panel: "Example panel 243, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 244, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 245, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "Unknown" }
+      panels { panel: "Example panel 246, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 247, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 248, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "Unknown" }
+      panels { panel: "Example panel 249, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 250, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 251, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "Unknown" }
+      panels { panel: "Example panel 252, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 253, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 254, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "Unknown" }
+      panels { panel: "Example panel 255, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 256, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 257, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "Unknown" }
+      panels { panel: "Example panel 258, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 259, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 260, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "Unknown" }
+      panels { panel: "Example panel 261, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 262, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 263, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "Unknown" }
+      panels { panel: "Example panel 264, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 265, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 266, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "Unknown" }
+      panels { panel: "Example panel 267, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 268, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 269, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "Unknown" }
+      panels { panel: "Example panel 270, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 271, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 272, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "Unknown" }
+      panels { panel: "Example panel 273, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 274, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 275, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "Unknown" }
+      panels { panel: "Example panel 276, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 277, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 278, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "Unknown" }
+      panels { panel: "Example panel 279, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 280, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 281, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "Unknown" }
+      panels { panel: "Example panel 282, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 283, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 284, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "Unknown" }
+      panels { panel: "Example panel 285, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 286, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 287, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "Unknown" }
+      panels { panel: "Example panel 288, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 289, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 290, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "Unknown" }
+      panels { panel: "Example panel 291, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 292, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 293, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "Unknown" }
+      panels { panel: "Example panel 294, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 295, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 296, of an invented group of disorders" confidence: CONFIDENCE_AMBER inheritance: "Unknown" }
+      panels { panel: "Example panel 297, of an invented group of disorders" confidence: CONFIDENCE_RED inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 298, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 299, of an invented group of disorders" confidence: CONFIDENCE_NO_LIST inheritance: "Unknown" }
+      panels { panel: "Example panel 300, of an invented group of disorders" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
+    }
+  }
+  phenotype_fit {
+    level: STRENGTH_MODERATE
+    reason: "an invented fit, to show an entry above facts at their longest"
+  }
+  rationale: "Filler for a rationale. It states nothing about any variant."
+}
+outcome: OUTCOME_POSSIBLE_CANDIDATE
+summary: "One invented candidate whose facts are as long as a source can state them."

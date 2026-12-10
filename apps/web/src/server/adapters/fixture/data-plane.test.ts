@@ -361,11 +361,43 @@ describe("a seeded document", () => {
   test("states the offline user as its creator, so that the Project page it lands on lists it", () => {
     const data = new FixtureDataPlane(new FixtureWorkspace());
 
-    const run = data.seedDocument(FIXTURE_PROJECT, "Widget examples", {
-      [WORKING_DOCUMENT_PATH]: "# Widget examples\n",
-    });
+    const run = data.seedDocument(
+      FIXTURE_PROJECT,
+      "Widget examples",
+      { [WORKING_DOCUMENT_PATH]: "# Widget examples\n" },
+      null,
+    );
 
     expect(run.createdBy).toBe("user@localhost");
+  });
+
+  test("seeded for a family is a case analysis of that family", () => {
+    const data = new FixtureDataPlane(new FixtureWorkspace());
+
+    const run = data.seedDocument(
+      FIXTURE_PROJECT,
+      "Widget examples",
+      { [WORKING_DOCUMENT_PATH]: "# Widget examples\n" },
+      "f-8",
+    );
+
+    expect(run.inputs?.scenario).toEqual({
+      case: "caseAnalysis",
+      value: expect.objectContaining({ familyId: "f-8" }),
+    });
+  });
+
+  test("seeded for no family is a free-form Analysis", () => {
+    const data = new FixtureDataPlane(new FixtureWorkspace());
+
+    const run = data.seedDocument(
+      FIXTURE_PROJECT,
+      "Widget examples",
+      { [WORKING_DOCUMENT_PATH]: "# Widget examples\n" },
+      null,
+    );
+
+    expect(run.inputs?.scenario.case).toBe("freeForm");
   });
 
   test("is an Analysis no session drives, whose tip is the document, and which no poll pushes over", async () => {
@@ -373,10 +405,15 @@ describe("a seeded document", () => {
     const data = new FixtureDataPlane(workspace);
     const markdown =
       "# Widget examples\n\n::embed[assets/examples/c/x.binpb]\n";
-    const run = data.seedDocument(FIXTURE_PROJECT, "Widget examples", {
-      [WORKING_DOCUMENT_PATH]: markdown,
-      "assets/examples/c/x.binpb": new Uint8Array([1, 2, 3]),
-    });
+    const run = data.seedDocument(
+      FIXTURE_PROJECT,
+      "Widget examples",
+      {
+        [WORKING_DOCUMENT_PATH]: markdown,
+        "assets/examples/c/x.binpb": new Uint8Array([1, 2, 3]),
+      },
+      null,
+    );
     expect(isManagedSession(run.sessionId)).toBe(false);
     expect(run.projectId).toBe(FIXTURE_PROJECT);
     // No session ran it, so there is no model to record.

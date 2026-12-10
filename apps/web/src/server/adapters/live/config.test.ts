@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { loadAnthropicConfig } from "./config";
+import {
+  DatasetStorageTemplate,
+  loadAnthropicConfig,
+  loadReadsConfig,
+  loadResourcesBucket,
+} from "./config";
 
 /** An environment that states every Managed Agents input, with the list of model ids as given. */
 function envWith(
@@ -46,4 +51,76 @@ describe("the deployment's list of model ids", () => {
       expect(load).not.toThrow(/zq/i);
     },
   );
+});
+
+describe("the rule that names a Project's dataset storage", () => {
+  test("gives the bucket of a Project, its id where the placeholder stands", () => {
+    const template = DatasetStorageTemplate.parse("gs://tst-{project}-main");
+    expect(template.bucketOf("ds-a")).toBe("tst-ds-a-main");
+  });
+
+  test.each([
+    ["no placeholder", "gs://tst-main"],
+    ["the placeholder twice", "gs://tst-{project}-{project}"],
+    ["no scheme", "tst-{project}-main"],
+    ["another scheme", "s3://tst-{project}-main"],
+    ["a path below the bucket", "gs://tst-{project}-main/cram"],
+    ["a trailing slash", "gs://tst-{project}-main/"],
+    ["a character no bucket name has", "gs://Tst-{project}-main"],
+  ])("a template with %s is refused", (_what, template) => {
+    expect(() => DatasetStorageTemplate.parse(template)).toThrow(
+      "a dataset storage template is",
+    );
+  });
+
+  test.each([
+    ["an upper-case letter", "DS-a"],
+    ["a slash", "ds-a/other"],
+    ["a dot", "ds.a"],
+    ["nothing", ""],
+  ])("names no bucket for a Project id with %s", (_what, projectId) => {
+    const template = DatasetStorageTemplate.parse("gs://tst-{project}-main");
+    expect(() => template.bucketOf(projectId)).toThrow("lowercase slug");
+  });
+});
+
+describe("what the reads routes are configured with", () => {
+  const ENV = {
+    THEMIS_SAMPLE_METADATA_URL: "https://sample-metadata.example",
+    THEMIS_DATASET_STORAGE_TEMPLATE: "gs://tst-{project}-main",
+    THEMIS_RESOURCES_BUCKET: "tst-resources",
+  };
+
+  test("the reads are located through the sample metadata service and pinned by the storage template", () => {
+    const config = loadReadsConfig(ENV);
+    expect(config.sampleMetadataUrl).toBe("https://sample-metadata.example");
+    expect(config.datasetStorage.bucketOf("ds-a")).toBe("tst-ds-a-main");
+  });
+
+  test.each([
+    "THEMIS_SAMPLE_METADATA_URL",
+    "THEMIS_DATASET_STORAGE_TEMPLATE",
+  ] as const)("a deployment without %s serves no reads", (name) => {
+    expect(() => loadReadsConfig({ ...ENV, [name]: undefined })).toThrow(name);
+  });
+
+  test("a malformed storage template fails by the variable's name", () => {
+    expect(() =>
+      loadReadsConfig({ ...ENV, THEMIS_DATASET_STORAGE_TEMPLATE: "gs://tst" }),
+    ).toThrow("THEMIS_DATASET_STORAGE_TEMPLATE");
+  });
+
+  test("the reference genome is read from the resources bucket", () => {
+    expect(loadResourcesBucket(ENV)).toBe("tst-resources");
+  });
+
+  test.each([
+    ["no name", undefined],
+    ["a path", "tst-resources/reference"],
+    ["a URI", "gs://tst-resources"],
+  ])("a resources bucket stated as %s is refused", (_what, bucket) => {
+    expect(() =>
+      loadResourcesBucket({ ...ENV, THEMIS_RESOURCES_BUCKET: bucket }),
+    ).toThrow("THEMIS_RESOURCES_BUCKET");
+  });
 });

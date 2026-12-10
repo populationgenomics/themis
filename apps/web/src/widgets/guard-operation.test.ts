@@ -3,9 +3,14 @@ import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { BinaryWriter, WireType } from "@bufbuild/protobuf/wire";
 import { AnySchema, anyPack } from "@bufbuild/protobuf/wkt";
 import {
+  CandidateDiagnosesSchema,
   Checklist_ItemSchema,
   ChecklistSchema,
+  CandidateDiagnoses_CandidateDiagnosis_Inheritance as Inheritance,
+  CandidateDiagnoses_Variant_Origin as Origin,
   Svcv4ClassificationSchema,
+  CandidateDiagnoses_Verdict as Verdict,
+  CandidateDiagnoses_Variant_Zygosity as Zygosity,
 } from "@/models/widgets";
 import { fbn1Classification } from "@/widgets/svcv4-classification-fixture";
 import { writePayload } from "./asset";
@@ -20,7 +25,8 @@ import {
 // A user's judgement applied to the bytes of a real asset: the guard its address names changes,
 // nothing else does, and fields this build does not know survive the decode and the encode, at
 // every level they appear. An address reaches a guard of the root, of a singular message, and of
-// an element of a keyed list, and a guard holds a tick or a user's text.
+// an element of a keyed list, and a guard holds a tick, a user's text or the member of an enum a
+// user chose.
 
 const PATH = "assets/checklist.binpb";
 const TYPE_URL = "type.googleapis.com/themis.widgets.models.Checklist";
@@ -236,7 +242,11 @@ describe("a judgement on an SVCv4 classification", () => {
 
   test("fails, never guesses, on an address the schema has no guard at", () => {
     const refused: [GuardAddress, boolean | string, string][] = [
-      [{ steps: [], guard: "classification" }, true, "no plain scalar guard"],
+      [
+        { steps: [], guard: "classification" },
+        true,
+        "no plain scalar or enum guard",
+      ],
       [
         { steps: [{ field: "routing", key: "x" }], guard: "note" },
         "",
@@ -250,7 +260,7 @@ describe("a judgement on an SVCv4 classification", () => {
       [
         { steps: [{ field: "framework" }], guard: "note" },
         "",
-        "no plain scalar guard",
+        "no plain scalar or enum guard",
       ],
       [
         { steps: [{ field: "codes", key: "XYZ_ABC" }], guard: "note" },
@@ -273,6 +283,149 @@ describe("a judgement on an SVCv4 classification", () => {
         }),
       ).toThrow(reason);
     }
+  });
+});
+
+describe("a verdict on an entry of a list of candidate diagnoses", () => {
+  const CANDIDATES = "assets/candidates.binpb";
+  const VERDICT: GuardAddress = {
+    steps: [{ field: "ranked", key: "e2" }],
+    guard: "verdict",
+  };
+
+  /** A list of two entries with the ids `ids`, the second with the verdict `second`. */
+  function drawn(
+    second = Verdict.UNSPECIFIED,
+    ids: [string, string] = ["e1", "e2"],
+  ): Uint8Array {
+    const entry = (id: string, pos: number, verdict: Verdict) => ({
+      id,
+      verdict,
+      diagnoses: [
+        {
+          id: "d1",
+          disease: "Example syndrome",
+          inheritance: Inheritance.AUTOSOMAL_DOMINANT,
+          variants: [
+            {
+              id: "v1",
+              chrom: "chr11",
+              pos,
+              ref: "C",
+              alt: "T",
+              zygosity: Zygosity.HETEROZYGOUS,
+              origin: Origin.DE_NOVO,
+            },
+          ],
+        },
+      ],
+    });
+    return writePayload(
+      CandidateDiagnosesSchema,
+      create(CandidateDiagnosesSchema, {
+        ranked: [
+          entry(ids[0], 3_000_400, Verdict.UNSPECIFIED),
+          entry(ids[1], 3_000_900, second),
+        ],
+      }),
+    );
+  }
+
+  function verdicts(bytes: Uint8Array): Verdict[] {
+    return fromBinary(
+      CandidateDiagnosesSchema,
+      fromBinary(AnySchema, bytes).value,
+    ).ranked.map((entry) => entry.verdict);
+  }
+
+  test("sets the member chosen on that entry alone, and names it in the commit", () => {
+    const edit = setGuardFile(drawn(), "100644", {
+      path: CANDIDATES,
+      address: VERDICT,
+      value: Verdict.FOLLOW_UP,
+    });
+    if (edit === undefined) throw new Error("the verdict wrote nothing");
+    expect(verdicts(edit.files[0].bytes)).toEqual([
+      Verdict.UNSPECIFIED,
+      Verdict.FOLLOW_UP,
+    ]);
+    expect(edit.message).toBe(
+      `Set ranked[e2].verdict to VERDICT_FOLLOW_UP in ${CANDIDATES}`,
+    );
+  });
+
+  test("is cleared by the member for no choice, as a change of its own", () => {
+    const edit = setGuardFile(drawn(Verdict.NOT_VIABLE), "100644", {
+      path: CANDIDATES,
+      address: VERDICT,
+      value: Verdict.UNSPECIFIED,
+    });
+    if (edit === undefined) throw new Error("the clearing wrote nothing");
+    expect(verdicts(edit.files[0].bytes)).toEqual([
+      Verdict.UNSPECIFIED,
+      Verdict.UNSPECIFIED,
+    ]);
+    expect(edit.message).toBe(`Clear ranked[e2].verdict in ${CANDIDATES}`);
+  });
+
+  test("publishes nothing when the entry already has it", () => {
+    expect(
+      setGuardFile(drawn(Verdict.VIABLE), "100644", {
+        path: CANDIDATES,
+        address: VERDICT,
+        value: Verdict.VIABLE,
+      }),
+    ).toBeUndefined();
+  });
+
+  test("fails, never guesses, on an entry whose id another entry has too", () => {
+    expect(() =>
+      setGuardFile(drawn(Verdict.UNSPECIFIED, ["e2", "e2"]), "100644", {
+        path: CANDIDATES,
+        address: VERDICT,
+        value: Verdict.VIABLE,
+      }),
+    ).toThrow("ranked[e2].verdict: 2 elements of ranked share the key e2");
+  });
+
+  test("is read from the asset as the number of the member it holds", () => {
+    expect(judgementInAsset(drawn(Verdict.VIABLE), VERDICT)?.value).toBe(
+      Verdict.VIABLE,
+    );
+  });
+
+  test.each([
+    [7, "has none numbered 7"],
+    [true, "holds a number, not a boolean"],
+    ["viable", "holds a number, not a string"],
+  ])(
+    "fails for the value %p, which names no member of its enum",
+    (value, reason) => {
+      expect(() =>
+        setGuardFile(drawn(), "100644", {
+          path: CANDIDATES,
+          address: VERDICT,
+          value,
+        }),
+      ).toThrow(reason);
+    },
+  );
+
+  test("fails for a number on a guard that is a tick", () => {
+    expect(() =>
+      setGuardFile(drawn(), "100644", {
+        path: CANDIDATES,
+        address: {
+          steps: [
+            { field: "ranked", key: "e2" },
+            { field: "diagnoses", key: "d1" },
+            { field: "variants", key: "v1" },
+          ],
+          guard: "reads_checked",
+        },
+        value: 1,
+      }),
+    ).toThrow("holds a boolean, not a number");
   });
 });
 

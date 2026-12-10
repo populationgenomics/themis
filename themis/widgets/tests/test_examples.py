@@ -6,9 +6,11 @@ compared on one example only: the reference printer wrote the FBN1 file from the
 apps/web/src/server/widget-examples.test.tsx checks that the browser reads it back as that fixture.
 
 Each example is also validated in a lengthened form: every list that the example fills is repeated up to the
-`max_items` its contract states, and the copies of an element with an `element_key` get keys of their own. A list that
-the example leaves empty stays empty, and so does a text at any length below its limit. The rules have to be evaluated
-on that record too, and apps/web/src/server/widget-examples.test.tsx holds the browser's validator to the same.
+`max_items` its contract states. The copies differ where the contract holds a list to distinct elements: by their
+`element_key`, as values of a list with `repeated.unique`, and for a list that a rule in CEL holds to distinct elements
+by what `_SET_APART` names for it. A list that the example leaves empty stays empty, and so do a list without a
+`max_items` and a text at any length below its limit. The rules have to be evaluated on that record too, and
+apps/web/src/server/widget-examples.test.tsx holds the browser's validator to the same.
 """
 
 from __future__ import annotations
@@ -20,13 +22,30 @@ import pytest
 from google.protobuf import descriptor_pool, message, message_factory, text_format
 
 from themis.widgets import asset
-from themis.widgets.models import checklist_pb2, svcv4_classification_pb2
+from themis.widgets.models import (
+    candidate_diagnoses_pb2,
+    case_overview_pb2,
+    checklist_pb2,
+    svcv4_classification_pb2,
+)
 from themis.widgets.tests import list_limits
 
 _REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
 _EXAMPLES = _REPO_ROOT / 'apps' / 'web' / 'src' / 'widgets' / 'examples'
 _FILES = sorted(_EXAMPLES.glob('*/*.txtpb'))
 _MESSAGE_HEADER = re.compile(r'^# proto-message: (\S+)$', re.MULTILINE)
+_Candidates = candidate_diagnoses_pb2.CandidateDiagnoses
+
+
+def _moved(diagnosis: message.Message, bases: int) -> None:
+    """Moves each variant of `diagnosis` by `bases`, which makes it another variant."""
+    assert isinstance(diagnosis, _Candidates.CandidateDiagnosis)
+    for variant in diagnosis.variants:
+        variant.pos += bases
+
+
+# `entry.diagnoses.distinct_variants` refuses two diagnoses of an entry with the same variants.
+_SET_APART = {'themis.widgets.models.CandidateDiagnoses.Entry.diagnoses': _moved}
 
 
 def _payload(path: pathlib.Path) -> message.Message:
@@ -54,7 +73,7 @@ def test_an_example_is_a_payload_an_embed_could_hold(path: pathlib.Path) -> None
 @pytest.mark.parametrize('path', _FILES, ids=lambda path: f'{path.parent.name}/{path.name}')
 def test_an_example_with_its_lists_at_their_limits_still_passes_its_rules(path: pathlib.Path) -> None:
     # A rule the validator cannot evaluate on a payload this long raises here.
-    asset.decode(asset.encode(list_limits.at_list_limits(_payload(path))))
+    asset.decode(asset.encode(list_limits.at_list_limits(_payload(path), set_apart=_SET_APART)))
 
 
 def test_a_list_holding_an_element_is_filled_to_its_limit() -> None:
@@ -73,8 +92,37 @@ def test_the_copies_of_a_keyed_element_get_keys_of_their_own_in_the_first_one_s_
 
 def test_a_keyed_list_longer_than_the_keys_of_its_shape_is_refused() -> None:
     one_item = checklist_pb2.Checklist(items=[checklist_pb2.Checklist.Item(id='a', label='x')])
-    with pytest.raises(ValueError, match="no key of the shape of 'z' is left"):
+    with pytest.raises(ValueError, match="no value of the shape of 'z' is left"):
         list_limits.at_list_limits(one_item)
+
+
+def test_the_copies_in_a_list_of_distinct_values_are_values_of_their_own_in_the_first_one_s_shape() -> None:
+    one_term = case_overview_pb2.CaseOverview(phenotype_summary='x', highlighted_term_ids=['HP:0000098'])
+    assert list(list_limits.at_list_limits(one_term).highlighted_term_ids) == [
+        'HP:0000098',
+        'HP:0000099',
+        'HP:0000100',
+        'HP:0000101',
+        'HP:0000102',
+        'HP:0000103',
+        'HP:0000104',
+        'HP:0000105',
+    ]
+
+
+def test_the_copies_in_a_list_that_a_rule_in_cel_holds_to_distinct_elements_differ_as_the_caller_says() -> None:
+    one_diagnosis = _Candidates(
+        ranked=[
+            _Candidates.Entry(
+                id='e1',
+                diagnoses=[_Candidates.CandidateDiagnosis(id='d1', variants=[_Candidates.Variant(id='v1', pos=100)])],
+            )
+        ]
+    )
+    filled = list_limits.at_list_limits(
+        one_diagnosis, set_apart={'themis.widgets.models.CandidateDiagnoses.Entry.diagnoses': _moved}
+    )
+    assert [diagnosis.variants[0].pos for diagnosis in filled.ranked[0].diagnoses] == [100, 101, 102]
 
 
 def test_a_list_beneath_a_repeated_element_is_filled_to_its_limit() -> None:

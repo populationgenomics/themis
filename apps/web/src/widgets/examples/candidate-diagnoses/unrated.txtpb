@@ -1,0 +1,74 @@
+# proto-file: themis/widgets/models/candidate_diagnoses.proto
+# proto-message: themis.widgets.models.CandidateDiagnoses
+# family: fam-0603
+#
+# A record written early in a run: two entries, no call on the list, no summary, no rating and no
+# rationale. Each variant has the call of the affected member and no other block of facts.
+# Invented values.
+
+ranked {
+  id: "e1"
+  diagnoses {
+    variants {
+      chrom: "chr1"
+      pos: 1300000
+      ref: "C"
+      alt: "T"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_UNKNOWN
+      id: "v1"
+      facts {
+        calls { sample_id: "S-0603-01" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 92 alt_reads: 44 genotype_quality: 99 }
+        calls_source { name: "variants" versions: "annotation tables: 0.5.1" }
+      }
+    }
+    disease: "Example syndrome 1"
+    ontology_id: "OMIM:000001"
+    inheritance: INHERITANCE_AUTOSOMAL_DOMINANT
+    id: "d1"
+    hgnc_id: "HGNC:99991"
+  }
+}
+ranked {
+  id: "e2"
+  diagnoses {
+    variants {
+      chrom: "chr2"
+      pos: 2300000
+      ref: "G"
+      alt: "A"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_UNKNOWN
+      id: "v1"
+      facts {
+        calls { sample_id: "S-0603-01" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 104 alt_reads: 49 genotype_quality: 99 }
+        calls_source { name: "variants" versions: "annotation tables: 0.5.1" }
+      }
+    }
+    disease: "Example syndrome 2"
+    ontology_id: "OMIM:000002"
+    inheritance: INHERITANCE_AUTOSOMAL_DOMINANT
+    id: "d1"
+    hgnc_id: "HGNC:99992"
+  }
+  diagnoses {
+    variants {
+      chrom: "chr3"
+      pos: 3300000
+      ref: "G"
+      alt: "A"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_UNKNOWN
+      id: "v1"
+      facts {
+        calls { sample_id: "S-0603-01" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 71 alt_reads: 33 genotype_quality: 99 }
+        calls_source { name: "variants" versions: "annotation tables: 0.5.1" }
+      }
+    }
+    disease: "Example syndrome 3"
+    ontology_id: "OMIM:000003"
+    inheritance: INHERITANCE_AUTOSOMAL_RECESSIVE
+    id: "d2"
+    hgnc_id: "HGNC:99993"
+  }
+}

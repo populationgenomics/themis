@@ -1,0 +1,100 @@
+# proto-file: themis/widgets/models/candidate_diagnoses.proto
+# proto-message: themis.widgets.models.CandidateDiagnoses
+#
+# Structural variants, each a symbolic allele with its end: a deletion, a duplication and an
+# inversion, of lengths that print in bp, kb and Mb. The deletion has calls from the `sv` table and
+# a line for each block that no source fills for a structural variant. Invented values.
+
+ranked {
+  id: "e1"
+  diagnoses {
+    variants {
+      chrom: "chr4"
+      pos: 5000100
+      ref: "A"
+      alt: "<DEL>"
+      end: 5000950
+      zygosity: ZYGOSITY_HOMOZYGOUS
+      origin: ORIGIN_BIPARENTAL
+      id: "v1"
+      facts {
+        calls { sample_id: "s-1" genotype: "1/1" carries: true zygosity: ZYGOSITY_HOM_ALT genotype_quality: 80 }
+        calls { sample_id: "s-2" genotype: "./1" carries: true }
+        calls { sample_id: "s-3" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET genotype_quality: 64 }
+        calls_source { name: "sv" versions: "annotation tables: 0.5.1" }
+        gaps { block: BLOCK_ANNOTATION reason: "No source of this block covers a structural variant." }
+        gaps { block: BLOCK_POPULATION reason: "No source of this block covers a structural variant." }
+        gaps { block: BLOCK_SCORES reason: "No source of this block covers a structural variant." }
+        gaps { block: BLOCK_CLINVAR reason: "No source of this block covers a structural variant." }
+      }
+    }
+    disease: "Example skeletal dysplasia"
+    ontology_id: "MONDO:9999901"
+    inheritance: INHERITANCE_AUTOSOMAL_RECESSIVE
+    id: "d1"
+    hgnc_id: "HGNC:99991"
+    variant_evidence {
+      level: STRENGTH_STRONG
+      reason: "removes two exons on both copies"
+    }
+    gene_facts {
+      gene_symbol: "TST1"
+      validity { source: "ClinGen Gene Validity" disease: "example skeletal dysplasia" ontology_id: "MONDO:9999901" statements { classification: "Moderate" } inheritance: "AR" }
+      validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
+      panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
+    }
+  }
+  phenotype_fit {
+    level: STRENGTH_STRONG
+    reason: "explains the short stature and the skeletal findings"
+  }
+  rationale: "A homozygous deletion of 850 bp that removes two exons, with each parent carrying it."
+}
+ranked {
+  id: "e2"
+  diagnoses {
+    variants {
+      chrom: "chr16"
+      pos: 6000200
+      ref: "G"
+      alt: "<DUP>"
+      end: 7250200
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_DE_NOVO
+      id: "v1"
+    }
+    disease: "Example neurodevelopmental disorder"
+    inheritance: INHERITANCE_AUTOSOMAL_DOMINANT
+    id: "d1"
+    variant_evidence {
+      level: STRENGTH_WEAK
+      reason: "a duplication of 1.25 Mb that holds no gene known to be sensitive to a third copy"
+    }
+  }
+  phenotype_fit {
+    level: STRENGTH_WEAK
+    reason: "explains the delay and none of the skeletal findings"
+  }
+  rationale: "The largest copy-number change in the affected member."
+}
+ranked {
+  id: "e3"
+  diagnoses {
+    variants {
+      chrom: "chrX"
+      pos: 8000300
+      ref: "C"
+      alt: "<INV>"
+      end: 8048900
+      zygosity: ZYGOSITY_HEMIZYGOUS
+      origin: ORIGIN_MATERNAL
+      id: "v1"
+    }
+    disease: "Example bleeding disorder"
+    ontology_id: "OMIM:000001"
+    inheritance: INHERITANCE_X_LINKED_RECESSIVE
+    id: "d1"
+  }
+}
+outcome: OUTCOME_STRONG_CANDIDATE
+summary: "A homozygous deletion of two exons explains the skeletal findings."

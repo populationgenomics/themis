@@ -394,11 +394,18 @@ export class FixtureDataPlane implements AnalysisDataPlane {
 
   /** Mint an Analysis in `projectId` that no session drives, its repository one agent commit of
    *  `files`: a working document and no conversation, which the widget browser opens its examples
-   *  in. The repository is the fixture's in-memory one, so a curator's ticks and notes land there
+   *  in. With a `familyId` the Analysis is a case analysis of that family, and a free-form one for
+   *  null. The repository is the fixture's in-memory one, so a curator's ticks and notes land there
    *  and go with the process. */
-  seedDocument(projectId: string, prompt: string, files: SeedFiles): Analysis {
+  seedDocument(
+    projectId: string,
+    prompt: string,
+    files: SeedFiles,
+    familyId: string | null,
+  ): Analysis {
     const createdAt = new Date();
-    const inputs = freeForm(prompt);
+    const inputs =
+      familyId === null ? freeForm(prompt) : caseAnalysis(familyId);
     const entry = this.mint(
       projectId,
       inputs,

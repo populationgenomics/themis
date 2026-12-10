@@ -5,12 +5,20 @@ import type {
   ContentPort,
   LiteraturePort,
   ProjectFamiliesPort,
+  ReadsPort,
+  ReferenceGenomePort,
 } from "../../ports";
 import { FIXTURE_PROJECT, FixtureAccess } from "./access";
 import { createContent as buildContent } from "./content";
 import { FixtureDataPlane } from "./data-plane";
 import { DevUserIdentity } from "./identity";
 import { FixtureLiterature, seedContentStore } from "./literature";
+import {
+  FixtureReads,
+  FixtureReferenceGenome,
+  seedReadsStore,
+  seedReferenceAlleles,
+} from "./reads";
 import { FixtureProjectFamilies } from "./sample-metadata";
 import { FixtureWorkspace } from "./workspace";
 
@@ -25,8 +33,8 @@ export function createAnalysisPorts(): AnalysisPorts {
     workspace,
     documents: {
       projectId: FIXTURE_PROJECT,
-      seedDocument: (projectId, prompt, files) =>
-        dataPlane.seedDocument(projectId, prompt, files),
+      seedDocument: (projectId, prompt, files, familyId) =>
+        dataPlane.seedDocument(projectId, prompt, files, familyId),
     },
   };
 }
@@ -51,6 +59,16 @@ export function createLiterature(
 /** The seeded offline sample registry. */
 export function createProjectFamilies(): ProjectFamiliesPort {
   return new FixtureProjectFamilies();
+}
+
+/** The seeded offline reads of the seeded registry's samples. */
+export function createReads(): ReadsPort {
+  return new FixtureReads(createProjectFamilies(), seedReadsStore());
+}
+
+/** The fixture's invented genome. */
+export function createReferenceGenome(): ReferenceGenomePort {
+  return new FixtureReferenceGenome(seedReferenceAlleles());
 }
 
 /** The offline identity: every request is the seed dev user, no credential. */

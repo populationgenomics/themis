@@ -44,6 +44,7 @@ import type {
   DocumentFiles,
   DocumentSeeding,
   ProjectFamiliesPort,
+  ReadsPort,
   RunSettings,
   SessionAttributes,
   WorkspaceRepository,
@@ -212,6 +213,11 @@ function noFamilies(): ProjectFamiliesPort {
   throw new Error("this test reads no family");
 }
 
+/** The reads port of a backend whose test reads no sample's reads. */
+function noReads(): ReadsPort {
+  throw new Error("this test reads no sample's reads");
+}
+
 function backend(extra: Record<string, string> = {}): {
   authz: AuthorizedBackend;
   data: FakeDataPlane;
@@ -230,6 +236,7 @@ function backend(extra: Record<string, string> = {}): {
       workspace,
       null,
       noFamilies,
+      noReads,
       membership,
       USER,
       POLL_TIP_BUDGET_MS,
@@ -505,14 +512,16 @@ class FakeSeeding implements DocumentSeeding {
     projectId: string;
     prompt: string;
     files: DocumentFiles;
+    familyId: string | null;
   }[] = [];
   constructor(readonly projectId: string) {}
   seedDocument(
     projectId: string,
     prompt: string,
     files: DocumentFiles,
+    familyId: string | null,
   ): Analysis {
-    this.seeded.push({ projectId, prompt, files });
+    this.seeded.push({ projectId, prompt, files, familyId });
     return create(AnalysisSchema, { id: "an_seeded", projectId });
   }
 }
@@ -523,6 +532,7 @@ function seedingBackend(documents: DocumentSeeding | null): AuthorizedBackend {
     new FakeWorkspace(),
     documents,
     noFamilies,
+    noReads,
     membershipOf(["proj_a"]),
     USER,
     POLL_TIP_BUDGET_MS,
@@ -546,6 +556,7 @@ describe("AuthorizedBackend family reads", () => {
         built += 1;
         return families;
       },
+      noReads,
       membershipOf(["proj_a"]),
       USER,
       POLL_TIP_BUDGET_MS,
@@ -592,25 +603,35 @@ describe("AuthorizedBackend seeding", () => {
 
   test("seeds into the seeding's Project for a member", async () => {
     const seeding = new FakeSeeding("proj_a");
-    const analysis = await seedingBackend(seeding).seedDocument("x", FILES);
+    const analysis = await seedingBackend(seeding).seedDocument(
+      "x",
+      FILES,
+      null,
+    );
     expect(analysis.projectId).toBe("proj_a");
     expect(seeding.seeded).toEqual([
-      { projectId: "proj_a", prompt: "x", files: FILES },
+      { projectId: "proj_a", prompt: "x", files: FILES, familyId: null },
     ]);
+  });
+
+  test("seeds for the family it is given", async () => {
+    const seeding = new FakeSeeding("proj_a");
+    await seedingBackend(seeding).seedDocument("x", FILES, "f-8");
+    expect(seeding.seeded.map((seeded) => seeded.familyId)).toEqual(["f-8"]);
   });
 
   test("seeding into a non-member Project is not-found and seeds nothing", async () => {
     const seeding = new FakeSeeding("proj_b");
     await expect(
-      seedingBackend(seeding).seedDocument("x", FILES),
+      seedingBackend(seeding).seedDocument("x", FILES, null),
     ).rejects.toBeInstanceOf(ResourceNotFoundError);
     expect(seeding.seeded).toEqual([]);
   });
 
   test("a backend with no seeding, the live one, refuses", async () => {
-    await expect(seedingBackend(null).seedDocument("x", FILES)).rejects.toThrow(
-      "does not seed documents",
-    );
+    await expect(
+      seedingBackend(null).seedDocument("x", FILES, null),
+    ).rejects.toThrow("does not seed documents");
   });
 });
 

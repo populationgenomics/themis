@@ -1,0 +1,9 @@
+# proto-file: themis/widgets/models/case_overview.proto
+# proto-message: themis.widgets.models.CaseOverview
+# family: fam-0417
+#
+# An invented family, with the longest summary a record may hold, 600 characters, and the most
+# highlighted terms, eight. Every value is invented.
+
+phenotype_summary: "Seizures are recorded as present in the child, together with global developmental delay, generalized hypotonia, microcephaly, sensorineural hearing impairment, feeding difficulties, constipation and absent speech. An abnormal facial shape, an abnormality of brain morphology and an abnormality of the cardiovascular system are recorded as absent. Both parents are recorded as unaffected, and the record holds no finding for any other relative. This summary is as long as a record may hold, so that the widget is seen with the most text it can be given, and its last words are there solely to fill it."
+highlighted_term_ids: ["HP:0001250", "HP:0001263", "HP:0001290", "HP:0000252", "HP:0000407", "HP:0011968", "HP:0002019", "HP:0001344"]

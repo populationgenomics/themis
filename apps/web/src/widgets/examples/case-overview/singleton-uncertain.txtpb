@@ -1,0 +1,10 @@
+# proto-file: themis/widgets/models/case_overview.proto
+# proto-message: themis.widgets.models.CaseOverview
+# family: fam-0603
+#
+# An invented family: a singleton exome of an affected woman whose parents are in the pedigree
+# and were never sequenced, her mother of unknown status. A short record with one obsolete term.
+# Every value is invented.
+
+phenotype_summary: "Joint hypermobility with myalgia, muscle weakness and fatigue in one adult. Scoliosis is recorded as absent."
+highlighted_term_ids: ["HP:0002761", "HP:0003326", "HP:0003701", "HP:0012378"]

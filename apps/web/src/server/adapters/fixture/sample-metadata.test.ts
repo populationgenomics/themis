@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import type { ListedFamily } from "@/models/sample-metadata";
+import { layoutPedigree } from "@/components/widgets/case-overview/pedigree-layout";
+import { layoutFaults } from "@/components/widgets/case-overview/pedigree-layout.test-support";
+import { FileSetKind, type ListedFamily } from "@/models/sample-metadata";
 import { isRegistryFaultError, isResourceNotFoundError } from "../../errors";
 import type { ProjectFamiliesPort } from "../../ports";
 import { FIXTURE_PROJECT, SECOND_FIXTURE_PROJECT } from "./access";
@@ -125,6 +127,119 @@ describe("a seeded clinical record", () => {
     expect(said["HP:9000002"].obsolete).toBe(true);
     expect(said["HP:9000002"].replacedByTermId).toBeUndefined();
     expect(said["HP:9999999"].label).toBe("");
+  });
+
+  test("states file sets that keep the contract's rules, each made from the family's own samples", async () => {
+    const perSample = new Set([
+      FileSetKind.ALIGNED_READS,
+      FileSetKind.GENOME_VCF,
+      FileSetKind.SHORT_TANDEM_REPEAT_CALLS,
+    ]);
+    const families = await listed();
+    // The first families, generated and authored, and the last, which the case examples are about.
+    for (const family of [...families.slice(0, 40), ...families.slice(-5)]) {
+      if (family.familyId === FAULTY_FAMILY_ID) continue;
+      const record = await registry.describeProjectFamily(
+        FIXTURE_PROJECT,
+        family.familyId,
+        NEVER,
+      );
+      const samples = new Set(
+        record.members.flatMap((member) =>
+          member.samples.map((sample) => sample.sampleId),
+        ),
+      );
+      expect(record.fileSets.length).toBeLessThanOrEqual(128);
+      const made = new Set<string>();
+      for (const fileSet of record.fileSets) {
+        expect(fileSet.kind).not.toBe(FileSetKind.UNSPECIFIED);
+        expect(fileSet.sampleIds.length).toBeGreaterThan(0);
+        expect(new Set(fileSet.sampleIds).size).toBe(fileSet.sampleIds.length);
+        for (const sampleId of fileSet.sampleIds) {
+          expect(samples.has(sampleId)).toBe(true);
+        }
+        if (!perSample.has(fileSet.kind)) continue;
+        // A kind made from one sample, which has at most one such set.
+        expect(fileSet.sampleIds).toHaveLength(1);
+        const key = `${fileSet.kind} ${fileSet.sampleIds[0]}`;
+        expect(made.has(key)).toBe(false);
+        made.add(key);
+      }
+    }
+  });
+
+  test("lists aligned reads for each sample of the traced family, and none for its member who was never sequenced", async () => {
+    const record = await registry.describeProjectFamily(
+      FIXTURE_PROJECT,
+      "f-7",
+      NEVER,
+    );
+    expect(
+      record.fileSets
+        .filter((fileSet) => fileSet.kind === FileSetKind.ALIGNED_READS)
+        .map((fileSet) => fileSet.sampleIds),
+    ).toEqual([["s-711"], ["s-712"], ["s-721"]]);
+  });
+
+  test("states repeat calls for the affected child of the trio alone", async () => {
+    const record = await registry.describeProjectFamily(
+      FIXTURE_PROJECT,
+      "fam-0417",
+      NEVER,
+    );
+    expect(
+      record.fileSets
+        .filter(
+          (fileSet) => fileSet.kind === FileSetKind.SHORT_TANDEM_REPEAT_CALLS,
+        )
+        .map((fileSet) => fileSet.sampleIds),
+    ).toEqual([["S-0417-01"]]);
+  });
+
+  test("holds a family at the contract's bounds: sixty-four members, one with 128 terms", async () => {
+    const record = await registry.describeProjectFamily(
+      FIXTURE_PROJECT,
+      "fam-0964",
+      NEVER,
+    );
+    expect(record.members).toHaveLength(64);
+    expect(
+      Math.max(
+        ...record.members.map((member) => member.phenotypeTermsPresent.length),
+      ),
+    ).toBe(128);
+  });
+
+  test.each([
+    ["fam-0417", 2],
+    ["fam-0522", 2],
+    ["fam-0603", 2],
+    ["fam-0788", 4],
+    ["fam-0964", 4],
+    ["f-15", 2],
+  ])(
+    "of %s can be drawn as a pedigree of its generations, every member in it and no line over another",
+    async (familyId, generations) => {
+      const record = await registry.describeProjectFamily(
+        FIXTURE_PROJECT,
+        familyId,
+        NEVER,
+      );
+      const layout = layoutPedigree(record.members);
+      if (layout === null) throw new Error("the pedigree does not lay out");
+      expect(layout.generations).toBe(generations);
+      expect(layout.members).toHaveLength(record.members.length);
+      expect(layoutFaults(layout)).toEqual([]);
+    },
+  );
+
+  test("of the man with children by three partners cannot be drawn as a pedigree", async () => {
+    const record = await registry.describeProjectFamily(
+      FIXTURE_PROJECT,
+      "fam-0851",
+      NEVER,
+    );
+    expect(layoutPedigree(record.members)).toBeNull();
   });
 
   test("is a fault in the registry for the family seeded with a faulty record, named by its id", async () => {

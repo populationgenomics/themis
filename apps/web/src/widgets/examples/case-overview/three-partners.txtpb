@@ -1,0 +1,10 @@
+# proto-file: themis/widgets/models/case_overview.proto
+# proto-message: themis.widgets.models.CaseOverview
+# family: fam-0851
+#
+# An invented family whose pedigree the widget does not draw: a man with a child by each of
+# three partners. The member table of the family's record has a Father and a Mother column in
+# the pedigree's place. Every value is invented.
+
+phenotype_summary: "Ataxia with dysarthria in a man and one daughter, and ataxia without dysarthria in one son. A third child, by another partner, is unaffected."
+highlighted_term_ids: ["HP:0001251", "HP:0001260"]

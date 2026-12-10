@@ -1,0 +1,98 @@
+# proto-file: themis/widgets/models/candidate_diagnoses.proto
+# proto-message: themis.widgets.models.CandidateDiagnoses
+#
+# Uniparental disomies: one of a whole chromosome that is the diagnosis itself, one beside the
+# recessive variant that it made homozygous, and one of a part of a chromosome that states no kind
+# of disomy. The first and the third rest on no single gene. The first has a line for each block of
+# facts, since no source covers a disomy. Invented values.
+
+ranked {
+  id: "e1"
+  diagnoses {
+    variants {
+      chrom: "chr2"
+      pos: 1
+      ref: "N"
+      alt: "<UPD>"
+      end: 242193529
+      parent_of_origin: PARENT_OF_ORIGIN_PATERNAL
+      disomy: DISOMY_ISODISOMY
+      id: "v1"
+      facts {
+        gaps { block: BLOCK_CALLS reason: "No source of this block covers a uniparental disomy." }
+        gaps { block: BLOCK_ANNOTATION reason: "No source of this block covers a uniparental disomy." }
+        gaps { block: BLOCK_POPULATION reason: "No source of this block covers a uniparental disomy." }
+        gaps { block: BLOCK_SCORES reason: "No source of this block covers a uniparental disomy." }
+        gaps { block: BLOCK_CLINVAR reason: "No source of this block covers a uniparental disomy." }
+      }
+    }
+    disease: "Example imprinting disorder"
+    ontology_id: "MONDO:9999901"
+    inheritance: INHERITANCE_IMPRINTED
+    id: "d1"
+    variant_evidence {
+      level: STRENGTH_STRONG
+      reason: "the whole chromosome is homozygous and carries no maternal allele"
+    }
+  }
+  phenotype_fit {
+    level: STRENGTH_STRONG
+    reason: "explains the seizures and the delay"
+  }
+  rationale: "Every informative site on chromosome 2 is homozygous for a paternal allele."
+}
+ranked {
+  id: "e2"
+  diagnoses {
+    variants {
+      chrom: "chr4"
+      pos: 2000300
+      ref: "C"
+      alt: "T"
+      zygosity: ZYGOSITY_HOMOZYGOUS
+      origin: ORIGIN_MATERNAL
+      id: "v1"
+    }
+    variants {
+      chrom: "chr4"
+      pos: 1
+      ref: "N"
+      alt: "<UPD>"
+      end: 190214555
+      parent_of_origin: PARENT_OF_ORIGIN_MATERNAL
+      disomy: DISOMY_MIXED
+      id: "v2"
+    }
+    disease: "Example enzyme deficiency"
+    inheritance: INHERITANCE_AUTOSOMAL_RECESSIVE
+    id: "d1"
+    hgnc_id: "HGNC:99992"
+    variant_evidence {
+      level: STRENGTH_MODERATE
+      reason: "homozygous through the disomy, with only the mother a carrier"
+    }
+  }
+  phenotype_fit {
+    level: STRENGTH_WEAK
+    reason: "explains the metabolic findings alone"
+  }
+}
+ranked {
+  id: "e3"
+  diagnoses {
+    variants {
+      chrom: "chr9"
+      pos: 60000000
+      ref: "A"
+      alt: "<UPD>"
+      end: 138394717
+      parent_of_origin: PARENT_OF_ORIGIN_MATERNAL
+      id: "v1"
+    }
+    disease: "Example growth disorder"
+    inheritance: INHERITANCE_IMPRINTED
+    id: "d1"
+  }
+}
+outcome: OUTCOME_STRONG_CANDIDATE
+summary: "A paternal isodisomy of chromosome 2 explains the presentation."

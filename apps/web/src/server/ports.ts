@@ -24,6 +24,7 @@ import type {
 } from "@/models/workbench";
 import type { SessionClinVarMask } from "./clinvar-mask";
 import type { SessionDataScope } from "./data-scope";
+import type { RangedBytes, RangedRead } from "./ranged-read";
 
 // The server's ports — what an adapter implements. `AnalysisDataPlane` is the raw,
 // unauthorized persistence layer; `ProjectMembership` is the caller's Projects for one request.
@@ -260,6 +261,42 @@ export interface ProjectFamiliesPort {
   ): Promise<DescribeProjectFamilyResponse>;
 }
 
+/** One of the two files of a sample's aligned reads. */
+export type ReadsFile = "reads" | "index";
+
+/** The aligned reads of a family's samples, read for the reads view
+ *  (docs/design/access-control.md, "The web tier serves a family's reads to a member of the
+ *  Project"). Raw like the data plane, with NO authorization: the method takes the Project and the
+ *  family of an Analysis `AuthorizedBackend` already authorized. The live adapter asks the sample
+ *  metadata service where the file lies and reads it only from the Project's dataset storage, as the
+ *  web service's own account; the fixture reads seeded files offline. */
+export interface ReadsPort {
+  /** Read one file of the sample's aligned reads, or a part of it. Raises `ResourceNotFoundError`
+   *  where the Project's dataset holds no such family, the sample is no sample of the family, or
+   *  the sample has no aligned reads; `RegistryFaultError` and `RegistryUnavailableError` as
+   *  `ProjectFamiliesPort` raises them; `StorageMissingError` where storage holds no file where the
+   *  registry places one, `StorageRefusedError` where storage refuses the read, and
+   *  `StorageUnavailableError` where it gives no usable answer. A read of the part's bytes that
+   *  fails errors its stream with one of those three. */
+  readSampleReads(
+    sample: { projectId: string; familyId: string; sampleId: string },
+    file: ReadsFile,
+    read: RangedRead,
+  ): Promise<RangedBytes>;
+}
+
+/** One of the two files of the reference genome. */
+export type ReferenceFile = "sequence" | "index";
+
+/** The reference genome the deployment's aligned reads are aligned to, read for the reads view.
+ *  Not Project-scoped: the genome is public data, gated on admission at the route like the
+ *  literature corpus. */
+export interface ReferenceGenomePort {
+  /** Read one of the genome's two files, or a part of it. Raises `StorageMissingError`,
+   *  `StorageRefusedError` and `StorageUnavailableError` as `ReadsPort` raises them of storage. */
+  readReference(file: ReferenceFile, read: RangedRead): Promise<RangedBytes>;
+}
+
 /** A document's files, by repository path. */
 export type DocumentFiles = Readonly<Record<string, string | Uint8Array>>;
 
@@ -269,11 +306,14 @@ export interface DocumentSeeding {
   /** The Project a seeded Analysis is created in. */
   readonly projectId: string;
   /** A new Analysis in `projectId`, the Project above, whose workspace repository holds `files` as
-   *  its one commit, described by `prompt`. */
+   *  its one commit, described by `prompt`. With a `familyId` it is a case analysis of that family
+   *  of the Project's dataset, so its widgets read the family from the registry; with null it is a
+   *  free-form one that names no family. */
   seedDocument(
     projectId: string,
     prompt: string,
     files: DocumentFiles,
+    familyId: string | null,
   ): Analysis;
 }
 

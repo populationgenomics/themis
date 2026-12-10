@@ -1,0 +1,147 @@
+# proto-file: themis/widgets/models/candidate_diagnoses.proto
+# proto-message: themis.widgets.models.CandidateDiagnoses
+#
+# A stress case: two disease labels of 200 characters, one of them unbroken, and a third that holds
+# text that looks like markup; alleles of 21, 300 and 2,400 bases; an ontology id of many digits; a
+# rationale of nearly 2,000 characters; reasons, a summary and a set-aside line at their longest;
+# a long HGVS expression; and a statement's date of 153 characters, which the record gives no
+# greatest length. The long texts are filler. Invented genes, diseases and variants.
+
+ranked {
+  id: "e1"
+  diagnoses {
+    id: "d1"
+    variant_evidence {
+      level: STRENGTH_MODERATE
+      reason: "Filler for a reason at the three hundred characters that the record admits. It states nothing about any variant. It is here to show how the widget wraps a reason of the greatest length, where it breaks a line, and whether what follows the reason keeps its place below the last of those lines. Filler."
+    }
+    variants {
+      id: "v1"
+      chrom: "chr12"
+      pos: 104000500
+      ref:
+        "GACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACT"
+        "GACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACT"
+        "GACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACT"
+        "GACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACT"
+      alt: "G"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_MATERNAL
+      facts {
+        annotation {
+          transcript: "NM_000000000.12"
+          mane_select: true
+          hgvs_c: "NM_000000000.12:c.1234-87_1456+212delinsACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT"
+          hgvs_p: "NP_000000000.3:p.(Val412_Gly486delinsAlaLysThrIleThrHisThrSerAlaArgAsnLeuLeuAlaGlnCysGluSerLeuLysGlyTer)"
+          hgvs_g: "NC_000012.12:g.104000501_104000800del"
+          consequences: "splice_acceptor_variant" consequences: "splice_donor_variant" consequences: "coding_sequence_variant" consequences: "intron_variant"
+          gene_symbol: "TST1"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+      }
+    }
+    variants {
+      id: "v2"
+      chrom: "chr12"
+      pos: 104020700
+      ref: "T"
+      alt:
+        "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+        "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+        "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+        "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+        "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+        "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+        "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+        "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+        "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+        "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+        "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+        "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+        "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+        "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+        "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+        "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+        "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+        "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+        "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+        "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+        "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+        "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+        "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+        "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+        "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+        "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+        "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+        "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+        "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+        "TACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACG"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_PATERNAL
+    }
+    phase: PHASE_TRANS
+    disease:
+      "Example syndrome whose label runs to the two hundred characters that the record "
+      "admits, and reaches them with filler words alone: filler, filler, filler, filler"
+      ", filler, filler, filler, filler, type 1"
+    ontology_id: "OMIM:9999900000000000000000000000000000000000"
+    inheritance: INHERITANCE_AUTOSOMAL_RECESSIVE
+    hgnc_id: "HGNC:99991"
+    gene_facts {
+      gene_symbol: "TST1"
+      validity { source: "ClinGen Gene Validity" disease: "example syndrome whose curated label is long as well, and reaches its length with filler words alone: filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, type 12" ontology_id: "MONDO:9999900000000000000000000000000000000000" statements { classification: "No Known Disease Relationship" date: "first filed on 2019-06-11 09:02:44, revised on 2021-09-14 and filed again on 2024-08-29T00:00:00.000000Z, with filler words to its length: filler, filler" } inheritance: "Semidominant mode of inheritance, as the source's own vocabulary names one of its rarer modes" }
+      validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
+      panels { panel: "Example panel with a name that runs on with filler words alone: filler, filler, filler, filler, filler, filler, filler, filler, filler and filler" confidence: CONFIDENCE_GREEN inheritance: "BOTH monoallelic and biallelic (but BIALLELIC mutations cause a more SEVERE disease form), autosomal or pseudoautosomal" }
+      panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
+    }
+  }
+  diagnoses {
+    id: "d2"
+    variants {
+      id: "v1"
+      chrom: "chrX"
+      pos: 155000900
+      ref: "TAAGCCGTCGGTAAGCTCATG"
+      alt: "G"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_DE_NOVO
+    }
+    disease:
+      "Examplehydroxymethylmethylmethylmethylmethylmethylmethylmethylmethylmethylmethyl"
+      "methylmethylmethylmethylmethylmethylmethylmethylmethylmethylmethylmethylmethylme"
+      "thylmethylmethylmethylmethylmalonicaemia"
+    inheritance: INHERITANCE_X_LINKED_DOMINANT
+    variant_evidence {
+      level: STRENGTH_WEAK
+      reason: "Anunbrokenreasonwithoutanyspacethatabrowserhastobreaksomewhereifitisnottorunoutofthewidgetandpushthepagesideways"
+    }
+  }
+  phenotype_fit {
+    level: STRENGTH_MODERATE
+    reason: "Filler for a second reason at the three hundred characters that the record admits. It states nothing about any phenotype. It is here to show two reasons of the greatest length in one entry, one on a diagnosis and one on the entry, and how much room they take when both are drawn in full. Filler ends."
+  }
+  rationale: "Filler for a rationale near the two thousand characters that the record admits. It is about no family, no gene and no variant. It is here to show how the widget draws a rationale of the greatest length: where its lines wrap, how much room the entry takes, and whether the parts of the entry below it keep their place.\n\nA second paragraph follows a blank line, so that the way the widget draws line breaks can be seen. The sentences after this one add length and nothing else. Filler sentence one says nothing. Filler sentence two says nothing. Filler sentence three says nothing. Filler sentence four says nothing. Filler sentence five says nothing. Filler sentence six says nothing. Filler sentence seven says nothing. Filler sentence eight says nothing. Filler sentence nine says nothing. Filler sentence ten says nothing.\n\nA third paragraph holds text that looks like markup, so that the widget's drawing of it can be seen: <script>alert('x')</script>, **bold**, [a link](https://example.org) and &amp; an entity. None of it is markup here: every character is drawn as it stands. A rationale may also hold a long unbroken token, such as NM_000000000.12:c.1234-87_1456+212delinsACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTA, which has to break inside the widget. The sentences after this one add length again. Filler sentence eleven says nothing. Filler sentence twelve says nothing. Filler sentence thirteen says nothing. Filler sentence fourteen says nothing. Filler sentence fifteen says nothing. Filler sentence sixteen says nothing. Filler sentence seventeen says nothing. Filler sentence eighteen says nothing. Filler sentence nineteen says nothing. Filler sentence twenty says nothing. Filler sentence twenty-one says nothing. Filler sentence twenty-two says nothing. Filler sentence twenty-three says nothing. Filler sentence twenty-four says nothing. Filler sentence twenty-five says nothing. Filler sentence twenty-six says nothing. Filler sentence twenty-seven says nothing."
+  against: "Filler for what speaks against the entry, at some length. It is about no family, no gene and no variant, and it argues nothing. It is here to show how the widget draws a long text of this kind below a long rationale. Filler sentence one says nothing. Filler sentence two says nothing. Filler sentence three says nothing. Filler sentence four says nothing. Filler sentence five says nothing. Filler sentence six says nothing. Filler sentence seven says nothing. Filler sentence eight says nothing. <i>This sentence looks like markup and is not.</i>"
+}
+ranked {
+  id: "e2"
+  diagnoses {
+    id: "d1"
+    variants {
+      id: "v1"
+      chrom: "chr22"
+      pos: 50000100
+      ref: "ACGTACGTACGTACGT"
+      alt: "A"
+      zygosity: ZYGOSITY_UNKNOWN
+      origin: ORIGIN_UNKNOWN
+    }
+    disease: "Example <b>disorder</b> & its [label](https://example.org) written as markup"
+    inheritance: INHERITANCE_AUTOSOMAL_DOMINANT
+  }
+  rationale: "<b>One line</b> that looks like markup & is drawn as text."
+}
+outcome: OUTCOME_POSSIBLE_CANDIDATE
+summary: "Filler for a summary at the four hundred characters that the record admits. It sums up nothing. It is here to show how the widget draws a summary of greatest length above the list, where its lines wrap, and whether the entries below it keep their place. Filler sentence one says nothing. Filler sentence two says nothing. Filler sentence three says nothing. Filler sentence four says nothing. Filler."
+set_aside { candidate: "TST9 NM_000000000.12:c.1234-87_1456+212delinsACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTA, heterozygous, a candidate named with filler up to the length that the record admits" reason: "Filler for a reason at the five hundred characters that the record admits for a candidate set aside. It gives no reasons. It is here to show how the widget draws the longest line of this list, where that line wraps, and whether the candidates below it keep their place. Filler sentence one says nothing. Filler sentence two says nothing. Filler sentence three says nothing. Filler sentence four says nothing. Filler sentence five says nothing. Filler sentence six says nothing. Filler sentence seven." }
+set_aside { candidate: "<img src=x onerror=alert(1)>" reason: "text that looks like markup, drawn as text" }
