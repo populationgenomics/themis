@@ -100,8 +100,10 @@ def file_object(path: str, **secondary_files: Node) -> Node:
     }
 
 
-def sequencing_group(group_id: str, *analyses: Node, archived: bool | None = False) -> Node:
-    return {'id': group_id, 'archived': archived, 'analyses': list(analyses)}
+def sequencing_group(
+    group_id: str, *analyses: Node, archived: bool | None = False, sequencing_type: str = 'genome'
+) -> Node:
+    return {'id': group_id, 'type': sequencing_type, 'archived': archived, 'analyses': list(analyses)}
 
 
 def specimen(*groups: Node, active: bool | None = True) -> Node:
@@ -109,13 +111,58 @@ def specimen(*groups: Node, active: bool | None = True) -> Node:
     return {'active': active, 'sequencingGroups': list(groups)}
 
 
-def participant(*groups: Node) -> Node:
+def participant(
+    *groups: Node,
+    participant_id: int = 1,
+    external_id: str = 'inst-0000',
+    phenotypes: Mapping[str, object] | None = None,
+    held_in: str = REGISTRY_PROJECT,
+) -> Node:
     """A participant with one active specimen that `groups` were sequenced from, or with no specimen."""
-    return {'samples': [specimen(*groups)] if groups else []}
+    return {
+        'id': participant_id,
+        'externalId': external_id,
+        'phenotypes': dict(phenotypes or {}),
+        'project': {'name': held_in},
+        'samples': [specimen(*groups)] if groups else [],
+    }
 
 
-def family(family_id: int, *participants: Node, placed_in: str = REGISTRY_PROJECT) -> Node:
-    return {'id': family_id, 'project': {'name': placed_in}, 'participants': list(participants)}
+def family(
+    family_id: int,
+    *participants: Node,
+    placed_in: str = REGISTRY_PROJECT,
+    external_id: str = 'fam-00',
+    description: str | None = None,
+) -> Node:
+    return {
+        'id': family_id,
+        'externalId': external_id,
+        'description': description,
+        'project': {'name': placed_in},
+        'participants': list(participants),
+    }
+
+
+def pedigree_row(
+    family_id: int,
+    participant_id: int,
+    *,
+    father: int | None = None,
+    mother: int | None = None,
+    sex: object = None,
+    affected: object = None,
+) -> Node:
+    """A pedigree row as Metamist writes it with both of its flags for external ids off."""
+    return {
+        'family_id': str(family_id),
+        'individual_id': participant_id,
+        'paternal_id': father,
+        'maternal_id': mother,
+        'sex': sex,
+        'affected': affected,
+        'notes': None,
+    }
 
 
 @dataclasses.dataclass(frozen=True)
@@ -153,6 +200,7 @@ class Registry:
     Attributes:
         families: The families each registry project answers, by the project's name. A project that is
             no key here is a GraphQL error, as one Metamist does not hold or does not let the caller read.
+        pedigrees: The pedigree rows each registry project answers, by the project's name.
         reply: Set to have every request answered with it.
         stall: Set to have every request wait until the stand-in stops.
         hold: Set to have every request wait until `release` is called or the stand-in stops, and be
@@ -167,6 +215,7 @@ class Registry:
     """
 
     families: dict[str, list[Node]] = dataclasses.field(default_factory=dict)
+    pedigrees: dict[str, list[Node]] = dataclasses.field(default_factory=dict)
     reply: Reply | None = None
     stall: bool = False
     hold: bool = False
@@ -194,7 +243,7 @@ class Registry:
             name = arguments.get('name')
             if info.field_name != 'project' or not isinstance(name, str) or name not in self.families:
                 raise graphql.GraphQLError(f'no access to {name}, whose files lie under {STORAGE}')
-            return {'families': self.families[name]}
+            return {'families': self.families[name], 'pedigree': self.pedigrees.get(name, [])}
         if not isinstance(source, dict):
             raise graphql.GraphQLError(f'{info.parent_type.name}.{info.field_name} is asked of no object')
         return source.get(info.field_name)
@@ -339,3 +388,8 @@ class OpenedForEachCall(backend_mod.SampleMetadataBackend):
     ) -> dict[str, backend_mod.FamilyRecords]:
         async with backend(self._base_url) as opened:
             return await opened.list_family_file_locations(project_id, family_ids)
+
+    @override
+    async def describe_family(self, project_id: str, family_id: str) -> backend_mod.FamilyDescription | None:
+        async with backend(self._base_url) as opened:
+            return await opened.describe_family(project_id, family_id)

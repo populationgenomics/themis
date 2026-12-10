@@ -53,9 +53,11 @@ class File:
 
 @dataclasses.dataclass(frozen=True)
 class FileSet:
-    """The files of one registry record that is a file set of a family."""
+    """One registry record that is a file set of a family: its kind, the samples it was made from and its files."""
 
     file_set_id: str
+    kind: sample_metadata_pb2.FileSetKind
+    sample_ids: tuple[str, ...]
     files: tuple[File, ...]
 
 
@@ -112,7 +114,12 @@ def _file_set(family_id: str, record: backend_mod.FileRecord) -> FileSet:
         )
     where = f'record {record.record_id!r} of kind {kind} in family {family_id!r}'
     _require_valid_samples(where, record)
-    return FileSet(file_set_id=record.record_id, files=_files(where, family_id, record))
+    return FileSet(
+        file_set_id=record.record_id,
+        kind=record.kind,
+        sample_ids=record.sample_ids,
+        files=_files(where, family_id, record),
+    )
 
 
 def _require_valid_samples(where: str, record: backend_mod.FileRecord) -> None:

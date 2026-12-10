@@ -24,11 +24,14 @@ A third-party import can miss in the same way, and nothing before the merge buil
 test environment installs every dependency group, so a module that imports a package its own image's
 group does not install passes every test and fails at the image build. The same walk therefore
 collects the third-party modules a shipped module imports, and each has to be provided by a
-distribution that the Dockerfile installs from `uv.lock`. Two things there are looser than an image
-is. A top-level name that several distributions share, such as `google`, passes when any one of them
-is installed. And what a Dockerfile installs counts for the whole file, so a distribution installed
-into a second import root, as the worker image's guest stage does, reads as installed for the
-entrypoint too.
+distribution that the Dockerfile installs from `uv.lock`. The distribution is the one that holds the
+module's own file, so under a namespace package that several distributions share, such as `google`,
+`google.cloud.storage` is provided by the storage client alone and not by whichever of them is
+installed. A deferred import counts here too, and an image that goes without a distribution because
+it never runs the path that imports from it says so by name (`_LEFT_OUT_BY_DESIGN`). One thing there
+is looser than an image is: what a Dockerfile installs counts for the whole file, so a distribution
+installed into a second import root, as the worker image's guest stage does, reads as installed for
+the entrypoint too.
 
 What a Dockerfile installs is read off its `RUN` instructions, and that reading denies by default.
 Every command of a `RUN` whose program is `uv`, `pip` or `python -m` either of them has to be one of
@@ -54,6 +57,7 @@ from __future__ import annotations
 import ast
 import collections
 import dataclasses
+import importlib.machinery
 import importlib.metadata
 import json
 import pathlib
@@ -69,6 +73,8 @@ import pytest
 _REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 _IMAGES = tuple(json.loads((_REPO_ROOT / '.github' / 'images.json').read_text('utf-8')))
 _LOCK = _REPO_ROOT / 'uv.lock'
+# What a file that is a module ends in, an extension module's most specific ending first.
+_MODULE_SUFFIXES = (*importlib.machinery.EXTENSION_SUFFIXES, *importlib.machinery.SOURCE_SUFFIXES)
 # The package `uv.lock` records the repo's dependency groups under.
 _PROJECT = 'themis'
 _PYPROJECT = _REPO_ROOT / 'pyproject.toml'
@@ -124,6 +130,13 @@ _PIP_FLAGS = frozenset({'--no-cache-dir', '--no-cache', '--no-deps', '--system',
 _PIP_VALUES = frozenset({'--index-url', '--extra-index-url', '--find-links', '--python', '--cache-dir', '--link-mode'})
 _REQUIREMENTS_FILE = frozenset({'-r', '--requirement'})
 _STDIN = frozenset({'/dev/stdin', '-'})
+# The distributions an image goes without by design, by its Dockerfile: a module the image ships imports from
+# them, on a path the image never runs.
+_LEFT_OUT_BY_DESIGN: Mapping[str, frozenset[str]] = {
+    # The worker's sheaf store is the sheaf service's client (`themis.clients.sheaf.store`), never a bucket's.
+    # `themis.sheaf.backends` defers the Cloud Storage backend's imports for a build without the storage client.
+    'themis/services/sandbox_worker/Dockerfile': frozenset({'google-cloud-storage', 'google-api-core'}),
+}
 # The site's sample registry's Python client. pyproject's `metamist_schema` group holds it for the
 # tests, which read the GraphQL schema it bundles; no Dockerfile installs it or what only it brings.
 _REGISTRY_CLIENT = 'metamist'
@@ -1087,7 +1100,10 @@ def _lock_installed(locked: _Locked, dockerfile: pathlib.Path, default_groups: f
 
 
 def _third_party_imports(root: pathlib.Path, chains: Mapping[str, tuple[str, ...]]) -> dict[str, tuple[str, ...]]:
-    """The top-level third-party modules the reached modules import, each with a chain that reaches the import."""
+    """The third-party names the reached modules import, each with a chain that reaches the import.
+
+    A name is dotted as the import writes it, so it may end in a symbol: `_provided` finds the module in it.
+    """
     imported: dict[str, tuple[str, ...]] = {}
     for module, chain in chains.items():
         for file in _source_files(root, module):
@@ -1095,8 +1111,96 @@ def _third_party_imports(root: pathlib.Path, chains: Mapping[str, tuple[str, ...
                 top = name.partition('.')[0]
                 if top in sys.stdlib_module_names or _is_first_party(root, top):
                     continue
-                imported.setdefault(top, chain)
+                imported.setdefault(name, chain)
     return imported
+
+
+def _module_name(file: str) -> str | None:
+    """The module a distribution's file is, by its dotted name, or None for a file that is no module."""
+    path = pathlib.PurePosixPath(file)
+    suffix = next((suffix for suffix in _MODULE_SUFFIXES if path.name.endswith(suffix)), None)
+    if suffix is None:
+        return None
+    parts = [*path.parts[:-1], path.name.removesuffix(suffix)]
+    if parts[-1] == '__init__':
+        parts.pop()
+    # A data directory's script or a path out of site-packages is on no import path.
+    if not parts or not all(part.isidentifier() for part in parts):
+        return None
+    return '.'.join(parts)
+
+
+def _module_providers(files: Mapping[str, Iterable[str]]) -> dict[str, frozenset[str]]:
+    """The distributions that hold each module, by the module's dotted name.
+
+    A namespace package has no file of its own, so it is no key here: `google` and `google.cloud` are held by
+    no distribution, and `google.cloud.storage` by the one that ships its `__init__.py`.
+
+    Args:
+        files: The files each distribution installs, relative to site-packages, by the distribution's name.
+    """
+    providers: dict[str, set[str]] = collections.defaultdict(set)
+    for distribution, installed in files.items():
+        for file in installed:
+            module = _module_name(file)
+            if module is not None:
+                providers[module].add(_distribution(distribution))
+    return {module: frozenset(held_by) for module, held_by in providers.items()}
+
+
+def _provided(name: str, providers: Mapping[str, frozenset[str]]) -> tuple[str, frozenset[str]] | None:
+    """The module an imported name reaches and the distributions that hold it.
+
+    The module is the deepest one the dotted name runs through: a `from x.y import z` reads `x.y.z` where `z`
+    is a module, and `x.y` where it is a symbol.
+
+    Returns:
+        The module and its distributions. For a name no distribution holds any part of, the name and no
+        distribution. None for a name that is a namespace package and nothing deeper: importing it installs
+        nothing, and what is imported from it is a name of its own.
+    """
+    parts = name.split('.')
+    for length in range(len(parts), 0, -1):
+        module = '.'.join(parts[:length])
+        if module in providers:
+            return module, providers[module]
+    if any(module.startswith(f'{name}.') for module in providers):
+        return None
+    return name, frozenset()
+
+
+def _uninstalled(
+    imports: Mapping[str, tuple[str, ...]],
+    providers: Mapping[str, frozenset[str]],
+    installed: set[str],
+    left_out: frozenset[str],
+) -> tuple[dict[str, tuple[str, ...]], set[str]]:
+    """The imported modules an image lacks, and the distributions it is passed over for lacking.
+
+    Args:
+        imports: The third-party names the image's modules import, each with a chain that reaches the import.
+        providers: The distributions that hold each module (`_module_providers`).
+        installed: The distributions the image installs.
+        left_out: The distributions the image goes without by design.
+
+    Returns:
+        Each module that no installed distribution holds and that is not held by left-out ones alone, with its
+        chain; and the left-out distributions that held a module the image imports.
+    """
+    absent: dict[str, tuple[str, ...]] = {}
+    passed_over: set[str] = set()
+    for name, chain in imports.items():
+        provided = _provided(name, providers)
+        if provided is None:
+            continue
+        module, held_by = provided
+        if held_by & installed:
+            continue
+        if held_by and held_by <= left_out:
+            passed_over |= held_by
+        else:
+            absent.setdefault(module, chain)
+    return absent, passed_over
 
 
 def _python_image(image: Mapping[str, str]) -> pathlib.Path:
@@ -1129,26 +1233,35 @@ def tracked_dockerfiles() -> list[str]:
     return names
 
 
+@pytest.fixture(scope='module')
+def module_providers() -> dict[str, frozenset[str]]:
+    """The distributions that hold each module the test environment installs, which is every group's."""
+    files = {}
+    for distribution in importlib.metadata.distributions():
+        name = distribution.metadata['Name']
+        assert distribution.files is not None, f'{name} records no files, so the modules it holds are unknown'
+        files[name] = [str(file) for file in distribution.files]
+    return _module_providers(files)
+
+
 @pytest.mark.parametrize('image', _IMAGES, ids=[image['name'] for image in _IMAGES])
 def test_every_third_party_module_a_shipped_module_imports_is_installed(
-    image: dict[str, str], default_groups: frozenset[str]
+    image: dict[str, str], default_groups: frozenset[str], module_providers: dict[str, frozenset[str]]
 ) -> None:
     """A module the entrypoint reaches imports only what some stage of its Dockerfile takes from the lock."""
     dockerfile = _python_image(image)
     installed = _lock_installed(_locked(_LOCK.read_text('utf-8'), _PROJECT), dockerfile, default_groups)
     assert installed, f'{image["file"]} installs nothing from the lock'
     chains = _reachable(_REPO_ROOT, _executed_module(_REPO_ROOT, _entrypoint_module(dockerfile), dockerfile))
-    # The test environment installs every group, so it knows which distributions provide a module.
-    providers = importlib.metadata.packages_distributions()
-    absent = {
-        name: chain
-        for name, chain in _third_party_imports(_REPO_ROOT, chains).items()
-        if not {_distribution(provider) for provider in providers.get(name, ())} & installed
-    }
+    left_out = _LEFT_OUT_BY_DESIGN.get(image['file'], frozenset())
+    assert not left_out & installed, f'{image["file"]} installs {sorted(left_out & installed)}, listed as left out'
+    imports = _third_party_imports(_REPO_ROOT, chains)
+    absent, passed_over = _uninstalled(imports, module_providers, installed, left_out)
     assert not absent, '\n'.join(
         f'{name} is provided by no distribution {image["file"]} installs\n  imported along {" -> ".join(chain)}'
         for name, chain in sorted(absent.items())
     )
+    assert passed_over == left_out, f'{image["file"]} imports nothing from {sorted(left_out - passed_over)}'
 
 
 def test_every_uv_and_pip_command_of_a_tracked_dockerfile_is_of_a_form_read_in_full(
@@ -1770,7 +1883,7 @@ def test_a_dockerfile_that_takes_a_group_the_lock_does_not_hold_raises(tmp_path:
         )
 
 
-def test_the_third_party_imports_are_the_top_level_names_that_are_neither_stdlib_nor_the_repo_s(
+def test_the_third_party_imports_are_the_names_that_are_neither_stdlib_nor_the_repo_s(
     tmp_path: pathlib.Path,
 ) -> None:
     _write(
@@ -1781,4 +1894,54 @@ def test_the_third_party_imports_are_the_top_level_names_that_are_neither_stdlib
         },
     )
     imports = _third_party_imports(tmp_path, _reachable(tmp_path, 'pkg.__main__'))
-    assert imports == {'grpc': ('pkg.__main__',), 'yaml': ('pkg.__main__', 'pkg.helper')}
+    assert imports == {
+        'grpc.aio': ('pkg.__main__',),
+        'yaml': ('pkg.__main__', 'pkg.helper'),
+        'yaml.safe_load': ('pkg.__main__', 'pkg.helper'),
+    }
+
+
+# Two distributions under one namespace package, as the Google clients are, and the other forms a module's file takes.
+_SYNTHETIC_FILES = {
+    'Shared-Auth': ['shared/auth/__init__.py', 'shared/auth/transport.py', 'shared_auth-1.0.dist-info/RECORD'],
+    'shared-cloud-store': ['shared/cloud/store/__init__.py', 'shared/cloud/store/blob.py', '../../bin/store'],
+    'single': ['single.py', 'single-1.0.data/scripts/run.py', '__pycache__/single.cpython-313.pyc'],
+    'compiled': [f'compiled/_speedups{importlib.machinery.EXTENSION_SUFFIXES[0]}', 'compiled/__init__.py'],
+}
+
+
+@pytest.mark.parametrize(
+    ('name', 'provided'),
+    [
+        pytest.param('shared.auth', ('shared.auth', {'shared-auth'}), id='a-package'),
+        pytest.param('shared.auth.transport.Request', ('shared.auth.transport', {'shared-auth'}), id='a-symbol'),
+        pytest.param('shared.cloud.store', ('shared.cloud.store', {'shared-cloud-store'}), id='under-the-namespace'),
+        pytest.param('shared.cloud.store.blob', ('shared.cloud.store.blob', {'shared-cloud-store'}), id='a-module'),
+        pytest.param('shared', None, id='the-namespace'),
+        pytest.param('shared.cloud', None, id='a-namespace-within-it'),
+        pytest.param('shared.cloud.tasks', ('shared.cloud.tasks', set()), id='a-sibling-nothing-holds'),
+        pytest.param('single', ('single', {'single'}), id='a-single-file'),
+        pytest.param('compiled._speedups', ('compiled._speedups', {'compiled'}), id='an-extension-module'),
+        pytest.param('run', ('run', set()), id='a-script-in-a-data-directory'),
+        pytest.param('nonesuch.module', ('nonesuch.module', set()), id='held-by-nothing'),
+    ],
+)
+def test_an_imported_name_is_provided_by_what_holds_the_deepest_module_it_reaches(
+    name: str, provided: tuple[str, set[str]] | None
+) -> None:
+    assert _provided(name, _module_providers(_SYNTHETIC_FILES)) == provided
+
+
+def test_a_module_under_a_shared_namespace_is_absent_though_another_distribution_of_it_is_installed() -> None:
+    providers = _module_providers(_SYNTHETIC_FILES)
+    imports = {'shared.auth': ('a',), 'shared.cloud': ('a',), 'shared.cloud.store': ('a', 'b')}
+    assert _uninstalled(imports, providers, {'shared-auth'}, frozenset()) == ({'shared.cloud.store': ('a', 'b')}, set())
+    assert _uninstalled(imports, providers, {'shared-auth', 'shared-cloud-store'}, frozenset()) == ({}, set())
+
+
+def test_a_distribution_left_out_by_design_is_passed_over_and_one_held_by_nothing_is_not() -> None:
+    providers = _module_providers(_SYNTHETIC_FILES)
+    imports = {'shared.cloud.store': ('a',), 'nonesuch': ('a',)}
+    left_out = frozenset({'shared-cloud-store', 'single'})
+    # `single` is left out and never imported, which the caller reads off what was passed over.
+    assert _uninstalled(imports, providers, set(), left_out) == ({'nonesuch': ('a',)}, {'shared-cloud-store'})

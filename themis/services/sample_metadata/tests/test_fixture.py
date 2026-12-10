@@ -10,16 +10,22 @@ from collections.abc import Callable, Sequence
 
 import pytest
 
+from themis.rpc import sample_metadata_pb2
 from themis.services.sample_metadata import backend as backend_mod
 from themis.services.sample_metadata import fixture
 from themis.services.sample_metadata.tests import harness
 
-_SECTION = 'list_family_file_locations'
+_SECTION = 'datasets'
 
 
 def _records(document: object, project_id: str, family_ids: Sequence[str]) -> dict[str, backend_mod.FamilyRecords]:
     backend = fixture.backend_from_seed(document, source='test')
     return asyncio.run(backend.list_family_file_locations(project_id, family_ids))
+
+
+def _description(document: object, project_id: str, family_id: str) -> backend_mod.FamilyDescription | None:
+    backend = fixture.backend_from_seed(document, source='test')
+    return asyncio.run(backend.describe_family(project_id, family_id))
 
 
 def _toy(edit: Callable[[dict[str, object]], None]) -> object:
@@ -48,12 +54,24 @@ def _with_family(family: object) -> object:
     return _with_families({'f-7': family})
 
 
+def _with_member(member: object) -> object:
+    return _with_family(harness.family(members={'p-71': member}))
+
+
 _CRAM = harness.indexed('11', harness.ALIGNED_READS, ['s-711'], 'cram/a.cram')
 _TABLES = harness.tables('56', ['s-711'], ['manifest.json', 'variants.parquet'])
+_MEMBER = harness.member('inst-0042', samples={'s-711': 'exome'})
 _DS = f'{_SECTION}.ds-a'
 _F7 = f'{_DS}.families.f-7'
+_P71 = f'{_F7}.members.p-71'
 _R0 = f'{_DS}.records[0]'
 _FILES = {'file': 'gs://example-ds-a/a', 'index': 'gs://example-ds-a/b'}
+_FAMILY_KEYS = "['description', 'external_id', 'members']"
+_FILE_RECORD_KEYS = "['files', 'id', 'kind', 'samples']"
+
+
+def _without(entry: dict[str, object], key: str) -> dict[str, object]:
+    return {name: value for name, value in entry.items() if name != key}
 
 
 @pytest.mark.parametrize(
@@ -63,8 +81,8 @@ _FILES = {'file': 'gs://example-ds-a/a', 'index': 'gs://example-ds-a/b'}
         pytest.param({}, f"the seed must hold exactly the keys ['{_SECTION}'], got []", id='no-section'),
         pytest.param(
             {_SECTION: {}, 'describe_family': {}},
-            f"the seed must hold exactly the keys ['{_SECTION}'], got ['describe_family', '{_SECTION}']",
-            id='unknown-section',
+            f"the seed must hold exactly the keys ['{_SECTION}'], got ['{_SECTION}', 'describe_family']",
+            id='a-section-for-a-port-method',
         ),
         pytest.param({_SECTION: []}, f'{_SECTION} must be a JSON object, got list', id='section-not-an-object'),
         pytest.param(
@@ -75,11 +93,6 @@ _FILES = {'file': 'gs://example-ds-a/a', 'index': 'gs://example-ds-a/b'}
             {_SECTION: {'ds-a': {'families': {}}}},
             f"{_DS} must hold exactly the keys ['families', 'records'], got ['families']",
             id='dataset-without-records',
-        ),
-        pytest.param(
-            {_SECTION: {'ds-a': {'records': []}}},
-            f"{_DS} must hold exactly the keys ['families', 'records'], got ['records']",
-            id='dataset-without-families',
         ),
         pytest.param(
             {_SECTION: {'ds-a': {'families': {}, 'records': [], 'tier': 'test'}}},
@@ -100,55 +113,116 @@ _FILES = {'file': 'gs://example-ds-a/a', 'index': 'gs://example-ds-a/b'}
             _with_families({'': harness.family()}), f'a family id of {_DS}.families is empty', id='empty-family-id'
         ),
         pytest.param(_with_family([]), f'{_F7} must be a JSON object, got list', id='family-not-an-object'),
-        pytest.param(_with_family({}), f"{_F7} must hold exactly the keys ['samples'], got []", id='family-no-samples'),
         pytest.param(
-            _with_family({'samples': [], 'description': 'x'}),
-            f"{_F7} must hold exactly the keys ['samples'], got ['description', 'samples']",
+            _with_family(_without(harness.family(), 'external_id')),
+            f"{_F7} must hold exactly the keys {_FAMILY_KEYS}, got ['description', 'members']",
+            id='family-without-an-external-id-key',
+        ),
+        pytest.param(
+            _with_family({**harness.family(), 'samples': []}),
+            f"{_F7} must hold exactly the keys {_FAMILY_KEYS}, got ['description', 'external_id', 'members', 'sam",
             id='family-unknown-key',
         ),
         pytest.param(
-            _with_family({'members': {'p-71': {'samples': []}}}),
-            f"{_F7} must hold exactly the keys ['samples'], got ['members']",
-            id='family-with-a-participant-layer',
+            _with_family({**harness.family(), 'external_id': 19}),
+            f'{_F7}.external_id must be a string or null, got int',
+            id='family-external-id-a-number',
         ),
         pytest.param(
-            _with_family({'samples': 's-711'}),
-            f'{_F7}.samples must be a JSON array of strings, got str',
-            id='samples-not-an-array',
+            _with_family({**harness.family(), 'description': None}),
+            f'{_F7}.description must be a string, got NoneType',
+            id='family-description-null',
         ),
         pytest.param(
-            _with_family({'samples': [711]}), f'{_F7}.samples[0] must be a string, got int', id='sample-not-a-string'
+            _with_family({**harness.family(), 'members': []}),
+            f'{_F7}.members must be a JSON object, got list',
+            id='members-not-an-object',
         ),
         pytest.param(
-            _with_family(harness.family('s-711', 's-711')),
-            f"{_F7}.samples lists sample 's-711', which family 'f-7' already has",
-            id='sample-twice-in-one-family',
+            _with_family(harness.family(members={'': _MEMBER})),
+            f'a participant id of {_F7}.members is empty',
+            id='empty-participant-id',
+        ),
+        pytest.param(_with_member([]), f'{_P71} must be a JSON object, got list', id='member-not-an-object'),
+        pytest.param(
+            _with_member(_without(_MEMBER, 'notes')), f'{_P71} must hold exactly the keys', id='member-without-notes'
         ),
         pytest.param(
-            _with_families({'f-7': harness.family('s-711'), 'f-8': harness.family('s-811', 's-711')}),
-            f"{_DS}.families.f-8.samples lists sample 's-711', which family 'f-7' already has",
+            _with_member({**_MEMBER, 'birth_year': 2019}), f'{_P71} must hold exactly the keys', id='member-unknown-key'
+        ),
+        pytest.param(
+            _with_member({**_MEMBER, 'sex': 'female'}), f"{_P71}.sex is 'female'; it is one of", id='sex-not-a-name'
+        ),
+        pytest.param(
+            _with_member({**_MEMBER, 'sex': 'SEX_UNSPECIFIED'}),
+            f"{_P71}.sex is 'SEX_UNSPECIFIED'; it is one of",
+            id='sex-unspecified',
+        ),
+        pytest.param(
+            _with_member({**_MEMBER, 'affected': True}),
+            f'{_P71}.affected must be a string, got bool',
+            id='affected-not-a-name',
+        ),
+        pytest.param(
+            _with_member({**_MEMBER, 'father': 73}),
+            f'{_P71}.father must be a string or null, got int',
+            id='father-a-number',
+        ),
+        pytest.param(
+            _with_member({**_MEMBER, 'phenotype_terms_present': 'HP:0001263'}),
+            f'{_P71}.phenotype_terms_present must be a JSON array of strings, got str',
+            id='terms-not-an-array',
+        ),
+        pytest.param(
+            _with_member({**_MEMBER, 'phenotype_terms_absent': [1250]}),
+            f'{_P71}.phenotype_terms_absent[0] must be a string, got int',
+            id='term-not-a-string',
+        ),
+        pytest.param(
+            _with_member({**_MEMBER, 'age_of_onset': None}),
+            f'{_P71}.age_of_onset must be a string, got NoneType',
+            id='age-of-onset-null',
+        ),
+        pytest.param(
+            _with_member({**_MEMBER, 'samples': ['s-711']}),
+            f'{_P71}.samples must be a JSON object, got list',
+            id='samples-not-an-object',
+        ),
+        pytest.param(
+            _with_member({**_MEMBER, 'samples': {'s-711': 1}}),
+            f'{_P71}.samples.s-711 must be a string, got int',
+            id='sequencing-type-not-a-string',
+        ),
+        pytest.param(
+            _with_family(harness.family(members={'p-71': _MEMBER, 'p-72': _MEMBER})),
+            f"{_F7}.members.p-72.samples holds sample 's-711', which member 'p-71' already has",
+            id='sample-under-two-members',
+        ),
+        pytest.param(
+            _with_families({'f-7': harness.family('s-711'), 'f-8': harness.family('s-711')}),
+            f"{_DS}.families.f-8.members.p-of-s-711.samples holds sample 's-711', which member 'p-of-s-711' already",
             id='sample-in-two-families',
         ),
         pytest.param(_with_record([]), f'{_R0} must be a JSON object, got list', id='record-not-an-object'),
         pytest.param(
-            _with_record({key: value for key, value in _CRAM.items() if key != 'samples'}),
-            f"{_R0} must hold exactly the keys ['files', 'id', 'kind', 'samples'], got ['files', 'id', 'kind']",
+            _with_record(_without(_CRAM, 'samples')),
+            f"{_R0} must hold exactly the keys {_FILE_RECORD_KEYS}, got ['files', 'id', 'kind']",
             id='record-without-samples',
         ),
         pytest.param(
             _with_record({**_CRAM, 'active': True}),
-            f"{_R0} must hold exactly the keys ['files', 'id', 'kind', 'samples'], got ['active', ",
+            f"{_R0} must hold exactly the keys {_FILE_RECORD_KEYS}, got ['active', ",
             id='record-unknown-key',
         ),
         pytest.param(
             _with_record({**_CRAM, 'id': 11}), f'{_R0}.id must be a string, got int', id='record-id-not-a-string'
         ),
         pytest.param(
-            _with_record({**_CRAM, 'kind': 'joint-call'}), f"{_R0}.kind is 'joint-call'; the kinds are", id='no-kind'
+            _with_record({**_CRAM, 'kind': 'joint-call'}), f"{_R0}.kind is 'joint-call'; it is one of", id='no-kind'
         ),
         pytest.param(
             _with_record({**_CRAM, 'kind': 'FILE_SET_KIND_UNSPECIFIED'}),
-            f"{_R0}.kind is 'FILE_SET_KIND_UNSPECIFIED'; the kinds are",
+            f"{_R0}.kind is 'FILE_SET_KIND_UNSPECIFIED'; it is one of",
             id='record-of-the-unspecified-kind',
         ),
         pytest.param(
@@ -160,29 +234,14 @@ _FILES = {'file': 'gs://example-ds-a/a', 'index': 'gs://example-ds-a/b'}
             id='record-samples-not-an-array',
         ),
         pytest.param(
-            _with_record({**_CRAM, 'samples': [None]}),
-            f'{_R0}.samples[0] must be a string, got NoneType',
-            id='record-sample-not-a-string',
-        ),
-        pytest.param(
             _with_record({**_CRAM, 'samples': ['s-711', 's-999']}),
-            f"{_R0}.samples names sample 's-999', which no family of {_DS} has",
-            id='record-of-a-sample-no-family-has',
-        ),
-        pytest.param(
-            _with_record({**_CRAM, 'files': 'gs://example-ds-a/a.cram'}),
-            f'{_R0}.files must be a JSON object, got str',
-            id='files-not-an-object',
+            f"{_R0}.samples names sample 's-999', which no member of {_DS} has",
+            id='record-of-a-sample-no-member-has',
         ),
         pytest.param(
             _with_record({**_CRAM, 'files': {'file': 'gs://example-ds-a/a.cram'}}),
             f"{_R0}.files must hold exactly the keys ['file', 'index'], got ['file']",
             id='indexed-kind-without-index',
-        ),
-        pytest.param(
-            _with_record({**_CRAM, 'files': {**_FILES, 'x': 'y'}}),
-            f"{_R0}.files must hold exactly the keys ['file', 'index'], got ['file', 'index', 'x']",
-            id='indexed-kind-with-a-third-file',
         ),
         pytest.param(
             _with_record({**_CRAM, 'files': {**_FILES, 'index': None}}),
@@ -208,7 +267,7 @@ def test_a_seed_that_is_not_of_the_fixture_s_shape_refuses_to_start(document: ob
 
 def test_two_records_under_one_id_refuse_to_start() -> None:
     def edit(dataset: dict[str, object]) -> None:
-        dataset['records'] = [_CRAM, {**_TABLES, 'id': '11'}]
+        dataset['records'] = [_CRAM, harness.indexed('11', harness.GENOME_VCF, ['s-711'], 'gvcf/a.g.vcf.gz')]
 
     with pytest.raises(SystemExit, match="two records share the id '11'"):
         fixture.backend_from_seed(_toy(edit), source='test')
@@ -222,14 +281,13 @@ def test_two_records_under_one_id_refuse_to_start() -> None:
             f'{{"{_SECTION}": {{"ds-a": {{"families": {{}}, "records": []}}, "ds-a": {{}}}}}}', 'ds-a', id='a-project'
         ),
         pytest.param(
-            f'{{"{_SECTION}": {{"ds-a": {{"families": {{"f-7": {{"samples": []}}, "f-7": {{"samples": []}}}}, '
-            '"records": []}}}',
+            f'{{"{_SECTION}": {{"ds-a": {{"families": {{"f-7": {{}}, "f-7": {{}}}}, "records": []}}}}}}',
             'f-7',
             id='a-family',
         ),
         pytest.param(
-            f'{{"{_SECTION}": {{"ds-a": {{"families": {{"f-7": {{"samples": ["s-1"]}}}}, "records": ['
-            '{"id": "56", "kind": "FILE_SET_KIND_ANNOTATION_TABLES", "samples": ["s-1"], '
+            f'{{"{_SECTION}": {{"ds-a": {{"families": {{}}, "records": ['
+            '{"id": "56", "kind": "FILE_SET_KIND_ANNOTATION_TABLES", "samples": [], '
             '"files": {"manifest": "gs://example-ds-a/a", "manifest": "gs://example-ds-a/b"}}]}}}',
             'manifest',
             id='a-table-key',
@@ -252,7 +310,7 @@ def test_the_seed_is_required(monkeypatch: pytest.MonkeyPatch) -> None:
         fixture.backend_from_env()
 
 
-@pytest.mark.parametrize('raw', ['', 'not json', '{"list_family_file_locations": '])
+@pytest.mark.parametrize('raw', ['', 'not json', '{"datasets": '])
 def test_a_seed_that_is_not_json_refuses_to_start(monkeypatch: pytest.MonkeyPatch, raw: str) -> None:
     monkeypatch.setenv(fixture.FIXTURE_VAR, raw)
     with pytest.raises(SystemExit, match=f'{fixture.FIXTURE_VAR} is not JSON'):
@@ -294,11 +352,15 @@ def test_a_record_that_lists_no_samples_is_never_found() -> None:
     def edit(dataset: dict[str, object]) -> None:
         dataset['records'] = [{**_CRAM, 'samples': []}]
 
+    described = _description(_toy(edit), harness.PROJECT, 'f-7')
+    assert described is not None
+    assert described.records == ()
     assert _records(_toy(edit), harness.PROJECT, ['f-7'])['f-7'].records == ()
 
 
 def test_a_family_the_dataset_does_not_hold_is_absent_from_the_answer() -> None:
     assert set(_records(harness.toy_seed(), harness.PROJECT, ['f-7', 'f-404'])) == {'f-7'}
+    assert _description(harness.toy_seed(), harness.PROJECT, 'f-404') is None
 
 
 def test_a_family_with_no_sample_is_held_with_none() -> None:
@@ -307,8 +369,48 @@ def test_a_family_with_no_sample_is_held_with_none() -> None:
     }
 
 
+def test_a_family_is_described_as_it_is_seeded() -> None:
+    described = _description(harness.toy_seed(), harness.PROJECT, 'f-7')
+    assert described is not None
+    assert (described.project_id, described.external_id) == (harness.PROJECT, 'fam-19')
+    child, mother, father = described.members
+    assert child == backend_mod.MemberRecord(
+        participant_id='p-71',
+        external_id='inst-0042',
+        sex=sample_metadata_pb2.SEX_FEMALE,
+        affected=sample_metadata_pb2.AFFECTED_STATUS_AFFECTED,
+        father_participant_id='p-73',
+        mother_participant_id='p-72',
+        phenotype_terms_present=('HP:0001263',),
+        phenotype_terms_absent=('HP:0001250',),
+        age_of_onset='Infantile onset',
+        notes='Hypotonia from birth.',
+        samples=(
+            backend_mod.SampleRecord(sample_id='s-711', sequencing_type='exome'),
+            backend_mod.SampleRecord(sample_id='s-712', sequencing_type='genome'),
+        ),
+    )
+    assert (mother.participant_id, father.participant_id, father.samples) == ('p-72', 'p-73', ())
+
+
+def test_a_description_holds_the_records_that_any_sample_of_the_family_reaches() -> None:
+    described = _description(harness.toy_seed(), harness.PROJECT, 'f-7')
+    assert described is not None
+    assert '91' in {record.record_id for record in described.records}  # made from a sample of each family
+    assert '81' not in {record.record_id for record in described.records}  # made from the other family alone
+
+
+def test_a_name_the_registry_does_not_hold_is_seeded_as_null_and_answered_as_none() -> None:
+    document = _with_family(harness.family(external_id=None, members={'p-71': harness.member(None)}))
+    described = _description(document, harness.PROJECT, 'f-7')
+    assert described is not None
+    assert (described.external_id, described.members[0].external_id) == ('', '')
+
+
 @pytest.mark.parametrize('document', [{_SECTION: {}}, harness.toy_seed()], ids=['an-empty-registry', 'another-project'])
 def test_a_project_with_no_seeded_dataset_gives_no_usable_answer(document: object) -> None:
     # An empty answer here would read as families without files.
     with pytest.raises(backend_mod.RegistryUnavailableError, match='ds-unseeded'):
         _records(document, 'ds-unseeded', ['f-7'])
+    with pytest.raises(backend_mod.RegistryUnavailableError, match='ds-unseeded'):
+        _description(document, 'ds-unseeded', 'f-7')

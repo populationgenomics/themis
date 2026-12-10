@@ -7,6 +7,7 @@ import contextlib
 import json
 import logging
 import os
+import pathlib
 import re
 import signal
 from collections.abc import Callable, Iterator
@@ -14,6 +15,7 @@ from collections.abc import Callable, Iterator
 import google.auth.exceptions
 import pytest
 
+from themis.family_data import phenotype_terms
 from themis.rpc import auth_pb2
 from themis.services import sample_metadata as sample_metadata_service
 from themis.services.sample_metadata import __main__ as main_mod
@@ -30,7 +32,7 @@ _SETTLE_SECONDS = 10.0
 # A step's line of the start-up clock, of which the step's name is kept.
 _STEP = re.compile(r'startup: (.+) took [0-9.]+ s \([0-9.]+ s since the entry point\)')
 # The steps every start logs, in the order it takes them. The last is logged once the server accepts calls.
-_STEPS_OF_A_START = ['authorizer and backend built', 'tracing installed', 'server started']
+_STEPS_OF_A_START = ['authorizer and backend built', 'tracing installed', 'term table read', 'server started']
 _LAST_STEP = _STEPS_OF_A_START[-1]
 _METAMIST_VARS = {
     metamist.URL_VAR: 'https://site.example.org',
@@ -273,12 +275,22 @@ def test_the_metamist_backend_requires_a_sample_ratio(monkeypatch: pytest.Monkey
 
 
 @pytest.fixture
-def fixture_service(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> pytest.LogCaptureFixture:
+def fixture_service(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> pytest.LogCaptureFixture:
     """The environment of a service on the fixture backend, on a port of the system's choosing.
 
     Returns:
         The log, which holds the start-up clock's lines.
     """
+    table = tmp_path / phenotype_terms.FILE_NAME
+    table.write_bytes(
+        phenotype_terms.encode(
+            phenotype_terms.Table(
+                release=harness.RELEASE, terms={'HP:0001263': phenotype_terms.Term(label='a label')}, merged_into={}
+            )
+        )
+    )
     for name, value in {
         'THEMIS_AUTHORIZER_BACKEND': 'fixture',
         'THEMIS_GCP_PROJECT': 'x',
@@ -286,6 +298,7 @@ def fixture_service(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFi
         'THEMIS_SAMPLE_METADATA_FIXTURE_CALLERS': '{}',
         _BACKEND_VAR: 'fixture',
         fixture.FIXTURE_VAR: json.dumps(harness.toy_seed()),
+        main_mod.FIXTURE_PHENOTYPE_TERMS_VAR: str(table),
         'PORT': '0',
     }.items():
         monkeypatch.setenv(name, value)

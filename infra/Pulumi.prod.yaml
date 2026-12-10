@@ -47,6 +47,7 @@ config:
   themis:anthropicAgentId: agent_019nEq7seUCyXNYMZx1CJSCZ
   themis:anthropicSkillIds:
     classifying-sequence-variants: skill_01CY8hPcGoch6Ji42WeWSnZp
+    diagnosing-family-cases: skill_01DSjPQPqVCLp5k8Ef2cG9Az
   themis:anthropicFederationRuleId: fdrl_016aq62XA92FhCzC83ZQKn74
   themis:anthropicServiceAccountId: svac_01PZt4ebM139BEgC6siJ3SdR
   themis:anthropicWorkspaceId: wrkspc_01AXDCXV8JPE3m5J3KnEeFGh
@@ -73,4 +74,4 @@ config:
   themis:slackBotToken:
     secure: v1:nY3/SWczWXn0FDRl:vFXA0feurOOprYybHoAS3tD/1Yf/gMoKsbIDWS8OSFn3QL+gsIlMh/GGhs8MFAqiwy0zzOhRTo+tCtzsgClFf1ZdU2QMqR4ATVg=
   themis:anthropicAgentModelId:
-    secure: v1:p0LRsF0Rwdx0ahKa:TYLd1TSYkGlKeIrjIijnbkYz+NyIjV/FNYZcBt6V0Q==
+    secure: v1:I0sfJH8u9G60aS3v:/ITXO+MNS0JZMWN6pDsAek9khX3fqMxDcBPofwNKB9k=

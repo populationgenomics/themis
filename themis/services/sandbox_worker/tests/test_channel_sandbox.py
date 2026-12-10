@@ -31,6 +31,7 @@ from themis.services.sandbox_worker import (
     launch_tracing,
     tool_tracing,
 )
+from themis.services.sandbox_worker.guest import sql
 from themis.services.sandbox_worker.tests import local_launch, served_files
 
 _WAIT_S = 10  # a launch that was not served, or a span that was not recorded, fails a test and never hangs the suite
@@ -97,6 +98,8 @@ def _file_request_keys(span: sdk_trace.ReadableSpan) -> list[str]:
 def test_the_forward_is_of_the_port_the_guest_reads_at_and_postern_takes_it(tmp_path: pathlib.Path) -> None:
     target = channel_sandbox.port_forward(tmp_path / 'control.sock')
     assert target == forward.PortForward(file_channel.GUEST_PORT, tmp_path / 'control.sock')
+    # The guest's helper states the port for itself, since no guest module imports the worker's.
+    assert sql.FILES_PORT == file_channel.GUEST_PORT
     # A sandbox refuses a forward it cannot use when it is built.
     postern.Sandbox(postern.SandboxProfile(workspace=tmp_path / 'workspace'), forwards=[target]).close()
 

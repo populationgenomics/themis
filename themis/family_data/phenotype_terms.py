@@ -124,8 +124,13 @@ class Table:
         return None if merged_into is None else self.terms[merged_into]
 
 
+def is_term_id(term_id: str) -> bool:
+    """Whether `term_id` is a term id of the contract's form, in a table or as a registry records one."""
+    return len(term_id) <= MAX_TERM_ID_CHARACTERS and _TERM_ID.fullmatch(term_id) is not None
+
+
 def _require_term_id(term_id: str) -> None:
-    if len(term_id) > MAX_TERM_ID_CHARACTERS or _TERM_ID.fullmatch(term_id) is None:
+    if not is_term_id(term_id):
         raise TableError(
             f'{term_id!r} is no term id: a prefix that starts with a letter, a colon and a local id, each of '
             f'[A-Za-z0-9_], at most {MAX_TERM_ID_CHARACTERS} characters in all'

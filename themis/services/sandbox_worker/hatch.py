@@ -13,7 +13,7 @@ from collections.abc import Callable, Iterator
 from typing import NoReturn, override
 
 import grpc
-from google.protobuf import message
+from google.protobuf import empty_pb2, message
 from postern import grpc as postern_grpc
 
 from themis.clients.auth import claim as claim_mod
@@ -33,6 +33,8 @@ from themis.rpc import (
     literature_pb2_grpc,
     mavedb_pb2,
     mavedb_pb2_grpc,
+    sample_metadata_pb2,
+    sample_metadata_pb2_grpc,
     sandbox_options_pb2,
     splice_pb2,
     splice_pb2_grpc,
@@ -43,12 +45,15 @@ from themis.rpc import (
     vep_pb2,
     vep_pb2_grpc,
 )
-from themis.services.sandbox_worker import _generated
+from themis.services.sandbox_worker import _generated, session_files
 
 # `time_remaining()` reports an absent caller deadline as the remainder of an int64-nanosecond one rather than as
 # an absence, so the bound has to be a cap and not a fallback. Held under `tool.COMMAND_TIMEOUT_S`
-# (sandbox-rpc-exposure.md, "Forwarder model").
-_FORWARD_CEILING_S = 90.0
+# (sandbox-rpc-exposure.md, "Forwarder model"). The deadline of the worker's own call to the sample metadata
+# service, which is above a cold start plus the registry's request timeout: below that sum the hatch cuts off no
+# call whose own deadline allows it. A call that names no deadline carries the guest's default
+# (`DEFAULT_TIMEOUT_S` in `guest/channel.py`), which is the shorter of the two and ends such a call first.
+_FORWARD_CEILING_S = session_files.LIST_TIMEOUT_S
 
 # Bounds the hatch's serving threads, and with them how many forwarded calls one guest can hold open at once.
 _HATCH_WORKERS = 8
@@ -155,6 +160,50 @@ class HelloForwarder(_Forwarder[hello_pb2_grpc.HelloStub], hello_pb2_grpc.HelloS
     @override
     def SayHello(self, request: hello_pb2.SayHelloRequest, context: grpc.ServicerContext) -> hello_pb2.SayHelloResponse:
         return _forward(self._stub.SayHello, request, self._metadata, context)
+
+
+class SampleMetadataForwarder(
+    _Forwarder[sample_metadata_pb2_grpc.SampleMetadataStub], sample_metadata_pb2_grpc.SampleMetadataServicer
+):
+    """Forward the guest's sample metadata calls to the sample metadata service, as the agent in its session.
+
+    The allowlist admits `DescribeFamily` alone. Every other rpc is forwarded like any rpc of the service, and
+    the service refuses it for the agent: `ListFamilyFileLocations` admits only the worker's own calls, and
+    `ListProjectFamilies`, `DescribeProjectFamily` and `ResolveProjectSampleReads` only the web tier's.
+    """
+
+    def __init__(self, channel: grpc.Channel, *, session_token: str) -> None:
+        super().__init__(sample_metadata_pb2_grpc.SampleMetadataStub, channel, session_token=session_token)
+
+    @override
+    def DescribeFamily(
+        self, request: sample_metadata_pb2.DescribeFamilyRequest, context: grpc.ServicerContext
+    ) -> sample_metadata_pb2.DescribeFamilyResponse:
+        return _forward(self._stub.DescribeFamily, request, self._metadata, context)
+
+    @override
+    def ListFamilyFileLocations(
+        self, request: empty_pb2.Empty, context: grpc.ServicerContext
+    ) -> sample_metadata_pb2.ListFamilyFileLocationsResponse:
+        return _forward(self._stub.ListFamilyFileLocations, request, self._metadata, context)
+
+    @override
+    def ListProjectFamilies(
+        self, request: sample_metadata_pb2.ListProjectFamiliesRequest, context: grpc.ServicerContext
+    ) -> sample_metadata_pb2.ListProjectFamiliesResponse:
+        return _forward(self._stub.ListProjectFamilies, request, self._metadata, context)
+
+    @override
+    def DescribeProjectFamily(
+        self, request: sample_metadata_pb2.DescribeProjectFamilyRequest, context: grpc.ServicerContext
+    ) -> sample_metadata_pb2.DescribeProjectFamilyResponse:
+        return _forward(self._stub.DescribeProjectFamily, request, self._metadata, context)
+
+    @override
+    def ResolveProjectSampleReads(
+        self, request: sample_metadata_pb2.ResolveProjectSampleReadsRequest, context: grpc.ServicerContext
+    ) -> sample_metadata_pb2.ResolveProjectSampleReadsResponse:
+        return _forward(self._stub.ResolveProjectSampleReads, request, self._metadata, context)
 
 
 class VariantForwarder(_Forwarder[variant_pb2_grpc.VariantStub], variant_pb2_grpc.VariantServicer):
@@ -369,13 +418,14 @@ def build_hatch(
     *,
     hello_channel: grpc.Channel,
     evidence_channel: grpc.Channel,
+    sample_metadata_channel: grpc.Channel,
     session_token: str,
     socket_path: str | os.PathLike[str] | None = None,
 ) -> postern_grpc.GrpcHatch:
-    """A hatch exposing the allowlisted hello and evidence methods, forwarded with the session token injected.
+    """A hatch exposing the allowlisted methods of each service, forwarded with the session token injected.
 
     Every evidence forwarder dials ``evidence_channel``: the evidence interfaces are one deployment serving
-    one gRPC service each. Both channels are keyword-only — they are the same type, and transposing them
+    one gRPC service each. The channels are keyword-only — they are the same type, and transposing them
     leaves every rpc dialling the wrong deployment. ``socket_path`` is where the host-side socket is bound;
     left unset, postern picks a private temp dir of its own.
     """
@@ -383,6 +433,10 @@ def build_hatch(
     hatch.add_servicer(
         hello_pb2_grpc.add_HelloServicer_to_server,
         HelloForwarder(hello_channel, session_token=session_token),
+    )
+    hatch.add_servicer(
+        sample_metadata_pb2_grpc.add_SampleMetadataServicer_to_server,
+        SampleMetadataForwarder(sample_metadata_channel, session_token=session_token),
     )
     hatch.add_servicer(
         variant_pb2_grpc.add_VariantServicer_to_server,

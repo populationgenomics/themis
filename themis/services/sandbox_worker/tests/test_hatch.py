@@ -30,13 +30,18 @@ from themis.rpc import (
     literature_pb2,
     literature_pb2_grpc,
     mavedb_pb2,
+    sample_metadata_pb2,
+    sample_metadata_pb2_grpc,
     sandbox_options_pb2,
     splice_pb2,
     transcript_pb2,
     variant_pb2,
     vep_pb2,
 )
-from themis.services.sandbox_worker import hatch, tool
+from themis.services.sample_metadata import fixture, metamist
+from themis.services.sample_metadata.tests import harness
+from themis.services.sandbox_worker import hatch, session_files, tool
+from themis.services.sandbox_worker.tests import dataset_fakes
 
 _TOKEN = 'TOK'
 
@@ -65,6 +70,11 @@ def _declared_methods(file_descriptor: protobuf_descriptor.FileDescriptor, servi
 # reached over no hatch method.
 _REACHABLE_SERVICES: list[tuple[protobuf_descriptor.FileDescriptor, str, _ForwarderClass]] = [
     (hello_pb2.DESCRIPTOR, 'themis.rpc.hello.Hello', hatch.HelloForwarder),
+    (
+        sample_metadata_pb2.DESCRIPTOR,
+        'themis.rpc.sample_metadata.SampleMetadata',
+        hatch.SampleMetadataForwarder,
+    ),
     (variant_pb2.DESCRIPTOR, 'themis.rpc.variant.Variant', hatch.VariantForwarder),
     (vep_pb2.DESCRIPTOR, 'themis.rpc.vep.Vep', hatch.VepForwarder),
     (gnomad_pb2.DESCRIPTOR, 'themis.rpc.gnomad.Gnomad', hatch.GnomadForwarder),
@@ -111,6 +121,23 @@ def test_allowlist_reaches_nothing_beyond_the_reachable_services() -> None:
     assert hatch.GUEST_METHODS, 'the allowlist is empty — the check would be vacuous'
     assert reachable >= hatch.GUEST_METHODS
     assert not any(method.startswith('/themis.rpc.sheaf.') for method in hatch.GUEST_METHODS)
+
+
+def test_the_allowlist_is_the_rpcs_the_contracts_mark_for_the_agent() -> None:
+    """A forwarder passes on every rpc of its service, so the allowlist alone keeps a worker's rpc from the guest.
+
+    The allowlist is generated from the mark. Read against the stubs' descriptors, an entry added by hand, or one
+    the generator lost, is a difference here.
+    """
+    # grpcio-tools types the extension as a bare FieldDescriptor, not the handle Extensions[] expects.
+    admits_caller = sandbox_options_pb2.admits_caller
+    marked = frozenset(
+        f'/{_service(fd, name).full_name}/{method.name}'
+        for fd, name, _ in _REACHABLE_SERVICES
+        for method in _service(fd, name).methods
+        if sandbox_options_pb2.CALLER_AGENT in method.GetOptions().Extensions[admits_caller]  # pyright: ignore[reportArgumentType]
+    )
+    assert marked == hatch.GUEST_METHODS
 
 
 class _RecordingCall:
@@ -390,24 +417,39 @@ def _dial(guest: grpc.Channel, method: str) -> None:
 
 
 def test_build_hatch_hands_each_forwarder_the_channel_for_its_deployment() -> None:
-    """Both channels are `grpc.Channel`, so swapping them is not a type error — and the stubs bind at construction.
+    """The channels are all `grpc.Channel`, so swapping them is not a type error — and the stubs bind at construction.
 
-    hello is its own deployment; the ten evidence interfaces share one, so the split is the whole of the routing.
+    hello and sample metadata are each a deployment of their own; the ten evidence interfaces share one, so the
+    split is the whole of the routing.
     """
-    hello_channel, evidence_channel = _RecordingChannel(), _RecordingChannel()
+    hello_channel, evidence_channel, sample_metadata_channel = (
+        _RecordingChannel(),
+        _RecordingChannel(),
+        _RecordingChannel(),
+    )
     hatch.build_hatch(
         hello_channel=cast('grpc.Channel', hello_channel),
         evidence_channel=cast('grpc.Channel', evidence_channel),
+        sample_metadata_channel=cast('grpc.Channel', sample_metadata_channel),
         session_token=_TOKEN,
     ).close()
     hello_methods = {method for method in hatch.GUEST_METHODS if _service_of(method) == 'themis.rpc.hello.Hello'}
-    evidence_methods = hatch.GUEST_METHODS - hello_methods
+    sample_metadata_methods = {
+        method for method in hatch.GUEST_METHODS if _service_of(method) == 'themis.rpc.sample_metadata.SampleMetadata'
+    }
+    evidence_methods = hatch.GUEST_METHODS - hello_methods - sample_metadata_methods
     assert hello_methods, 'no hello method is allowlisted — the split would pass vacuously'
+    assert sample_metadata_methods, 'no sample metadata method is allowlisted — the split would pass vacuously'
     assert evidence_methods, 'no evidence method is allowlisted — the split would pass vacuously'
-    assert hello_channel.methods >= hello_methods
-    assert not hello_methods & evidence_channel.methods
-    assert evidence_channel.methods >= evidence_methods
-    assert not evidence_methods & hello_channel.methods
+    channels = (
+        (hello_channel, hello_methods),
+        (sample_metadata_channel, sample_metadata_methods),
+        (evidence_channel, evidence_methods),
+    )
+    for channel, methods in channels:
+        assert channel.methods >= methods
+        for other, _ in channels:
+            assert other is channel or not methods & other.methods
 
 
 def test_build_hatch_serves_every_allowlisted_method() -> None:
@@ -420,7 +462,12 @@ def test_build_hatch_serves_every_allowlisted_method() -> None:
     so the forward leg's real diagnostic is checked here rather than only against a hand-built one.
     """
     unreachable = grpc.insecure_channel('127.0.0.1:1')
-    hatch_server = hatch.build_hatch(hello_channel=unreachable, evidence_channel=unreachable, session_token=_TOKEN)
+    hatch_server = hatch.build_hatch(
+        hello_channel=unreachable,
+        evidence_channel=unreachable,
+        sample_metadata_channel=unreachable,
+        session_token=_TOKEN,
+    )
     hatch_server.start()
     try:
         with grpc.insecure_channel(f'unix:{hatch_server.socket_path}') as guest:
@@ -450,7 +497,12 @@ def test_the_hatch_refuses_every_declared_method_the_allowlist_omits() -> None:
     omitted = sorted(declared - hatch.GUEST_METHODS)
     assert omitted, 'every declared rpc is allowlisted — the check would be vacuous'
     unreachable = grpc.insecure_channel('127.0.0.1:1')
-    hatch_server = hatch.build_hatch(hello_channel=unreachable, evidence_channel=unreachable, session_token=_TOKEN)
+    hatch_server = hatch.build_hatch(
+        hello_channel=unreachable,
+        evidence_channel=unreachable,
+        sample_metadata_channel=unreachable,
+        session_token=_TOKEN,
+    )
     hatch_server.start()
     try:
         with grpc.insecure_channel(f'unix:{hatch_server.socket_path}') as guest:
@@ -492,7 +544,12 @@ def test_the_ceiling_binds_a_live_call_that_named_no_deadline() -> None:
     gnomad_pb2_grpc.add_GnomadServicer_to_server(upstream_impl, server)
     server.start()
     upstream = grpc.insecure_channel(f'127.0.0.1:{port}')
-    hatch_server = hatch.build_hatch(hello_channel=upstream, evidence_channel=upstream, session_token=_TOKEN)
+    hatch_server = hatch.build_hatch(
+        hello_channel=upstream,
+        evidence_channel=upstream,
+        sample_metadata_channel=upstream,
+        session_token=_TOKEN,
+    )
     hatch_server.start()
     try:
         with grpc.insecure_channel(f'unix:{hatch_server.socket_path}') as guest:
@@ -509,6 +566,35 @@ def test_the_ceiling_binds_a_live_call_that_named_no_deadline() -> None:
     assert upstream_impl.remaining > hatch._FORWARD_CEILING_S / 2
 
 
+def test_the_workers_own_call_and_the_agents_forwarded_one_share_a_channel_to_the_service() -> None:
+    """Who is calling is each call's claim, so one channel serves the worker's start and the hatch's forwarder.
+
+    The service is the real one behind its gate. It admits `DescribeFamily` for the agent alone and
+    `ListFamilyFileLocations` for the worker alone, so each answer shows the claim its call arrived under.
+    """
+    backend = fixture.backend_from_seed(harness.toy_seed(), source='test')
+    unreachable = grpc.insecure_channel('127.0.0.1:1')
+    with dataset_fakes.serving_sample_metadata(backend, harness.family_session('f-7')) as channel:
+        hatch_server = hatch.build_hatch(
+            hello_channel=unreachable,
+            evidence_channel=unreachable,
+            sample_metadata_channel=channel,
+            session_token=dataset_fakes.SESSION_TOKEN,
+        )
+        hatch_server.start()
+        try:
+            with grpc.insecure_channel(f'unix:{hatch_server.socket_path}') as guest:
+                described = sample_metadata_pb2_grpc.SampleMetadataStub(guest).DescribeFamily(
+                    sample_metadata_pb2.DescribeFamilyRequest(family_id='f-7')
+                )
+            located = session_files.FamilyFileLocations(channel, dataset_fakes.SESSION_TOKEN).list()
+        finally:
+            hatch_server.close()
+            unreachable.close()
+    assert described.file_sets
+    assert {file_set.file_set_id for file_set in located} == {file_set.file_set_id for file_set in described.file_sets}
+
+
 def test_the_forwarding_ceiling_sits_under_the_command_bound() -> None:
     """A forwarded call that outlives the command that asked for it holds a serving thread for nothing.
 
@@ -516,6 +602,15 @@ def test_the_forwarding_ceiling_sits_under_the_command_bound() -> None:
     against that one — against the constant, not a number.
     """
     assert hatch._FORWARD_CEILING_S < tool.COMMAND_TIMEOUT_S
+
+
+def test_the_forwarding_ceiling_is_above_a_cold_start_plus_the_registrys_request_timeout() -> None:
+    """Below that sum, the hatch's ceiling ends no forwarded call whose own deadline is longer.
+
+    A call under a shorter deadline of its own, such as the guest's default, ends at that deadline, and the
+    ceiling is not what bounds it.
+    """
+    assert hatch._FORWARD_CEILING_S > session_files.COLD_START_S + metamist.REQUEST_TIMEOUT_SECONDS
 
 
 # The forwarder cases for the rpcs that stream their response: what a stream adds is a failure after data.
@@ -593,7 +688,12 @@ def test_a_live_stream_crosses_the_hatch_and_its_late_failure_keeps_the_authored
     )
     server.start()
     upstream = grpc.insecure_channel(f'127.0.0.1:{port}')
-    hatch_server = hatch.build_hatch(hello_channel=upstream, evidence_channel=upstream, session_token=_TOKEN)
+    hatch_server = hatch.build_hatch(
+        hello_channel=upstream,
+        evidence_channel=upstream,
+        sample_metadata_channel=upstream,
+        session_token=_TOKEN,
+    )
     hatch_server.start()
     received: list[bytes] = []
     try:
@@ -674,7 +774,12 @@ def test_a_guest_that_cancels_a_live_stream_cancels_the_upstream() -> None:
     )
     server.start()
     upstream = grpc.insecure_channel(f'127.0.0.1:{port}')
-    hatch_server = hatch.build_hatch(hello_channel=upstream, evidence_channel=upstream, session_token=_TOKEN)
+    hatch_server = hatch.build_hatch(
+        hello_channel=upstream,
+        evidence_channel=upstream,
+        sample_metadata_channel=upstream,
+        session_token=_TOKEN,
+    )
     hatch_server.start()
     try:
         with grpc.insecure_channel(f'unix:{hatch_server.socket_path}') as guest:

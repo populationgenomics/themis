@@ -1,5 +1,5 @@
 // The `sample_metadata` service: the one reader of the site's sample registry (docs/design/family-data.md).
-// This file holds the messages that describe a family to the agent and the rpc by which the sandbox
+// This file holds the service through which the agent has a family described and the sandbox
 // worker learns which files a session can read. Each answer to the agent or to the worker is
 // confined to the Project and the data scope of the session the call carries
 // (themis.rpc.auth.SessionContext), and no request of those rpcs names either. A call to one of
@@ -372,6 +372,15 @@ message ResolveProjectSampleReadsResponse {
 
 // The sample metadata service.
 service SampleMetadata {
+  // One family as the registry holds it at the call: who its members are and what is recorded about
+  // each, which file sets it has, and the guest paths of their files. Only the agent may call
+  // it, in its session, for one family a call, which is a family the session's data scope lists.
+  // INVALID_ARGUMENT: the request's family id is blank or longer than the request allows.
+  // NOT_FOUND, FAILED_PRECONDITION, INTERNAL and UNAVAILABLE: as DescribeFamilyResponse states
+  // each.
+  rpc DescribeFamily(DescribeFamilyRequest) returns (DescribeFamilyResponse) {
+    option (themis.rpc.admits_caller) = CALLER_AGENT;
+  }
   // Which files the session can read, and where each lies in the dataset's storage. Only the
   // sandbox worker may call it, as itself within its session, so the guest never reaches it.
   // FAILED_PRECONDITION: a fault in a file set that a family's description would list, a family

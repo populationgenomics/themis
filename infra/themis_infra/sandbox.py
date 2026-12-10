@@ -362,6 +362,13 @@ class SandboxJob(pulumi.ComponentResource):
     The grant is the whole bucket's, so the account can read everything in it. That is more than the worker
     serves, and no Project owns any of it.
 
+    The job's two vCPUs and its memory limit hold the worker and the guest. A read through the file channel
+    keeps the worker's server and the guest's tool busy at once, so the two share the vCPUs (family-data.md
+    §"What the channel costs"). The worker passes a file's bytes on from storage as they
+    arrive and keeps none. The memory limit covers the memory limit and the spill limit that the guest's SQL
+    engine is opened with, because the engine spills into the guest's memory-backed /tmp, and about 1 GB for
+    everything else (family-data.md §"The SQL engine is told the job's limits").
+
     Attributes:
         service_account_email: The job's runtime SA — ``run.invoker`` on the sheaf service its mirror runs
             over, on the hatch's forward targets, and on the auth and sample metadata services, each inert
@@ -455,7 +462,7 @@ class SandboxJob(pulumi.ComponentResource):
                             # Bounds the trusted worker + the co-located guest together (the one-session
                             # blast radius review L3 accepts): a guest memory bomb OOMs only this execution.
                             resources=gcp.cloudrunv2.JobTemplateTemplateContainerResourcesArgs(
-                                limits={'cpu': '1', 'memory': '2Gi'}
+                                limits={'cpu': '2', 'memory': '4Gi'}
                             ),
                         ),
                     ],

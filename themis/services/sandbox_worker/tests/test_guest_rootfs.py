@@ -24,7 +24,8 @@ Beside what it copies, the stage installs what a family's sequencing files are r
 command-line tools of the agent's shell come from the distribution's packages too, and the check the build runs on
 the finished root is held to the commands of every package the stage installs. One of them is ripgrep, which the
 guest's `grep` file tool searches with, so the stage lands the two configs that a launch points ripgrep at, and
-searches once under each.
+searches once under each. The SQL engine reads a session's files over HTTP with an extension its wheel lacks, so
+the stage unpacks the extension's file, fetched under a checksum, where the SQL helper loads it from.
 """
 
 from __future__ import annotations
@@ -36,6 +37,8 @@ import itertools
 import pathlib
 import re
 import shlex
+import shutil
+import subprocess
 import sys
 import tomllib
 from collections.abc import Mapping
@@ -46,8 +49,8 @@ import pytest
 from postern import _sandbox
 
 from themis.services.sandbox_worker import _generated, git_hatches, guest_links, worker
-from themis.services.sandbox_worker.guest import file_tool, shell
-from themis.services.sandbox_worker.tests import fakes
+from themis.services.sandbox_worker.guest import file_tool, shell, sql
+from themis.services.sandbox_worker.tests import conftest, fakes
 from tools.schema import guest_contract
 
 _REPO_ROOT = pathlib.Path(__file__).resolve().parents[4]
@@ -68,8 +71,9 @@ _LIBRARIES = tuple(_REPO_ROOT / 'themis' / name for name in ('svcv4', 'document_
 _GLOB_CHARACTERS = '*?['
 # The generated guest contract tree, and where the guest stage lands its sources for the model to read.
 _GUEST_CONTRACT = _REPO_ROOT / 'themis' / 'services' / 'sandbox_worker' / 'guest_contract'
-# The guest SDK's modules.
+# The guest SDK's modules, and the package the guest imports them from.
 _GUEST_SDK = _REPO_ROOT / 'themis' / 'services' / 'sandbox_worker' / 'guest'
+_AGENT_PACKAGE = 'themis/agent/'
 _PROTO_ROOT = '/usr/local/share/themis/proto/'
 # What the agent reads a family's sequencing files with: the Python library, and the command-line tools beside it.
 _READ_LIBRARY = 'pysam'
@@ -113,6 +117,17 @@ _LIBRARY_PACKAGES = ('libcurl4',)
 _NO_READER_FOR_THE_SCHEME = 'Protocol not supported'
 _NOTHING_LISTENS = 'Connection refused'
 _ADDRESS_WHERE_NOTHING_LISTENS = re.compile(r'http://127\.0\.0\.1:1/[\w.-]+')
+# The SQL engine, and the extension it reads a file at an HTTP address with: the stages that fetch the extension's
+# file, one for each architecture the image is built for, and where the file comes from.
+_SQL_ENGINE = 'duckdb'
+_EXTENSION_STAGE = 'httpfs'
+_EXTENSION_FILE = 'httpfs.duckdb_extension'
+_EXTENSION_REPOSITORY = 'https://extensions.duckdb.org'
+_IMAGE_ARCHITECTURES = ('amd64', 'arm64')
+_EXTENSION_FETCH = re.compile(r'--checksum=sha256:(?P<checksum>[0-9a-f]{64})[ \t]+(?P<url>\S+)[ \t]+(?P<landing>\S+)')
+# The workflow that runs the tests, and the architecture of its runners.
+_TESTS_WORKFLOW = _REPO_ROOT / '.github' / 'workflows' / 'tests.yml'
+_CI_ARCHITECTURE = 'amd64'
 # The ripgrep configs the worker points a launch at, each by its guest path, to the file in the repo it ships from.
 _RIPGREP_CONFIGS: Mapping[str, pathlib.Path] = {
     worker._GUEST_RIPGREP_CONFIG: _GUEST_SDK / 'ripgreprc',
@@ -354,6 +369,52 @@ def test_the_guest_ships_every_library_file_outside_its_tests(library: pathlib.P
     assert not missing, f'{library.name} files the guest rootfs does not ship: {missing}'
 
 
+def test_the_guest_ships_every_guest_sdk_module() -> None:
+    """A helper written beside the others and left out of the COPY is an `ImportError` in the agent's snippet.
+
+    The stage names each module of `guest/`, so one added there lands nowhere until a COPY names it, a session
+    away from any test that imports it from the repo. Each lands under its own name, which is the name the agent
+    imports it by. The package's `__init__.py` is the exception: the stage touches an empty one into place.
+    """
+    guest = _guest_modules()
+    modules = {path for path in _GUEST_SDK.glob('*.py') if path.name != '__init__.py'}
+    assert modules, 'no guest SDK modules found'
+    missing = sorted(path.name for path in modules if guest.get(_AGENT_PACKAGE + path.name) != path)
+    assert not missing, f'guest SDK modules the guest rootfs does not ship under {_AGENT_PACKAGE}: {missing}'
+
+
+def test_the_sql_helper_imports_from_the_tree_the_guest_stage_lands(tmp_path: pathlib.Path) -> None:
+    """The helper finds a family's tables through the guest layout's module, which the guest has to be able to load.
+
+    That module reads the kinds of file set off the sample metadata stub, and the guest's stub is the cut one. The
+    import closure holds the stage to shipping both by name. Whether the layout's module loads against the cut
+    stub shows only where the two meet, so the stage's Python tree is laid out here as the stage lands it and the
+    helper is imported from it, in a process whose first-party code is that tree alone.
+    """
+    for landing, source in _guest_modules().items():
+        landed = tmp_path / landing
+        landed.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, landed)
+    touched = [
+        word.split(_SITE_PACKAGES, 1)[1] for argv in _guest_commands() if argv[:1] == ['touch'] for word in argv[1:]
+    ]
+    assert touched, 'the guest stage touches no package into place'
+    for package_init in touched:
+        (tmp_path / package_init).touch()
+    imported = subprocess.run(
+        [sys.executable, '-c', 'from themis.agent import sql; print(sql.guest_paths.ROOT, sql.guest_paths.__file__)'],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert imported.returncode == 0, imported.stderr
+    root, layout_module = imported.stdout.split()
+    assert root == '/data'
+    assert pathlib.Path(layout_module).is_relative_to(tmp_path.resolve())
+
+
 def test_the_guest_ships_the_contract_tree_and_no_other_stub_or_source() -> None:
     """Every service stub and every `.proto` the guest holds comes from the generated guest contract tree, whole.
 
@@ -434,6 +495,18 @@ def _third_party_roots(module: pathlib.Path) -> set[str]:
     return {root for root in roots if root != 'themis' and root not in sys.stdlib_module_names}
 
 
+def _in_the_group(root: str, providers: Mapping[str, list[str]], locked: set[str]) -> bool:
+    """Whether a distribution that provides the top-level module `root` is among `locked`.
+
+    Args:
+        root: The top-level name of a third-party module.
+        providers: Each top-level name's distributions among those installed here, which need not be every
+            distribution of the lock: a name with none is taken for the name of its distribution.
+        locked: The canonical names of a group's distributions.
+    """
+    return any(_canonical(name) in locked for name in providers.get(root) or [root])
+
+
 def test_the_guest_ships_the_distributions_its_modules_import() -> None:
     """A shipped module's third-party imports have to be in the guest's own dependency group.
 
@@ -454,10 +527,7 @@ def test_the_guest_ships_the_distributions_its_modules_import() -> None:
     landings = frozenset(_guest_modules())
 
     def satisfied(root: str) -> bool:
-        if _resolves(root, landings):
-            return True
-        candidates = providers.get(root) or [root]
-        return any(_canonical(name) in locked for name in candidates)
+        return _resolves(root, landings) or _in_the_group(root, providers, locked)
 
     unsatisfied = {
         landing: sorted(root for root in _third_party_roots(source) if not satisfied(root))
@@ -555,6 +625,87 @@ def test_the_library_words_a_refused_connection_and_a_scheme_without_a_reader_as
         pysam.AlignmentFile(address)
     with pytest.raises(OSError, match=_NO_READER_FOR_THE_SCHEME):
         pysam.AlignmentFile(address.replace('http://', 'nosuch://'))
+
+
+def _locked_version(distribution: str) -> str:
+    """The version of `distribution` that the lock installs."""
+    lock = tomllib.loads((_REPO_ROOT / 'uv.lock').read_text('utf-8'))
+    versions = [package['version'] for package in lock['package'] if package['name'] == distribution]
+    assert len(versions) == 1, f'the lock does not hold exactly one version of {distribution}'
+    return versions[0]
+
+
+def _extension_fetch(architecture: str) -> re.Match[str]:
+    """The one ADD of the stage that fetches the SQL engine's extension for `architecture`, held to a checksum."""
+    adds = list(_COPY.finditer(_stage(f'{_EXTENSION_STAGE}-{architecture}')))
+    assert len(adds) == 1, f'the stage for {architecture} does not fetch exactly one file'
+    fetch = _EXTENSION_FETCH.fullmatch(adds[0]['argv'])
+    assert fetch is not None, f'the stage for {architecture} fetches a file it holds to no SHA-256: {adds[0]["argv"]}'
+    return fetch
+
+
+@pytest.mark.parametrize('architecture', _IMAGE_ARCHITECTURES)
+def test_the_engines_extension_is_fetched_for_the_locked_engine_and_each_architecture(architecture: str) -> None:
+    """The engine refuses an extension built for another version or platform, which would fail every build.
+
+    The engine's version is the lock's, and a bump of it there does not edit the Dockerfile. So the address each
+    stage fetches from is held to the lock's version, and to the platform of the stage's architecture.
+    """
+    fetch = _extension_fetch(architecture)
+    version = _locked_version(_SQL_ENGINE)
+    assert fetch['url'] == f'{_EXTENSION_REPOSITORY}/v{version}/linux_{architecture}/{_EXTENSION_FILE}.gz'
+
+
+def test_the_guest_stage_unpacks_the_engines_extension_where_the_sql_helper_loads_it_and_loads_it_at_build() -> None:
+    """The helper loads the extension by a path, and a guest has only the bound part of the root and its own user.
+
+    A path that differs from the stage's, lies outside what a launch binds, or is closed to other users fails
+    `connect()` in every session with files, a session away from any test. The stage's own load of the file names
+    the path through the helper, so the build fails on an engine that does not take the file from there. The
+    stage loads it as root, which reads a file of any mode, so the build's check of the root is given the path
+    too and fails on a file or a directory that some user cannot read.
+    """
+    path = str(sql.HTTPFS_EXTENSION)
+    runs = [run for run in _RUN.finditer(_guest_stage()) if f'from={_EXTENSION_STAGE},' in run['argv']]
+    assert len(runs) == 1, 'the guest stage does not mount the fetched extension into exactly one RUN'
+    mount = next(word for word in shlex.split(runs[0]['argv']) if word.startswith('--mount='))
+    options = dict(option.split('=', 1) for option in mount.removeprefix('--mount=').split(','))
+    assert {_extension_fetch(architecture)['landing'] for architecture in _IMAGE_ARCHITECTURES} == {options['source']}
+    commands = [[word for word in argv if not word.startswith('--mount=')] for argv in _commands(runs[0])]
+    assert ['gunzip', '-c', options['target'], '>', path] in commands
+    assert ['chmod', '0644', path] in commands
+    loads = [argv[2] for argv in commands if argv[:2] == ['python', '-c']]
+    assert len(loads) == 1, 'the guest stage does not load the extension at build'
+    assert 'LOAD' in loads[0]
+    assert 'sql.HTTPFS_EXTENSION' in loads[0]
+    bound = _bound_from_the_rootfs(worker._build_profile(None, pathlib.Path('/requests')), _RO_BIND)
+    assert any(sql.HTTPFS_EXTENSION.is_relative_to(directory) for directory in bound)
+    checked = {str(file) for file in _build_check_arguments().files}
+    assert path in checked, f'the build passes a root whose guest cannot read {path}'
+
+
+def test_the_tests_fetch_the_extension_the_image_is_built_with() -> None:
+    """The CI job that runs the SQL helper's tests reads through the file the image ships, under the same checksum."""
+    fetch = _extension_fetch(_CI_ARCHITECTURE)
+    workflow = _TESTS_WORKFLOW.read_text('utf-8')
+    assert fetch['url'] in workflow
+    assert f'{fetch["checksum"]}  ' in workflow
+    assert conftest.HTTPFS_EXTENSION_ENV in workflow
+
+
+def test_the_guest_stage_installs_its_distributions_against_the_locks_hashes() -> None:
+    """The guest's distributions come through pip, which checks a file against a hash only when told to.
+
+    The other stages install with `uv sync --locked`, which holds every file to the lock's hash by itself. Here the
+    lock is exported for pip, so the export has to carry the hashes and pip has to require them, or a wheel that
+    differs from the locked one installs unchecked.
+    """
+    installs = [run['argv'] for run in _RUN.finditer(_guest_stage()) if 'pip install' in run['argv']]
+    assert installs, 'the guest stage installs nothing with pip'
+    for install in installs:
+        assert 'uv export' in install, f'a guest pip install that does not read the lock: {install}'
+        assert '--no-hashes' not in install, f'the export drops the hashes of the lock: {install}'
+        assert '--require-hashes' in install, f'pip is not told to require hashes: {install}'
 
 
 def test_the_guest_stage_writes_the_gitconfig_the_profile_binds() -> None:

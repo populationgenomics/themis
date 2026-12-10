@@ -11,6 +11,13 @@ from __future__ import annotations
 from themis.family_data import phenotype_terms
 from themis.rpc import sample_metadata_pb2
 
+# The build of the term table the service labels from, as a prefix in the resources bucket. It has to
+# be the prefix the reference build (`tools/resources/build.py`) writes for the release that
+# `resources/reference.toml` pins: a new release, or a change to the table's derivation or format, lands
+# under another prefix, and moving to it is a change here.
+TERM_TABLE_BUILD = 'reference-phenotype-terms/hpo/2026-09-01/8afccce78e3c1ed9'
+TERM_TABLE_OBJECT = f'{TERM_TABLE_BUILD}/{phenotype_terms.FILE_NAME}'
+
 
 class PhenotypeLabels:
     """The labels of one release of the phenotype ontology."""

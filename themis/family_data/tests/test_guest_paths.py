@@ -155,6 +155,34 @@ def test_a_file_of_annotation_tables_lies_in_the_set_s_directory_under_its_own_n
     assert paths == {name: f'/data/f-7/annotation-tables-57/{name}' for name in _FILE_NAMES}
 
 
+@pytest.mark.parametrize('file_set_id', ['57', 'a', '-', '_', 'annotation-tables-57', _LONGEST_ID])
+def test_a_sets_directory_gives_back_the_id_it_was_named_from(file_set_id: str) -> None:
+    paths = guest_paths.annotation_tables_paths(
+        family_id='f-7', file_set_id=file_set_id, file_names=[guest_paths.MANIFEST_FILE_NAME, 'variants.parquet']
+    )
+    for name, path in paths.items():
+        family, directory, last = path.removeprefix(f'{guest_paths.ROOT}/').split('/')
+        assert family == 'f-7'
+        assert guest_paths.annotation_tables_file_set_id(directory) == file_set_id
+        assert last == name
+
+
+@pytest.mark.parametrize('kind', sorted(guest_paths.INDEXED_KINDS), ids=_kind_id)
+def test_an_entry_of_a_family_directory_from_another_kind_is_no_set_of_tables(
+    kind: sample_metadata_pb2.FileSetKind,
+) -> None:
+    for path in _indexed(kind, family_id='f-7', sample_id='s-712', file_set_id='57'):
+        entry = path.removeprefix(f'{guest_paths.ROOT}/f-7/').split('/')[0]
+        assert guest_paths.annotation_tables_file_set_id(entry) is None
+
+
+@pytest.mark.parametrize(
+    'name', ['', 'annotation-tables', 'annotation-tables-', 'annotation-tables-5.7', 'annotation-tables-5 7', 's-711']
+)
+def test_a_name_the_layout_gives_no_set_of_tables_has_no_file_set_id(name: str) -> None:
+    assert guest_paths.annotation_tables_file_set_id(name) is None
+
+
 @pytest.mark.parametrize('name', ['manifest.json', 'variants.parquet'])
 def test_a_file_name_given_twice_is_refused_and_not_collapsed(name: str) -> None:
     names = ['manifest.json', 'variants.parquet', name]

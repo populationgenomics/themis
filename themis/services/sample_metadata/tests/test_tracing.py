@@ -57,7 +57,7 @@ async def _served(
 ) -> AsyncIterator[sample_metadata_pb2_grpc.SampleMetadataAsyncStub]:
     """A stub of the server the entrypoint builds over `backend`, its gate resolving through `session_resolver`."""
     authorizer = dataclasses.replace(auth_fixture.authorizer(), session_resolver=session_resolver)
-    server = main_mod.build_server(authorizer, servicer_mod.Servicer(backend))  # pyright: ignore[reportAbstractUsage] — ListProjectFamilies and DescribeProjectFamily are declared ahead of their handlers
+    server = main_mod.build_server(authorizer, servicer_mod.Servicer(backend, harness.labels()))  # pyright: ignore[reportAbstractUsage] — ListProjectFamilies and DescribeProjectFamily are declared ahead of their handlers
     port = server.add_insecure_port('127.0.0.1:0')
     await server.start()
     try:

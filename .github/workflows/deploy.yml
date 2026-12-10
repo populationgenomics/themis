@@ -211,8 +211,8 @@ jobs:
           THEMIS_MIGRATE_SUBSTITUTIONS: '{"AUTH_DB_USER": "${{ steps.pulumi.outputs.auth_db_user }}", "WEB_DB_USER": "${{ steps.pulumi.outputs.web_db_user }}", "INGEST_DB_USER": "${{ steps.pulumi.outputs.ingest_db_user }}", "EVIDENCE_DB_USER": "${{ steps.pulumi.outputs.evidence_db_user }}"}'
         run: uv run --locked --group migrate python -m themis.migrate
       # The agent is a control-plane resource on the Anthropic side, declared in
-      # agents/svcv4-classifier.agent.yaml and applied whole after the stack: the skill it carries
-      # names what the guest image and the services serve. The deploy SA's identity carries over —
+      # agents/analysis.agent.yaml and applied whole after the stack: the skills it carries
+      # name what the guest image and the services serve. The deploy SA's identity carries over —
       # an ID token minted for it here is exchanged under the federation rule that pins the account
       # (docs/runbooks/claude-api-wif.md, the deploy workflow) — so the same ref binding gates the
       # stack and the agent.
@@ -242,7 +242,7 @@ jobs:
           THEMIS_AGENT_MODEL_ID: ${{ steps.pulumi.outputs.anthropic_agent_model_id }}
         run: |-
           uv run --locked --group agents python -m tools.agents apply \
-            agents/svcv4-classifier.agent.yaml --agent-id "$THEMIS_ANTHROPIC_AGENT_ID" \
+            agents/analysis.agent.yaml --agent-id "$THEMIS_ANTHROPIC_AGENT_ID" \
             --skill-ids "$THEMIS_AGENT_SKILL_IDS"
       # Every run that signed in records how it ended, as the deploy account, on the series the deploy-failure
       # alert reads (infra/themis_infra/alerts.py): a failure or cancellation opens it, and a later successful

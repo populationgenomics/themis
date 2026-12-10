@@ -326,20 +326,6 @@ sheaf_service = sheaf.SheafService(
     trace_sample_ratio=trace_sample_ratio,
     opts=pulumi.ResourceOptions(depends_on=[base]),
 )
-# Themis's only reader of the site's sample registry (family-data.md): it tells the sandbox worker which files of a
-# session's families to serve.
-sample_metadata_service = sample_metadata.SampleMetadataService(
-    project=project,
-    project_number=project_number,
-    region=region,
-    image=_image(_SAMPLE_METADATA_IMAGE_ENV, lambda: _live_service_image('themis-sample-metadata')),
-    service_account=sample_metadata_account,
-    auth_url=auth_service.url,
-    services_net=services_net,
-    registry=sample_metadata_registry,
-    trace_sample_ratio=trace_sample_ratio,
-    opts=pulumi.ResourceOptions(depends_on=[base]),
-)
 # The litcache corpus the literature interface resolves papers in and the BFF serves objects from.
 fulltext = storage.fulltext_bucket(
     project=project,
@@ -356,6 +342,22 @@ resources = storage.resources_bucket(
     project=project,
     region=region,
     opts=pulumi.ResourceOptions(depends_on=[base]),
+)
+# Themis's only reader of the site's sample registry (family-data.md): it describes a family to the agent and
+# tells the sandbox worker which files of a session's families to serve. It reads the phenotype term table from
+# the resources bucket when it starts.
+sample_metadata_service = sample_metadata.SampleMetadataService(
+    project=project,
+    project_number=project_number,
+    region=region,
+    image=_image(_SAMPLE_METADATA_IMAGE_ENV, lambda: _live_service_image('themis-sample-metadata')),
+    service_account=sample_metadata_account,
+    auth_url=auth_service.url,
+    services_net=services_net,
+    registry=sample_metadata_registry,
+    resources_bucket=resources.name,
+    trace_sample_ratio=trace_sample_ratio,
+    opts=pulumi.ResourceOptions(depends_on=[base, resources]),
 )
 # The full-text work lane (architecture B): all fetch/convert work off the read service's request
 # path. The interactive queue's path, the worker URL and the invoker's email are inputs to the evidence

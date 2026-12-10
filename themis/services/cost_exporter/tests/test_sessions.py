@@ -28,7 +28,7 @@ _USAGE = {
 def _session(
     *,
     session_id: str = 'sesn_01',
-    agent: str = 'SVCv4 variant classifier',
+    agent: str = 'Themis analysis agent',
     **overrides: object,
 ) -> anthropic_beta.BetaManagedAgentsSession:
     fields = {**_USAGE, **overrides}
@@ -68,7 +68,7 @@ def _session(
 
 def test_a_session_reads_as_its_agent_and_cumulative_usage() -> None:
     assert sessions.session_usage(_session()) == sessions.SessionUsage(
-        agent='SVCv4 variant classifier',
+        agent='Themis analysis agent',
         cents=215,
         tokens={
             names.TokenType.INPUT: 1000,

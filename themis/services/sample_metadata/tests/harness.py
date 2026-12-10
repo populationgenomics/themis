@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from typing import override
 
 import grpc
 import grpc.aio
@@ -19,15 +20,19 @@ from google.protobuf import empty_pb2
 from themis.clients.auth import claim as claim_mod
 from themis.clients.auth import interceptor as interceptor_mod
 from themis.clients.auth import session as session_mod
+from themis.common import authored_status
+from themis.family_data import phenotype_terms
 from themis.rpc import auth_pb2, sample_metadata_pb2, sample_metadata_pb2_grpc, sandbox_options_pb2
 from themis.services.sample_metadata import backend as backend_mod
-from themis.services.sample_metadata import fixture
+from themis.services.sample_metadata import fixture, phenotype_labels
 from themis.services.sample_metadata import servicer as servicer_mod
 from themis.testing import auth as auth_fixture
 from themis.testing import in_process_grpc
 
 PROJECT = 'ds-a'
 STORAGE = 'gs://example-ds-a'
+# The release of the phenotype ontology that `labels` stands for.
+RELEASE = '2026-09-01'
 ANALYSIS_ID = 'an_00000000-0000-4000-8000-000000000000'
 _TOKEN = 'a-session-token'
 
@@ -99,14 +104,51 @@ def keyed_tables(
     return {'id': record_id, 'kind': TABLES, 'samples': list(samples), 'files': files}
 
 
-def family(*samples: str) -> dict[str, object]:
-    """A seeded family that has `samples`."""
-    return {'samples': list(samples)}
+def member(
+    external_id: str | None = 'inst-0000',
+    *,
+    sex: str = 'SEX_UNKNOWN',
+    affected: str = 'AFFECTED_STATUS_UNKNOWN',
+    father: str | None = None,
+    mother: str | None = None,
+    present: Sequence[str] = (),
+    absent: Sequence[str] = (),
+    age_of_onset: str = '',
+    notes: str = '',
+    samples: Mapping[str, str] | None = None,
+) -> dict[str, object]:
+    """A seeded member called `external_id`, with nothing recorded about them but what is stated."""
+    return {
+        'external_id': external_id,
+        'sex': sex,
+        'affected': affected,
+        'father': father,
+        'mother': mother,
+        'phenotype_terms_present': list(present),
+        'phenotype_terms_absent': list(absent),
+        'age_of_onset': age_of_onset,
+        'notes': notes,
+        'samples': dict(samples or {}),
+    }
+
+
+def family(
+    *samples: str,
+    external_id: str | None = 'fam-00',
+    description: str = '',
+    members: Mapping[str, object] | None = None,
+) -> dict[str, object]:
+    """A seeded family of `members`, or else of one member for each of `samples`, a genome of theirs."""
+    if members is None:
+        members = {
+            f'p-of-{sample_id}': member(f'inst-of-{sample_id}', samples={sample_id: 'genome'}) for sample_id in samples
+        }
+    return {'external_id': external_id, 'description': description, 'members': dict(members)}
 
 
 def seed(datasets: Mapping[str, object]) -> Seed:
     """The seed document over `datasets`, each a Project id with its dataset."""
-    return {'list_family_file_locations': dict(datasets)}
+    return {'datasets': dict(datasets)}
 
 
 def dataset(families: Mapping[str, object], records: Sequence[object]) -> dict[str, object]:
@@ -118,10 +160,28 @@ def toy_dataset() -> dict[str, object]:
 
     Record `91` is made from samples of both families, so it is no family's file set.
     """
+    child = member(
+        'inst-0042',
+        sex='SEX_FEMALE',
+        affected='AFFECTED_STATUS_AFFECTED',
+        father='p-73',
+        mother='p-72',
+        present=['HP:0001263'],
+        absent=['HP:0001250'],
+        age_of_onset='Infantile onset',
+        notes='Hypotonia from birth.',
+        samples={'s-711': 'exome', 's-712': 'genome'},
+    )
+    mother = member('inst-0043', sex='SEX_FEMALE', affected='AFFECTED_STATUS_UNAFFECTED', samples={'s-721': 'genome'})
+    father = member('inst-0044', sex='SEX_MALE', affected='AFFECTED_STATUS_UNAFFECTED')
     return dataset(
         {
-            'f-7': family('s-711', 's-712', 's-721'),
-            'f-8': family('s-811'),
+            'f-7': family(
+                external_id='fam-19',
+                description='Developmental delay in the child. Parents unaffected.',
+                members={'p-71': child, 'p-72': mother, 'p-73': father},
+            ),
+            'f-8': family('s-811', external_id='fam-20'),
         },
         [
             indexed('11', ALIGNED_READS, ['s-711'], 'exome/cram/inst-0042.cram'),
@@ -191,8 +251,26 @@ def projectless_session() -> auth_pb2.SessionContext:
 
 @dataclasses.dataclass(frozen=True)
 class Refusal:
+    """How a call ended in place of an answer.
+
+    Attributes:
+        code: The status code.
+        details: The status's details.
+        authored: Whether the servicer marked the details as its own, which is what lets the sandbox
+            hatch pass them on to the agent.
+    """
+
     code: grpc.StatusCode
     details: str
+    authored: bool = False
+
+
+class FilesOnlyBackend(backend_mod.SampleMetadataBackend):
+    """The base of a test's backend that is asked which files a session can read, and nothing else."""
+
+    @override
+    async def describe_family(self, project_id: str, family_id: str) -> backend_mod.FamilyDescription | None:
+        raise AssertionError('this test describes no family')
 
 
 def worker_in_session(session_token: str) -> auth_fixture.Metadata:
@@ -200,6 +278,31 @@ def worker_in_session(session_token: str) -> auth_fixture.Metadata:
     return (
         *auth_fixture.SANDBOX_JOB,
         *auth_fixture.claim(sandbox_options_pb2.CALLING_AS_WORKER_SESSION, session_token),
+    )
+
+
+def agent_in_session(session_token: str) -> auth_fixture.Metadata:
+    """The agent's call as the hatch forwards it, within the session `session_token` names."""
+    return (
+        *auth_fixture.SANDBOX_JOB,
+        *auth_fixture.claim(sandbox_options_pb2.CALLING_AS_AGENT_SESSION, session_token),
+    )
+
+
+def labels() -> phenotype_labels.PhenotypeLabels:
+    """A small release of the ontology: two current terms, an obsolete one with its replacement, and a merged id."""
+    return phenotype_labels.PhenotypeLabels(
+        phenotype_terms.Table(
+            release=RELEASE,
+            terms={
+                'HP:0001263': phenotype_terms.Term(label='Global developmental delay'),
+                'HP:0001250': phenotype_terms.Term(label='Seizure'),
+                'HP:0000002': phenotype_terms.Term(
+                    label='A term no longer used', obsolete=True, replaced_by='HP:0001250'
+                ),
+            },
+            merged_into={'HP:0000003': 'HP:0001263'},
+        )
     )
 
 
@@ -216,7 +319,7 @@ async def call[Response](
         rpc: Makes the call on the stub it is given.
     """
     authorizer = dataclasses.replace(auth_fixture.authorizer(), session_resolver=session_resolver)
-    servicer = servicer_mod.Servicer(backend)  # pyright: ignore[reportAbstractUsage] — ListProjectFamilies and DescribeProjectFamily are declared ahead of their handlers
+    servicer = servicer_mod.Servicer(backend, labels())  # pyright: ignore[reportAbstractUsage] — ListProjectFamilies and DescribeProjectFamily are declared ahead of their handlers
     async with in_process_grpc.serving(
         lambda server: sample_metadata_pb2_grpc.add_SampleMetadataServicer_to_server(servicer, server),
         server_interceptors=(interceptor_mod.AuthInterceptor(authorizer),),
@@ -224,7 +327,7 @@ async def call[Response](
         try:
             return await rpc(sample_metadata_pb2_grpc.SampleMetadataStub(channel))
         except grpc.aio.AioRpcError as e:
-            return Refusal(code=e.code(), details=e.details() or '')
+            return Refusal(code=e.code(), details=e.details() or '', authored=authored_status.authored(e))
 
 
 def listing(
@@ -238,6 +341,22 @@ def listing(
         stub: sample_metadata_pb2_grpc.SampleMetadataAsyncStub,
     ) -> sample_metadata_pb2.ListFamilyFileLocationsResponse:
         return await stub.ListFamilyFileLocations(empty_pb2.Empty(), metadata=claim_mod.pairs(metadata))
+
+    return rpc
+
+
+def describing(
+    family_id: str, metadata: auth_fixture.Metadata
+) -> Callable[
+    [sample_metadata_pb2_grpc.SampleMetadataAsyncStub], Awaitable[sample_metadata_pb2.DescribeFamilyResponse]
+]:
+    """The `DescribeFamily` call for `family_id` that `metadata`'s caller makes."""
+
+    async def rpc(
+        stub: sample_metadata_pb2_grpc.SampleMetadataAsyncStub,
+    ) -> sample_metadata_pb2.DescribeFamilyResponse:
+        request = sample_metadata_pb2.DescribeFamilyRequest(family_id=family_id)
+        return await stub.DescribeFamily(request, metadata=claim_mod.pairs(metadata))
 
     return rpc
 
@@ -258,6 +377,34 @@ def list_locations(
 ) -> sample_metadata_pb2.ListFamilyFileLocationsResponse | Refusal:
     """Call `ListFamilyFileLocations` on `backend` behind the gate, as `metadata`'s caller, in `session`."""
     return asyncio.run(call(backend, _resolving_to(session), listing(metadata)))
+
+
+def describe(
+    backend: backend_mod.SampleMetadataBackend,
+    session: auth_pb2.SessionContext,
+    family_id: str,
+    metadata: auth_fixture.Metadata = AGENT,
+) -> sample_metadata_pb2.DescribeFamilyResponse | Refusal:
+    """Call `DescribeFamily` for `family_id` on `backend` behind the gate, as `metadata`'s caller, in `session`."""
+    return asyncio.run(call(backend, _resolving_to(session), describing(family_id, metadata)))
+
+
+def described(
+    document: object, session: auth_pb2.SessionContext, family_id: str
+) -> sample_metadata_pb2.DescribeFamilyResponse:
+    """The agent's description of `family_id` over the fixture backend seeded with `document`."""
+    result = describe(fixture.backend_from_seed(document, source='test'), session, family_id)
+    assert isinstance(result, sample_metadata_pb2.DescribeFamilyResponse), result
+    return result
+
+
+def not_described(
+    document: object, session: auth_pb2.SessionContext, family_id: str, metadata: auth_fixture.Metadata = AGENT
+) -> Refusal:
+    """The refusal of the description of `family_id` over the fixture backend seeded with `document`."""
+    result = describe(fixture.backend_from_seed(document, source='test'), session, family_id, metadata)
+    assert isinstance(result, Refusal), result
+    return result
 
 
 def answered(

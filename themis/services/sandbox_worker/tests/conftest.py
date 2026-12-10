@@ -1,7 +1,7 @@
 """Shared fixtures for the sandbox_worker tests.
 
-The bubblewrap platform gates, the gate on the socket type of a port forward's control socket, the guest channel's
-reset, and an Analysis repository served over real hatches — the
+The bubblewrap platform gates, the gate on the SQL engine's HTTP extension, the gate on the socket type of a port
+forward's control socket, the guest channel's reset, and an Analysis repository served over real hatches — the
 mirror running, as the worker's does, over a `RemoteStore` to the sheaf servicer, here in-process over a local
 backend (the harness `themis/clients/sheaf/tests/conftest.py` holds).
 """
@@ -28,6 +28,9 @@ from themis.clients.sheaf.tests import conftest as remote_conftest
 from themis.services.sandbox_worker import git_hatches
 from themis.services.sandbox_worker.guest import channel
 from themis.sheaf.wire import bare
+
+# Names the unpacked file of the SQL engine's `httpfs` extension for the platform the tests run on.
+HTTPFS_EXTENSION_ENV = 'THEMIS_HTTPFS_EXTENSION'
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
@@ -111,6 +114,38 @@ def bubblewrap_root(bubblewrap: None) -> None:
     if os.environ.get('CI'):
         raise RuntimeError('not root: the host uid mapping tests must run under sudo')
     pytest.skip('needs root, to drop bwrap to a dedicated uid')
+
+
+def require_httpfs_extension() -> pathlib.Path:
+    """Gate a test on the SQL engine's ``httpfs`` extension: skipped where no file is named, an error under CI.
+
+    The engine reads a file at an HTTP address with this extension. Its wheel is built without it, and the worker
+    image fetches it when it is built (the guest stage of the worker's Dockerfile). A test gets the file that
+    ``THEMIS_HTTPFS_EXTENSION`` names, which has to be the unpacked extension for the engine's version and for the
+    platform the tests run on. The ``pytest`` CI job fetches the file the image is built with.
+
+    To run the gated tests elsewhere, download
+    ``https://extensions.duckdb.org/v<engine version>/<platform>/httpfs.duckdb_extension.gz``, where
+    ``PRAGMA platform`` gives the platform, unpack it, and name the unpacked file in the variable.
+
+    Returns:
+        The extension's file.
+
+    Raises:
+        RuntimeError: If no file is named under CI.
+    """
+    named = os.environ.get(HTTPFS_EXTENSION_ENV)
+    if named:
+        return pathlib.Path(named)
+    if os.environ.get('CI'):
+        raise RuntimeError(f'{HTTPFS_EXTENSION_ENV} names no file: the tests that read through the engine cannot run')
+    pytest.skip(f"needs the SQL engine's httpfs extension, named in {HTTPFS_EXTENSION_ENV}")
+
+
+@pytest.fixture(scope='session')
+def httpfs_extension() -> pathlib.Path:
+    """The SQL engine's ``httpfs`` extension, for a test that `require_httpfs_extension` lets run."""
+    return require_httpfs_extension()
 
 
 @dataclasses.dataclass(frozen=True)

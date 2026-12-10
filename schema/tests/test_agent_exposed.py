@@ -13,6 +13,7 @@ import pytest
 from google.protobuf import descriptor_pb2
 
 from themis.rpc import sandbox_options_pb2
+from themis.services.sandbox_worker import _generated
 from tools.schema import agent_exposed
 
 _needs_buf = pytest.mark.usefixtures('buf_cli')
@@ -158,6 +159,16 @@ def test_the_worker_only_services_are_never_exposed() -> None:
     assert exposed, 'nothing is exposed, so this would pass whatever the option did'
     worker_only = [m for m in exposed if m.startswith(('/themis.rpc.auth.', '/themis.rpc.sheaf.'))]
     assert not worker_only
+
+
+@_needs_buf
+def test_the_committed_allowlist_is_what_the_contracts_source_marks_for_the_agent() -> None:
+    """A mark changed in a `.proto` and not regenerated leaves the committed allowlist and stubs as they were.
+
+    The stubs' descriptors then agree with the stale allowlist, so only the source compiled afresh tells the two
+    apart.
+    """
+    assert frozenset(_methods(agent_exposed.build_image())) == _generated.GUEST_METHODS
 
 
 @_needs_buf

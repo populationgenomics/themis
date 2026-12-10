@@ -156,7 +156,7 @@ def test_a_family_of_another_project_s_dataset_adds_nothing() -> None:
     assert _file_set_ids(harness.answered(document, harness.family_session('f-9', project='ds-b'))) == ['95']
 
 
-class _StatingProject(backend_mod.SampleMetadataBackend):
+class _StatingProject(harness.FilesOnlyBackend):
     """Answers every family asked about with one CRAM, stating that the family belongs to `project_id`."""
 
     def __init__(self, project_id: str) -> None:
@@ -185,7 +185,7 @@ def test_a_family_an_adapter_answers_from_another_project_is_dropped_like_one_th
     assert _file_set_ids(answered) == ['95']
 
 
-class _Overanswering(backend_mod.SampleMetadataBackend):
+class _Overanswering(harness.FilesOnlyBackend):
     """Answers with a family nobody asked about, in the Project asked for."""
 
     @override
@@ -204,7 +204,7 @@ def test_a_family_the_port_answers_unasked_is_not_passed_on() -> None:
     assert harness.list_locations(_Overanswering(), harness.family_session('f-7')) == _EMPTY
 
 
-class _Answering(backend_mod.SampleMetadataBackend):
+class _Answering(harness.FilesOnlyBackend):
     """Answers every call with the same families, whatever the port promises of an answer."""
 
     def __init__(self, families: dict[str, backend_mod.FamilyRecords]) -> None:
@@ -468,7 +468,7 @@ def test_a_fault_in_the_registry_s_records_is_failed_precondition_and_names_what
     assert 'example-ds-a' not in refusal.details
 
 
-class _Unasked(backend_mod.SampleMetadataBackend):
+class _Unasked(harness.FilesOnlyBackend):
     """Fails the test when the registry is asked which files a scope's families have."""
 
     @override
@@ -587,7 +587,7 @@ def test_a_project_the_registry_holds_no_dataset_for_is_unavailable() -> None:
     assert refusal.code is grpc.StatusCode.UNAVAILABLE
 
 
-class _Unreachable(backend_mod.SampleMetadataBackend):
+class _Unreachable(harness.FilesOnlyBackend):
     @override
     async def list_family_file_locations(
         self, project_id: str, family_ids: Sequence[str]

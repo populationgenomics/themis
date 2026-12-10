@@ -48,7 +48,8 @@ COPY themis/telemetry/__init__.py themis/telemetry/serving.py themis/telemetry/s
 COPY themis/services/sample_metadata ./themis/services/sample_metadata
 # -x skips the venv's site-packages, which uv compiled at install.
 RUN python -m compileall -q -x /site-packages/ /app
-# Import the entrypoint at build time, so a module the COPY set misses fails the build.
+# Import the entrypoint at build time, so a module the COPY set misses fails the build. So does the storage
+# client missing from the group: the entrypoint imports it at module level.
 RUN python -c 'import themis.services.sample_metadata.__main__'
 # Serve unprivileged (defense-in-depth): the venv + copied trees are read-only at runtime,
 # so no chown is needed.

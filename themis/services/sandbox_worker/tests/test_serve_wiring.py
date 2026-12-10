@@ -197,7 +197,7 @@ def _git_env(extra: dict[str, str] | None = None) -> dict[str, str]:
 
 def _registry(*records: object) -> backend_mod.SampleMetadataBackend:
     """The registry of Project `ds-a`: family `f-7`, of the one member whose sample is `s-712`, with `records`."""
-    families = {_FAMILY: registry_harness.family('s-712')}
+    families = {_FAMILY: registry_harness.family('s-712', external_id='fam-19')}
     dataset = registry_harness.dataset(families, records)
     return fixture.backend_from_seed(registry_harness.seed({registry_harness.PROJECT: dataset}), source='test')
 
@@ -210,7 +210,7 @@ def _storage(*records: object) -> fake_storage.FakeStorage:
     return storage
 
 
-class _NotingRegistry(backend_mod.SampleMetadataBackend):
+class _NotingRegistry(registry_harness.FilesOnlyBackend):
     """A registry that notes each request for file locations and leaves the answer to another."""
 
     def __init__(self, registry: backend_mod.SampleMetadataBackend, asked: list[Sequence[str]]) -> None:
@@ -924,6 +924,7 @@ def _wire_channels(
         *,
         hello_channel: grpc.Channel,
         evidence_channel: grpc.Channel,
+        sample_metadata_channel: grpc.Channel,
         session_token: str,
         socket_path: str | os.PathLike[str] | None = None,
     ) -> postern_grpc.GrpcHatch:
@@ -934,11 +935,13 @@ def _wire_channels(
             {
                 'hello': targets[hello_channel],
                 'evidence': targets[evidence_channel],
+                'sample metadata': targets[sample_metadata_channel],
             }
         )
         hatch = real_build_hatch(
             hello_channel=hello_channel,
             evidence_channel=evidence_channel,
+            sample_metadata_channel=sample_metadata_channel,
             session_token=session_token,
             socket_path=socket_path,
         )
@@ -2337,7 +2340,7 @@ def test_a_verdict_at_the_start_acks_and_stops_the_item_without_restoring_or_ser
     assert session.attributes['error.type'] == verdict.value
 
 
-class _RecordTwiceRegistry(backend_mod.SampleMetadataBackend):
+class _RecordTwiceRegistry(registry_harness.FilesOnlyBackend):
     """A registry adapter that breaks the port's contract, which the service answers with INTERNAL."""
 
     def __init__(self) -> None:
@@ -2439,7 +2442,10 @@ def test_each_client_is_built_on_the_channel_to_its_own_service(
     assert harness.forwarders == {
         'hello': _HELLO_TARGET,
         'evidence': _EVIDENCE_TARGET,
+        'sample metadata': _SAMPLE_METADATA_TARGET,
     }
+    # One channel per service: the start's call for the file locations and the hatch's forwarder share theirs.
+    assert sorted(harness.opened) == sorted([_HELLO_TARGET, _EVIDENCE_TARGET, _AUTH_TARGET, _SAMPLE_METADATA_TARGET])
     # Each channel presents a token minted for the service it dials: the platform refuses any other audience.
     assert harness.audiences == {
         _AUTH_TARGET: 'https://auth.themis.example',
@@ -2504,6 +2510,9 @@ def test_each_tool_launches_in_its_own_sandbox_with_the_hatches_that_sandbox_is_
     assert sandbox.hatches == git_sandbox.hatches
     assert [forwarded.guest_port for forwarded in sandbox.forwards] == [harness.guest_port]
     assert file_sandbox.forwards == git_sandbox.forwards == []
+    # The service hatch is the one built over the sample metadata forwarder with the others.
+    (service_hatch,) = harness.grpc_hatches
+    assert service_hatch in sandbox.hatches
 
 
 @pytest.mark.usefixtures('_env')

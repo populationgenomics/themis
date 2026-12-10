@@ -10,7 +10,7 @@ content, so the next apply can tell. `apply` publishes only a directory `HEAD` h
 it changes the skill and the agent only when a commit did.
 
     SKILL_IDS="$(pulumi stack output --stack dev --cwd infra --json anthropic_skill_ids)"
-    uv run --group agents python -m tools.agents apply agents/svcv4-classifier.agent.yaml \
+    uv run --group agents python -m tools.agents apply agents/analysis.agent.yaml \
         --agent-id agent_… --skill-ids "$SKILL_IDS"
 
 A skill belongs to one Anthropic workspace, so a custom skill's id is the stack's, as the agent's is.

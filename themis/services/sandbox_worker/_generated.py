@@ -22,6 +22,7 @@ GUEST_METHODS = frozenset(
         '/themis.rpc.literature.Literature/SearchLitVar',
         '/themis.rpc.literature.Literature/Validate',
         '/themis.rpc.mavedb.MaveDb/DescribeVariant',
+        '/themis.rpc.sample_metadata.SampleMetadata/DescribeFamily',
         '/themis.rpc.splice.Splice/PredictDeltas',
         '/themis.rpc.splice.Splice/PredictSkipOutcome',
         '/themis.rpc.transcript.Transcript/AssessExonRelevance',

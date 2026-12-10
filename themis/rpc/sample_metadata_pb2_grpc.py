@@ -36,6 +36,11 @@ class SampleMetadataStub:
         Args:
             channel: A grpc.Channel.
         """
+        self.DescribeFamily = channel.unary_unary(
+                '/themis.rpc.sample_metadata.SampleMetadata/DescribeFamily',
+                request_serializer=themis_dot_rpc_dot_sample__metadata__pb2.DescribeFamilyRequest.SerializeToString,
+                response_deserializer=themis_dot_rpc_dot_sample__metadata__pb2.DescribeFamilyResponse.FromString,
+                _registered_method=True)
         self.ListFamilyFileLocations = channel.unary_unary(
                 '/themis.rpc.sample_metadata.SampleMetadata/ListFamilyFileLocations',
                 request_serializer=google_dot_protobuf_dot_empty__pb2.Empty.SerializeToString,
@@ -61,6 +66,18 @@ class SampleMetadataStub:
 class SampleMetadataServicer:
     """The sample metadata service.
     """
+
+    def DescribeFamily(self, request, context):
+        """One family as the registry holds it at the call: who its members are and what is recorded about
+        each, which file sets it has, and the guest paths of their files. Only the agent may call
+        it, in its session, for one family a call, which is a family the session's data scope lists.
+        INVALID_ARGUMENT: the request's family id is blank or longer than the request allows.
+        NOT_FOUND, FAILED_PRECONDITION, INTERNAL and UNAVAILABLE: as DescribeFamilyResponse states
+        each.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
 
     def ListFamilyFileLocations(self, request, context):
         """Which files the session can read, and where each lies in the dataset's storage. Only the
@@ -158,6 +175,11 @@ class SampleMetadataServicer:
 
 def add_SampleMetadataServicer_to_server(servicer, server):
     rpc_method_handlers = {
+            'DescribeFamily': grpc.unary_unary_rpc_method_handler(
+                    servicer.DescribeFamily,
+                    request_deserializer=themis_dot_rpc_dot_sample__metadata__pb2.DescribeFamilyRequest.FromString,
+                    response_serializer=themis_dot_rpc_dot_sample__metadata__pb2.DescribeFamilyResponse.SerializeToString,
+            ),
             'ListFamilyFileLocations': grpc.unary_unary_rpc_method_handler(
                     servicer.ListFamilyFileLocations,
                     request_deserializer=google_dot_protobuf_dot_empty__pb2.Empty.FromString,
@@ -189,6 +211,33 @@ def add_SampleMetadataServicer_to_server(servicer, server):
 class SampleMetadata:
     """The sample metadata service.
     """
+
+    @staticmethod
+    def DescribeFamily(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/themis.rpc.sample_metadata.SampleMetadata/DescribeFamily',
+            themis_dot_rpc_dot_sample__metadata__pb2.DescribeFamilyRequest.SerializeToString,
+            themis_dot_rpc_dot_sample__metadata__pb2.DescribeFamilyResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
 
     @staticmethod
     def ListFamilyFileLocations(request,

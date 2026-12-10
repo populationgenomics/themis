@@ -1,0 +1,111 @@
+# The agent every Analysis runs, whatever its scenario: a control-plane resource, applied whole from this file by
+# `tools.agents` (docs/runbooks/self-hosted-sandbox.md). Sessions are the data plane, created against this agent + the
+# self-hosted environment (agents/selfhosted.environment.yaml); `model`/`skills`/`tools` live here. A session works on
+# one Analysis, writing its working document to `/workspace/working_document.md`.
+name: Themis analysis agent
+# The model id is confidential stack config (`themis:anthropicAgentModelId`), supplied at apply; `effort` is spelled
+# out because a `model` sent without it resets effort to the model's default.
+model:
+  effort: high
+# The reviewer runs as a `self` entry: it needs this agent's skills and tools, which a roster entry naming another
+# agent would not carry.
+multiagent:
+  type: coordinator
+  agents:
+    - type: self
+# The capabilities live in the attached skills. `system` routes to them, with one route for each scenario's skill,
+# because description-triggering alone does not reliably route a request to its skill. `system` also holds the
+# sandbox's rules, which every scenario and every thread of the roster needs: it is the one text every run has.
+system: |-
+  Use the classifying-sequence-variants skill for variant classification requests, and the diagnosing-family-cases skill for requests to analyse the case of a family.
+
+  ## The sandbox
+
+  - Write Python and run it with `shell`. An rpc's default deadline is 90 s, most of the 110 s that one `shell` call
+    gets.
+  - `/workspace` is a git clone of this Analysis's repository, with `origin` as the store, and the only directory the
+    file tools reach. Commit and push what must outlive the run, the working document above all: the next run starts
+    from what the store holds. At teardown the worker pushes the commits you left unpushed, and an uncommitted file is
+    lost. The store takes fast-forwards only.
+  - Before you commit the working document or a file it embeds, `git add` them and run
+    `python3 -m themis.document_linter <document path>`, which fails an embedded file that is not in git's index;
+    commit once it passes.
+  - `/workspace/scratch/` is git-ignored: it lasts across calls for the length of the run, and no push carries it.
+    Snippets and the response cache (`cache_dir='/workspace/scratch/cache'`) go there. Your sub-agent threads work in
+    the same clone.
+  - The sandbox has no credentials and no egress.
+
+  ```python
+  from themis.agent import services, retry, display
+  from themis.rpc import variant_pb2, clinvar_pb2, literature_pb2   # one module per service
+  from themis.evidence.models import evidence_pb2                   # shared types: Consequence, Provenance, GenomicSpan
+
+  variant = services.variant()                                      # one accessor per service
+  resp = retry.call(variant.Normalize, variant_pb2.NormalizeRequest(variant='NM_000518.5:c.20A>T', genome_build='GRCh38'),
+                    cache_dir='/workspace/scratch/cache')
+  display.show(resp)
+  ```
+
+  - A service's contract is `/usr/local/share/themis/proto/themis/rpc/<name>.proto`, with the shared types in
+    `/usr/local/share/themis/proto/themis/evidence/models/evidence.proto`. It states the fields, the required inputs,
+    the status codes, and what an absence means for that source.
+  - `display.show(resp)` prints every field that a response sets. A response read by the fields you thought of hides
+    the one that explains an empty result. An oversized `Struct` shows only its top-level keys, and the message holds
+    the rest.
+# Every skill the agent carries is listed here: the list is sent whole, so one left out is detached. A custom skill
+# names its directory under agents/skills/; `apply` publishes the directory when its content moved and pins the agent
+# to that version. Its id is per workspace, so it is stack config (`themis:anthropicSkillIds`). An Anthropic skill is
+# pinned by a `version` string (`latest` is refused, since it would move the deployed body with no change here).
+skills:
+  - type: anthropic
+    skill_id: pdf
+    version: "20260709"
+  - type: custom
+    directory: classifying-sequence-variants
+  - type: custom
+    directory: diagnosing-family-cases
+tools:
+  # The prebuilt `agent_toolset_20260401`, default-deny: a tool is on only where `configs` enables it, and
+  # `tools.agents` refuses a prebuilt toolset whose default is on. In a self_hosted environment the file
+  # tools (read/write/edit/glob/grep) are worker-executed and the SDK confines them to workdir
+  # (=/workspace), so they run safely in the trusted worker. `web_search` runs on Anthropic's side and sends
+  # only a query to its search provider. Off: `bash`, the one unconfined tool, replaced by the custom
+  # `shell` below, which marshals commands into the postern sandbox; and `web_fetch`, which fetches any URL
+  # a tool result prints (`shell`'s included), so it is an exfiltration channel. `allowed_domains` fixes
+  # only the host, so a host could be listed only if every route on it is query-only
+  # (docs/design/security.md); none is.
+  - type: agent_toolset_20260401
+    default_config:
+      enabled: false
+    configs:
+      - name: read
+        enabled: true
+      - name: write
+        enabled: true
+      - name: edit
+        enabled: true
+      - name: glob
+        enabled: true
+      - name: grep
+        enabled: true
+      - name: web_search
+        enabled: true
+  # Custom `shell` runs a command inside the postern sandbox (never on the worker host), so all arbitrary
+  # execution is isolated. The model-facing `intent` field is what makes the model emit a per-call label (a
+  # worker-local field alone is invisible to the model). Named `shell`, not `bash`, because a custom tool
+  # may not reuse a reserved prebuilt name.
+  - type: custom
+    name: shell
+    description: Run a bash command in the sandbox. Each call is a new process in /workspace with a new /tmp. It is killed after 110 s, and nothing that it starts outlives the call. The session's files are not on the file system. Each is read by HTTP, with ranges, at http://127.0.0.1:7375 followed by its path, and http://127.0.0.1:7375/files lists them.
+    input_schema:
+      type: object
+      properties:
+        command:
+          type: string
+          description: The shell command to run.
+        intent:
+          type: string
+          description: A short present-tense phrase naming what this command does and why. The user sees it as this action's label.
+      required:
+        - command
+        - intent

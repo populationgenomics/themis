@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import abc
 import dataclasses
+import enum
 from collections.abc import Mapping, Sequence
 
 from themis.family_data import guest_paths
@@ -101,8 +102,155 @@ class FamilyRecords:
     records: tuple[FileRecord, ...]
 
 
+_STATED_SEXES = frozenset(
+    {sample_metadata_pb2.SEX_UNKNOWN, sample_metadata_pb2.SEX_MALE, sample_metadata_pb2.SEX_FEMALE}
+)
+_STATED_AFFECTED_STATUSES = frozenset(
+    {
+        sample_metadata_pb2.AFFECTED_STATUS_UNKNOWN,
+        sample_metadata_pb2.AFFECTED_STATUS_UNAFFECTED,
+        sample_metadata_pb2.AFFECTED_STATUS_AFFECTED,
+    }
+)
+
+
+@dataclasses.dataclass(frozen=True)
+class SampleRecord:
+    """One sequencing of a member.
+
+    Attributes:
+        sample_id: The sample's name inside every file made from it.
+        sequencing_type: What was sequenced, such as `exome` or `genome`.
+    """
+
+    sample_id: str
+    sequencing_type: str
+
+
+@dataclasses.dataclass(frozen=True)
+class MemberRecord:
+    """One member of a family, as the registry records the participant.
+
+    Attributes:
+        participant_id: The registry's id for the participant.
+        external_id: What the submitting clinic or laboratory calls the participant, or `''` where the
+            registry holds no such name.
+        sex: The member's sex, `SEX_UNKNOWN` where the registry records none.
+        affected: Whether the member is affected, `AFFECTED_STATUS_UNKNOWN` where the registry records
+            no status.
+        father_participant_id: The registry's id for the member's father, whether or not he is a member of
+            this family, or `None` where the registry records no father.
+        mother_participant_id: The same for the member's mother.
+        phenotype_terms_present: The ontology ids of the terms observed in the member, as recorded. The
+            service refuses a list that repeats an id, so an adapter for a registry whose own writing
+            repeats one answers it once.
+        phenotype_terms_absent: The same for the terms looked for and found absent.
+        age_of_onset: Free text, `''` where the registry records none.
+        notes: Free text about the member, `''` where the registry records none.
+        samples: The member's samples.
+
+    Raises:
+        ValueError: `sex` or `affected` is unspecified or no value of its enum.
+    """
+
+    participant_id: str
+    external_id: str
+    sex: sample_metadata_pb2.Sex
+    affected: sample_metadata_pb2.AffectedStatus
+    father_participant_id: str | None
+    mother_participant_id: str | None
+    phenotype_terms_present: tuple[str, ...]
+    phenotype_terms_absent: tuple[str, ...]
+    age_of_onset: str
+    notes: str
+    samples: tuple[SampleRecord, ...]
+
+    def __post_init__(self) -> None:
+        if self.sex not in _STATED_SEXES:
+            raise ValueError(f'{self.sex} is no sex a member is stated to have')
+        if self.affected not in _STATED_AFFECTED_STATUSES:
+            raise ValueError(f'{self.affected} is no affected status a member is stated to have')
+
+
+class MemberFault(enum.Enum):
+    """What in the registry's records keeps an adapter from stating a member as a `MemberRecord`.
+
+    Each is a fault in the records themselves, which the same question meets again until someone corrects
+    them. The service words the fault for the caller; an adapter states which it is and for whom.
+    """
+
+    UNDEFINED_SEX = 'undefined_sex'
+    """The registry records a sex for the participant that is none it defines."""
+    UNDEFINED_AFFECTED_STATUS = 'undefined_affected_status'
+    """The registry records an affected status for the participant that is none it defines."""
+    OUTSIDE_THE_FAMILYS_DATASET = 'outside_the_familys_dataset'
+    """The registry holds the participant in another dataset than the one it holds the family in."""
+    NOT_AMONG_THE_PARTICIPANTS = 'not_among_the_participants'
+    """The registry's pedigree names the participant for the family, and it lists no such participant of it."""
+
+
+@dataclasses.dataclass(frozen=True)
+class FaultyMember:
+    """One participant the registry names for a family and about whom its records hold a fault.
+
+    Attributes:
+        participant_id: The registry's id for the participant.
+        fault: What is at fault.
+    """
+
+    participant_id: str
+    fault: MemberFault
+
+
+@dataclasses.dataclass(frozen=True)
+class FamilyDescription:
+    """What the registry holds for one family: who its members are, and which records were made from them.
+
+    Attributes:
+        project_id: The Project whose dataset the registry holds the family in, in the tier the
+            deployment reads.
+        external_id: What the submitting clinic or laboratory calls the family, or `''` where the
+            registry holds no such name.
+        description: Free text about the family as a whole, `''` where the registry records none.
+        members: Every participant of the family that the adapter can state, once, sequenced or not.
+        faulty_members: Every other participant the registry names for the family, once. The service
+            describes no family that has one, and answers the first as a fault in the registry.
+        records: Each active record of a kind that was made from at least one sample of a member, once.
+    """
+
+    project_id: str
+    external_id: str
+    description: str
+    members: tuple[MemberRecord, ...]
+    faulty_members: tuple[FaultyMember, ...]
+    records: tuple[FileRecord, ...]
+
+    def family_records(self) -> FamilyRecords:
+        """The part of the description that decides the family's file sets."""
+        sample_ids = frozenset(sample.sample_id for member in self.members for sample in member.samples)
+        return FamilyRecords(project_id=self.project_id, sample_ids=sample_ids, records=self.records)
+
+
 class SampleMetadataBackend(abc.ABC):
     """The site's sample registry. Async: a live adapter offloads its blocking I/O to a thread."""
+
+    @abc.abstractmethod
+    async def describe_family(self, project_id: str, family_id: str) -> FamilyDescription | None:
+        """Read one family, looked for in one Project's dataset: its members and the records made from them.
+
+        Args:
+            project_id: The Project whose dataset to ask, in the tier the deployment reads.
+            family_id: The registry's id of the family asked about.
+
+        Returns:
+            The family as the registry holds it, stating the Project it belongs to, or `None` where the
+            registry holds no such family. The service describes a family only if its stated Project is
+            the one it asked for.
+
+        Raises:
+            RegistryUnavailableError: The registry gave no usable answer.
+        """
+        ...
 
     @abc.abstractmethod
     async def list_family_file_locations(self, project_id: str, family_ids: Sequence[str]) -> dict[str, FamilyRecords]:

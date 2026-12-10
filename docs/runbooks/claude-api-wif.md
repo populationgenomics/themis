@@ -209,7 +209,7 @@ the one the rule pins, because a mismatch is silent until the first exchange: th
 correct. Compare `pulumi stack output convert_worker_sa_unique_id` with the rule's `subject_prefix`. They differ only if
 the account was replaced, which `protect` and `retain_on_delete` on its declaration exist to prevent.
 
-**The deploy step** applies `agents/svcv4-classifier.agent.yaml` to the Managed Agents agent after the stack
+**The deploy step** applies `agents/analysis.agent.yaml` to the Managed Agents agent after the stack
 ([`self-hosted-sandbox.md`](self-hosted-sandbox.md), the agent). The workflow impersonates the deploy SA through its
 GitHub OIDC token under the ref-scoped WIF binding, so the path to the agent is gated exactly as the stack is
 ([`../design/deployment.md`](../design/deployment.md), "Who can deploy"). `google-github-actions/auth` mints the ID

@@ -33,7 +33,7 @@ the uid and gid bwrap runs as (``THEMIS_SANDBOX_HOST_UID`` / ``_GID``, both or n
 6. Run ``EnvironmentWorker.handle_item()`` — the SDK loop for the one claimed session. Its tools are the
    ``agent_toolset_20260401`` file tools (read/write/edit/glob/grep), each call run in a guest launch of its own
    (``file_tools``), plus ``shell`` — the sandboxed replacement for ``bash`` that marshals every command into the
-   guest behind the hello/evidence-forwarding hatch. A session with a memory store
+   guest behind the hatch that forwards to hello, evidence and sample metadata. A session with a memory store
    attached is refused. With a dataset's files in the map, each of these launches first passes ``launch_gate``.
 7. Ask the file channel's process to stop, push every branch the agent committed and left unpushed, from a guest
    without the file channel's port, wait for the process's exit, and exit. One execution serves one spawn, which
@@ -923,6 +923,7 @@ async def _serve(ending: _ServingEnd) -> None:
             auth_sync = grpc.secure_channel(
                 _grpc_target(settings.auth_url), id_token.channel_credentials(settings.auth_url), options=reconnecting
             )
+            # One channel for the start's own call and the hatch's forwarder: who is calling is each call's metadata.
             sample_metadata_sync = grpc.secure_channel(
                 _grpc_target(settings.sample_metadata_url),
                 id_token.channel_credentials(settings.sample_metadata_url),
@@ -960,6 +961,7 @@ async def _serve(ending: _ServingEnd) -> None:
                             host_identity,
                             requests,
                             control,
+                            sample_metadata_sync,
                             channel_process=channel_process,
                             ending=ending,
                         )
@@ -978,6 +980,7 @@ async def _serve_session(
     host_identity: tuple[int, int] | None,
     requests: pathlib.Path,
     control: pathlib.Path,
+    sample_metadata_sync: grpc.Channel,
     *,
     channel_process: _ServingFileChannel,
     ending: _ServingEnd,
@@ -1013,6 +1016,8 @@ async def _serve_session(
         requests: The file tools' request directory.
         control: The path of the control socket of the file channel's port forward, where `channel_process`
             listens.
+        sample_metadata_sync: The caller's channel to the sample metadata service, which the hatch forwards over
+            and the caller closes.
         channel_process: The file channel's process, which serves the files of `served` and which the caller
             reaps if this has not.
         ending: What asks for the end of the serving.
@@ -1036,6 +1041,7 @@ async def _serve_session(
     hatch = hatch_mod.build_hatch(
         hello_channel=hello_sync,
         evidence_channel=evidence_sync,
+        sample_metadata_channel=sample_metadata_sync,
         session_token=settings.session_token,
         socket_path=socket_dir / 'hatch.sock',
     )

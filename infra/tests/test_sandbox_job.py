@@ -5,6 +5,9 @@ exactly where the worker would, and the worker waits for a service that has to s
 lets that service take. The fourth setting is the resources bucket, which holds the reference genome: the job's
 account reads that bucket, and the program grants it nothing else on storage.
 
+The job's memory is one budget for the guest's SQL engine and everything else in the job, so the limits the guest
+opens the engine with are held to the memory the program gives the job.
+
 The page for a failed execution tells its reader which lines of the execution's log to look for, so what it quotes
 of the file channel's process is held to what the worker and that process write. A quote that marks a failure is in
 no line that an execution writes whether or not it fails.
@@ -16,7 +19,7 @@ import ast
 import logging
 import pathlib
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 
 import pytest
 
@@ -28,6 +31,7 @@ from themis.services.sandbox_worker import (
     session_files,
     worker,
 )
+from themis.services.sandbox_worker.guest import sql
 from themis_infra import capture, naming_templates
 
 _JOB = 'themis-sandbox'
@@ -37,6 +41,10 @@ _SERVICE = 'gcp:cloudrunv2/service:Service'
 _BUCKET = 'gcp:storage/bucket:Bucket'
 _STORAGE_BINDING = 'gcp:storage/'
 _AUDIENCE = 'THEMIS_ID_TOKEN_AUDIENCE'
+# Cloud Run reads the suffix of a memory limit as binary, and the engine reads the suffix of one of its limits as
+# decimal.
+_JOB_MEMORY_UNITS = {'Mi': 2**20, 'Gi': 2**30}
+_ENGINE_UNITS = {'MB': 10**6, 'GB': 10**9}
 
 
 def _env(program: capture.Capture, type_: str, name: str) -> dict[str, object]:
@@ -50,6 +58,24 @@ def _accepts(check: Callable[[str], object], value: str) -> bool:
     except ValueError:
         return False
     return True
+
+
+def _bytes(stated: str, units: Mapping[str, int]) -> int:
+    """A whole number with one of `units` as its suffix, in bytes. Anything else raises `ValueError`."""
+    (unit,) = [suffix for suffix in units if stated.endswith(suffix)]
+    return int(stated.removesuffix(unit)) * units[unit]
+
+
+def test_the_jobs_memory_holds_the_engines_two_limits_and_the_allowance_for_the_rest(
+    program: capture.Capture,
+) -> None:
+    # The engine spills into the guest's /tmp, which the job's memory holds, and past that memory the platform ends
+    # the execution. A larger limit, a larger allowance or a smaller job fails here.
+    (job,) = [r for r in capture.of_type(program, _JOB_TYPE) if r.state['name'] == _JOB]
+    (container,) = job.state['template']['template']['containers']
+    job_memory = _bytes(container['resources']['limits']['memory'], _JOB_MEMORY_UNITS)
+    budgeted = [sql.MEMORY_LIMIT, sql.SPILL_LIMIT, sql.REST_OF_JOB_ALLOWANCE]
+    assert sum(_bytes(part, _ENGINE_UNITS) for part in budgeted) <= job_memory
 
 
 def test_the_job_is_handed_the_auth_and_sample_metadata_urls_and_the_stacks_storage_template(

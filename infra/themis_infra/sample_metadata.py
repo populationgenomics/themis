@@ -9,11 +9,15 @@ are the program's (`infra/__main__.py`), and default-deny refuses any other.
 
 Which registry it reads is one stack setting, `themis:sampleMetadataBackend`. `metamist` is the site's Metamist,
 asked over HTTPS at its public host with an identity token of the runtime account; `fixture` is the
-image's in-memory registry. Each backend's own settings are plain stack config and reach the container as
-environment values. The `metamist` backend refuses a malformed setting at startup, and the program refuses it first,
-so a bad value fails a preview; `infra/tests/test_sample_metadata.py` holds the program's rules to the backend's.
-The program does not read a fixture's seed: the same tests hand each stack's settings to the image's own backend
-construction, which does.
+image's in-memory registry. With `metamist` the image reads the phenotype term table from the resources bucket
+before it serves, so the runtime account reads that bucket's objects and the container is told the bucket's name;
+with `fixture` it reads the table from a path in the container, and holds no grant on the bucket. The image
+abandons a read that does not complete before the startup probe's budget is spent, so a failed start ends with the
+image's own message and not with the probe's kill. Each backend's
+own settings are plain stack config and reach the container as environment values. The `metamist` backend
+refuses a malformed setting at startup, and the program refuses it first, so a bad value fails a preview;
+`infra/tests/test_sample_metadata.py` holds the program's rules to the backend's. The program does not read a
+fixture's seed: the same tests hand each stack's settings to the image's own backend construction, which does.
 
 The service writes its spans to Cloud Trace at the stack's sample ratio, so its account holds `TraceWriter`. It
 records no metric. The image traces with the `metamist` backend only, and never reads the ratio with `fixture`.
@@ -37,6 +41,8 @@ _SERVICE_NAME = 'themis-sample-metadata'
 _MAX_INSTANCES = 3
 # The variable the image selects its backend by.
 BACKEND_ENV = 'THEMIS_SAMPLE_METADATA_BACKEND'
+# The variable the image reads the resources bucket's name from.
+RESOURCES_BUCKET_ENV = 'THEMIS_RESOURCES_BUCKET'
 # The variable the image reads the fraction of traces it records from.
 TRACE_SAMPLE_RATIO_ENV = 'THEMIS_TRACE_SAMPLE_RATIO'
 # The one form of the registry's address the program admits: a DNS name, an optional port, a path of unreserved
@@ -124,6 +130,8 @@ class MetamistRegistry:
     audience: str
     registry_project_template: str
     backend: ClassVar[Backend] = Backend.METAMIST
+    # With this backend the image reads the phenotype term table from the resources bucket at startup.
+    reads_resources_bucket: ClassVar[bool] = True
 
     def __post_init__(self) -> None:
         check_registry_url(self.url)
@@ -141,19 +149,24 @@ class MetamistRegistry:
 
 @dataclasses.dataclass(frozen=True)
 class FixtureRegistry:
-    """The image's in-memory registry, with the seed the `fixture` backend reads.
+    """The image's in-memory registry, with the settings the `fixture` backend reads.
 
     Attributes:
-        seed: The seed document, JSON with one section per port method
-            (themis/services/sample_metadata/fixture.py).
+        seed: The seed document, JSON (themis/services/sample_metadata/fixture.py).
+        phenotype_terms: The path in the container of the phenotype term table the service labels from.
     """
 
     seed: str
+    phenotype_terms: str
     backend: ClassVar[Backend] = Backend.FIXTURE
+    reads_resources_bucket: ClassVar[bool] = False
 
     def settings(self) -> dict[str, str]:
         """What the `fixture` backend requires at startup, by the variable it reads each from."""
-        return {'THEMIS_SAMPLE_METADATA_FIXTURE': self.seed}
+        return {
+            'THEMIS_SAMPLE_METADATA_FIXTURE': self.seed,
+            'THEMIS_SAMPLE_METADATA_FIXTURE_PHENOTYPE_TERMS': self.phenotype_terms,
+        }
 
 
 def registry_from_config(require: Callable[[str], str]) -> MetamistRegistry | FixtureRegistry:
@@ -174,7 +187,10 @@ def registry_from_config(require: Callable[[str], str]) -> MetamistRegistry | Fi
                 registry_project_template=require('sampleMetadataRegistryProjectTemplate'),
             )
         case Backend.FIXTURE:
-            return FixtureRegistry(seed=require('sampleMetadataFixture'))
+            return FixtureRegistry(
+                seed=require('sampleMetadataFixture'),
+                phenotype_terms=require('sampleMetadataFixturePhenotypeTerms'),
+            )
         case _:
             assert_never(backend)
 
@@ -219,6 +235,7 @@ class SampleMetadataService(pulumi.ComponentResource):
         auth_url: pulumi.Input[str],
         services_net: services_network.ServicesNetwork,
         registry: MetamistRegistry | FixtureRegistry,
+        resources_bucket: pulumi.Input[str],
         trace_sample_ratio: float,
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
@@ -234,6 +251,8 @@ class SampleMetadataService(pulumi.ComponentResource):
             services_net: The services network: the service attaches to it (Direct VPC egress), and its callers
                 dial it over it.
             registry: The registry the service reads, with that backend's settings.
+            resources_bucket: The bucket of the Project's reference data, which holds the phenotype term table
+                the `metamist` backend's image reads at startup.
             trace_sample_ratio: The fraction of requests traced.
             opts: Resource options (dependency wiring).
         """
@@ -243,6 +262,19 @@ class SampleMetadataService(pulumi.ComponentResource):
         self.service_account_email = service_account.email
         grants.TraceWriter('themis-sample-metadata', member=service_account.member, project=project, opts=child)
         url = cloud_run.service_url(name=_SERVICE_NAME, project_number=project_number, region=region)
+        resources_settings: dict[str, pulumi.Input[str]] = {}
+        read_before_start: list[pulumi.Resource] = []
+        if registry.reads_resources_bucket:
+            read_before_start.append(
+                grants.BucketObjectReader(
+                    'themis-sample-metadata',
+                    member=service_account.member,
+                    bucket=resources_bucket,
+                    target='resources',
+                    opts=child,
+                )
+            )
+            resources_settings[RESOURCES_BUCKET_ENV] = resources_bucket
 
         service = gcp.cloudrunv2.Service(
             'themis-sample-metadata-service',
@@ -278,6 +310,7 @@ class SampleMetadataService(pulumi.ComponentResource):
                             _env('THEMIS_ID_TOKEN_AUDIENCE', url),
                             _env(BACKEND_ENV, registry.backend.value),
                             *(_env(name, value) for name, value in registry.settings().items()),
+                            *(_env(name, value) for name, value in resources_settings.items()),
                             _env(TRACE_SAMPLE_RATIO_ENV, str(trace_sample_ratio)),
                         ],
                         # A named `h2c` port makes Cloud Run speak HTTP/2 cleartext to the container, and the
@@ -287,7 +320,8 @@ class SampleMetadataService(pulumi.ComponentResource):
                     )
                 ],
             ),
-            opts=child,
+            # A revision reads the term table before it serves, so the grant exists before the revision starts.
+            opts=pulumi.ResourceOptions.merge(child, pulumi.ResourceOptions(depends_on=read_before_start)),
         )
         self.service_name = service.name
         self.url = services_net.internal_url(service, name=_SERVICE_NAME, url=url)

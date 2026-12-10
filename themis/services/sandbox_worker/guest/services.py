@@ -19,6 +19,7 @@ from themis.rpc import (
     hello_pb2_grpc,
     literature_pb2_grpc,
     mavedb_pb2_grpc,
+    sample_metadata_pb2_grpc,
     splice_pb2_grpc,
     transcript_pb2_grpc,
     variant_pb2_grpc,
@@ -54,6 +55,10 @@ def literature() -> literature_pb2_grpc.LiteratureStub:
 
 def mavedb() -> mavedb_pb2_grpc.MaveDbStub:
     return mavedb_pb2_grpc.MaveDbStub(channel.to_hatch())
+
+
+def sample_metadata() -> sample_metadata_pb2_grpc.SampleMetadataStub:
+    return sample_metadata_pb2_grpc.SampleMetadataStub(channel.to_hatch())
 
 
 def splice() -> splice_pb2_grpc.SpliceStub:

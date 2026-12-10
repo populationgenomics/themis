@@ -41,7 +41,7 @@ from themis.services.sandbox_worker.tests import dataset_fakes, fake_storage
 _STALL_S = 5.0
 
 
-class _NoAnswerBackend(backend_mod.SampleMetadataBackend):
+class _NoAnswerBackend(harness.FilesOnlyBackend):
     """A registry that gives no usable answer."""
 
     @override
@@ -51,7 +51,7 @@ class _NoAnswerBackend(backend_mod.SampleMetadataBackend):
         raise backend_mod.RegistryUnavailableError('the registry is down')
 
 
-class _NoAnswerAtFirstBackend(backend_mod.SampleMetadataBackend):
+class _NoAnswerAtFirstBackend(harness.FilesOnlyBackend):
     """The toy dataset's registry, which gives no usable answer to its first request and answers every later one."""
 
     def __init__(self) -> None:
@@ -68,7 +68,7 @@ class _NoAnswerAtFirstBackend(backend_mod.SampleMetadataBackend):
         return await self._registry.list_family_file_locations(project_id, family_ids)
 
 
-class _RecordTwiceBackend(backend_mod.SampleMetadataBackend):
+class _RecordTwiceBackend(harness.FilesOnlyBackend):
     """A registry adapter that breaks the port's contract, which the service answers with INTERNAL."""
 
     def __init__(self) -> None:
@@ -84,7 +84,7 @@ class _RecordTwiceBackend(backend_mod.SampleMetadataBackend):
         }
 
 
-class _NotingBackend(backend_mod.SampleMetadataBackend):
+class _NotingBackend(harness.FilesOnlyBackend):
     """A registry that notes each request for file locations and leaves the answer to another."""
 
     def __init__(self, registry: backend_mod.SampleMetadataBackend, asked: list[Sequence[str]]) -> None:
@@ -386,7 +386,7 @@ def test_a_family_scope_whose_families_have_no_file_sets_maps_the_reference_data
     assert len(scene.registry_asked) == 1
 
 
-class _StallingBackend(backend_mod.SampleMetadataBackend):
+class _StallingBackend(harness.FilesOnlyBackend):
     """A registry that answers after the worker's deadline."""
 
     @override

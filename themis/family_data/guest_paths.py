@@ -8,7 +8,9 @@ from the registry's ids. The one exception is a file of a set of annotation tabl
 set's directory under its own file name. The kinds, the path-safe class, the form of a file name and the
 grammar are the contract's (`schema/proto/themis/rpc/sample_metadata.proto`). The sample metadata service
 builds every guest path through the functions here, and the sandbox worker checks each path it is handed
-with `require_guest_path` before it serves a file under it.
+with `require_guest_path` before it serves a file under it. Code in the guest that finds a session's sets of
+annotation tables among the guest paths the channel lists tells such a set's directory by
+`annotation_tables_file_set_id`.
 """
 
 from __future__ import annotations
@@ -48,7 +50,7 @@ _FAMILY_LEVEL_NAMES = {
     sample_metadata_pb2.FILE_SET_KIND_STRUCTURAL_VARIANT_CALLS: ('sv', '.vcf.gz', '.tbi'),
     sample_metadata_pb2.FILE_SET_KIND_COPY_NUMBER_CALLS: ('cnv', '.vcf.gz', '.tbi'),
 }
-_TABLES_DIRECTORY_PREFIX = 'annotation-tables'
+_TABLES_DIRECTORY_PREFIX = 'annotation-tables-'
 
 # The kinds made from one sample by definition, which lie in that sample's directory under its name.
 PER_SAMPLE_KINDS = frozenset(_PER_SAMPLE_SUFFIXES)
@@ -159,7 +161,7 @@ def annotation_tables_paths(*, family_id: str, file_set_id: str, file_names: Ite
         ValueError: A name is given twice, so two files would share a path.
     """
     set_id = _component('file set id', file_set_id)
-    directory = f'{_family_directory(family_id)}/{_TABLES_DIRECTORY_PREFIX}-{set_id}'
+    directory = f'{_family_directory(family_id)}/{_TABLES_DIRECTORY_PREFIX}{set_id}'
     paths: dict[str, str] = {}
     for name in file_names:
         if not is_file_name(name):
@@ -168,6 +170,25 @@ def annotation_tables_paths(*, family_id: str, file_set_id: str, file_names: Ite
             raise ValueError('a set of annotation tables holds one file of each name, and a name is given twice')
         paths[name] = f'{directory}/{name}'
     return paths
+
+
+def annotation_tables_file_set_id(directory_name: str) -> str | None:
+    """Which set of annotation tables a directory of that name holds, where it lies in a family's directory.
+
+    The inverse of the directory `annotation_tables_paths` gives a set, for code that finds a session's sets
+    among its guest paths.
+
+    Args:
+        directory_name: The component of a guest path that follows the family's directory, where the path has
+            one before its file name.
+
+    Returns:
+        The file set's id, or `None` where the layout gives no set of annotation tables a directory of that name.
+    """
+    if not directory_name.startswith(_TABLES_DIRECTORY_PREFIX):
+        return None
+    file_set_id = directory_name.removeprefix(_TABLES_DIRECTORY_PREFIX)
+    return file_set_id if is_path_safe(file_set_id) else None
 
 
 def require_guest_path(path: str) -> None:

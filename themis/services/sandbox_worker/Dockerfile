@@ -6,9 +6,9 @@
 # EnvironmentWorker loop, and marshals every `shell` command into a bubblewrap sandbox whose exits are
 # the hello/evidence-forwarding hatch and the two git hatches onto the Analysis repository's mirror.
 #
-# Four stages: worker deps (uv), the curated guest rootfs, then assemble. The guest rootfs is bound
-# read-only at runtime by postern (SandboxProfile(rootfs='/opt/guest-root')) — no runtime container
-# engine; Docker builds it at *build* time.
+# The stages: worker deps (uv), the SQL engine's `httpfs` extension (fetched in a stage per architecture),
+# the curated guest rootfs, then assemble. The guest rootfs is bound read-only at runtime by postern
+# (SandboxProfile(rootfs='/opt/guest-root')) — no runtime container engine; Docker builds it at *build* time.
 # A named stage rather than `COPY --from=<image>`: Dependabot updates images on FROM lines only.
 FROM ghcr.io/astral-sh/uv:0.13.6@sha256:af22a52f5eafef3d78e551599d405c02df61919d18028f0cea8eda93bc9986d0 AS uv
 FROM python:3.13.16-slim-trixie@sha256:cf50a4f6ac4f026458b08d5222023d700ac806410dff5e9ca8728fa44f2b850f AS base
@@ -29,8 +29,23 @@ COPY pyproject.toml uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --group sandbox_worker --python 3.13
 
-# --- the guest rootfs: ONLY what sandboxed model code needs — the interpreter, grpcio, and the guest
-#     SDK. This stage's whole filesystem becomes the guest's world, so the guest sees none of the
+# --- the SQL engine's `httpfs` extension, which the engine reads a file at an HTTP address with: a session's
+#     files reach the guest through the file channel (family-data.md). The engine's wheel is built without the
+#     extension and the guest can download nothing, so it comes from DuckDB's extension repository at build, for
+#     the engine's version and the image's platform, pinned by SHA-256 for each architecture. Dependabot reads
+#     FROM lines only, so a new engine version is a hand edit of both ADD lines and of the fetch in
+#     .github/workflows/tests.yml. The repository holds one file for a version and platform and can replace it
+#     in place, which fails the build until the checksums are edited. ---
+FROM base AS httpfs-amd64
+ADD --checksum=sha256:ee6c7d7e60a5da1b6f6bf6156b4298b55ddce0496a5bfe628bd6ab6d47eb8e3e \
+    https://extensions.duckdb.org/v2.0.0/linux_amd64/httpfs.duckdb_extension.gz /tmp/httpfs.duckdb_extension.gz
+FROM base AS httpfs-arm64
+ADD --checksum=sha256:f524888fc7d74cc0c6c4a8f7ed5beedac5b12e71cb426503f882c72ce6afbd43 \
+    https://extensions.duckdb.org/v2.0.0/linux_arm64/httpfs.duckdb_extension.gz /tmp/httpfs.duckdb_extension.gz
+FROM httpfs-${TARGETARCH} AS httpfs
+
+# --- the guest rootfs: ONLY what sandboxed model code needs — the interpreter, grpcio, the SQL engine, and
+#     the guest SDK. This stage's whole filesystem becomes the guest's world, so the guest sees none of the
 #     worker's userland or credentials. ---
 FROM base AS guest
 # The agent's git, and the system gitconfig its clone of the Analysis repository needs: `ext::` is how git reaches
@@ -61,12 +76,13 @@ RUN apt-get update \
     && git config --system user.email 'agent@localhost'
 # Install the guest's grpcio/protobuf from the committed lock (not a floating pip install) so it inherits the
 # 7-day age gate and the same pins as the worker. The lock + uv are bind-mounted, not copied, so no build
-# tooling lands in the rootfs; --only-group guest + --no-deps install exactly the locked set.
+# tooling lands in the rootfs; --only-group guest + --no-deps install exactly the locked set, and the export
+# carries the lock's hashes, which pip holds every file it installs to.
 RUN --mount=type=bind,source=pyproject.toml,target=/tmp/uvproj/pyproject.toml \
     --mount=type=bind,source=uv.lock,target=/tmp/uvproj/uv.lock \
     --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
-    uv export --frozen --no-emit-project --only-group guest --no-hashes --project /tmp/uvproj \
-    | pip install --no-cache-dir --no-deps -r /dev/stdin
+    uv export --frozen --no-emit-project --only-group guest --project /tmp/uvproj \
+    | pip install --no-cache-dir --no-deps --require-hashes -r /dev/stdin
 # pysam is a compiled extension over the htslib its wheel carries: the build fails if it does not load here.
 RUN python -c 'import pysam; print(pysam.__version__, pysam.samtools.version().splitlines()[0])'
 # Each reader takes a file of a session as an `http://` address, and each gets its HTTP reader from somewhere
@@ -87,12 +103,14 @@ RUN samtools view http://127.0.0.1:1/absent.cram 2>&1 | tee /dev/stderr | grep -
 # `test_guest_rootfs.py` holds the stage to these two directories and to the import closure of everything it
 # lands. The clinvar and literature stubs reach the upstream record schemas (`clinvar_proto`, `pubmed_proto`),
 # wheels the `guest` group installs above; `themis/rpc` and `themis/evidence/models` take no `__init__.py` and resolve as namespace packages under
-# the `themis` package this stage touches into place. Then the code-mode `services`, `retry`, `display`, `fulltext`
-# and `widgets` helpers (shipped under `themis.agent.` — the stable names the agent's prompt imports) with the `channel` the
-# accessors ride, the working-document linter, the SVCv4 scoring library, and the widgets library: the payload stubs
-# and the asset contract the `widgets` helper writes through and the linter reads through, with the buf.validate stub
-# protovalidate reads their rules off (the `protovalidate` wheel ships none), and the payload schemas for the model
-# to read.
+# the `themis` package this stage touches into place. Then the code-mode `services`, `retry`, `display`, `fulltext`,
+# `widgets` and `sql` helpers (shipped under `themis.agent.` — the stable names the agent's prompt imports) with the
+# `channel` the accessors ride, the working-document linter, the SVCv4 scoring library, and the widgets library: the
+# payload stubs and the asset contract the `widgets` helper writes through and the linter reads through, with the
+# buf.validate stub protovalidate reads their rules off (the `protovalidate` wheel ships none), and the payload
+# schemas for the model to read. The `sql` helper opens DuckDB, a wheel the `guest` group installs above, and finds
+# a session's sets of annotation tables among the names the file channel lists, by the guest layout's own module,
+# which the worker checks each name against.
 COPY themis/services/sandbox_worker/guest_contract/python/ /usr/local/lib/python3.13/site-packages/
 COPY themis/services/sandbox_worker/guest_contract/proto/ /usr/local/share/themis/proto/
 # A library ships as its modules and data, never as its directory: its `tests/` must not reach the guest.
@@ -104,9 +122,11 @@ COPY themis/widgets/*.py /usr/local/lib/python3.13/site-packages/themis/widgets/
 COPY themis/widgets/models/*.py themis/widgets/models/*.pyi /usr/local/lib/python3.13/site-packages/themis/widgets/models/
 COPY buf/validate/validate_pb2.py buf/validate/validate_pb2.pyi /usr/local/lib/python3.13/site-packages/buf/validate/
 COPY schema/proto/themis/widgets/models/*.proto /usr/local/share/themis/widgets/
+COPY themis/family_data/__init__.py themis/family_data/guest_paths.py /usr/local/lib/python3.13/site-packages/themis/family_data/
 COPY themis/services/sandbox_worker/guest/services.py themis/services/sandbox_worker/guest/channel.py \
     themis/services/sandbox_worker/guest/retry.py themis/services/sandbox_worker/guest/display.py \
     themis/services/sandbox_worker/guest/fulltext.py themis/services/sandbox_worker/guest/widgets.py \
+    themis/services/sandbox_worker/guest/sql.py \
     /usr/local/lib/python3.13/site-packages/themis/agent/
 # The entry point the worker launches for each file-tool call, run by path (worker.py `_GUEST_FILE_TOOL`).
 COPY themis/services/sandbox_worker/guest/file_tool.py /usr/local/lib/python3.13/site-packages/themis/agent/
@@ -135,6 +155,19 @@ RUN mkdir -p /tmp/ripgrep-proof/.hidden /tmp/ripgrep-proof/.git \
     && rm -r /tmp/ripgrep-proof
 RUN touch /usr/local/lib/python3.13/site-packages/themis/__init__.py \
     /usr/local/lib/python3.13/site-packages/themis/agent/__init__.py
+# The engine's `httpfs` extension, unpacked to the path the `sql` helper loads it from (`sql.HTTPFS_EXTENSION`) and
+# readable by every user, since the guest runs as a user of its own. The engine refuses a file that was built for
+# another version or platform, and one its keys do not verify. So the build fails unless the engine installed
+# above loads the extension from the path the helper landed above names. `test_guest_rootfs.py` holds the path
+# here to the helper's.
+RUN --mount=type=bind,from=httpfs,source=/tmp/httpfs.duckdb_extension.gz,target=/tmp/httpfs.duckdb_extension.gz \
+    mkdir -p /usr/local/lib/duckdb \
+    && gunzip -c /tmp/httpfs.duckdb_extension.gz > /usr/local/lib/duckdb/httpfs.duckdb_extension \
+    && chmod 0644 /usr/local/lib/duckdb/httpfs.duckdb_extension \
+    && python -c 'import duckdb; from themis.agent import sql; engine = duckdb.connect(); \
+        engine.execute(f"LOAD {str(sql.HTTPFS_EXTENSION)!r}"); \
+        loaded = engine.execute("SELECT loaded FROM duckdb_extensions() WHERE extension_name = ?", ["httpfs"]); \
+        assert loaded.fetchone() == (True,)'
 # The modules copied above ship without bytecode and the rootfs is bound read-only, so every guest launch that ran
 # Python would recompile what it imports; the base stage compiled the standard library.
 RUN python -m compileall -q /usr/local/lib/python3.13/site-packages
@@ -193,13 +226,14 @@ COPY --from=guest / /opt/guest-root
 # `/usr/bin/time` is the standalone program of the `time` package, and a bare `time` in the bash that runs the
 # agent's commands is the shell's keyword, which no file on the PATH stands for.
 # `--files` are the files the guest is meant to have, held to modes that let every user read them: ripgrep warns
-# and searches without its config when the path it is given leads to no file it can read. The check reads modes and
-# runs nothing.
-# `test_guest_rootfs.py` holds this line to the launch, to the guest stage's packages and to the configs the stage
-# lands.
+# and searches without its config when the path it is given leads to no file it can read, and the SQL engine fails
+# every `connect()` of a session with files on an extension it cannot read. The check reads modes and runs nothing.
+# `test_guest_rootfs.py` holds this line to the launch, to the guest stage's packages, to the configs the stage
+# lands and to the path the `sql` helper loads the extension from.
 RUN python -m themis.services.sandbox_worker.guest_links --root /opt/guest-root --path /usr/local/bin:/usr/bin:/bin \
     --required /usr /etc/alternatives --if-present /lib /lib64 /bin /sbin /etc/ld.so.cache /etc/gitconfig \
     --commands python3 bash git samtools bcftools tabix bgzip /usr/bin/time gawk awk jq less file bc tree xxd \
         column hexdump ps free rg patch bzip2 xz zstd zip unzip sqlite3 bedtools datamash curl \
-    --files /usr/local/share/themis/ripgreprc /usr/local/share/themis/ripgreprc-grep-tool
+    --files /usr/local/share/themis/ripgreprc /usr/local/share/themis/ripgreprc-grep-tool \
+        /usr/local/lib/duckdb/httpfs.duckdb_extension
 CMD ["python", "-m", "themis.services.sandbox_worker"]

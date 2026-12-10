@@ -31,6 +31,20 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --locked --group test --python 3.13
+      # The SQL helper's tests read a session's files through DuckDB's httpfs extension, which the
+      # wheel is built without. This is the file the sandbox worker's image is built with, under the
+      # same checksum (themis/services/sandbox_worker/Dockerfile); test_guest_rootfs.py holds the
+      # two to each other. Without the variable the tests that need the file error under CI.
+      # DuckDB's extension repository holds one file for a version and platform and can replace it
+      # in place, which fails this step until the checksum is edited here and in the Dockerfile.
+      - timeout-minutes: 3
+        run: |
+          curl -fsSL --retry 3 -o "${RUNNER_TEMP}/httpfs.duckdb_extension.gz" \
+            https://extensions.duckdb.org/v2.0.0/linux_amd64/httpfs.duckdb_extension.gz
+          echo "ee6c7d7e60a5da1b6f6bf6156b4298b55ddce0496a5bfe628bd6ab6d47eb8e3e  ${RUNNER_TEMP}/httpfs.duckdb_extension.gz" \
+            | sha256sum --check
+          gunzip "${RUNNER_TEMP}/httpfs.duckdb_extension.gz"
+          echo "THEMIS_HTTPFS_EXTENSION=${RUNNER_TEMP}/httpfs.duckdb_extension" >> "${GITHUB_ENV}"
       # No path arg: collect the testpaths configured in pyproject.toml. `-n auto --dist=worksteal`
       # spreads contiguous slices across the runner's vCPUs and steals long-tail files onto idle workers.
       # `-m 'not sandbox'` leaves the bwrap-backed tests, and those that run a program of the guest's,

@@ -23,7 +23,8 @@ config:
   # refuses everyone: rides out a Secret Manager outage of up to half an hour.
   themis:aclStalenessLimitSeconds: "1800"
   # The sample registry the sample metadata service reads (docs/design/family-data.md): the site's Metamist. The
-  # other backend, `fixture`, is the image's in-memory registry, seeded from `themis:sampleMetadataFixture`.
+  # other backend, `fixture`, is the image's in-memory registry, seeded from `themis:sampleMetadataFixture`, with
+  # the phenotype term table at the path `themis:sampleMetadataFixturePhenotypeTerms` names in the container.
   themis:sampleMetadataBackend: metamist
   # Metamist's base address; the service adds the path of the GraphQL endpoint.
   themis:sampleMetadataMetamistUrl: https://metamist.populationgenomics.org.au
@@ -80,6 +81,7 @@ config:
   themis:anthropicAgentId: agent_01DcGE4w5BTrxL4Ay9pgu1H7
   themis:anthropicSkillIds:
     classifying-sequence-variants: skill_01MYJGLbkKRETy17gFiZAfPW
+    diagnosing-family-cases: skill_01K339Q5hxgmxv4exJF2tXEG
   # Anthropic Managed-Agents WIF (Path B) identifiers — plaintext, not credentials
   # (docs/runbooks/claude-api-wif.md).
   themis:anthropicFederationRuleId: fdrl_019dmRVVbye6txjip13uQTaj
@@ -113,7 +115,7 @@ config:
   themis:costSpikeWindowMinutes: "30"
   themis:costFreshnessMinutes: "25"
   themis:anthropicAgentModelId:
-    secure: v1:Tl2ehUoug22BUpA3:XXmvxhMSxrY2hXI5ej+Sb7waZosPfPybyZwryB4GAg==
+    secure: v1:aSVIKt2pvbpQJ33i:KisjXBl+eK+0TzJ7V9OGekxDCXvwvX7ZhtXhK+DVTMo=
   themis:openalexApiKey:
     secure: v1:5DdJLE9zKkP4ABsJ:+45Cks4XLJoeVGn/A4dgt7AKNjKquVG7Q4v9GNigOO8DeHOcqF8=
 encryptedkey: CiQA/ULBFfYDJS61pUB787l/Qu+QA9pFzNFSRaLPav6qpmmRgGcSSQDEj9vLseVFweRjjy01ICeH7b9oUPReXXfNlYA9QE1kDuj+gHR/ESbi1IWidwuSLlxzfxt/MVP16YPn+0ve42N9xqgHVlJUrcI=

@@ -110,9 +110,10 @@ sheaf_service = ["grpcio", "grpcio-health-checking", "protobuf", { include-group
 # registry. grpc.aio server + generated stubs; includes the session client, which is the auth
 # interceptor the server runs behind and what resolves every call's session. httpx2 carries the
 # `metamist` backend's GraphQL request to the site's registry, and google-auth, from the session
-# group, mints the identity token that request presents. The tracing group carries its spans to
-# Cloud Trace. The registry's Python client is not here: see the metamist_schema group.
-sample_metadata = ["grpcio", "grpcio-health-checking", "protobuf", "httpx2", { include-group = "session" }, { include-group = "tracing" }]
+# group, mints the identity token that request presents. google-cloud-storage reads the phenotype
+# ontology's term table from the resources bucket when the service starts. The tracing group carries
+# its spans to Cloud Trace. The registry's Python client is not here: see the metamist_schema group.
+sample_metadata = ["grpcio", "grpcio-health-checking", "protobuf", "httpx2", "google-cloud-storage", { include-group = "session" }, { include-group = "tracing" }]
 # evidence service (themis/services/evidence): one image serving every data-plane evidence interface —
 # literature (litcache resolution + quote location) and the database-backed interfaces SVCv4 classification reaches.
 # grpc.aio server + generated stubs. Includes the session client: every interface authorizes through
@@ -223,9 +224,11 @@ sandbox_worker = ["postern[grpc]==0.8.0", "anthropic", "anyio", "h11", "httpx2",
 # them. protovalidate checks a widget asset against its payload's rules, in the asset helper and the
 # working-document linter; markdown-it-py is the linter's markdown parser; anthropic is the SDK whose own file
 # tools the file-tool entry point runs. pysam is what the agent reads a family's CRAMs and bgzipped VCFs with, by
-# region through their indexes; its wheel carries its own htslib. Locked rather than a floating pip install so
-# the guest inherits the age gate and stays version-aligned with the worker's own grpcio, protobuf and anthropic.
-guest = ["grpcio", "protobuf", "clinvar_proto==0.2.0", "pubmed_proto==0.5.0", "protovalidate>=2.1", "markdown-it-py", "anthropic", "pysam"]
+# region through their indexes; its wheel carries its own htslib. duckdb (MIT) is the SQL engine the `sql` helper
+# opens; the helper is written against this exact version's behaviour, so the pin moves only together with it.
+# Locked rather than a floating pip install so the guest inherits the age gate and stays version-aligned with the
+# worker's own grpcio, protobuf and anthropic.
+guest = ["grpcio", "protobuf", "clinvar_proto==0.2.0", "pubmed_proto==0.5.0", "protovalidate>=2.1", "markdown-it-py", "anthropic", "pysam", "duckdb==2.0.0"]
 # schema compat gate (tools/schema/buf_compat.py, .github/workflows/schema-compat.yml): protobuf reads the
 # compiled descriptor sets; protovalidate is what themis.widgets decodes a payload's ownership rules with.
 schema_compat = ["protobuf", "protovalidate>=2.1"]

@@ -8,17 +8,21 @@ their active specimens (what Metamist calls samples), to the analyses that cover
 analysis with every sequencing group it lists, archived ones included. Every id it answers is the one
 Metamist assigned, which is what the contract keys a family, a sample and a file set by.
 
-One call is one request, whatever the number of families: a GraphQL POST of `QUERY`, with no retry. One
-deadline covers the call's wait for a request slot, its token and the request. The request carries an
-identity token of the service's own account, which the proxy in front of Metamist demands. A test
-checks `QUERY` against the schema that Metamist's Python client publishes; the service itself does not
-use that client.
+One call of either port method is one request: a GraphQL POST of `QUERY` for the files of any number of
+families, or of `DESCRIBE_QUERY` for one family's description, with no retry. One deadline covers the
+call's wait for a request slot, its token and the request. The request carries an identity token of the
+service's own account, which the proxy in front of Metamist demands. A test checks both queries against
+the schema that Metamist's Python client publishes; the service itself does not use that client.
 
 A call is one span, `metamist.graphql`. Under it, `metamist.id_token` covers the call's identity token, which
 is minted at the platform's metadata server when none is held or the held one nears its expiry. Where the
 request opens a connection, the TCP connection and the TLS handshake are each a span under the call's too.
 A span of work that failed has an error status and the type of the error as `error.type`, and holds nothing
 of the error's text. No span holds the token, its audience or the registry's address.
+
+A family's description reads the family's own fields, each participant's, and the family's pedigree
+rows, which hold a participant's parents, sex and affected status. Of a participant's phenotype values
+it reads four keys, the terms present and absent, the age of onset and the notes, and no other.
 
 The Project a family is stated to belong to is read from the registry's answer: the registry project the
 answer places the family in, read back through the deployment's naming template. A family the answer
@@ -30,7 +34,10 @@ than Metamist's schema states, one that holds two different records under one id
 unstated whether a sequencing group is archived, without which nothing says whether the group is a
 sample. The schema allows that null, and Metamist's own model of a sequencing group does not. A record
 that registers no file where its kind needs one is passed on with an empty location there, for the
-service to refuse as a fault if the record is one it offers.
+service to refuse as a fault if the record is one it offers. A participant about whom the records
+themselves hold a fault is passed on as a faulty member, for the service to refuse by the participant's
+id: one with a sex or affected status that is no code Metamist defines, one held in another registry
+project than the family, and one the pedigree names and the family does not list.
 """
 
 from __future__ import annotations
@@ -69,6 +76,7 @@ MAX_OPEN_REQUESTS = 8
 
 _GRAPHQL_PATH = '/graphql'
 _OPERATION = 'FamilyFileRecords'
+_DESCRIBE_OPERATION = 'DescribeFamily'
 _COMPLETED = 'COMPLETED'
 # The key under which a file object in `outputs` holds the files registered as secondary to it.
 _SECONDARY_FILES = 'secondary_files'
@@ -198,6 +206,82 @@ query FamilyFileRecords($project: String!, $familyIds: [Int!]!, $types: [String!
 """
 
 
+# One family's description, in one request. It differs from `QUERY` in two ways. It asks for the
+# family's and each participant's own fields. And it asks for the family's pedigree rows, which alone
+# hold a participant's parents: with both `replaceWith…` flags off, a row names the family and its
+# participants by the ids Metamist assigned, and the flags' defaults would put external ids there.
+# Its filters on a family's records are `QUERY`'s. The selection is 8 levels deep.
+DESCRIBE_QUERY = """
+query DescribeFamily($project: String!, $familyIds: [Int!]!, $types: [String!]!) {
+  project(name: $project) {
+    pedigree(
+      internalFamilyIds: $familyIds
+      replaceWithParticipantExternalIds: false
+      replaceWithFamilyExternalIds: false
+      includeParticipantsNotInFamilies: false
+    )
+    families(id: {in_: $familyIds}) {
+      id
+      externalId
+      description
+      project { name }
+      participants {
+        id
+        externalId
+        phenotypes
+        project { name }
+        samples(active: {eq: true}) {
+          active
+          sequencingGroups(activeOnly: {eq: true}) {
+            id
+            type
+            archived
+            analyses(
+              project: {eq: $project}
+              type: {in_: $types}
+              status: {eq: COMPLETED}
+              active: {eq: true}
+            ) {
+              id
+              type
+              status
+              active
+              meta
+              output
+              outputs
+              project { name }
+              sequencingGroups { id }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+"""
+
+# The keys of a participant's `phenotypes` that are read, as Metamist's import of individual metadata
+# writes them. Every other key stays behind.
+_TERMS_PRESENT_KEY = 'HPO Terms (present)'
+_TERMS_ABSENT_KEY = 'HPO Terms (absent)'
+_AGE_OF_ONSET_KEY = 'Age of Onset'
+_NOTES_KEY = 'Individual Notes'
+# Metamist's codes in a pedigree row. A null is a participant for whom none is recorded.
+_SEXES = {
+    None: sample_metadata_pb2.SEX_UNKNOWN,
+    0: sample_metadata_pb2.SEX_UNKNOWN,
+    1: sample_metadata_pb2.SEX_MALE,
+    2: sample_metadata_pb2.SEX_FEMALE,
+}
+_AFFECTED_STATUSES = {
+    None: sample_metadata_pb2.AFFECTED_STATUS_UNKNOWN,
+    -9: sample_metadata_pb2.AFFECTED_STATUS_UNKNOWN,
+    0: sample_metadata_pb2.AFFECTED_STATUS_UNKNOWN,
+    1: sample_metadata_pb2.AFFECTED_STATUS_UNAFFECTED,
+    2: sample_metadata_pb2.AFFECTED_STATUS_AFFECTED,
+}
+
+
 class _MalformedAnswerError(Exception):
     """The registry's answer cannot be read as the query's. The message names a field and no value."""
 
@@ -313,14 +397,34 @@ class MetamistBackend(backend_mod.SampleMetadataBackend):
         asked = {family_id for family_id in family_ids if _names_a_family(family_id)}
         if not asked:
             return {}
-        answer = await self._ask(project=registry_project, family_ids=sorted(int(family_id) for family_id in asked))
+        variables = {
+            'project': registry_project,
+            'familyIds': sorted(int(family_id) for family_id in asked),
+            'types': _record_type_names(),
+        }
+        answer = await self._ask(_OPERATION, QUERY, variables)
         try:
             return _families(answer, asked, self._registry_project)
         except _MalformedAnswerError as e:
             raise backend_mod.RegistryUnavailableError(f"the registry's answer is malformed: {e}") from e
 
-    async def _ask(self, *, project: str, family_ids: list[int]) -> object:
-        """Send the query once, for `family_ids` in the registry project `project`, and return the answer's `data`.
+    @override
+    async def describe_family(self, project_id: str, family_id: str) -> backend_mod.FamilyDescription | None:
+        try:
+            registry_project = self._registry_project.name_of(project_id)
+        except ValueError as e:
+            raise backend_mod.RegistryUnavailableError('a Project without an id names no registry project') from e
+        if not _names_a_family(family_id):
+            return None
+        variables = {'project': registry_project, 'familyIds': [int(family_id)], 'types': _record_type_names()}
+        answer = await self._ask(_DESCRIBE_OPERATION, DESCRIBE_QUERY, variables)
+        try:
+            return _description(answer, family_id, self._registry_project)
+        except _MalformedAnswerError as e:
+            raise backend_mod.RegistryUnavailableError(f"the registry's answer is malformed: {e}") from e
+
+    async def _ask(self, operation: str, query: str, variables: Mapping[str, object]) -> object:
+        """Send `query` once with `variables`, and return the answer's `data`.
 
         The deadline starts before the wait for a request slot, so a call behind stalled ones fails in its
         own time. A failure whose own text may repeat what the registry sent is raised without it as a
@@ -331,9 +435,9 @@ class MetamistBackend(backend_mod.SampleMetadataBackend):
         """
         try:
             # The span ends inside the `try`, so it is marked with the type of the error as it was raised.
-            with _span('metamist.graphql', {'graphql.operation.name': _OPERATION}) as span:
+            with _span('metamist.graphql', {'graphql.operation.name': operation}) as span:
                 async with asyncio.timeout(self._timeout_seconds), self._open_requests:
-                    response = await self._request(project, family_ids)
+                    response = await self._request(query, variables)
                 process_time_ms = _process_time_ms(response)
                 if process_time_ms is not None:
                     span.set_attribute(PROCESS_TIME_ATTRIBUTE, process_time_ms)
@@ -359,19 +463,14 @@ class MetamistBackend(backend_mod.SampleMetadataBackend):
                 f'the request to the registry failed ({type(e).__name__})'
             ) from None
 
-    async def _request(self, project: str, family_ids: list[int]) -> httpx2.Response:
+    async def _request(self, query: str, variables: Mapping[str, object]) -> httpx2.Response:
         # A token is minted only where none is held or the held one nears its expiry, so most of these spans are short.
         with _span('metamist.id_token'):
             authorization = await asyncio.to_thread(self._authorization)
-        variables = {
-            'project': project,
-            'familyIds': family_ids,
-            'types': sorted({record_type.analysis_type for record_type in _RECORD_TYPES}),
-        }
         return await self._http_client.post(
             self._graphql_url,
             headers={'Authorization': authorization},
-            json={'query': QUERY, 'variables': variables},
+            json={'query': query, 'variables': dict(variables)},
             extensions={'trace': _ConnectionSpans().on_event},
         )
 
@@ -590,7 +689,7 @@ def _family_records(family: object, project_id: str, placed_in: str) -> backend_
                     continue
                 sample_ids.add(_text(group, 'id', 'a sequencing group'))
                 for analysis in _items(group, 'analyses', 'a sequencing group'):
-                    record = _file_record(analysis, placed_in)
+                    record = _record(analysis, placed_in)
                     if record is None:
                         continue
                     if records.setdefault(record.record_id, record) != record:
@@ -600,23 +699,218 @@ def _family_records(family: object, project_id: str, placed_in: str) -> backend_
     )
 
 
-def _file_record(analysis: object, placed_in: str) -> backend_mod.FileRecord | None:
-    """The analysis as a file record, or `None` where it is no active record of a kind in `placed_in`."""
+def _description(
+    answer: object, family_id: str, registry_project: naming_template.NamingTemplate
+) -> backend_mod.FamilyDescription | None:
+    """The family `family_id` as the answer holds it, or `None` where the answer holds no such family.
+
+    A family the answer places in a registry project that the template yields for no Project is not held.
+
+    Metamist answers a family's participants whichever registry project holds each, and pedigree rows only
+    for participants of the project asked. So a participant held elsewhere has no row, and is answered as a
+    faulty member by the project the answer states for them. A row for a participant the family does not
+    list is answered as one too: Metamist lists a participant only if it holds an external id for them.
+
+    Raises:
+        _MalformedAnswerError: The answer is not of the query's shape, holds the family twice, holds no
+            pedigree row or two for one of its own project's participants, or holds two records that differ
+            under one id.
+    """
+    project = _field(answer, 'project', 'the answer')
+    found = [
+        family
+        for family in _items(project, 'families', 'project')
+        if str(_whole(family, 'id', 'a family')) == family_id
+    ]
+    if not found:
+        return None
+    if len(found) > 1:
+        raise _MalformedAnswerError('project.families holds one family twice')
+    family = found[0]
+    placed_in = _text(_field(family, 'project', 'a family'), 'name', "a family's project")
+    project_id = registry_project.project_of(placed_in)
+    if project_id is None:
+        return None
+    rows = _pedigree_rows(_items(project, 'pedigree', 'project'), family_id)
+    members: list[backend_mod.MemberRecord] = []
+    faulty: list[backend_mod.FaultyMember] = []
+    records: dict[str, backend_mod.FileRecord] = {}
+    listed: set[int] = set()
+    for participant in _items(family, 'participants', 'a family'):
+        participant_id = _whole(participant, 'id', 'a participant')
+        listed.add(participant_id)
+        held_in = _text(_field(participant, 'project', 'a participant'), 'name', "a participant's project")
+        if held_in != placed_in:
+            faulty.append(
+                backend_mod.FaultyMember(str(participant_id), backend_mod.MemberFault.OUTSIDE_THE_FAMILYS_DATASET)
+            )
+            continue
+        if participant_id not in rows:
+            raise _MalformedAnswerError("the pedigree holds no row for one of the family's participants")
+        member = _member(participant, rows[participant_id], placed_in, records)
+        if isinstance(member, backend_mod.FaultyMember):
+            faulty.append(member)
+        else:
+            members.append(member)
+    faulty.extend(
+        backend_mod.FaultyMember(str(participant_id), backend_mod.MemberFault.NOT_AMONG_THE_PARTICIPANTS)
+        for participant_id in rows
+        if participant_id not in listed
+    )
+    return backend_mod.FamilyDescription(
+        project_id=project_id,
+        external_id=_text(family, 'externalId', 'a family'),
+        description=_optional_text(family, 'description', 'a family'),
+        members=tuple(members),
+        faulty_members=tuple(faulty),
+        records=tuple(records.values()),
+    )
+
+
+def _pedigree_rows(rows: Sequence[object], family_id: str) -> dict[int, object]:
+    """The rows of the family `family_id`, by the id of the participant each is about.
+
+    Raises:
+        _MalformedAnswerError: A row is not of Metamist's shape, or two rows are about one participant.
+    """
+    by_participant: dict[int, object] = {}
+    for row in rows:
+        # With `replaceWithFamilyExternalIds` off, Metamist writes the family's id as the text of its number.
+        if str(_field(row, 'family_id', 'a pedigree row')) != family_id:
+            continue
+        participant_id = _whole(row, 'individual_id', 'a pedigree row')
+        if participant_id in by_participant:
+            raise _MalformedAnswerError('the pedigree holds two rows for one participant')
+        by_participant[participant_id] = row
+    return by_participant
+
+
+def _member(
+    participant: object,
+    row: object,
+    placed_in: str,
+    records: dict[str, backend_mod.FileRecord],
+) -> backend_mod.MemberRecord | backend_mod.FaultyMember:
+    """One participant as a member, with each record made from a sample of theirs entered in `records`.
+
+    A participant whose row holds a whole number for sex or affected status that is no code Metamist
+    defines is answered as a faulty member.
+
+    Raises:
+        _MalformedAnswerError: The participant or the row is not of the query's shape, or two records that
+            differ share an id.
+    """
+    phenotypes = _field(participant, 'phenotypes', 'a participant')
+    if not isinstance(phenotypes, dict):
+        raise _MalformedAnswerError('the field phenotypes of a participant is no object')
+    samples: dict[str, backend_mod.SampleRecord] = {}
+    for specimen in _items(participant, 'samples', 'a participant'):
+        if not _flag(specimen, 'active', 'a specimen'):
+            continue
+        for group in _items(specimen, 'sequencingGroups', 'a specimen'):
+            if _flag(group, 'archived', 'a sequencing group'):
+                continue
+            sample_id = _text(group, 'id', 'a sequencing group')
+            samples[sample_id] = backend_mod.SampleRecord(
+                sample_id=sample_id, sequencing_type=_text(group, 'type', 'a sequencing group')
+            )
+            for analysis in _items(group, 'analyses', 'a sequencing group'):
+                record = _record(analysis, placed_in)
+                if record is not None and records.setdefault(record.record_id, record) != record:
+                    raise _MalformedAnswerError('two analyses that differ share one id')
+    participant_id = str(_whole(participant, 'id', 'a participant'))
+    sex = _coded(row, 'sex', _SEXES)
+    affected = _coded(row, 'affected', _AFFECTED_STATUSES)
+    if sex is None:
+        return backend_mod.FaultyMember(participant_id, backend_mod.MemberFault.UNDEFINED_SEX)
+    if affected is None:
+        return backend_mod.FaultyMember(participant_id, backend_mod.MemberFault.UNDEFINED_AFFECTED_STATUS)
+    return backend_mod.MemberRecord(
+        participant_id=participant_id,
+        external_id=_text(participant, 'externalId', 'a participant'),
+        sex=sex,
+        affected=affected,
+        father_participant_id=_parent(row, 'paternal_id'),
+        mother_participant_id=_parent(row, 'maternal_id'),
+        phenotype_terms_present=_terms(phenotypes.get(_TERMS_PRESENT_KEY)),
+        phenotype_terms_absent=_terms(phenotypes.get(_TERMS_ABSENT_KEY)),
+        age_of_onset=_free_text(phenotypes.get(_AGE_OF_ONSET_KEY)),
+        notes=_free_text(phenotypes.get(_NOTES_KEY)),
+        samples=tuple(samples.values()),
+    )
+
+
+def _coded[Value](row: object, name: str, codes: Mapping[int | None, Value]) -> Value | None:
+    """What the code under `name` in a pedigree row stands for, or `None` for a whole number that is no code.
+
+    Raises:
+        _MalformedAnswerError: The field is absent, or holds what is neither a whole number nor null.
+    """
+    code = _field(row, name, 'a pedigree row')
+    if isinstance(code, bool) or not (code is None or isinstance(code, int)):
+        raise _MalformedAnswerError(f'the field {name} of a pedigree row is neither a whole number nor null')
+    return codes.get(code)
+
+
+def _parent(row: object, name: str) -> str | None:
+    """The id of the parent a pedigree row names under `name`, or `None` where it names none."""
+    parent = _field(row, name, 'a pedigree row')
+    if parent is None:
+        return None
+    if isinstance(parent, bool) or not isinstance(parent, int):
+        raise _MalformedAnswerError(f'the field {name} of a pedigree row is neither an id nor null')
+    return str(parent)
+
+
+def _terms(recorded: object) -> tuple[str, ...]:
+    """The term ids a participant's phenotype value records.
+
+    Metamist's import stores the ids of one key as one string, joined by commas. A list of strings is read
+    as the ids themselves. Any other value, and a list entry that is no string, is answered as an empty id,
+    which is no term id, so that the service refuses the member as a fault in the registry. The import joins
+    the ids of several columns without dropping a repeat, so an id is answered once, where it first stands.
+    """
+    if recorded is None:
+        return ()
+    if isinstance(recorded, str):
+        term_ids = [term_id.strip() for term_id in recorded.split(',') if term_id.strip()]
+    elif isinstance(recorded, list):
+        term_ids = [term_id.strip() if isinstance(term_id, str) else '' for term_id in recorded]
+    else:
+        term_ids = ['']
+    return tuple(dict.fromkeys(term_ids))
+
+
+def _free_text(recorded: object) -> str:
+    """A participant's phenotype value as text: a string as it is, and any other value as its JSON text."""
+    if recorded is None:
+        return ''
+    if isinstance(recorded, str):
+        return recorded
+    return json.dumps(recorded, ensure_ascii=False)
+
+
+def _record_type_names() -> list[str]:
+    """Metamist's names for the analysis types that map to a kind, each once: what both queries ask for."""
+    return sorted({record_type.analysis_type for record_type in _RECORD_TYPES})
+
+
+def _record(analysis: object, placed_in: str) -> backend_mod.FileRecord | None:
+    """The analysis as a file record, or `None` where it is no completed and active record of a kind in `placed_in`."""
     record_id = str(_whole(analysis, 'id', 'an analysis'))
     completed = _text(analysis, 'status', 'an analysis') == _COMPLETED
     active = _field(analysis, 'active', 'an analysis') is True
     here = _text(_field(analysis, 'project', 'an analysis'), 'name', "an analysis's project") == placed_in
-    record_type = _record_type(_text(analysis, 'type', 'an analysis'), _field(analysis, 'meta', 'an analysis'))
+    analysis_type = _text(analysis, 'type', 'an analysis')
+    record_type = _record_type(analysis_type, _field(analysis, 'meta', 'an analysis'))
     if record_type is None or not (completed and active and here):
         return None
+    sample_ids = tuple(
+        _text(group, 'id', "an analysis's sequencing group")
+        for group in _items(analysis, 'sequencingGroups', 'an analysis')
+    )
     return backend_mod.FileRecord(
-        record_id=record_id,
-        kind=record_type.kind,
-        sample_ids=tuple(
-            _text(group, 'id', "an analysis's sequencing group")
-            for group in _items(analysis, 'sequencingGroups', 'an analysis')
-        ),
-        files=_files(record_type, analysis),
+        record_id=record_id, kind=record_type.kind, sample_ids=sample_ids, files=_files(record_type, analysis)
     )
 
 
@@ -764,6 +1058,16 @@ def _text(node: object, name: str, what: str) -> str:
     value = _field(node, name, what)
     if not isinstance(value, str):
         raise _MalformedAnswerError(f'the field {name} of {what} is no string')
+    return value
+
+
+def _optional_text(node: object, name: str, what: str) -> str:
+    """The string under `name`, with a null read as no text."""
+    value = _field(node, name, what)
+    if value is None:
+        return ''
+    if not isinstance(value, str):
+        raise _MalformedAnswerError(f'the field {name} of {what} is neither a string nor null')
     return value
 
 

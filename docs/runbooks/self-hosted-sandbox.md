@@ -30,20 +30,22 @@ Manual steps around the Pulumi-managed sandbox (self-hosted-sandbox.md). The inf
 
 1. **Set the environment id** — `pulumi config set themis:anthropicEnvironmentId "$ENV_ID"`.
 
-1. **Create the agent** — `agents/svcv4-classifier.agent.yaml` is the classifier's whole declaration: model, system
-   prompt, tools, skills and roster. An agent carries no environment — a session binds the two — so create it in the
-   workspace that owns the environment. `tools.agents` reads the declaration and makes the calls. It authenticates
-   through the SDK's credential resolution, which after `ant auth login` is the CLI's profile, and takes the model id
-   from the environment, since the id is confidential stack config rather than the yaml's. A skill belongs to one
-   workspace, so first create each custom skill the declaration names in this workspace and record its id in the stack's
+1. **Create the agent** — `agents/analysis.agent.yaml` is the agent's whole declaration: model, system prompt, tools,
+   skills and roster. An agent carries no environment — a session binds the two — so create it in the workspace that
+   owns the environment. `tools.agents` reads the declaration and makes the calls. It authenticates through the SDK's
+   credential resolution, which after `ant auth login` is the CLI's profile, and takes the model id from the
+   environment, since the id is confidential stack config rather than the yaml's. A skill belongs to one workspace, so
+   first create each custom skill the declaration names in this workspace and record its id in the stack's
    `themis:anthropicSkillIds`, keyed by its directory:
 
    ```sh
-   SKILL_ID=$(uv run --group agents python -m tools.agents create-skill agents/skills/classifying-sequence-variants)
-   (cd infra && pulumi config set --stack dev --path 'themis:anthropicSkillIds.classifying-sequence-variants' "$SKILL_ID")
+   for SKILL in classifying-sequence-variants diagnosing-family-cases; do
+     SKILL_ID=$(uv run --group agents python -m tools.agents create-skill "agents/skills/$SKILL")
+     (cd infra && pulumi config set --stack dev --path "themis:anthropicSkillIds.$SKILL" "$SKILL_ID")
+   done
    export THEMIS_AGENT_MODEL_ID=$(cd infra && pulumi config get --stack dev themis:anthropicAgentModelId)
    SKILL_IDS=$(cd infra && pulumi config get --stack dev themis:anthropicSkillIds)
-   uv run --group agents python -m tools.agents create agents/svcv4-classifier.agent.yaml --skill-ids "$SKILL_IDS"   # prints the agent id
+   uv run --group agents python -m tools.agents create agents/analysis.agent.yaml --skill-ids "$SKILL_IDS"   # prints the agent id
    ```
 
    Record the printed `agent_…` id as `pulumi config set --stack dev themis:anthropicAgentId "$AGENT_ID"`; the BFF reads
@@ -157,8 +159,8 @@ people, so its contents never enter this repo.
   export THEMIS_AGENT_MODEL_ID=$(cd infra && pulumi config get --stack dev themis:anthropicAgentModelId)
   AGENT_ID=$(cd infra && pulumi config get --stack dev themis:anthropicAgentId)
   SKILL_IDS=$(cd infra && pulumi config get --stack dev themis:anthropicSkillIds)
-  uv run --group agents python -m tools.agents diff agents/svcv4-classifier.agent.yaml --agent-id "$AGENT_ID" --skill-ids "$SKILL_IDS"   # read-only
-  uv run --group agents python -m tools.agents apply agents/svcv4-classifier.agent.yaml --agent-id "$AGENT_ID" --skill-ids "$SKILL_IDS"
+  uv run --group agents python -m tools.agents diff agents/analysis.agent.yaml --agent-id "$AGENT_ID" --skill-ids "$SKILL_IDS"   # read-only
+  uv run --group agents python -m tools.agents apply agents/analysis.agent.yaml --agent-id "$AGENT_ID" --skill-ids "$SKILL_IDS"
   ```
 
   A session pins the agent version at creation, so a running Analysis keeps the old prompt: create a fresh one to

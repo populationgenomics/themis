@@ -83,6 +83,15 @@ def test_every_declaration_loads_and_its_directory_skills_are_one_skill_each(pat
         assert config.read_skill(config.SKILLS_DIR / directory)
 
 
+@pytest.mark.parametrize('path', _DECLARATIONS, ids=[path.stem for path in _DECLARATIONS])
+def test_every_declaration_lets_the_agent_start_a_sub_agent_thread_of_itself(path: pathlib.Path) -> None:
+    """The skills have the agent brief a sub-agent thread, which the roster's `self` entry provides."""
+    multiagent = config.load(path).multiagent
+    assert multiagent is not None, f'{path}: no `multiagent` roster'
+    roster = typing.cast('list[dict[str, object]]', multiagent['agents'])
+    assert any(entry.get('type') == 'self' for entry in roster)
+
+
 def test_a_minimal_declaration_loads(tmp_path: pathlib.Path) -> None:
     declaration = config.load(_declaration(tmp_path, _MINIMAL))
     assert (declaration.name, declaration.model) == ('an agent', {})
