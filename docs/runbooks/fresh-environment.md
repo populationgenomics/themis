@@ -86,9 +86,16 @@ not satisfy. These come from outside the repo:
   channels, since Slack refuses a post from a bot that is not in the channel and Cloud Monitoring does not report it.
 - The site's config for the environment: it creates `projects/<project>/secrets/acl`, writes the ACL into it, and grants
   read on it to the auth service's account and read on the datasets to the sandbox job's. It also grants read on its
-  sample registry to the account the sample metadata service will run as. Google Cloud refuses a grant to an account
-  that does not exist, so the site deploys once the tool's first step has created all three accounts; the tool waits for
-  the first version.
+  sample registry to the sample metadata service's account. Google Cloud refuses a grant to an account that does not
+  exist, so the site deploys once the tool's first step has created all three accounts; the tool waits for the first
+  version.
+- The settings that describe the site's sample registry and its naming rules
+  ([`family-data.md`](../design/family-data.md)). `themis:sampleMetadataBackend` names the registry the sample metadata
+  service reads. For `metamist` the service needs the registry's address (`themis:sampleMetadataMetamistUrl`), the
+  audience its identity tokens are minted for (`themis:sampleMetadataMetamistAudience`), and the template that names a
+  Project in the registry (`themis:sampleMetadataRegistryProjectTemplate`). The sandbox worker needs
+  `themis:datasetStorageTemplate`, the template that names the storage of a Project's dataset. All four are plain
+  config, and each template names a dataset in the tier the environment reads.
 
 ```sh
 cd infra

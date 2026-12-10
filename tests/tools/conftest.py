@@ -87,6 +87,114 @@ suffix = "tsv"
 url = "https://example.org/hgnc.tsv"
 licence = "cc0-1.0"
 consumer = "tests"
+
+[[table]]
+id = "hpo-ontology"
+source = "hpo"
+version = "2026-01-02"
+role = "ontology"
+suffix = "obo"
+url = "https://example.org/xp.obo"
+licence = "hpo"
+consumer = "tests"
+"""
+
+# What the header of the invented ontology states for the release the fixture manifest pins, as the build
+# expects it of the `hpo-ontology` table.
+ONTOLOGY_DATA_VERSION = 'hp/releases/2026-01-02'
+
+# An invented ontology in OBO. One term of each kind a term table tells apart:
+#   10  current, with the alternative ids 11 to 14
+#   11  an alternative id with no stanza of its own
+#   12  obsolete, replaced by 10, and an alternative id of 10
+#   13  obsolete with no `replaced_by`, and an alternative id of 10
+#   14  obsolete with two `replaced_by`, and an alternative id of 10
+#   20  obsolete with no `replaced_by` and no term it is an alternative id of; 21 is its alternative id
+#   30  obsolete with two `replaced_by`, and no alternative id of any term
+#   31  obsolete with one replacement stated twice
+#   40  a name holding every escape that stands for a printable character
+#   50  obsolete, replaced by 12, which is obsolete itself
+ONTOLOGY_OBO = r"""format-version: 1.2
+! An invented ontology; no term of it is real.
+data-version: hp/releases/2026-01-02
+ontology: xp.obo
+property_value: owl:versionInfo "2026-01-02" xsd:string
+
+[Term]
+id: XP:0000001
+name: All
+
+[Term]
+id: XP:0000010
+name: Wobbly gait
+! name: A name in a comment line
+alt_id: XP:0000011
+alt_id: XP:0000012
+alt_id: XP:0000013
+alt_id: XP:0000014
+def: "An invented term: unsteady walking." [XP:curator]
+synonym: "Unsteady walk" EXACT []
+is_a: XP:0000001 ! All
+
+[Term]
+id: XP:0000012
+name: obsolete Wobbly walk
+is_obsolete: true
+replaced_by: XP:0000010
+
+[Term]
+id: XP:0000013
+name: obsolete Unsteady stride
+is_obsolete: true
+consider: XP:0000010
+
+[Term]
+id: XP:0000014
+name: obsolete Twofold gait
+is_obsolete: true
+replaced_by: XP:0000010
+replaced_by: XP:0000001
+
+[Term]
+id: XP:0000020
+name: obsolete Vague finding
+alt_id: XP:0000021
+is_obsolete: true
+consider: XP:0000010
+
+[Term]
+id: XP:0000030
+name: obsolete Twofold finding
+is_obsolete: true
+replaced_by: XP:0000010
+replaced_by: XP:0000001
+
+[Term]
+id: XP:0000031
+name: obsolete Repeated finding
+is_obsolete: true
+replaced_by: XP:0000010
+replaced_by: XP:0000010 ! Wobbly gait
+
+[Term]
+id: XP:0000040
+name: Blue\: left\Wsided \"spot\" \(type\, B\!\) \[x\] \{y\} a\\b
+is_obsolete: false
+is_a: XP:0000001 ! All
+
+[Term]
+id: XP:0000050
+name: obsolete Old finding
+is_obsolete: true
+replaced_by: XP:0000012
+
+[Typedef]
+id: part_of
+name: part of
+
+[Instance]
+id: XP:instance
+name: An instance
 """
 
 # Mirrors one entry's bytes into the bucket, with the sidecar the mirror would write.

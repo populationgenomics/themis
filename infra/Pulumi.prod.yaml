@@ -12,6 +12,13 @@ config:
   # The site creates this secret, writes the ACL into it, and grants the auth service read on it.
   themis:aclSecret: projects/cpg-themis-prod/secrets/acl
   themis:aclStalenessLimitSeconds: "1800"
+  # The site's Metamist, at dev's address and audience. Prod reads each dataset's main tier: Metamist keeps it under
+  # the dataset's own name, and its files lie in the tier's primary bucket.
+  themis:sampleMetadataBackend: metamist
+  themis:sampleMetadataMetamistUrl: https://metamist.populationgenomics.org.au
+  themis:sampleMetadataMetamistAudience: 313488420322-5l74h33pn88m9hl9t9ffvoqe6vs62lg2.apps.googleusercontent.com
+  themis:sampleMetadataRegistryProjectTemplate: "{project}"
+  themis:datasetStorageTemplate: "gs://cpg-{project}-main"
   # Shared with dev: the same operators administer both projects (docs/design/access-control.md).
   themis:cluGroup: themis-clu@populationgenomics.org.au
   themis:cluDerivesSessionTokens: "false"

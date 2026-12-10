@@ -15,7 +15,8 @@ import tomllib
 from collections.abc import Iterator, Mapping
 
 MANIFEST = pathlib.Path(__file__).resolve().parents[2] / 'resources' / 'reference.toml'
-_MD5_HEX = re.compile(r'^[0-9a-f]{32}$')
+# Each digest an object may pin, with the hex digits its value has.
+_DIGEST_HEX_DIGITS = {'md5': 32, 'sha256': 64}
 
 
 class ManifestError(Exception):
@@ -45,6 +46,7 @@ ROLE_SUFFIXES: dict[str, frozenset[str]] = {
     'report': frozenset({'tsv'}),
     'summary': frozenset({'tsv.gz'}),
     'complete-set': frozenset({'tsv'}),
+    'ontology': frozenset({'obo'}),
 }
 # The roles an assembly may declare beside its genome, in the order the mirror walks them.
 ASSEMBLY_ROLES = (
@@ -67,11 +69,13 @@ _ASSEMBLY_FIELDS = frozenset(
 # annotation release as a release of its own, on the same assembly and naming sequences the same way.
 HISTORICAL_ROLES = ('annotation', 'records', 'alignments')
 _HISTORICAL_FIELDS = frozenset({'version', *HISTORICAL_ROLES})
-_TABLE_FIELDS = frozenset({'id', 'source', 'version', 'role', 'suffix', 'url', 'md5', 'licence', 'consumer'})
+_TABLE_FIELDS = frozenset(
+    {'id', 'source', 'version', 'role', 'suffix', 'url', 'licence', 'consumer', *_DIGEST_HEX_DIGITS}
+)
 # What a spec nested inside an assembly may carry. `extension` is an index's alone — it takes the
 # indexed object's suffix and adds to it rather than declaring one. `index` nests an index under the
 # object it indexes (a BAM's `.bai`, a FASTA's `.fai`).
-_OBJECT_FIELDS = frozenset({'url', 'suffix', 'md5', 'extension', 'index'})
+_OBJECT_FIELDS = frozenset({'url', 'suffix', 'extension', 'index', *_DIGEST_HEX_DIGITS})
 
 
 @dataclasses.dataclass(frozen=True)
@@ -91,6 +95,7 @@ class Entry:
     role: str
     suffix: str
     md5: str | None
+    sha256: str | None
     licence: str
     consumer: str
 
@@ -208,15 +213,6 @@ def _object(
     url = spec.get('url')
     if not isinstance(url, str) or not url.startswith(('https://', 'gs://')):
         raise ManifestError(f'{source}: {named} has url {url!r}; only https:// and gs:// are fetched')
-    md5 = spec.get('md5')
-    if md5 is not None:
-        if not isinstance(md5, str) or not _MD5_HEX.match(md5):
-            raise ManifestError(f'{source}: {named} has md5 {md5!r}, which is not 32 hex digits')
-        if url.startswith('gs://'):
-            # Never compared: GCS reports base64 and a publisher reports hex, and a server-side copy
-            # is checksummed by GCS anyway. Accepting it would leave the object re-copying every
-            # run, which on a 3 GB assembly is not a small mistake.
-            raise ManifestError(f'{source}: {named} is a gs:// upstream, whose checksum GCS supplies; drop its md5')
     return Entry(
         id=named,
         url=url,
@@ -224,10 +220,28 @@ def _object(
         version=str(parent['version']),
         role=role,
         suffix=suffix,
-        md5=md5,
+        md5=_pinned_digest(spec, 'md5', url=url, source=source, named=named),
+        sha256=_pinned_digest(spec, 'sha256', url=url, source=source, named=named),
         licence=str(parent['licence']),
         consumer=str(parent['consumer']),
     )
+
+
+def _pinned_digest(spec: dict[str, object], algorithm: str, *, url: str, source: str, named: str) -> str | None:
+    """The digest an object pins under `algorithm`, or `None` when it pins none."""
+    digest = spec.get(algorithm)
+    if digest is None:
+        return None
+    hex_digits = _DIGEST_HEX_DIGITS[algorithm]
+    if not isinstance(digest, str) or re.fullmatch(f'[0-9a-f]{{{hex_digits}}}', digest) is None:
+        raise ManifestError(f'{source}: {named} has {algorithm} {digest!r}, which is not {hex_digits} hex digits')
+    if url.startswith('gs://'):
+        # Never compared: GCS reports base64 and a publisher reports hex, and a server-side copy
+        # is checksummed by GCS anyway. Accepting an md5 would leave the object re-copying every
+        # run, which on a 3 GB assembly is not a small mistake; a sha256 has no bytes here to be
+        # taken from.
+        raise ManifestError(f'{source}: {named} is a gs:// upstream, whose checksum GCS supplies; drop its {algorithm}')
+    return digest
 
 
 def _declared_suffix(spec: dict[str, object], *, role: str, source: str, named: str) -> str:

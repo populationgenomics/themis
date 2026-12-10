@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 
 import anthropic
 import httpx2
@@ -91,6 +92,25 @@ def test_anthropic_work_queue_acks_and_stops_by_work_id_with_environment_and_tim
         read_timeout = timeout_ext.get('read')
         assert isinstance(read_timeout, int | float)
         assert 0 < read_timeout < 60.0
+
+
+def test_anthropic_work_queue_stops_an_item_at_once_with_the_force_flag() -> None:
+    # Without the flag the queue only marks the item as stopping and waits for a heartbeat that no worker sends.
+    seen: list[tuple[str, str, object]] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen.append((request.method, request.url.path, json.loads(request.content)))
+        return httpx2.Response(200, json=_work_json('work-3', state='stopped'))
+
+    async def run() -> None:
+        async with httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as http_client:
+            sdk = anthropic.AsyncAnthropic(api_key='test-key', http_client=http_client)
+            queue = work_queue_mod.AnthropicWorkQueue(sdk, environment_id='env-1')
+            await queue.stop('work-3')
+
+    asyncio.run(run())
+
+    assert seen == [('POST', '/v1/environments/env-1/work/work-3/stop', {'force': True})]
 
 
 def test_fixture_queue_yields_items_then_none() -> None:

@@ -12,10 +12,12 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import logging
 import os
 import pathlib
 import shutil
 import stat
+import traceback
 from collections.abc import Mapping
 
 import postern
@@ -23,7 +25,7 @@ import pytest
 from anthropic.lib import tools
 from anthropic.lib.tools import _tool_dispatch, agent_toolset
 
-from themis.services.sandbox_worker import file_tools
+from themis.services.sandbox_worker import file_tools, launch_failure, launch_gate
 from themis.services.sandbox_worker.guest import file_tool
 
 # A one-pixel PNG: `read` returns an image block for it rather than text.
@@ -36,7 +38,11 @@ _TIMEOUT = 30
 
 @pytest.fixture(autouse=True)
 def _no_ripgrep(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The guest ships no ripgrep, so its grep is the SDK's Python walker; a host ripgrep would answer instead here."""
+    """Both sides of every comparison search with the SDK's own walk of the tree, which answers in a fixed order.
+
+    The SDK's `grep` searches with `rg` when the PATH holds one, as the guest's does, and ripgrep returns the files
+    in an order that can change from run to run. `test_grep_with_ripgrep.py` runs the tool over a real ripgrep.
+    """
     which = shutil.which
     monkeypatch.setattr(
         shutil, 'which', lambda name, *args, **kwargs: None if name == 'rg' else which(name, *args, **kwargs)
@@ -110,7 +116,12 @@ def test_the_entry_point_replies_as_the_sdks_tool_does_in_the_worker(
 
     file_tool.main([str(_request(tmp_path, name, tool_input))])
 
-    assert json.loads(capsys.readouterr().out) == expected
+    reply = json.loads(capsys.readouterr().out)
+    # The timings are the worker's, beside the result and no part of it.
+    timings = reply.pop(file_tool.TIMINGS)
+    assert reply == expected
+    assert set(timings) == {'startup_s', 'run_s'}
+    assert all(isinstance(seconds, float) and seconds >= 0 for seconds in timings.values())
     assert {p.relative_to(workspace): p.read_bytes() for p in workspace.rglob('*') if p.is_file()} == in_worker_tree
 
 
@@ -228,9 +239,19 @@ def test_a_refusal_raises_the_sdks_tool_error(workspace: pathlib.Path, requests:
 @pytest.mark.parametrize(
     ('result', 'match'),
     [
-        (postern.ProcResult(returncode=-9, stdout='', stderr='[postern] timed out', timed_out=True), 'killed after'),
+        (
+            postern.ProcResult(
+                returncode=124, stdout='', stderr=f'{file_tool.STARTED}\n[postern] timed out', timed_out=True
+            ),
+            'killed after',
+        ),
         (postern.ProcResult(returncode=0, stdout='{"content": "', stderr='', truncated=True), 'more than'),
-        (postern.ProcResult(returncode=1, stdout='', stderr='Traceback: boom'), 'exited 1: Traceback: boom'),
+        # Cut at the cap, the output may have lost the start line, so nothing is read off its absence.
+        (
+            postern.ProcResult(returncode=124, stdout='', stderr='[postern] timed out', timed_out=True, truncated=True),
+            'more than',
+        ),
+        (postern.ProcResult(returncode=1, stdout='', stderr='Traceback: boom'), 'before the tool started'),
         (postern.ProcResult(returncode=0, stdout='not json', stderr=''), 'no reply'),
         (postern.ProcResult(returncode=0, stdout='{"content": "x", "error": "y"}', stderr=''), 'malformed'),
         (postern.ProcResult(returncode=0, stdout='["content"]', stderr=''), 'malformed'),
@@ -242,6 +263,78 @@ def test_a_launch_that_failed_raises_rather_than_return_a_result(
     with pytest.raises(RuntimeError, match=match):
         asyncio.run(_tool('read', _Fixed(result), requests).call({'file_path': 'docs/a.md'}))
     assert not any(requests.iterdir())
+
+
+def test_a_guest_that_bubblewrap_did_not_start_is_told_without_the_workers_paths(
+    requests: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # The entry point says on stderr when it is about to run its tool, so a non-zero exit without that line is a
+    # guest that ran none: here the request directory gone from under the launch, in bubblewrap's words.
+    host_path = '/tmp/themis-requests-x'  # noqa: S108 — text in a message, never opened
+    result = postern.ProcResult(
+        returncode=1, stdout='', stderr=f"bwrap: Can't find source path {host_path}: No such file or directory"
+    )
+    with (
+        caplog.at_level(logging.ERROR, logger=launch_failure.__name__),
+        pytest.raises(launch_failure.GuestNotStartedError, match='nothing ran') as raised,
+    ):
+        asyncio.run(_tool('read', _Fixed(result), requests).call({'file_path': 'docs/a.md'}))
+    told = repr(raised.value)  # what the session runner sends the agent
+    assert host_path not in told
+    assert 'bwrap' not in told
+    assert 'could not be set up' in told
+    assert host_path in caplog.text  # the worker's log keeps bubblewrap's text
+
+
+def test_a_launch_killed_at_its_deadline_before_the_tool_started_is_told_as_a_guest_that_ran_nothing(
+    requests: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # bubblewrap stalled on a bind, say: the entry point's start line is not in what stderr held when the launcher
+    # killed the launch. A tool that had started keeps the message of a killed guest.
+    host_path = '/run/themis-requests-x'
+    killed = postern.ProcResult(124, '', f'bwrap: binding {host_path}\n[postern] timed out', timed_out=True)
+    with (
+        caplog.at_level(logging.ERROR, logger=launch_failure.__name__),
+        pytest.raises(launch_failure.GuestNotStartedError, match='nothing ran') as raised,
+    ):
+        asyncio.run(_tool('read', _Fixed(killed), requests).call({'file_path': 'docs/a.md'}))
+    told = repr(raised.value)
+    assert 'time limit' in told
+    assert 'was killed after' not in told
+    assert host_path not in told
+    assert host_path in caplog.text
+
+
+def test_a_tool_that_started_and_died_is_told_as_an_outcome_nobody_knows(
+    requests: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Killed for memory in the middle of a write, say: the file may be changed, half written or untouched.
+    killed = postern.ProcResult(returncode=137, stdout='', stderr=f'{file_tool.STARTED}Killed\n')
+    with (
+        caplog.at_level(logging.ERROR, logger=launch_failure.__name__),
+        pytest.raises(launch_failure.GuestDiedError, match='not known') as raised,
+    ):
+        asyncio.run(_tool('write', _Fixed(killed), requests).call({'file_path': 'docs/a.md', 'content': 'x'}))
+    told = repr(raised.value)
+    assert 'nothing ran' not in told
+    assert '137' in told
+    assert 'Killed' in caplog.text
+
+
+def test_the_entry_point_says_it_started_only_once_it_is_about_to_run_the_tool(
+    workspace: pathlib.Path, tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A request it refuses has changed nothing, and has to read to the worker as a guest that ran no tool.
+    refused = tmp_path / 'refused.json'
+    refused.write_text(json.dumps({'tool': 'bash', 'input': {'command': 'id'}}))
+    with pytest.raises(SystemExit):
+        file_tool.run(refused, str(workspace))
+    assert file_tool.STARTED not in capsys.readouterr().err
+
+    served = tmp_path / 'served.json'
+    served.write_text(json.dumps({'tool': 'read', 'input': {'file_path': 'docs/a.md'}}))
+    assert 'content' in file_tool.run(served, str(workspace))
+    assert capsys.readouterr().err == file_tool.STARTED
 
 
 @pytest.mark.parametrize(
@@ -267,14 +360,39 @@ def test_the_request_is_removed_when_writing_it_fails(requests: pathlib.Path) ->
     assert not any(requests.iterdir())
 
 
-def test_the_request_is_removed_when_the_launch_itself_raises(requests: pathlib.Path) -> None:
-    class _Raising:
-        def run(self, argv: list[str], *, timeout: float = 60, max_output: int | None = None) -> postern.ProcResult:
-            del argv, timeout, max_output
-            raise postern.IsolationError('no pidfds')
+class _Raising:
+    """A launch that raises ``error`` and runs nothing."""
 
-    with pytest.raises(postern.IsolationError):
-        asyncio.run(_tool('read', _Raising(), requests).call({'file_path': 'docs/a.md'}))
+    def __init__(self, error: Exception) -> None:
+        self._error = error
+
+    def run(self, argv: list[str], *, timeout: float = 60, max_output: int | None = None) -> postern.ProcResult:
+        del argv, timeout, max_output
+        raise self._error
+
+
+def test_a_launch_that_raises_is_a_fault_told_without_the_workers_paths_and_its_request_is_removed(
+    requests: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    error = postern.IsolationError('cannot start /opt/venv/lib/python3.13/site-packages/postern/_bin/postern-launch')
+    with caplog.at_level(logging.ERROR), pytest.raises(launch_failure.LaunchFaultError) as raised:
+        asyncio.run(_tool('read', _Raising(error), requests).call({'file_path': 'docs/a.md'}))
+    told = repr(raised.value)
+    assert 'read: the sandbox could not start this call' in told
+    assert not any(own in told for own in ('/', 'postern'))
+    (logged,) = (record for record in caplog.records if record.name == launch_failure.__name__)
+    assert logged.exc_info is not None
+    assert logged.exc_info[1] is error
+    # That record alone holds the launch's error: what the session runner logs of the tool's error does not.
+    assert str(error) not in ''.join(traceback.format_exception(raised.value))
+    assert not any(requests.iterdir())
+
+
+def test_a_launch_the_gate_refused_is_told_in_the_gates_own_words(requests: pathlib.Path) -> None:
+    refusal = launch_gate.SessionCheckUnavailableError('the platform could not confirm that the session resolves')
+    with pytest.raises(launch_gate.SessionCheckUnavailableError) as raised:
+        asyncio.run(_tool('read', _Raising(refusal), requests).call({'file_path': 'docs/a.md'}))
+    assert raised.value is refusal
     assert not any(requests.iterdir())
 
 

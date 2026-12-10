@@ -2,7 +2,7 @@ name: reference
 run-name: reference build ${{ inputs.environment || 'prod' }}
 
 # Starts the reference-build Cloud Run Job (infra/themis_infra/reference.py), which mirrors
-# resources/reference.toml and builds the stores and genomes from it.
+# resources/reference.toml and builds the stores, the genomes and the phenotype term tables from it.
 # - prod: after a successful deploy of a push to `main` that changed the manifest since the previous
 #   successful one. After the deploy, not on the push: the Job runs the image that deploy put live, and
 #   that image carries the manifest, so starting it any earlier would mirror the old pins.

@@ -20,8 +20,33 @@ another stage holds does not follow from this file. Where that decides whether a
 `COPY` lands inside the destination or takes its name, the image reads as holding the more complete
 of the two.
 
-The rest of the file tests the Dockerfile and import parsing the walk rests on, against synthetic
-inputs.
+A third-party import can miss in the same way, and nothing before the merge builds an image. The
+test environment installs every dependency group, so a module that imports a package its own image's
+group does not install passes every test and fails at the image build. The same walk therefore
+collects the third-party modules a shipped module imports, and each has to be provided by a
+distribution that the Dockerfile installs from `uv.lock`. Two things there are looser than an image
+is. A top-level name that several distributions share, such as `google`, passes when any one of them
+is installed. And what a Dockerfile installs counts for the whole file, so a distribution installed
+into a second import root, as the worker image's guest stage does, reads as installed for the
+entrypoint too.
+
+What a Dockerfile installs is read off its `RUN` instructions, and that reading denies by default.
+Every command of a `RUN` whose program is `uv`, `pip` or `python -m` either of them has to be one of
+the forms read here in full: `uv sync` and `uv export` taking groups named literally by `--group` or
+`--only-group`, with the project's default groups added as uv adds them, and `pip install` or `uv pip
+install` of nothing but a requirements file that such an export wrote. Any other form fails the test
+that reads it, with the command it could not read: another subcommand, an option that is not listed
+below, a group named by a variable, a package installed by name. So does a command that only mentions
+an installer, as a `sh -c` string or the argument of `xargs` does. Three things stay out of reach: an
+installer run under a name a variable holds, one that another command is handed by its path, and one
+that is neither uv nor pip.
+
+One distribution is held out by name: the site's registry client, which the tests use for the schema
+it bundles. No tracked Dockerfile, listed in `images.json` or not, may take it from the lock, or a
+distribution the lock holds only because of it.
+
+The rest of the file tests the Dockerfile, import and lock parsing the walk rests on, against
+synthetic inputs.
 """
 
 from __future__ import annotations
@@ -29,16 +54,79 @@ from __future__ import annotations
 import ast
 import collections
 import dataclasses
+import importlib.metadata
 import json
 import pathlib
 import re
 import shlex
+import subprocess
+import sys
+import tomllib
 from collections.abc import Iterable, Mapping, Sequence
 
 import pytest
 
 _REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 _IMAGES = tuple(json.loads((_REPO_ROOT / '.github' / 'images.json').read_text('utf-8')))
+_LOCK = _REPO_ROOT / 'uv.lock'
+# The package `uv.lock` records the repo's dependency groups under.
+_PROJECT = 'themis'
+_PYPROJECT = _REPO_ROOT / 'pyproject.toml'
+# The group uv adds to a lock read by default where `tool.uv.default-groups` names none.
+_UV_DEFAULT_GROUPS = ('dev',)
+
+# How a `RUN` is read for what it installs. Every option of an installer command has to be in one of
+# these sets, each of which leaves the choice of groups alone; an option in none of them fails the read.
+_GROUP_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]*')
+_ASSIGNMENT = re.compile(r'[A-Za-z_][A-Za-z0-9_]*=')
+_PYTHON = re.compile(r'python[0-9.]*')
+# A word that may run an installer, by its bare name or a path to it: only a `RUN` with one is read.
+_INSTALLER_WORD = re.compile(r'(?<![\w.=-])(?:uvx?|pip3?)(?![\w./-])')
+# An installer named bare where it is not the command's program: in a `sh -c` string, after `xargs`.
+_INSTALLER_MENTION = re.compile(r'(?<![\w./=-])(?:uvx?|pip3?)(?![\w./-])')
+_UV_GLOBAL_FLAGS = frozenset({'--no-cache', '-n', '--quiet', '-q', '--verbose', '-v', '--no-progress', '--offline'})
+_UV_GLOBAL_VALUES = frozenset({'--project', '--directory', '--cache-dir', '--color', '--config-file'})
+_LOCK_READ_FLAGS = frozenset(
+    {
+        '--locked',
+        '--frozen',
+        '--no-emit-project',
+        '--no-install-project',
+        '--no-hashes',
+        '--no-header',
+        '--no-annotate',
+        '--no-editable',
+        '--compile-bytecode',
+        '--no-cache',
+        '--quiet',
+        '-q',
+        '--no-progress',
+    }
+)
+_LOCK_READ_VALUES = frozenset(
+    {
+        '--python',
+        '-p',
+        '--project',
+        '--format',
+        '--index-url',
+        '--extra-index-url',
+        '--index',
+        '--default-index',
+        '--find-links',
+        '--link-mode',
+        '--cache-dir',
+    }
+)
+_OUTPUT_FILE = frozenset({'-o', '--output-file'})
+_NO_DEFAULT_GROUPS = '--no-default-groups'
+_PIP_FLAGS = frozenset({'--no-cache-dir', '--no-cache', '--no-deps', '--system', '--quiet', '-q', '--require-hashes'})
+_PIP_VALUES = frozenset({'--index-url', '--extra-index-url', '--find-links', '--python', '--cache-dir', '--link-mode'})
+_REQUIREMENTS_FILE = frozenset({'-r', '--requirement'})
+_STDIN = frozenset({'/dev/stdin', '-'})
+# The site's sample registry's Python client. pyproject's `metamist_schema` group holds it for the
+# tests, which read the GraphQL schema it bundles; no Dockerfile installs it or what only it brings.
+_REGISTRY_CLIENT = 'metamist'
 
 # Where the Python images put the repo tree, and so where a module has to land to be importable.
 _APP = pathlib.PurePosixPath('/app')
@@ -666,6 +754,437 @@ def test_every_module_the_entrypoint_imports_is_shipped(image: dict[str, str]) -
     )
 
 
+@dataclasses.dataclass(frozen=True)
+class _Requirement:
+    """A locked distribution, with the extras of it that are asked for."""
+
+    name: str
+    extras: tuple[str, ...] = ()
+
+
+@dataclasses.dataclass(frozen=True)
+class _Locked:
+    """What `uv.lock` resolves: each dependency group's members, and what each distribution requires.
+
+    Attributes:
+        groups: Each dependency group's requirements, included groups flattened in, by the group's name.
+        requires: What each distribution requires whenever it is installed.
+        extra_requires: What a distribution requires in addition under one of its extras.
+        project: The project's own requirements, which a lock read takes unless it takes groups only.
+    """
+
+    groups: Mapping[str, tuple[_Requirement, ...]]
+    requires: Mapping[str, tuple[_Requirement, ...]]
+    extra_requires: Mapping[tuple[str, str], tuple[_Requirement, ...]]
+    project: tuple[_Requirement, ...]
+
+
+def _distribution(name: str) -> str:
+    """A distribution's or a group's name as the lock spells it."""
+    return re.sub(r'[-_.]+', '-', name).lower()
+
+
+def _requirements(entries: Iterable[Mapping[str, object]]) -> tuple[_Requirement, ...]:
+    requirements = []
+    for entry in entries:
+        extras = entry.get('extra', ())
+        assert isinstance(extras, Sequence), entry
+        requirements.append(_Requirement(_distribution(str(entry['name'])), tuple(str(extra) for extra in extras)))
+    return tuple(requirements)
+
+
+def _locked(lock: str, project: str) -> _Locked:
+    """Read a `uv.lock`, whose dependency groups are those of the package `project`.
+
+    A distribution locked at several versions is one node here, requiring what any of them does: which
+    version a platform gets does not follow from a Dockerfile, and too much is the safe side to err on.
+    """
+    requires: dict[str, tuple[_Requirement, ...]] = collections.defaultdict(tuple)
+    extra_requires: dict[tuple[str, str], tuple[_Requirement, ...]] = collections.defaultdict(tuple)
+    groups: dict[str, tuple[_Requirement, ...]] = {}
+    for package in tomllib.loads(lock)['package']:
+        name = _distribution(package['name'])
+        requires[name] += _requirements(package.get('dependencies', ()))
+        for extra, entries in package.get('optional-dependencies', {}).items():
+            extra_requires[name, extra] += _requirements(entries)
+        if name == _distribution(project):
+            groups = {
+                _distribution(group): _requirements(entries)
+                for group, entries in package.get('dev-dependencies', {}).items()
+            }
+    return _Locked(
+        groups=groups, requires=requires, extra_requires=extra_requires, project=requires[_distribution(project)]
+    )
+
+
+def _installed(
+    locked: _Locked, requirements: Iterable[_Requirement], *, without: frozenset[str] = frozenset()
+) -> set[str]:
+    """Every distribution that installing `requirements` brings, never entering one of `without`."""
+    reached: set[_Requirement] = set()
+    pending = list(requirements)
+    while pending:
+        requirement = pending.pop()
+        if requirement in reached or requirement.name in without:
+            continue
+        reached.add(requirement)
+        pending.extend(locked.requires.get(requirement.name, ()))
+        for extra in requirement.extras:
+            pending.extend(locked.extra_requires.get((requirement.name, extra), ()))
+    return {requirement.name for requirement in reached}
+
+
+def _only_through(locked: _Locked, distribution: str) -> set[str]:
+    """The distributions the lock holds only because of `distribution`, itself included."""
+    every_group = [requirement for group in locked.groups.values() for requirement in group]
+    return _installed(locked, every_group) - _installed(locked, every_group, without=frozenset({distribution}))
+
+
+@dataclasses.dataclass(frozen=True)
+class _LockRead:
+    """One `uv sync` or `uv export`.
+
+    Attributes:
+        groups: The groups it names.
+        only: Whether it names them with `--only-group`, which leaves out the project and the default groups.
+        defaults: Whether uv adds the default groups to it.
+        export: Whether it is an export, whose requirements go to its output and not into an environment.
+        output: The name of the file an export writes, or `None` where it writes to its standard output.
+    """
+
+    groups: frozenset[str]
+    only: bool
+    defaults: bool
+    export: bool
+    output: str | None
+
+
+@dataclasses.dataclass(frozen=True)
+class _RequirementsInstall:
+    """One `pip install` or `uv pip install` of nothing but requirements files, which are named."""
+
+    files: tuple[str, ...]
+
+
+@dataclasses.dataclass(frozen=True)
+class _Taken:
+    """What a Dockerfile takes from the lock.
+
+    Attributes:
+        groups: The dependency groups, the default ones included where uv adds them.
+        project: Whether a read takes the project's own dependencies too, as each does but an `--only-group` one.
+    """
+
+    groups: frozenset[str]
+    project: bool
+
+
+def _default_groups(pyproject: str) -> frozenset[str]:
+    """The groups uv adds to a lock read that does not leave them out.
+
+    `tool.uv.default-groups` names them, and where it is unset they are `dev`. A group the project does
+    not declare adds nothing.
+    """
+    config = tomllib.loads(pyproject)
+    declared = frozenset(_distribution(group) for group in config.get('dependency-groups', {}))
+    named = config.get('tool', {}).get('uv', {}).get('default-groups', _UV_DEFAULT_GROUPS)
+    if named == 'all':
+        return declared
+    return frozenset(_distribution(group) for group in named) & declared
+
+
+def _unread(dockerfile: pathlib.Path, words: Iterable[str], why: str) -> ValueError:
+    return ValueError(f'{dockerfile}: `{" ".join(words)}` is not a form this reads: {why}')
+
+
+def _run_arguments(dockerfile: pathlib.Path) -> list[str]:
+    """The argument of every `RUN`, one that an `ONBUILD` defers included."""
+    arguments = []
+    for keyword, argument in _instructions(dockerfile):
+        deferred = argument.partition(' ') if keyword == 'ONBUILD' else None
+        if deferred is not None and deferred[0].upper() == 'RUN':
+            arguments.append(deferred[2].strip())
+        elif keyword == 'RUN':
+            arguments.append(argument)
+    return arguments
+
+
+def _pipelines(argument: str, dockerfile: pathlib.Path) -> list[list[list[str]]]:
+    """A `RUN` as its pipelines, each as its commands, each as its words, or nothing where no word may run an installer.
+
+    The exec form is one command. The shell form is read after its leading options, such as `--mount`,
+    and split at `&&`, `||`, `;` and `|`.
+
+    Raises:
+        ValueError: The shell form of a `RUN` that may run an installer uses an operator beyond those: a
+            redirection, a subshell, a command substitution or a background job.
+    """
+    if argument.startswith('['):
+        return [[_words(argument, dockerfile)]]
+    lexer = shlex.shlex(argument, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    words = list(lexer)
+    while words and words[0].startswith('--'):
+        words.pop(0)
+    if not any(_INSTALLER_WORD.search(word) for word in words):
+        return []
+    pipelines: list[list[list[str]]] = [[[]]]
+    for word in words:
+        if word == '|':
+            pipelines[-1].append([])
+        elif word in ('&&', '||', ';'):
+            pipelines.append([[]])
+        elif word and set(word) <= set(lexer.punctuation_chars):
+            raise _unread(dockerfile, words, f'the shell operator {word}')
+        else:
+            pipelines[-1][-1].append(word)
+    return [[command for command in pipeline if command] for pipeline in pipelines]
+
+
+def _option(word: str) -> tuple[str, str | None]:
+    """A long option as its name and the value joined to it by `=`; any other word as itself."""
+    name, joined, value = word.partition('=')
+    return (name, value) if joined and name.startswith('--') else (word, None)
+
+
+def _lock_read(options: Sequence[str], *, export: bool, dockerfile: pathlib.Path) -> _LockRead:
+    """A `uv sync` or `uv export` from the words after its subcommand.
+
+    Raises:
+        ValueError: An option is not one listed at the top of this file, a group is no literal name, or
+            a word is no option at all.
+    """
+    groups: set[str] = set()
+    only, defaults, output = False, True, None
+    rest = list(options)
+    while rest:
+        name, value = _option(rest.pop(0))
+        grouping = name in ('--group', '--only-group')
+        writes = export and name in _OUTPUT_FILE
+        if (grouping or writes or name in _LOCK_READ_VALUES) and value is None:
+            if not rest:
+                raise _unread(dockerfile, options, f'{name} has no value')
+            value = rest.pop(0)
+        if grouping:
+            if value is None or not _GROUP_NAME.fullmatch(value):
+                raise _unread(dockerfile, options, 'a group that is not named literally')
+            groups.add(_distribution(value))
+            only = only or name == '--only-group'
+        elif writes:
+            output = pathlib.PurePosixPath(value or '').name
+        elif name == _NO_DEFAULT_GROUPS and value is None:
+            defaults = False
+        elif name not in _LOCK_READ_VALUES and (name not in _LOCK_READ_FLAGS or value is not None):
+            raise _unread(dockerfile, options, f'{name} is not an option this knows to leave the groups alone')
+    return _LockRead(frozenset(groups), only=only, defaults=defaults and not only, export=export, output=output)
+
+
+def _requirements_install(options: Sequence[str], dockerfile: pathlib.Path) -> _RequirementsInstall:
+    """A `pip install` from the words after `install`.
+
+    Raises:
+        ValueError: It installs anything but requirements files, or carries an option not listed at the
+            top of this file.
+    """
+    files: list[str] = []
+    rest = list(options)
+    while rest:
+        name, value = _option(rest.pop(0))
+        if (name in _REQUIREMENTS_FILE or name in _PIP_VALUES) and value is None:
+            if not rest:
+                raise _unread(dockerfile, options, f'{name} has no value')
+            value = rest.pop(0)
+        if name in _REQUIREMENTS_FILE:
+            files.append(value or '')
+        elif name not in _PIP_VALUES and (name not in _PIP_FLAGS or value is not None):
+            raise _unread(dockerfile, options, f'{name} is neither a requirements file nor an option this knows')
+    if not files:
+        raise _unread(dockerfile, options, 'it installs from no requirements file')
+    return _RequirementsInstall(tuple(files))
+
+
+def _installer_command(words: Sequence[str], dockerfile: pathlib.Path) -> _LockRead | _RequirementsInstall | None:
+    """One command of a `RUN` as what it takes from the lock or installs, or `None` where it is no installer's.
+
+    Raises:
+        ValueError: The command runs uv or pip in a form not read here, or names one without running it.
+    """
+    rest = list(words)
+    while rest and _ASSIGNMENT.match(rest[0]):
+        rest.pop(0)
+    program = pathlib.PurePosixPath(rest.pop(0)).name if rest else ''
+    if _PYTHON.fullmatch(program) and rest[:1] == ['-m'] and rest[1:2] in (['uv'], ['pip']):
+        program, rest = rest[1], rest[2:]
+    if program == 'uv':
+        while rest and rest[0].startswith('-'):
+            name, value = _option(rest.pop(0))
+            if name in _UV_GLOBAL_VALUES and value is None and rest:
+                rest.pop(0)
+            elif name not in _UV_GLOBAL_VALUES and (name not in _UV_GLOBAL_FLAGS or value is not None):
+                raise _unread(dockerfile, words, f'{name} is not a uv option this knows')
+        if rest[:1] in (['sync'], ['export']):
+            return _lock_read(rest[1:], export=rest[0] == 'export', dockerfile=dockerfile)
+        if rest[:2] == ['pip', 'install']:
+            return _requirements_install(rest[2:], dockerfile)
+        raise _unread(dockerfile, words, 'a uv subcommand other than sync, export and pip install')
+    if program in ('pip', 'pip3'):
+        if rest[:1] != ['install']:
+            raise _unread(dockerfile, words, 'a pip subcommand other than install')
+        return _requirements_install(rest[1:], dockerfile)
+    if any(_INSTALLER_MENTION.search(word) for word in words):
+        raise _unread(dockerfile, words, 'an installer is named where it is not the command')
+    return None
+
+
+def _taken(dockerfile: pathlib.Path, default_groups: frozenset[str]) -> _Taken:
+    """What the Dockerfile's `RUN` instructions take from the lock, in any of its stages.
+
+    An export counts as taken whether or not its requirements are installed afterwards.
+
+    Raises:
+        ValueError: A `RUN` that mentions an installer holds a command that is not read in full, or
+            installs from a requirements file that no export in the Dockerfile wrote.
+    """
+    groups: set[str] = set()
+    project = False
+    written: set[str] = set()
+    installed_from: list[str] = []
+    for argument in _run_arguments(dockerfile):
+        if not _INSTALLER_WORD.search(argument):
+            continue
+        for pipeline in _pipelines(argument, dockerfile):
+            before: _LockRead | _RequirementsInstall | None = None
+            for words in pipeline:
+                command = _installer_command(words, dockerfile)
+                if isinstance(command, _LockRead):
+                    groups |= command.groups | (default_groups if command.defaults else frozenset())
+                    project = project or not command.only
+                    written |= {command.output} if command.output else set()
+                elif isinstance(command, _RequirementsInstall):
+                    piped = isinstance(before, _LockRead) and before.export and before.output is None
+                    if any(file in _STDIN for file in command.files) and not piped:
+                        raise _unread(dockerfile, words, 'it installs from its input, which no `uv export` pipes to it')
+                    installed_from += [pathlib.PurePosixPath(file).name for file in command.files if file not in _STDIN]
+                before = command
+    unwritten = sorted(set(installed_from) - written)
+    if unwritten:
+        raise ValueError(f'{dockerfile}: installs from {unwritten}, which no `uv export` in it writes')
+    return _Taken(frozenset(groups), project)
+
+
+def _lock_installed(locked: _Locked, dockerfile: pathlib.Path, default_groups: frozenset[str]) -> set[str]:
+    """Every distribution the Dockerfile installs from the lock, in any of its stages.
+
+    Raises:
+        ValueError: If the Dockerfile takes a group the lock does not hold, or `_taken` cannot read it.
+    """
+    taken = _taken(dockerfile, default_groups)
+    unknown = sorted(taken.groups - set(locked.groups))
+    if unknown:
+        raise ValueError(f'{dockerfile}: takes group(s) {unknown} the lock does not hold')
+    requirements = [requirement for group in taken.groups for requirement in locked.groups[group]]
+    return _installed(locked, [*requirements, *(locked.project if taken.project else ())])
+
+
+def _third_party_imports(root: pathlib.Path, chains: Mapping[str, tuple[str, ...]]) -> dict[str, tuple[str, ...]]:
+    """The top-level third-party modules the reached modules import, each with a chain that reaches the import."""
+    imported: dict[str, tuple[str, ...]] = {}
+    for module, chain in chains.items():
+        for file in _source_files(root, module):
+            for name in sorted(_imported_names(root, file)):
+                top = name.partition('.')[0]
+                if top in sys.stdlib_module_names or _is_first_party(root, top):
+                    continue
+                imported.setdefault(top, chain)
+    return imported
+
+
+def _python_image(image: Mapping[str, str]) -> pathlib.Path:
+    """The image's Dockerfile, or a skip where the image installs no Python dependencies."""
+    runtime = image.get('runtime')
+    assert runtime is not None, f'images.json entry {image["name"]!r} declares no runtime'
+    if not _walks_the_import_path(runtime, image['file']):
+        pytest.skip(f'a {runtime} image installs nothing from the Python lock')
+    return _REPO_ROOT / image['file']
+
+
+@pytest.fixture(scope='module')
+def default_groups() -> frozenset[str]:
+    """The groups uv adds to a lock read in this repo."""
+    return _default_groups(_PYPROJECT.read_text('utf-8'))
+
+
+@pytest.fixture(scope='module')
+def tracked_dockerfiles() -> list[str]:
+    """Every Dockerfile git tracks, by its repo-relative path."""
+    listed = subprocess.run(
+        ['git', 'ls-files', '*Dockerfile*'],  # noqa: S607
+        cwd=_REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    names = listed.stdout.split()
+    assert names, 'git lists no Dockerfile'
+    return names
+
+
+@pytest.mark.parametrize('image', _IMAGES, ids=[image['name'] for image in _IMAGES])
+def test_every_third_party_module_a_shipped_module_imports_is_installed(
+    image: dict[str, str], default_groups: frozenset[str]
+) -> None:
+    """A module the entrypoint reaches imports only what some stage of its Dockerfile takes from the lock."""
+    dockerfile = _python_image(image)
+    installed = _lock_installed(_locked(_LOCK.read_text('utf-8'), _PROJECT), dockerfile, default_groups)
+    assert installed, f'{image["file"]} installs nothing from the lock'
+    chains = _reachable(_REPO_ROOT, _executed_module(_REPO_ROOT, _entrypoint_module(dockerfile), dockerfile))
+    # The test environment installs every group, so it knows which distributions provide a module.
+    providers = importlib.metadata.packages_distributions()
+    absent = {
+        name: chain
+        for name, chain in _third_party_imports(_REPO_ROOT, chains).items()
+        if not {_distribution(provider) for provider in providers.get(name, ())} & installed
+    }
+    assert not absent, '\n'.join(
+        f'{name} is provided by no distribution {image["file"]} installs\n  imported along {" -> ".join(chain)}'
+        for name, chain in sorted(absent.items())
+    )
+
+
+def test_every_uv_and_pip_command_of_a_tracked_dockerfile_is_of_a_form_read_in_full(
+    tracked_dockerfiles: list[str], default_groups: frozenset[str]
+) -> None:
+    """Each `RUN` of a tracked Dockerfile that may run uv or pip holds only commands of the forms `_taken` reads."""
+    unread = []
+    for name in tracked_dockerfiles:
+        try:
+            _taken(_REPO_ROOT / name, default_groups)
+        except ValueError as e:
+            unread.append(str(e))
+    assert not unread, '\n'.join(unread)
+
+
+def test_no_tracked_dockerfile_takes_the_registry_client_or_what_only_it_brings_from_the_lock(
+    tracked_dockerfiles: list[str], default_groups: frozenset[str]
+) -> None:
+    """No `uv sync` or `uv export` of a tracked Dockerfile takes a group that holds the client or what only it brings.
+
+    What the test cannot see is an install that does not go through the lock, which the test above
+    refuses for uv and pip, and an installer under another name.
+    """
+    locked = _locked(_LOCK.read_text('utf-8'), _PROJECT)
+    brought = _only_through(locked, _REGISTRY_CLIENT)
+    # The lock holds the client for the tests; were it gone, this test would pass without checking anything.
+    assert _REGISTRY_CLIENT in brought
+    installed = {name: _lock_installed(locked, _REPO_ROOT / name, default_groups) for name in tracked_dockerfiles}
+    # Every Python image's Dockerfile is among those found to install something, so the reading finds installs.
+    python_images = {image['file'] for image in _IMAGES if image.get('runtime') == _PYTHON_RUNTIME}
+    assert python_images
+    assert not [file for file in python_images if not installed.get(file)]
+    carried = {name: sorted(found & brought) for name, found in installed.items() if found & brought}
+    assert not carried, f'installed, though only the test-only {_REGISTRY_CLIENT} brings them: {carried}'
+
+
 # The resolving above, against synthetic inputs.
 
 _PYTHON_IMAGE = 'FROM python:3.13-slim AS runtime\nWORKDIR /app\nENV PYTHONPATH=/app\n'
@@ -1049,3 +1568,217 @@ def test_an_entrypoint_module_absent_from_the_repo_raises(tmp_path: pathlib.Path
     _write(tmp_path, {'pkg/__main__.py': ''})
     with pytest.raises(ValueError, match='has no source file in the repo'):
         _executed_module(tmp_path, 'nonesuch', tmp_path / 'Dockerfile')
+
+
+# The lock reading and the third-party walk, against synthetic inputs.
+
+_SYNTHETIC_LOCK = """
+[[package]]
+name = "project"
+
+[package.dev-dependencies]
+service = [{ name = "client", extra = ["fast"] }, { name = "shared" }]
+tests = [{ name = "schema-source" }, { name = "shared" }]
+
+[[package]]
+name = "client"
+dependencies = [{ name = "core" }]
+
+[package.optional-dependencies]
+fast = [{ name = "speedups" }]
+slow = [{ name = "fallback" }]
+
+[[package]]
+name = "schema_source"
+dependencies = [{ name = "shared" }, { name = "heavy" }]
+
+[[package]]
+name = "heavy"
+dependencies = [{ name = "heavier" }]
+"""
+
+
+def test_a_group_installs_its_members_what_they_require_and_the_extras_asked_for() -> None:
+    locked = _locked(_SYNTHETIC_LOCK, 'project')
+    assert _installed(locked, locked.groups['service']) == {'client', 'core', 'speedups', 'shared'}
+
+
+def test_what_only_one_distribution_brings_leaves_out_what_another_group_also_requires() -> None:
+    locked = _locked(_SYNTHETIC_LOCK, 'project')
+    assert _only_through(locked, 'schema-source') == {'schema-source', 'heavy', 'heavier'}
+
+
+def test_a_dockerfile_installs_the_groups_its_build_stage_syncs_and_not_one_a_comment_names(
+    tmp_path: pathlib.Path,
+) -> None:
+    dockerfile = tmp_path / 'Dockerfile'
+    dockerfile.write_text(
+        'FROM python:3.13-slim AS build\n'
+        '# Never `uv sync --group tests` here.\n'
+        'RUN uv sync --locked --group service --python 3.13\n'
+        'FROM python:3.13-slim AS runtime\n'
+        'COPY --from=build /app/.venv /app/.venv\n',
+        'utf-8',
+    )
+    installed = _lock_installed(_locked(_SYNTHETIC_LOCK, 'project'), dockerfile, frozenset())
+    assert installed == {'client', 'core', 'speedups', 'shared'}
+
+
+def _dockerfile(tmp_path: pathlib.Path, instructions: str) -> pathlib.Path:
+    dockerfile = tmp_path / 'Dockerfile'
+    dockerfile.write_text(f'FROM python:3.13-slim AS build\n{instructions}\n', 'utf-8')
+    return dockerfile
+
+
+@pytest.mark.parametrize(
+    ('install', 'groups'),
+    [
+        pytest.param('RUN uv sync --locked --group service --python 3.13', {'service'}, id='sync'),
+        pytest.param('RUN uv sync --locked --group=service --group "tests"', {'service', 'tests'}, id='a-quoted-group'),
+        pytest.param('RUN UV_LINK_MODE=copy /bin/uv sync --group service', {'service'}, id='a-path-and-an-assignment'),
+        pytest.param('RUN uv --no-cache --project /app export --only-group tests', {'tests'}, id='global-options'),
+        pytest.param(
+            'RUN uv sync --locked --group service --extra-index-url https://example.org/simple',
+            {'service'},
+            id='an-extra-index',
+        ),
+        pytest.param(
+            'RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \\\n'
+            '    uv export --frozen --no-emit-project --only-group tests --no-hashes \\\n'
+            '    | pip install --no-cache-dir --no-deps -r /dev/stdin',
+            {'tests'},
+            id='export-piped-to-pip',
+        ),
+        pytest.param(
+            'RUN uv export --locked --no-emit-project --group tests -o requirements.txt\n'
+            'RUN uv pip install --system -r /tmp/requirements.txt',
+            {'tests'},
+            id='export-to-a-file-installed-later',
+        ),
+        pytest.param(
+            'RUN uv export --group tests --output-file=reqs.txt && python3 -m pip install --requirement reqs.txt',
+            {'tests'},
+            id='python-m-pip',
+        ),
+        pytest.param('RUN ["uv", "sync", "--locked", "--group", "service"]', {'service'}, id='exec-form'),
+        pytest.param('ONBUILD RUN uv sync --locked --group service', {'service'}, id='onbuild'),
+        pytest.param(
+            'RUN apt-get install -y python3-pip && rm -rf /root/.cache/pip /root/.cache/uv\n'
+            'RUN python -m compileall -q /app > /dev/null',
+            set(),
+            id='commands-that-run-no-installer',
+        ),
+    ],
+)
+def test_a_dockerfile_takes_the_groups_each_form_of_reading_the_lock_names(
+    tmp_path: pathlib.Path, install: str, groups: set[str]
+) -> None:
+    assert _taken(_dockerfile(tmp_path, install), frozenset()).groups == groups
+
+
+@pytest.mark.parametrize(
+    'install',
+    [
+        pytest.param('RUN uv sync --locked --all-groups', id='all-groups'),
+        pytest.param('RUN uv export --locked --group service --extra fast -o requirements.txt', id='an-extra'),
+        pytest.param('RUN uv export --locked --all-extras --group service', id='all-extras'),
+        pytest.param('ARG EXTRA\nRUN uv sync --locked --group service --group ${EXTRA}', id='a-group-from-an-argument'),
+        pytest.param('RUN uv sync --locked --group service --group "$EXTRA"', id='a-quoted-variable'),
+        pytest.param('RUN uv sync --locked --group', id='a-group-option-with-no-name'),
+        pytest.param('RUN uv --frobnicate sync --group service', id='an-unknown-global-option'),
+        pytest.param('RUN uv run --group service pytest', id='uv-run'),
+        pytest.param('RUN uv tool install ruff', id='uv-tool'),
+        pytest.param('RUN uv add requests', id='uv-add'),
+        pytest.param('RUN uvx ruff check', id='uvx'),
+        pytest.param('RUN uv pip install requests', id='uv-pip-install-by-name'),
+        pytest.param('RUN pip install --no-cache-dir requests', id='pip-install-by-name'),
+        pytest.param('RUN pip3 install -r requirements.txt requests', id='a-name-beside-a-requirements-file'),
+        pytest.param('RUN pip install -e .', id='an-editable-install'),
+        pytest.param('RUN pip download requests', id='another-pip-subcommand'),
+        pytest.param('RUN pip install -r requirements.txt', id='a-requirements-file-no-export-wrote'),
+        pytest.param('RUN cat requirements.txt | pip install -r /dev/stdin', id='input-no-export-pipes'),
+        pytest.param('RUN uv sync --group service | pip install -r -', id='input-from-a-sync'),
+        pytest.param('RUN sh -c "uv sync --locked --group service"', id='inside-a-shell-string'),
+        pytest.param('RUN find . -name "*.txt" | xargs pip install -r', id='after-xargs'),
+        pytest.param('RUN uv sync --locked --group service > /tmp/log', id='a-redirection'),
+        pytest.param('RUN (uv sync --locked --group service)', id='a-subshell'),
+        pytest.param('RUN --mount=type=cache,target=/c ["uv", "sync"]', id='exec-form-after-an-option'),
+        pytest.param('ONBUILD RUN pip install requests', id='onbuild-install-by-name'),
+    ],
+)
+def test_an_installer_command_of_another_form_fails_the_reading(tmp_path: pathlib.Path, install: str) -> None:
+    with pytest.raises(ValueError, match=r'not a form this reads|which no `uv export` in it writes'):
+        _taken(_dockerfile(tmp_path, install), frozenset())
+
+
+@pytest.mark.parametrize(
+    ('install', 'taken'),
+    [
+        pytest.param('RUN uv sync --locked --group service', _Taken(frozenset({'service', 'dev'}), True), id='group'),
+        pytest.param('RUN uv sync --locked', _Taken(frozenset({'dev'}), True), id='no-group'),
+        pytest.param('RUN uv export --only-group service', _Taken(frozenset({'service'}), False), id='only-group'),
+        pytest.param(
+            'RUN uv sync --locked --group service --no-default-groups',
+            _Taken(frozenset({'service'}), True),
+            id='no-default-groups',
+        ),
+    ],
+)
+def test_the_default_groups_and_the_project_are_taken_where_uv_takes_them(
+    tmp_path: pathlib.Path, install: str, taken: _Taken
+) -> None:
+    assert _taken(_dockerfile(tmp_path, install), frozenset({'dev'})) == taken
+
+
+@pytest.mark.parametrize(
+    ('pyproject', 'defaults'),
+    [
+        pytest.param('[dependency-groups]\ndev = []\nservice = []\n', {'dev'}, id='dev-by-default'),
+        pytest.param('[dependency-groups]\nservice = []\n', set(), id='no-dev-group'),
+        pytest.param(
+            '[dependency-groups]\ndev = []\nmy_tools = []\n[tool.uv]\ndefault-groups = ["my_tools"]\n',
+            {'my-tools'},
+            id='named',
+        ),
+        pytest.param(
+            '[dependency-groups]\ndev = []\nservice = []\n[tool.uv]\ndefault-groups = "all"\n',
+            {'dev', 'service'},
+            id='all',
+        ),
+        pytest.param('[dependency-groups]\ndev = []\n[tool.uv]\ndefault-groups = []\n', set(), id='none'),
+    ],
+)
+def test_the_default_groups_are_those_uv_adds(pyproject: str, defaults: set[str]) -> None:
+    assert _default_groups(pyproject) == defaults
+
+
+def test_a_lock_read_that_takes_the_project_installs_what_the_project_itself_requires(tmp_path: pathlib.Path) -> None:
+    lock = _SYNTHETIC_LOCK.replace('name = "project"\n', 'name = "project"\ndependencies = [{ name = "heavy" }]\n', 1)
+    locked = _locked(lock, 'project')
+    with_project = _lock_installed(locked, _dockerfile(tmp_path, 'RUN uv sync --group service'), frozenset())
+    assert with_project == {'client', 'core', 'speedups', 'shared', 'heavy', 'heavier'}
+    groups_only = _lock_installed(locked, _dockerfile(tmp_path, 'RUN uv export --only-group service'), frozenset())
+    assert groups_only == {'client', 'core', 'speedups', 'shared'}
+
+
+def test_a_dockerfile_that_takes_a_group_the_lock_does_not_hold_raises(tmp_path: pathlib.Path) -> None:
+    with pytest.raises(ValueError, match='nonesuch'):
+        _lock_installed(
+            _locked(_SYNTHETIC_LOCK, 'project'),
+            _dockerfile(tmp_path, 'RUN uv sync --locked --group nonesuch'),
+            frozenset(),
+        )
+
+
+def test_the_third_party_imports_are_the_top_level_names_that_are_neither_stdlib_nor_the_repo_s(
+    tmp_path: pathlib.Path,
+) -> None:
+    _write(
+        tmp_path,
+        {
+            'pkg/__main__.py': 'import json\nfrom pkg import helper\nimport grpc.aio\n',
+            'pkg/helper.py': 'def late() -> None:\n    from yaml import safe_load\n',
+        },
+    )
+    imports = _third_party_imports(tmp_path, _reachable(tmp_path, 'pkg.__main__'))
+    assert imports == {'grpc': ('pkg.__main__',), 'yaml': ('pkg.__main__', 'pkg.helper')}

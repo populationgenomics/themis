@@ -55,6 +55,7 @@ _DISPATCHER_IMAGE_ENV = 'THEMIS_DISPATCHER_IMAGE'
 _SANDBOX_WORKER_IMAGE_ENV = 'THEMIS_SANDBOX_WORKER_IMAGE'
 _EVIDENCE_IMAGE_ENV = 'THEMIS_EVIDENCE_IMAGE'
 _SHEAF_IMAGE_ENV = 'THEMIS_SHEAF_IMAGE'
+_SAMPLE_METADATA_IMAGE_ENV = 'THEMIS_SAMPLE_METADATA_IMAGE'
 _COST_EXPORTER_IMAGE_ENV = 'THEMIS_COST_EXPORTER_IMAGE'
 # Sized comfortably above worst-case poll→ack (§5): the reclaim clock starts at the dispatcher's poll, so
 # it must cover Job cold-start + Direct VPC egress cold-connect (§8, "a minute or more") + restore (up to
@@ -152,6 +153,15 @@ ci_telemetry_enabled = config.require_bool('enableCiTelemetry')
 sql_tier = config.require('sqlTier')
 sql_availability_type = config.require('sqlAvailabilityType')
 sql_maintenance_window = sql.parse_maintenance_window(config.require('sqlMaintenanceWindow'))
+# Which sample registry the sample metadata service reads, and that backend's settings (docs/design/family-data.md):
+# for the site's Metamist its address, the audience its identity tokens are minted for and the site's rule for naming
+# a Project in it; for the fixture its seed. Plaintext, not credentials. `registry_from_config` reads the keys:
+# `sampleMetadataBackend`, then `sampleMetadataMetamistUrl`, `sampleMetadataMetamistAudience` and
+# `sampleMetadataRegistryProjectTemplate`, or `sampleMetadataFixture`.
+sample_metadata_registry = sample_metadata.registry_from_config(config.require)
+# The site's rule for naming the storage of a Project's dataset, `gs://…{project}…`, which the sandbox worker reads
+# a session's files by.
+dataset_storage_template = config.require('datasetStorageTemplate')
 # Instances kept warm and instance caps. Each instance of the auth service and the web app pools its own Cloud SQL
 # connections and each evidence instance opens one per worker thread, so their caps together must fit the tier's
 # connection limit. Required, not defaulted: both trade cost against latency or capacity, so a stack decides.
@@ -269,7 +279,8 @@ sample_metadata_account = sample_metadata.runtime_account(
     project=project, opts=pulumi.ResourceOptions(depends_on=[base])
 )
 # Every caller of an internal-ingress service attaches here (Direct VPC egress): the web tier and the data-plane
-# services reach auth over it, the web tier evidence and sheaf too, and the sandbox worker hello, evidence and sheaf.
+# services reach auth over it, the web tier evidence and sheaf too, and the sandbox worker auth, hello, evidence,
+# sheaf and sample metadata.
 # Each of those services takes the URL its callers dial from the network, which answers its host privately.
 services_net = services_network.ServicesNetwork(
     project=project,
@@ -312,6 +323,20 @@ sheaf_service = sheaf.SheafService(
     services_net=services_net,
     # The workbench downloads repository packs cross-origin by URLs the sheaf service signs.
     cors_origins=[f'https://{domain}'],
+    trace_sample_ratio=trace_sample_ratio,
+    opts=pulumi.ResourceOptions(depends_on=[base]),
+)
+# Themis's only reader of the site's sample registry (family-data.md): it tells the sandbox worker which files of a
+# session's families to serve.
+sample_metadata_service = sample_metadata.SampleMetadataService(
+    project=project,
+    project_number=project_number,
+    region=region,
+    image=_image(_SAMPLE_METADATA_IMAGE_ENV, lambda: _live_service_image('themis-sample-metadata')),
+    service_account=sample_metadata_account,
+    auth_url=auth_service.url,
+    services_net=services_net,
+    registry=sample_metadata_registry,
     trace_sample_ratio=trace_sample_ratio,
     opts=pulumi.ResourceOptions(depends_on=[base]),
 )
@@ -426,6 +451,14 @@ for label, invoker_sa_email in (
         target='auth',
         prior=grants.Prior(f'themis-{label}-invokes-auth'),
     )
+grants.ServiceInvoker(
+    'themis-sample-metadata',
+    member=grants.service_account(sample_metadata_service.service_account_email),
+    service=auth_service.service_name,
+    project=project,
+    location=region,
+    target='auth',
+)
 # The weekly reference-refresh job fetches the GenCC / ClinGen / PanelApp upstreams (public) and writes the
 # reference dumps the gene_disease live backend reads. No VPC access — only public upstreams and GCS — and
 # its own SA is the only one that may replace or delete objects in the resources bucket.
@@ -532,8 +565,9 @@ gcp.cloudscheduler.Job(
     ),
     opts=pulumi.ResourceOptions(depends_on=[base, gene_disease_refresh_job]),
 )
-# Mirrors resources/reference.toml and builds the hgvs-weaver-data stores and genomes from it; the reference
-# workflow starts it after a deploy that changed the manifest. Only public upstreams, Entrez and GCS: no VPC.
+# Mirrors resources/reference.toml and builds the hgvs-weaver-data stores and genomes and the phenotype term
+# tables from it; the reference workflow starts it after a deploy that changed the manifest. Only public
+# upstreams, Entrez and GCS: no VPC.
 reference_build = reference.ReferenceBuild(
     project=project,
     project_number=project_number,
@@ -580,9 +614,23 @@ sandbox_job = sandbox.SandboxJob(
     hello_url=hello_service.url,
     evidence_url=evidence_service.url,
     sheaf_url=sheaf_service.url,
+    auth_url=auth_service.url,
+    sample_metadata_url=sample_metadata_service.url,
+    dataset_storage_template=dataset_storage_template,
+    resources_bucket=resources.name,
     task_timeout_seconds=_TASK_TIMEOUT_SECONDS,
     trace_sample_ratio=trace_sample_ratio,
-    opts=pulumi.ResourceOptions(depends_on=[base, hello_service, evidence_service, sheaf_service]),
+    opts=pulumi.ResourceOptions(
+        depends_on=[
+            base,
+            resources,
+            auth_service,
+            hello_service,
+            evidence_service,
+            sheaf_service,
+            sample_metadata_service,
+        ]
+    ),
 )
 # The job SA invokes the services the worker reaches: the sheaf service its mirror of the Analysis repository
 # hydrates from and publishes to, and the hatch's forward targets. Every one is session-scoped, so the binding is
@@ -600,6 +648,20 @@ for label, invoke_target in (
         location=region,
         target=label,
         prior=grants.Prior(f'themis-sandbox-invokes-{label}'),
+    )
+# The worker resolves its own session through auth and asks the sample metadata service which files to serve
+# (family-data.md). On auth the binding reaches `ResolveSession` alone: `GetAccess` admits only the web tier.
+for label, invoke_target in (
+    ('auth', auth_service.service_name),
+    ('sample-metadata', sample_metadata_service.service_name),
+):
+    grants.ServiceInvoker(
+        'themis-sandbox',
+        member=grants.service_account(sandbox_job.service_account_email),
+        service=invoke_target,
+        project=project,
+        location=region,
+        target=label,
     )
 dispatcher_service = sandbox.DispatcherService(
     project=project,

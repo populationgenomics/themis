@@ -21,7 +21,7 @@ from collections.abc import Sequence
 import pulumi
 import pulumi_gcp as gcp
 
-from themis_infra import alerts, cloud_run, grants, secrets
+from themis_infra import alerts, cloud_run, grants, naming_templates, secrets
 
 # One instance drains every webhook; the rest is headroom, since Anthropic disables an endpoint after
 # ~20 consecutive failed deliveries.
@@ -341,18 +341,31 @@ class SandboxJob(pulumi.ComponentResource):
     session token (injected per-execution by the dispatcher's ``jobs.run``, never baked) — and runs every
     ``shell`` command inside a postern bubblewrap sandbox, so no untrusted code shares the container.
 
-    Direct VPC egress on the shared services network reaches the internal-ingress hello, evidence and sheaf
-    services. There is no dedicated sandbox VPC and no
+    Direct VPC egress on the shared services network reaches the internal-ingress auth, hello, evidence, sheaf
+    and sample metadata services. There is no dedicated sandbox VPC and no
     egress firewall — the guest has zero network regardless, so containment rests on that rather than on
     shaping the trusted worker's egress.
 
     The Analysis repository the agent works in is a sheaf repository, mirrored inside the worker
     (sandbox-worker.md) and reached only through the sheaf service, which scopes every call by the session
-    token the worker presents: the job holds no credential on the sheaf bucket and makes no auth call.
+    token the worker presents: the job holds no credential on the sheaf bucket.
+
+    The job carries the three settings the worker serves a family's files by (sandbox-worker.md §"A session's
+    files are read through the file channel"): the auth service's URL, where it resolves its session; the
+    sample metadata service's URL, where it asks which files the session may read; and
+    `dataset_storage_template`, the site's rule for naming the storage of a Project's dataset. The worker
+    refuses a malformed template at the start of each execution, so the program refuses it first. The site
+    grants the job's account read on that storage; the stack grants nothing on it.
+
+    The worker serves every session the reference data, such as the reference genome that a CRAM is decoded
+    against, from the resources bucket: the job carries the bucket's name, and its account reads the bucket.
+    The grant is the whole bucket's, so the account can read everything in it. That is more than the worker
+    serves, and no Project owns any of it.
 
     Attributes:
         service_account_email: The job's runtime SA — ``run.invoker`` on the sheaf service its mirror runs
-            over and on the hatch's forward targets, inert without the session token the worker holds; and a trace
+            over, on the hatch's forward targets, and on the auth and sample metadata services, each inert
+            without the session token the worker holds; an object reader on the resources bucket; and a trace
             writer, for the spans of each session and its tool calls.
         job_name: The Job's name, for the dispatcher's ``run.jobs.run`` binding.
         alert: The page a failed execution posts.
@@ -370,16 +383,33 @@ class SandboxJob(pulumi.ComponentResource):
         hello_url: pulumi.Input[str],
         evidence_url: pulumi.Input[str],
         sheaf_url: pulumi.Input[str],
+        auth_url: pulumi.Input[str],
+        sample_metadata_url: pulumi.Input[str],
+        dataset_storage_template: str,
+        resources_bucket: pulumi.Input[str],
         task_timeout_seconds: int,
         trace_sample_ratio: float,
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
+        """Provision the job.
+
+        Raises:
+            ValueError: See `naming_templates.check_dataset_storage_template`.
+        """
+        naming_templates.check_dataset_storage_template(dataset_storage_template)
         super().__init__('themis:infra:SandboxJob', 'themis', None, opts)
         child = pulumi.ResourceOptions(parent=self)
 
         self.service_account_email = service_account.email
         grants.TraceWriter(
             'themis-sandbox', member=grants.service_account(service_account.email), project=project, opts=child
+        )
+        grants.BucketObjectReader(
+            'themis-sandbox',
+            member=grants.service_account(service_account.email),
+            bucket=resources_bucket,
+            target='resources',
+            opts=child,
         )
 
         job = gcp.cloudrunv2.Job(
@@ -414,6 +444,10 @@ class SandboxJob(pulumi.ComponentResource):
                                 _job_env('THEMIS_HELLO_URL', hello_url),
                                 _job_env('THEMIS_EVIDENCE_URL', evidence_url),
                                 _job_env('THEMIS_SHEAF_URL', sheaf_url),
+                                _job_env('THEMIS_AUTH_URL', auth_url),
+                                _job_env('THEMIS_SAMPLE_METADATA_URL', sample_metadata_url),
+                                _job_env('THEMIS_DATASET_STORAGE_TEMPLATE', dataset_storage_template),
+                                _job_env('THEMIS_RESOURCES_BUCKET', resources_bucket),
                                 _job_env('THEMIS_SANDBOX_HOST_UID', str(_GUEST_HOST_UID)),
                                 _job_env('THEMIS_SANDBOX_HOST_GID', str(_GUEST_HOST_GID)),
                                 _job_env('THEMIS_TRACE_SAMPLE_RATIO', str(trace_sample_ratio)),
@@ -442,10 +476,24 @@ class SandboxJob(pulumi.ComponentResource):
                 'No line "serving session <id>": the sandbox failed at startup, before taking the session, and a '
                 'fresh one takes it over. A line "isolation self-test failed, refusing to serve" means the sandbox '
                 'could not isolate its guest.',
+                'A line "FileChannelStartError", "while nothing had asked it to stop", "self-test of the file '
+                'channel\'s port forward" or "ChannelProofError", and no line "restored /workspace": the process that '
+                "serves the session's files to the guest did not start, ended, or could not be read through from a "
+                'guest. The sandbox failed before it took the session on for good, and a fresh one takes it over. The '
+                'lines that start "ERROR:themis.services.sandbox_worker.file_channel_process" are that process\'s own '
+                'and say what it met.',
+                'A line "MalformedFileMapError" and no line "restored /workspace": the session\'s file map was too '
+                "long for the sandbox to hand to that process. The error is the sandbox's own. It started no "
+                'process, so the log has no line of one.',
                 'A line "restore failed; acking and stopping the work item": the session\'s repository refused the '
                 'restore, and that session has ended.',
                 'After a line "restored /workspace", the session was under way, and the lines that follow say why it '
                 'stopped.',
+                'A line "while nothing had asked it to stop" after "restored /workspace": the process that serves the '
+                "session's files ended under a running session, so the sandbox pushed the session's work and ended "
+                'the session. With "did not stop cleanly", the process failed only as the session ended. Its lines '
+                'that start "ERROR:themis.services.sandbox_worker.file_channel_process" say why, and its last line '
+                'states its exit status.',
                 'Several sandboxes failing together point at the worker image or a service it calls, not at one '
                 'session.',
             ],

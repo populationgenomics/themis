@@ -7,6 +7,9 @@ upload-pack hatch, and the teardown push is a guest-side `git push` over the rec
 upload-pack hatch to tell what the store still lacks. The worker makes
 no commits on the agent's behalf; its one commit is the `.gitignore` that seeds an otherwise empty repository, made
 before the agent runs.
+
+The mirror's sync and each command in the guest is a span in the session's trace (`tool_tracing`). A command's span
+is named for its git subcommand and carries its exit status, never its arguments, which name the agent's branches.
 """
 
 from __future__ import annotations
@@ -17,10 +20,13 @@ from typing import Protocol
 
 import postern
 
-from themis.services.sandbox_worker import git_hatches
+from themis.services.sandbox_worker import git_hatches, tool_tracing
 from themis.sheaf.wire import protect
 
-GITIGNORE = 'scratch/\nskills/\n'
+# htslib saves a copy of a remote file's index into a command's working directory, under the index's own name,
+# which holds the file's. It writes the copy as `<name>.tmp_<...>` first, and a command that is ended in the
+# middle leaves that. The file is read by git and by the agent, so it holds patterns alone.
+GITIGNORE = 'scratch/\nskills/\n*.bai\n*.crai\n*.csi\n*.tbi\n*.bai.tmp_*\n*.crai.tmp_*\n*.csi.tmp_*\n*.tbi.tmp_*\n'
 _GITIGNORE_CODE = f'import pathlib\npathlib.Path(".gitignore").write_text({GITIGNORE!r})\n'
 _REF_COMPONENT = re.compile(r'^[A-Za-z0-9_-]+$')
 
@@ -84,21 +90,26 @@ class GuestGit:
             GitError: If a guest command fails; the message carries git's stderr.
         """
         timeout = self._hydrate_timeout
-        snapshot = self._hatches.sync()
+        with tool_tracing.step('sandbox.sync_mirror') as span:
+            snapshot = self._hatches.sync()
+            span.set_attribute(tool_tracing.REFS_COUNT, len(snapshot.refs))
         self._git('clone', self._fetch_url, '.', timeout=timeout)
         self._git('remote', 'set-url', '--push', 'origin', self._push_url, timeout=timeout)
         # Decided from the clone, not the snapshot: the clone's own sync may have picked up another
         # session's first commit in between.
-        if not self._guest.run(['git', 'rev-parse', '-q', '--verify', 'HEAD'], timeout=timeout).ok:
+        if not self._launch('rev-parse', '-q', '--verify', 'HEAD', timeout=timeout).ok:
             self._first_commit(timeout)
         _logger.info('hydrated /workspace (%d refs)', len(snapshot.refs))
 
     def _first_commit(self, timeout: float) -> None:
-        written = self._guest.run_python(_GITIGNORE_CODE, timeout=timeout)
-        if not written.ok:
-            raise GitError(f'writing .gitignore in the guest failed: {written.stderr.strip()}')
+        with tool_tracing.step('git.write_gitignore') as span:
+            written = self._guest.run_python(_GITIGNORE_CODE, timeout=timeout)
+            span.set_attribute(tool_tracing.EXIT_CODE, written.returncode)
+            if not written.ok:
+                raise GitError(f'writing .gitignore in the guest failed: {written.stderr.strip()}')
         self._git('add', '.gitignore', timeout=timeout)
-        self._git('commit', '-q', '-m', 'Ignore scratch and skills', timeout=timeout)
+        message = 'Ignore scratch, skills and genome index files (.bai, .crai, .csi, .tbi)'
+        self._git('commit', '-q', '-m', message, timeout=timeout)
         self._git('push', '-q', 'origin', 'HEAD', timeout=timeout)
 
     def push_all(self, session_id: str) -> None:
@@ -122,12 +133,12 @@ class GuestGit:
         if not _REF_COMPONENT.match(session_id):
             raise ValueError(f'session id {session_id!r} cannot name a ref')
         timeout = self._teardown_timeout
-        pushed = self._guest.run(['git', 'push', 'origin', '--all'], timeout=timeout)
+        pushed = self._launch('push', 'origin', '--all', timeout=timeout)
         if pushed.ok:
             _logger.info('teardown push: %s', pushed.stderr.strip())
         else:
             _logger.warning('teardown push refused: %s', pushed.stderr.strip())
-        fetched = self._guest.run(['git', 'fetch', '-q', 'origin'], timeout=timeout)
+        fetched = self._launch('fetch', '-q', 'origin', timeout=timeout)
         if not fetched.ok:
             raise GitError(f'cannot tell what the store lacks, so nothing is stranded: {fetched.stderr.strip()}')
         stranded = f'{protect.STRANDED_NAMESPACE}/{session_id}'
@@ -138,13 +149,13 @@ class GuestGit:
                 if not self._unpublished(tip, timeout):
                     continue
             else:
-                alone = self._guest.run(['git', 'push', '-q', 'origin', f'{tip}:{tip}'], timeout=timeout)
+                alone = self._launch('push', '-q', 'origin', f'{tip}:{tip}', timeout=timeout)
                 if alone.ok:
                     _logger.info('%s landed on its own', tip)
                     continue
                 _logger.warning('%s refused on its own: %s', tip, alone.stderr.strip())
             name = tip.removeprefix('refs/heads/')
-            result = self._guest.run(['git', 'push', 'origin', f'{tip}:{stranded}/{name}'], timeout=timeout)
+            result = self._launch('push', 'origin', f'{tip}:{stranded}/{name}', timeout=timeout)
             if result.ok:
                 _logger.warning('unpublished %s preserved as %s/%s', tip, stranded, name)
             else:
@@ -156,14 +167,27 @@ class GuestGit:
     def _unpublished_tips(self, timeout: float) -> list[str]:
         """Every local branch, then `HEAD` when detached, whose history origin does not have."""
         branches = self._git('for-each-ref', '--format=%(refname)', 'refs/heads/', timeout=timeout).stdout.split()
-        detached = not self._guest.run(['git', 'symbolic-ref', '-q', 'HEAD'], timeout=timeout).ok
+        detached = not self._launch('symbolic-ref', '-q', 'HEAD', timeout=timeout).ok
         return [tip for tip in [*branches, *(['HEAD'] if detached else [])] if self._unpublished(tip, timeout)]
 
     def _unpublished(self, tip: str, timeout: float) -> bool:
         return bool(self._git('rev-list', '-n', '1', tip, '--not', '--remotes=origin', timeout=timeout).stdout.strip())
 
-    def _git(self, *args: str, timeout: float) -> postern.ProcResult:
-        result = self._guest.run(['git', *args], timeout=timeout)
-        if not result.ok:
-            raise GitError(f'git {" ".join(args)} failed in the guest: {result.stderr.strip()}')
-        return result
+    def _launch(self, subcommand: str, *args: str, timeout: float, check: bool = False) -> postern.ProcResult:
+        """Run one git command in the guest, as a span named for `subcommand` that carries its exit status.
+
+        A command that exits non-zero is an answer where the caller asked a question, an empty repository's
+        missing ``HEAD``, say, so its span is marked failed only under ``check``.
+
+        Raises:
+            GitError: Under ``check``, if the command fails; the message carries git's stderr.
+        """
+        with tool_tracing.step(f'git.{subcommand}') as span:
+            result = self._guest.run(['git', subcommand, *args], timeout=timeout)
+            span.set_attribute(tool_tracing.EXIT_CODE, result.returncode)
+            if check and not result.ok:
+                raise GitError(f'git {" ".join((subcommand, *args))} failed in the guest: {result.stderr.strip()}')
+            return result
+
+    def _git(self, subcommand: str, *args: str, timeout: float) -> postern.ProcResult:
+        return self._launch(subcommand, *args, timeout=timeout, check=True)

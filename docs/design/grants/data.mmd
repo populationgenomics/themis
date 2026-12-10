@@ -14,59 +14,62 @@ flowchart LR
     n11["themis-gene-disease-refresh"]
     n12["themis-ingest"]
     n13["themis-reference-build"]
-    n14["themis-sandbox-job"]
-    n15["themis-sheaf"]
-    n16["themis-web"]
-    n17["themis-work-sweep"]
-    n18[("Cloud Monitoring and Cloud Trace, project-wide")]
-    n19[("Cloud Monitoring, project-wide")]
-    n20[("Cloud SQL, project-wide")]
-    n21[("Cloud Trace, project-wide")]
-    n22[("KMS session-token key")]
-    n23[("bucket fulltext")]
-    n24[("bucket litcache-scratch")]
-    n25[("bucket pr-screenshots")]
-    n26[("bucket resources")]
-    n27[("bucket sheaf-repositories")]
-    n28[("secret anthropic-environment-key")]
-    n29[("secret anthropic-webhook-signing-key")]
-    n30[("secret openalex-api-key")]
-    n31[("secret semantic-scholar-api-key")]
-    n32[("secret slack-bot-token")]
-    n0 -->|PublicObjectReader| n25
-    n1 -->|BucketObjectReadWriter| n25
-    n2 -->|DatabaseConnector| n20
-    n2 -->|ServiceTelemetry| n18
-    n3 -->|TelemetryWriter| n19
-    n4 -->|DatabaseConnector| n20
-    n4 -->|SessionBearerDeriver| n22
-    n5 -->|BucketObjectReadWriter| n23
-    n5 -->|BucketObjectReader| n26
-    n5 -->|ServiceTelemetry| n18
-    n6 -->|TelemetryWriter| n19
-    n7 -->|MetricReader| n19
-    n7 -->|SecretReader| n32
-    n8 -->|DatabaseConnector| n20
-    n9 -->|SecretReader| n28
+    n14["themis-sample-metadata"]
+    n15["themis-sandbox-job"]
+    n16["themis-sheaf"]
+    n17["themis-web"]
+    n18["themis-work-sweep"]
+    n19[("Cloud Monitoring and Cloud Trace, project-wide")]
+    n20[("Cloud Monitoring, project-wide")]
+    n21[("Cloud SQL, project-wide")]
+    n22[("Cloud Trace, project-wide")]
+    n23[("KMS session-token key")]
+    n24[("bucket fulltext")]
+    n25[("bucket litcache-scratch")]
+    n26[("bucket pr-screenshots")]
+    n27[("bucket resources")]
+    n28[("bucket sheaf-repositories")]
+    n29[("secret anthropic-environment-key")]
+    n30[("secret anthropic-webhook-signing-key")]
+    n31[("secret openalex-api-key")]
+    n32[("secret semantic-scholar-api-key")]
+    n33[("secret slack-bot-token")]
+    n0 -->|PublicObjectReader| n26
+    n1 -->|BucketObjectReadWriter| n26
+    n2 -->|DatabaseConnector| n21
+    n2 -->|ServiceTelemetry| n19
+    n3 -->|TelemetryWriter| n20
+    n4 -->|DatabaseConnector| n21
+    n4 -->|SessionBearerDeriver| n23
+    n5 -->|BucketObjectReadWriter| n24
+    n5 -->|BucketObjectReader| n27
+    n5 -->|ServiceTelemetry| n19
+    n6 -->|TelemetryWriter| n20
+    n7 -->|MetricReader| n20
+    n7 -->|SecretReader| n33
+    n8 -->|DatabaseConnector| n21
     n9 -->|SecretReader| n29
-    n9 -->|SessionBearerDeriver| n22
-    n10 -->|BucketObjectReadWriter| n23
-    n10 -->|BucketObjectReader| n26
-    n10 -->|DatabaseConnector| n20
-    n10 -->|SecretReader| n30
-    n10 -->|TelemetryWriter| n19
-    n11 -->|BucketObjectReadWriter| n26
-    n12 -->|BucketObjectReadWriter| n23
+    n9 -->|SecretReader| n30
+    n9 -->|SessionBearerDeriver| n23
+    n10 -->|BucketObjectReadWriter| n24
+    n10 -->|BucketObjectReader| n27
+    n10 -->|DatabaseConnector| n21
+    n10 -->|SecretReader| n31
+    n10 -->|TelemetryWriter| n20
+    n11 -->|BucketObjectReadWriter| n27
     n12 -->|BucketObjectReadWriter| n24
-    n12 -->|DatabaseConnector| n20
-    n12 -->|SecretReader| n30
+    n12 -->|BucketObjectReadWriter| n25
+    n12 -->|DatabaseConnector| n21
     n12 -->|SecretReader| n31
-    n13 -->|BucketObjectCreator| n26
-    n14 -->|TraceWriter| n21
-    n15 -->|BucketObjectReadWriter| n27
-    n15 -->|ServiceTelemetry| n18
-    n16 -->|BucketObjectReader| n23
-    n16 -->|DatabaseConnector| n20
-    n16 -->|SessionBearerDeriver| n22
-    n16 -->|TraceWriter| n21
-    n17 -->|BucketObjectReader| n23
+    n12 -->|SecretReader| n32
+    n13 -->|BucketObjectCreator| n27
+    n14 -->|TraceWriter| n22
+    n15 -->|BucketObjectReader| n27
+    n15 -->|TraceWriter| n22
+    n16 -->|BucketObjectReadWriter| n28
+    n16 -->|ServiceTelemetry| n19
+    n17 -->|BucketObjectReader| n24
+    n17 -->|DatabaseConnector| n21
+    n17 -->|SessionBearerDeriver| n23
+    n17 -->|TraceWriter| n22
+    n18 -->|BucketObjectReader| n24

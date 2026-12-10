@@ -27,6 +27,9 @@ from anthropic.lib import tools
 from anthropic.types import beta
 from anyio import to_thread
 
+from themis.services.sandbox_worker import launch_failure, launch_gate, tool_tracing
+from themis.services.sandbox_worker.guest import file_tool
+
 # Where every launch finds the request directory; postern binds nothing else under /run/themis.
 GUEST_REQUESTS = '/run/themis/file-tool-requests'
 # The largest reply is a `read` of a PDF at the SDK's 20 MiB cap, base64-encoded into JSON.
@@ -54,22 +57,38 @@ def request_directory(host_identity: tuple[int, int] | None) -> pathlib.Path:
 def _reply(name: str, result: postern.ProcResult, timeout: float) -> tools.BetaFunctionToolResultType:
     """What the SDK's tool ``name`` returned in the guest, per the entry point's ``result``.
 
+    The timings the entry point returns beside that are for the worker: they go on the span of the call in progress
+    (`tool_tracing.record_guest_timings`) and are no part of what is returned or raised here.
+
     Raises:
         tools.ToolError: Carrying what the session runner would have sent back for the tool raising in the worker.
-        RuntimeError: If the launch itself failed: it timed out, overflowed, exited non-zero or printed no reply.
+        launch_failure.GuestNotStartedError: If the launch exited non-zero, or was killed at postern's deadline,
+            before the entry point said it was about to run the tool: bubblewrap did not start the guest, or the
+            entry point refused its request. Nothing ran. What stderr holds may be bubblewrap's, host paths
+            included, so it goes to the log alone.
+        launch_failure.GuestDiedError: If the launch exited non-zero after the entry point said so: the tool
+            started and its process ended without a reply, killed for memory, say. What it did is not known.
+        RuntimeError: If the launch failed otherwise: it overflowed, was killed at postern's deadline after the
+            entry point said so, or printed no reply.
     """
-    if result.timed_out:
-        raise RuntimeError(f'{name}: the guest was killed after {timeout:g} s')
+    # Before the start line is looked for: output cut at the cap may have lost it.
     if result.truncated:
         raise RuntimeError(f'{name}: the guest replied with more than {MAX_REPLY_BYTES} bytes')
+    if result.timed_out:
+        if file_tool.STARTED in result.stderr:
+            raise RuntimeError(f'{name}: the guest was killed after {timeout:g} s')
+        raise launch_failure.not_started(name, result)
     if result.returncode != 0:
-        raise RuntimeError(f'{name}: the guest exited {result.returncode}: {result.stderr.strip()}')
+        if file_tool.STARTED in result.stderr:
+            raise launch_failure.died(name, result)
+        raise launch_failure.not_started(name, result)
     try:
         reply = json.loads(result.stdout)
     except json.JSONDecodeError as exc:
         raise RuntimeError(f'{name}: the guest printed no reply: {result.stdout[:200]!r}') from exc
-    if not isinstance(reply, dict) or len(reply) != 1 or not {'content', 'error'} & set(reply):
+    if not isinstance(reply, dict) or set(reply) - {file_tool.TIMINGS} not in ({'content'}, {'error'}):
         raise RuntimeError(f'{name}: the guest printed a malformed reply: {result.stdout[:200]!r}')
+    tool_tracing.record_guest_timings(name, reply.get(file_tool.TIMINGS))
     if 'error' in reply:
         raise tools.ToolError(_checked(name, reply['error']))
     return _checked(name, reply['content'])
@@ -123,6 +142,9 @@ class GuestRunner:
 
         Raises:
             tools.ToolError: As the SDK's tool raises it, or carrying the ``repr`` of anything else it raised.
+            launch_gate.NoLaunchError: If the launch gate let no guest be launched.
+            launch_failure.LaunchFaultError: If the launch raised in the worker. What it raised can name the
+                worker's own paths, so it goes to the log alone.
             RuntimeError: If the launch itself failed.
         """
         filename = f'{uuid.uuid4().hex}.json'
@@ -133,9 +155,13 @@ class GuestRunner:
             with os.fdopen(fd, 'w', encoding='utf-8') as request:
                 os.fchmod(request.fileno(), 0o644)  # past the umask: the guest's uid reads it
                 json.dump({'tool': name, 'input': tool_input}, request)
-            result = await to_thread.run_sync(
-                functools.partial(self.launcher.run, argv, timeout=self.timeout, max_output=MAX_REPLY_BYTES)
-            )
+            launch = functools.partial(self.launcher.run, argv, timeout=self.timeout, max_output=MAX_REPLY_BYTES)
+            try:
+                result = await to_thread.run_sync(launch)
+            except launch_gate.NoLaunchError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - `fault` logs it with its traceback
+                raise launch_failure.fault(name, exc) from None
         finally:
             host_path.unlink()
         return _reply(name, result, self.timeout)

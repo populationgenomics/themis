@@ -1,6 +1,7 @@
 """Shared fixtures for the sandbox_worker tests.
 
-The bubblewrap platform gates, the guest channel's reset, and an Analysis repository served over real hatches — the
+The bubblewrap platform gates, the gate on the socket type of a port forward's control socket, the guest channel's
+reset, and an Analysis repository served over real hatches — the
 mirror running, as the worker's does, over a `RemoteStore` to the sheaf servicer, here in-process over a local
 backend (the harness `themis/clients/sheaf/tests/conftest.py` holds).
 """
@@ -8,9 +9,11 @@ backend (the harness `themis/clients/sheaf/tests/conftest.py` holds).
 from __future__ import annotations
 
 import dataclasses
+import errno
 import os
 import pathlib
 import shutil
+import socket
 import tempfile
 from collections.abc import Iterator
 
@@ -43,6 +46,30 @@ def _fresh_hatch_channel() -> Iterator[None]:
 
 
 @pytest.fixture(scope='session')
+def seqpacket() -> None:
+    """Gate a test on ``AF_UNIX`` sockets of the type ``SOCK_SEQPACKET``: skipped off-platform, an error under CI.
+
+    The control socket of a port forward is one: postern's ``forward.Receiver`` binds it and ``forward.hand_over``
+    connects to it. Linux, where the worker runs, has the type, and macOS has not. A skip in CI is
+    indistinguishable from a pass, and the suite's CI jobs run on Linux, so there the absence is an error, as
+    bubblewrap's is for `bubblewrap`.
+
+    Raises:
+        RuntimeError: If the socket type is absent under CI.
+    """
+    try:
+        socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET).close()
+    except OSError as error:
+        if error.errno != errno.EPROTONOSUPPORT:
+            raise
+        if os.environ.get('CI'):
+            raise RuntimeError(
+                'AF_UNIX has no SOCK_SEQPACKET here: the tests that bind a control socket of a port forward cannot run'
+            ) from error
+        pytest.skip('needs AF_UNIX sockets of the type SOCK_SEQPACKET, as Linux has')
+
+
+@pytest.fixture(scope='session')
 def bubblewrap() -> None:
     """Gate a bwrap-backed test on a launchable sandbox: skipped off-platform, an error under CI.
 
@@ -54,7 +81,7 @@ def bubblewrap() -> None:
     Linux container — bubblewrap needs unprivileged user namespaces, which some kernels restrict::
 
         docker run --rm -it --privileged -v "$PWD":/w -w /w python:3.13-slim bash -c '
-          apt-get update && apt-get install -y bubblewrap && pip install uv &&
+          apt-get update && apt-get install -y bubblewrap samtools bcftools tabix ripgrep && pip install uv &&
           sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true &&
           uv run --group test pytest themis/services/sandbox_worker/tests'
 

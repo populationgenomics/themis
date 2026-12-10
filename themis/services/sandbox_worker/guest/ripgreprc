@@ -1,0 +1,10 @@
+# Arguments ripgrep reads before its own in the guest. A launch names this file in RIPGREP_CONFIG_PATH unless it
+# serves the file tools. Those launches name `ripgreprc-grep-tool`, which repeats every argument here.
+#
+# These reach the agent's own `rg` in the shell, so each one changes which files are searched and nothing of what
+# ripgrep prints for a file.
+--no-ignore
+--hidden
+# The trailing slash keeps a glob to directories, so a file of either name is still searched.
+--glob=!.git/
+--glob=!node_modules/

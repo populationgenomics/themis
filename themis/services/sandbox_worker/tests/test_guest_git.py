@@ -77,6 +77,36 @@ def test_the_gitignore_keeps_scratch_and_skills_out_of_status(
     assert status.split() == ['??', 'kept.md']
 
 
+@pytest.mark.parametrize(
+    'saved',
+    [
+        's-712.bam.bai',
+        's-712.cram.crai',
+        'sv-41.vcf.gz.csi',
+        's-712.g.vcf.gz.tbi',
+        's-712.bam.bai.tmp_41_1_907',
+        's-712.cram.crai.tmp_41_1_907',
+        'sv-41.vcf.gz.csi.tmp_41_1_907',
+        's-712.g.vcf.gz.tbi.tmp_41_1_907',
+        'region-checks/s-712.cram.crai',
+        'region-checks/s-712.g.vcf.gz.tbi',
+    ],
+)
+def test_the_gitignore_keeps_an_index_copy_that_a_genome_tool_saved_out_of_status(
+    analysis: conftest.Analysis, tmp_path: pathlib.Path, saved: str
+) -> None:
+    repository, guest = _repository(analysis, tmp_path / 'ws')
+    repository.hydrate()
+    for planted in (saved, 'kept.md'):
+        (guest.workspace / planted).parent.mkdir(parents=True, exist_ok=True)
+        (guest.workspace / planted).write_text('x', 'utf-8')
+
+    status = guest.run(['git', 'status', '--porcelain']).stdout
+
+    # The copy is not offered, and a new file beside it still is.
+    assert status.split() == ['??', 'kept.md']
+
+
 def test_hydrating_an_existing_repository_checks_it_out_and_commits_nothing(
     analysis: conftest.Analysis, tmp_path: pathlib.Path
 ) -> None:

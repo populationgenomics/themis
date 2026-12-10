@@ -1,26 +1,32 @@
-"""Build hgvs-weaver-data stores and genomes from the mirror, into the resources bucket beside it.
+"""Build hgvs-weaver-data stores and genomes, and phenotype term tables, from the mirror, into the resources bucket.
 
 Each build reads only mirrored objects — and, for a historical set, its mirrored Entrez status table
-— runs the package's ``weaver-data-build`` over local copies, and uploads the result under a prefix
-named for the mirror entry it is built from and for a build id::
+— and uploads its result under a prefix named for the mirror entry it is built from and for a build
+id. A store or a genome is cut by the package's ``weaver-data-build`` over local copies; a term table
+is derived in this process (``phenotype_ontology.derive``)::
 
-    reference-genomes/ncbi/<version>/<build>     one per NCBI assembly: the genome's blocks and catalogue
-    reference-stores/<source>/<version>/<build>  one per publisher and assembly: shards, tables, manifest
+    reference-genomes/ncbi/<version>/<build>               one per NCBI assembly: the genome's blocks and catalogue
+    reference-stores/<source>/<version>/<build>            one per publisher and assembly: shards, tables, manifest
+    reference-phenotype-terms/<source>/<version>/<build>   one per ontology release: the term table
 
-The build id is a digest of everything the build is a function of: each input's provenance (its URL
-and digest, as the mirror recorded and GCS still holds), the releases its shards are cut under, the
-assembly, and the builder's version. Change any of them and the build lands beside the one it
-supersedes; change none and the prefix already exists, so the build is skipped. Nothing is ever
-overwritten: every object is written with a precondition GCS refuses if the object exists.
+The build id is a digest of everything the build is a function of. For every build that is each
+input's provenance (its URL and digest, as the mirror recorded and GCS still holds). For a store or a
+genome it is also the releases its shards are cut under, the assembly, and the builder's version. For
+a term table it is also the release, the number of the table's format (``phenotype_terms.FORMAT``)
+and the number of the derivation (``phenotype_ontology.DERIVATION``). Change any of them and the
+build lands beside the one it supersedes; change none and the prefix already exists, so the build is
+skipped. Nothing is ever overwritten: every object is written with a precondition GCS refuses if the
+object exists.
 
 A prefix is complete once its last object is written — a store's ``manifest.bagz``, a genome's
-``sequences.bagz`` — which is what readers refuse a prefix without. A prefix that exists without it is
-a build that stopped partway; this pass will not skip it, since it is not the artefact, nor write
-into it, so it fails, for a person to delete.
+``sequences.bagz``, a term table's ``terms.json`` — which is what readers refuse a prefix without. A
+prefix that exists without it is a build that stopped partway; this pass will not skip it, since it
+is not the artefact, nor write into it, so it fails, for a person to delete.
 
 The builds run at once, each in a thread of its own. The work is the builder's subprocess, single-threaded,
 so together they take as long as the longest chain — the GRCh38 genome, then the Ensembl store placed
-against it — rather than the sum of all five; the Job's memory is sized for every build's scratch at once.
+against it — rather than the sum of them all; the Job's memory is sized for every build's scratch at once.
+A term table takes seconds.
 Each line of output names the build it is from.
 
 Run from the repo root, after the mirror and the status table::
@@ -51,10 +57,12 @@ from weaver_data_provider import build as weaver_build
 from weaver_data_provider import genome as genome_mod
 from weaver_data_provider import store as store_mod
 
-from tools.resources import manifest, mirror, status
+from themis.family_data import phenotype_terms
+from tools.resources import manifest, mirror, phenotype_ontology, status
 
 _STORES = 'reference-stores'
 _GENOMES = 'reference-genomes'
+_PHENOTYPE_TERMS = 'reference-phenotype-terms'
 # Written first, so a prefix records what it was built from even if the build stops before completing.
 _PROVENANCE = 'provenance.json'
 _BUILD_ID_HEX = 16
@@ -442,10 +450,41 @@ def _ensembl_store(
     )
 
 
+def _phenotype_term_table(
+    ontology: manifest.Entry, data_version_prefix: str, *, dataset: str, bucket: storage.Bucket
+) -> Build:
+    """The term table of one ontology release, which the entry's version names."""
+
+    def recipe(local: Mapping[str, pathlib.Path], out: pathlib.Path, _: Runner) -> None:
+        table = phenotype_ontology.derive(
+            local['ontology'], release=ontology.version, data_version=f'{data_version_prefix}{ontology.version}'
+        )
+        out.mkdir(parents=True)
+        (out / phenotype_terms.FILE_NAME).write_bytes(phenotype_terms.encode(table))
+
+    return Build(
+        label=f'{ontology.id} terms',
+        root=_PHENOTYPE_TERMS,
+        entry_prefix=f'{ontology.source}/{ontology.version}',
+        completion=phenotype_terms.FILE_NAME,
+        identity={
+            'artefact': 'phenotype-terms',
+            'release': ontology.version,
+            'format': phenotype_terms.FORMAT,
+            'derivation': phenotype_ontology.DERIVATION,
+        },
+        inputs={'ontology': _mirrored_input(ontology, dataset=dataset, bucket=bucket)},
+        recipe=recipe,
+    )
+
+
 # The builds this pass makes, by manifest assembly: each NCBI assembly gets its genome and RefSeq store,
-# and an Ensembl assembly gets its store on the NCBI genome of the same assembly.
+# and an Ensembl assembly gets its store on the NCBI genome of the same assembly. Each ontology, by
+# manifest table, gets its term table; beside it is what the ontology's header writes before a release's
+# name as its `data-version`.
 _REFSEQ = (('ncbi-grch38', 'GRCh38'), ('ncbi-grch37', 'GRCh37'))
 _ENSEMBL = (('ensembl-grch38', 'GRCh38', 'ncbi-grch38'),)
+_ONTOLOGIES = (('hpo-ontology', 'hp/releases/'),)
 
 
 def exists(bucket: storage.Bucket, build: Build) -> bool:
@@ -599,6 +638,11 @@ def plan(
             genome_dir=genomes,
         )
         attempt(label, make)
+    for table_id, data_version_prefix in _ONTOLOGIES:
+        make = functools.partial(
+            _phenotype_term_table, pinned.table(table_id), data_version_prefix, dataset=pinned.dataset, bucket=bucket
+        )
+        attempt(f'{table_id} terms', make)
     return planned
 
 

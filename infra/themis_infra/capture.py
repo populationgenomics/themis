@@ -14,8 +14,10 @@ Pulumi resource name (the web and auth runtime SAs are both `themis-runtime`) st
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import inspect
 import json
+import multiprocessing
 import pathlib
 import re
 import runpy
@@ -180,6 +182,11 @@ class _Monitor(mocks.MockMonitor):
 def stack_files() -> list[pathlib.Path]:
     """Every stack's config file in the project."""
     return sorted(_INFRA.glob('Pulumi.*.yaml'))
+
+
+def stack_names() -> list[str]:
+    """Every stack that has a config file in the project, by the name `capture_program` takes."""
+    return [file.name.removeprefix('Pulumi.').removesuffix('.yaml') for file in stack_files()]
 
 
 def check_switches_classified(config: Mapping[str, object], source: str) -> None:
@@ -364,12 +371,17 @@ def _workloads(resources: dict[str, mocks.MockMonitor.ResourceRegistration]) -> 
     return workloads
 
 
-def capture_program(stack: str) -> Capture:
+def capture_program(stack: str, overrides: Mapping[str, str] | None = None) -> Capture:
     """Run the program once under mocks against `stack`'s config and return everything it registered.
 
     `set_mocks` configures Pulumi's process-global runtime, so one process runs one program.
+
+    Args:
+        stack: The stack whose file gives the config.
+        overrides: Config values that replace the stack file's, by full key (`themis:domain`): what a test of
+            the program's refusal of a bad value runs it with.
     """
-    config = stack_config(stack)
+    config = {**stack_config(stack), **(overrides or {})}
     program_mocks = _Mocks(config['gcp:project'])
     monitor = _Monitor(program_mocks)
     # The project name is the namespace `pulumi.Config()` reads `themis:*` keys under.
@@ -395,6 +407,17 @@ def capture_program(stack: str) -> Capture:
     return Capture(config['gcp:project'], resources, monitor.dependencies, _bindings(resources), _workloads(resources))
 
 
+def capture_program_in_a_child(stack: str, overrides: Mapping[str, str] | None = None) -> Capture:
+    """`capture_program`, run in a process of its own: for a caller whose process has run the program already."""
+    # Spawned, not forked: a fork would start with the caller's Pulumi runtime, which has run a program.
+    spawn = multiprocessing.get_context('spawn')
+    with concurrent.futures.ProcessPoolExecutor(max_workers=1, mp_context=spawn) as pool:
+        return pool.submit(capture_program, stack, overrides).result()
+
+
 if __name__ == '__main__':
-    # One stack per process: the per-stack check runs each stack file this way.
-    check_bindings_are_capabilities(capture_program(sys.argv[1]))
+    # One stack per process: the per-stack check runs each stack file this way. Each further argument is
+    # `<key>=<value>`, a config value that replaces the stack file's.
+    check_bindings_are_capabilities(
+        capture_program(sys.argv[1], dict(argument.split('=', 1) for argument in sys.argv[2:]))
+    )

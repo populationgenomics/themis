@@ -1,11 +1,12 @@
 """The shared VPC every caller of an internal-ingress service reaches it over (docs/design/security.md).
 
-The auth and hello services admit only internal traffic, and the evidence and sheaf services only internal
-traffic and the load balancer's. A request counts as internal only if it arrives over a same-project VPC. A
-`run.app` host resolves publicly to an address Cloud Run reaches over the internet, so a caller with no VPC
-attachment reaches the service's public front end and is rejected before IAM. This module provisions that VPC.
-The hello, sheaf and evidence services attach to it because they call auth, the web tier because it calls auth,
-evidence and sheaf, and the sandbox Job because it calls hello, evidence and sheaf.
+The auth, hello and sample metadata services admit only internal traffic, and the evidence and sheaf services
+only internal traffic and the load balancer's. A request counts as internal only if it arrives over a
+same-project VPC. A `run.app` host resolves publicly to an address Cloud Run reaches over the internet, so a
+caller with no VPC attachment reaches the service's public front end and is rejected before IAM. This module
+provisions that VPC. The hello, sheaf, evidence and sample metadata services attach to it because they call
+auth, the web tier because it calls auth, evidence and sheaf, and the sandbox Job because it calls auth, hello,
+evidence, sheaf and sample metadata.
 
 Each attaches with Direct VPC egress for private ranges only. An attached workload sends all of its DNS queries
 to the VPC's DNS. For each internal service that is dialed over the network, the network has a private zone whose
@@ -14,8 +15,8 @@ That egress setting routes those addresses into the VPC and the subnet's Private
 the callee counts the request as internal. A zone is authoritative for its host, so no lookup of that host, of
 any record type, returns a public answer. Every other run.app host keeps its public answer, including another
 project's Cloud Run service at its regional URL. Every other destination leaves by Cloud Run's own internet path
-and never enters the VPC: Anthropic, the evidence service's upstream hosts, Google's APIs and the Cloud SQL
-instance.
+and never enters the VPC: Anthropic, the evidence service's upstream hosts, the site's sample registry, Google's
+APIs and the Cloud SQL instance.
 
 `ServicesNetwork.internal_url` creates a service's zone and record and returns the URL its callers are handed, so
 a service whose URL comes from there has its zone, and each caller waits for the record.

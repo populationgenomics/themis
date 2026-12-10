@@ -143,6 +143,29 @@ def test_a_release_must_be_a_name(tmp_path: pathlib.Path) -> None:
         manifest.load(_manifest(tmp_path, 'release = 116'))
 
 
+_SHA256 = 'ab' * 32
+
+
+def test_an_object_may_pin_a_sha256(tmp_path: pathlib.Path) -> None:
+    extra = f'annotation = {{ url = "https://example.org/a", suffix = "gff3.gz", sha256 = "{_SHA256}" }}'
+    assembly = manifest.load(_manifest(tmp_path, extra)).assembly('a')
+    assert assembly.object('annotation').sha256 == _SHA256
+    assert assembly.object('genome').sha256 is None
+
+
+@pytest.mark.parametrize('sha256', [_SHA256[:-1], _SHA256 + 'a', _SHA256.upper(), 'g' * 64, f'sha256:{_SHA256}'])
+def test_a_sha256_that_is_not_64_hex_digits_is_refused(tmp_path: pathlib.Path, sha256: str) -> None:
+    extra = f'annotation = {{ url = "https://example.org/a", suffix = "gff3.gz", sha256 = "{sha256}" }}'
+    with pytest.raises(manifest.ManifestError, match='not 64 hex digits'):
+        manifest.load(_manifest(tmp_path, extra))
+
+
+def test_a_sha256_on_a_gcs_upstream_is_refused(tmp_path: pathlib.Path) -> None:
+    extra = f'annotation = {{ url = "gs://bucket/a", suffix = "gff3.gz", sha256 = "{_SHA256}" }}'
+    with pytest.raises(manifest.ManifestError, match='drop its sha256'):
+        manifest.load(_manifest(tmp_path, extra))
+
+
 def test_an_absent_object_is_named_rather_than_a_key_error(tmp_path: pathlib.Path) -> None:
     assembly = manifest.load(_manifest(tmp_path)).assembly('a')
     with pytest.raises(manifest.ManifestError, match='a declares no records'):

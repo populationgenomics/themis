@@ -51,7 +51,12 @@ class WorkQueue(abc.ABC):
     async def ack(self, work_id: str) -> None: ...
 
     @abc.abstractmethod
-    async def stop(self, work_id: str) -> None: ...
+    async def stop(self, work_id: str) -> None:
+        """Stop an item at once, with the request the SDK's session loop ends the item it served with.
+
+        The request is forced. Without that the queue only marks the item as stopping and waits for a worker's
+        heartbeat to confirm, which no worker sends for an item that this caller ends.
+        """
 
 
 class AnthropicWorkQueue(WorkQueue):
@@ -82,7 +87,7 @@ class AnthropicWorkQueue(WorkQueue):
     @override
     async def stop(self, work_id: str) -> None:
         await self._client.beta.environments.work.stop(
-            work_id, environment_id=self._environment_id, timeout=_ACK_TIMEOUT_S
+            work_id, environment_id=self._environment_id, force=True, timeout=_ACK_TIMEOUT_S
         )
 
 

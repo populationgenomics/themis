@@ -26,7 +26,9 @@ exclude-newer = "7 days"
 # stops a re-lock from silently adopting a new — possibly account-compromised —
 # release; a bump is then an explicit, reviewed pyproject edit. Keep this list and
 # those pins in lock-step: anything exempted here must be exact-pinned.
-exclude-newer-package = { litfetch = "0 days", litdown = "0 days", pubmed-proto = "0 days", clinvar-proto = "0 days", postern = "0 days", anchorite = "0 days", hgvs-weaver = "0 days", hgvs-weaver-data = "0 days", grus = "0 days" }
+# metamist is exempt on another ground: the same organisation publishes it, and it is pinned exactly
+# (the metamist_schema group below).
+exclude-newer-package = { litfetch = "0 days", litdown = "0 days", pubmed-proto = "0 days", clinvar-proto = "0 days", postern = "0 days", anchorite = "0 days", hgvs-weaver = "0 days", hgvs-weaver-data = "0 days", grus = "0 days", metamist = "0 days" }
 
 [dependency-groups]
 screen = ["pyyaml"]
@@ -104,6 +106,13 @@ hello = ["grpcio", "grpcio-health-checking", "protobuf", { include-group = "sess
 # authorized through auth before it touches the bucket. The tracing group carries its spans to
 # Cloud Trace.
 sheaf_service = ["grpcio", "grpcio-health-checking", "protobuf", { include-group = "sheaf" }, { include-group = "session" }, { include-group = "tracing" }]
+# sample metadata service (themis/services/sample_metadata): the one reader of the site's sample
+# registry. grpc.aio server + generated stubs; includes the session client, which is the auth
+# interceptor the server runs behind and what resolves every call's session. httpx2 carries the
+# `metamist` backend's GraphQL request to the site's registry, and google-auth, from the session
+# group, mints the identity token that request presents. The tracing group carries its spans to
+# Cloud Trace. The registry's Python client is not here: see the metamist_schema group.
+sample_metadata = ["grpcio", "grpcio-health-checking", "protobuf", "httpx2", { include-group = "session" }, { include-group = "tracing" }]
 # evidence service (themis/services/evidence): one image serving every data-plane evidence interface —
 # literature (litcache resolution + quote location) and the database-backed interfaces SVCv4 classification reaches.
 # grpc.aio server + generated stubs. Includes the session client: every interface authorizes through
@@ -203,16 +212,20 @@ sheaf = ["google-cloud-storage", "protobuf", "opentelemetry-api"]
 # pubmed_proto: the clinvar and literature contracts embed the upstream record schemas, so importing the
 # generated stubs pulls in the wheels' message modules. protovalidate: the hook's content check decodes widget assets.
 # The trace pipeline carries a span for each session and each tool call it makes to Cloud Trace.
-sandbox_worker = ["postern[grpc]==0.6.0", "anthropic", "anyio", "clinvar_proto==0.2.0", "pubmed_proto==0.5.0", "protovalidate>=2.1", { include-group = "session" }, { include-group = "tracing" }]
+# h11 parses the guest's requests to the file channel and frames the answers; urllib3 is the HTTP
+# client the worker reads a session's files from storage with. httpx2 is the SDK's HTTP client, whose
+# response stream the span of the event stream's connection counts.
+sandbox_worker = ["postern[grpc]==0.8.0", "anthropic", "anyio", "h11", "httpx2", "urllib3", "clinvar_proto==0.2.0", "pubmed_proto==0.5.0", "protovalidate>=2.1", { include-group = "session" }, { include-group = "tracing" }]
 # sandbox guest rootfs (themis/services/sandbox_worker/guest, bound as /opt/guest-root): the isolated
 # interpreter world untrusted model code runs in. grpcio is the channel the guest dials the hatch over;
 # protobuf backs the shipped stubs, and clinvar_proto and pubmed_proto the upstream record schemas the clinvar
 # and literature stubs import — each package `__init__` is eager, so pydantic comes into the rootfs behind
 # them. protovalidate checks a widget asset against its payload's rules, in the asset helper and the
 # working-document linter; markdown-it-py is the linter's markdown parser; anthropic is the SDK whose own file
-# tools the file-tool entry point runs. Locked rather than a floating pip install so the guest inherits the age
-# gate and stays version-aligned with the worker's own grpcio, protobuf and anthropic.
-guest = ["grpcio", "protobuf", "clinvar_proto==0.2.0", "pubmed_proto==0.5.0", "protovalidate>=2.1", "markdown-it-py", "anthropic"]
+# tools the file-tool entry point runs. pysam is what the agent reads a family's CRAMs and bgzipped VCFs with, by
+# region through their indexes; its wheel carries its own htslib. Locked rather than a floating pip install so
+# the guest inherits the age gate and stays version-aligned with the worker's own grpcio, protobuf and anthropic.
+guest = ["grpcio", "protobuf", "clinvar_proto==0.2.0", "pubmed_proto==0.5.0", "protovalidate>=2.1", "markdown-it-py", "anthropic", "pysam"]
 # schema compat gate (tools/schema/buf_compat.py, .github/workflows/schema-compat.yml): protobuf reads the
 # compiled descriptor sets; protovalidate is what themis.widgets decodes a payload's ownership rules with.
 schema_compat = ["protobuf", "protovalidate>=2.1"]
@@ -222,12 +235,26 @@ schema_compat = ["protobuf", "protovalidate>=2.1"]
 # genomes, and its `status` command fetches the Entrez status table; gcs is its bucket reader. Run
 # as the reference-build Cloud Run Job, or by an operator against their own ADC.
 resources = ["google-cloud-storage", "requests", "hgvs-weaver==2.1.0", "hgvs-weaver-data[build,gcs]==0.1.4"]
+# The GraphQL schema of the site's sample registry, for tests only. metamist is the registry's Python
+# client, and it is here for the schema file it bundles and for nothing else: the sample metadata
+# service's tests check the adapter's query against that schema, and their stand-in registry executes
+# queries over it with graphql-core. The service sends plain HTTP, and the client pulls in two dozen
+# packages, cloud SDKs and an LGPL one among them, and is published as a source distribution only.
+# So this group must not reach an image, and tests/test_image_contents.py holds three things to that.
+# Every uv or pip command in a tracked Dockerfile has to be a `uv sync` or `uv export` of groups named
+# literally, or an install of the requirements file such an export wrote; a package installed by name
+# fails the test, as does any form it does not read. None of those lock reads may take a group that
+# brings metamist or a distribution the lock holds only because of metamist, default groups counted.
+# And no module that an image listed in .github/images.json ships may import a package that image's
+# Dockerfile does not install. Exact-pinned because it is age-gate-exempt ([tool.uv] above).
+metamist_schema = ["metamist==8.0.0", "graphql-core"]
 # testcontainers: the crosswalk tests mint against a throwaway Postgres (never a
 # mock — the UNIQUE-in-one-txn semantics are the thing under test), gated on a
 # reachable Docker daemon.
 # The schema tests compile fixture protos with grpcio-tools' protoc (schema/tests/test_guest_contract.py), so
-# the test group carries the protoc group.
-test = ["pytest", "pytest-xdist", "pyyaml", "testcontainers[postgres]", { include-group = "infra" }, { include-group = "agents" }, { include-group = "sheaf" }, { include-group = "litcache" }, { include-group = "dataflow" }, { include-group = "auth" }, { include-group = "session" }, { include-group = "hello" }, { include-group = "sheaf_service" }, { include-group = "dispatcher" }, { include-group = "sandbox_worker" }, { include-group = "evidence" }, { include-group = "screenshot" }, { include-group = "convert_worker" }, { include-group = "cost_exporter" }, { include-group = "run_review" }, { include-group = "curation" }, { include-group = "resources" }, { include-group = "protoc" }, { include-group = "guest" }]
+# the test group carries the protoc group. The metamist_schema group is the registry schema the sample
+# metadata tests check against.
+test = ["pytest", "pytest-xdist", "pyyaml", "testcontainers[postgres]", { include-group = "metamist_schema" }, { include-group = "infra" }, { include-group = "agents" }, { include-group = "sheaf" }, { include-group = "litcache" }, { include-group = "dataflow" }, { include-group = "auth" }, { include-group = "session" }, { include-group = "hello" }, { include-group = "sheaf_service" }, { include-group = "sample_metadata" }, { include-group = "dispatcher" }, { include-group = "sandbox_worker" }, { include-group = "evidence" }, { include-group = "screenshot" }, { include-group = "convert_worker" }, { include-group = "cost_exporter" }, { include-group = "run_review" }, { include-group = "curation" }, { include-group = "resources" }, { include-group = "protoc" }, { include-group = "guest" }]
 # laptop git remote over the sheaf service (tools/sheaf_remote.py, tools/session_token.py): the
 # session client is the channel, stub and google-auth the impersonation rides on; the sheaf group is
 # the mirror the server serves; google-cloud-kms derives the session token (google-crc32c checks its
@@ -250,14 +277,15 @@ agents = ["anthropic", "pyyaml"]
 # pre-commit: the lint CI job runs `pre-commit run --all-files`, so the hook
 # config is the single source of truth for static checks — CI can't drift from
 # what runs locally. lxml-stubs: litcache/efetch.py parses efetch XML via lxml (a direct
-# dependency, unstubbed); pyright needs the stubs to resolve `lxml.etree`.
-lint = ["pre-commit", "ruff", "pyright", "pytest", "pyyaml", "types-PyYAML", "lxml-stubs", "testcontainers[postgres]", { include-group = "sheaf" }, { include-group = "protoc" }, { include-group = "infra" }, { include-group = "agents" }, { include-group = "litcache" }, { include-group = "dataflow" }, { include-group = "auth" }, { include-group = "migrate" }, { include-group = "session" }, { include-group = "hello" }, { include-group = "sheaf_service" }, { include-group = "dispatcher" }, { include-group = "sandbox_worker" }, { include-group = "evidence" }, { include-group = "screenshot" }, { include-group = "convert_worker" }, { include-group = "cost_exporter" }, { include-group = "run_review" }, { include-group = "curation" }, { include-group = "resources" }, { include-group = "guest" }]
+# dependency, unstubbed); pyright needs the stubs to resolve `lxml.etree`. The metamist_schema
+# group is what pyright resolves the sample metadata tests' imports of the registry schema against.
+lint = ["pre-commit", "ruff", "pyright", "pytest", "pyyaml", "types-PyYAML", "lxml-stubs", "testcontainers[postgres]", { include-group = "metamist_schema" }, { include-group = "sheaf" }, { include-group = "protoc" }, { include-group = "infra" }, { include-group = "agents" }, { include-group = "litcache" }, { include-group = "dataflow" }, { include-group = "auth" }, { include-group = "migrate" }, { include-group = "session" }, { include-group = "hello" }, { include-group = "sheaf_service" }, { include-group = "sample_metadata" }, { include-group = "dispatcher" }, { include-group = "sandbox_worker" }, { include-group = "evidence" }, { include-group = "screenshot" }, { include-group = "convert_worker" }, { include-group = "cost_exporter" }, { include-group = "run_review" }, { include-group = "curation" }, { include-group = "resources" }, { include-group = "guest" }]
 
 [tool.pytest.ini_options]
 # schema/tests holds the proto compat-gate tests (buf breaking, baseline helpers).
-testpaths = ["tests", "schema/tests", "infra/tests", "themis/common/tests", "themis/services/auth/tests", "themis/migrate/tests", "themis/clients/auth/tests", "themis/clients/work_queue/tests", "themis/clients/sheaf/tests", "themis/clients/tests", "tools/tests", "tools/litcache/tests", "tools/run_review/tests", "themis/services/hello/tests", "themis/services/sheaf/tests", "themis/services/dispatcher/tests", "themis/services/sandbox_worker/tests", "themis/services/evidence/tests", "themis/services/evidence/literature/tests", "themis/services/convert_worker/tests", "themis/services/cost_exporter/tests", "themis/telemetry/tests", "themis/document_linter/tests", "themis/widgets/tests", "themis/testing/tests", "themis/svcv4/tests", "tools/svcv4-oracle", "themis/services/evidence/upstreams/tests", "themis/services/evidence/variant/tests", "themis/services/evidence/vep/tests", "themis/services/evidence/gnomad/tests", "themis/services/evidence/clinvar/tests", "themis/services/evidence/gene_disease/tests", "themis/services/evidence/transcript/tests", "themis/services/evidence/splice/tests", "themis/services/evidence/mavedb/tests", "themis/services/evidence/cspec/tests", "themis/sheaf/tests", "themis/curation/tests"]
+testpaths = ["tests", "schema/tests", "infra/tests", "themis/common/tests", "themis/family_data/tests", "themis/services/auth/tests", "themis/migrate/tests", "themis/clients/auth/tests", "themis/clients/work_queue/tests", "themis/clients/sheaf/tests", "themis/clients/tests", "tools/tests", "tools/litcache/tests", "tools/run_review/tests", "themis/services/hello/tests", "themis/services/sheaf/tests", "themis/services/sample_metadata/tests", "themis/services/dispatcher/tests", "themis/services/sandbox_worker/tests", "themis/services/evidence/tests", "themis/services/evidence/literature/tests", "themis/services/convert_worker/tests", "themis/services/cost_exporter/tests", "themis/telemetry/tests", "themis/document_linter/tests", "themis/widgets/tests", "themis/testing/tests", "themis/svcv4/tests", "tools/svcv4-oracle", "themis/services/evidence/upstreams/tests", "themis/services/evidence/variant/tests", "themis/services/evidence/vep/tests", "themis/services/evidence/gnomad/tests", "themis/services/evidence/clinvar/tests", "themis/services/evidence/gene_disease/tests", "themis/services/evidence/transcript/tests", "themis/services/evidence/splice/tests", "themis/services/evidence/mavedb/tests", "themis/services/evidence/cspec/tests", "themis/sheaf/tests", "themis/curation/tests"]
 markers = [
-  "sandbox: needs a real bubblewrap launch (Linux only)",
+  "sandbox: needs what the pytest-sandbox CI job installs: a real bubblewrap launch (Linux only), or a program of the guest's",
   "sandbox_root: needs a real bubblewrap launch from a root worker (the host uid drop); implies sandbox",
 ]
 # An unregistered marker is a collection error, not a warning: a misspelled `sandbox` would
@@ -321,6 +349,9 @@ ignore = [
 "conftest.py" = ["E402"]
 "tools/clone_analysis.py" = ["E402"]
 "tools/sheaf_remote.py" = ["E402"]
+# Both read the clock above their other imports: the time those imports take is part of what they report.
+"themis/services/sandbox_worker/guest/file_tool.py" = ["E402"]
+"themis/services/sandbox_worker/guest/shell.py" = ["E402"]
 # One block for every tests tree under `themis/`, rather than one per directory: `*` crosses `/` in
 # ruff's patterns, and a per-directory list meant a new interface's tests failed lint until someone
 # remembered to add it. The rules are the same everywhere — pytest's bare `assert`, reaching into

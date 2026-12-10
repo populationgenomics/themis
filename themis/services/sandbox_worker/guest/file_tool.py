@@ -10,9 +10,21 @@ result is one JSON object on stdout: ``{"content": ...}`` holding what the tool 
 blocks, or ``{"error": ...}`` holding what the session runner would have sent back with ``is_error`` set had the tool
 raised in the worker — a ``ToolError``'s own content, or the ``repr`` of any other exception. A request this program
 cannot serve, which only a broken worker sends, exits non-zero with the reason on stderr.
+
+Just before it runs the tool, the program writes ``STARTED`` to stderr. A run that ends without a reply tells the
+worker by that line whether the tool may have changed the workspace: without it, nothing ran.
+
+Beside the result the reply has a ``TIMINGS`` member, ``{"startup_s": ..., "run_s": ...}``, for the worker's trace
+and never for the model: the seconds from this program's first statement to the start of the tool, most of which
+its imports take, and the seconds the tool took.
 """
 
 from __future__ import annotations
+
+import time
+
+# Read above the other imports, whose time it is there to count.
+_ENTERED = time.monotonic()
 
 import asyncio
 import json
@@ -24,6 +36,10 @@ from anthropic.lib import tools
 from anthropic.lib.tools import agent_toolset
 
 FILE_TOOLS = frozenset({'read', 'write', 'edit', 'glob', 'grep'})
+# What this program writes to stderr once it is about to run a tool.
+STARTED = '[file tool] started\n'
+# The reply's member that holds the timings.
+TIMINGS = 'timings'
 # Where postern binds the workspace in every guest.
 _WORKSPACE = '/workspace'
 
@@ -54,6 +70,15 @@ def run(request_path: pathlib.Path, workdir: str) -> dict[str, object]:
     name, tool_input = _request(request_path)
     ctx = agent_toolset.AgentToolContext(workdir=workdir)
     (tool,) = (t for t in agent_toolset.beta_agent_toolset_20260401(ctx) if t.name == name)
+    sys.stderr.write(STARTED)
+    sys.stderr.flush()
+    started = time.monotonic()
+    result = _result(tool, tool_input)
+    return {**result, TIMINGS: {'startup_s': started - _ENTERED, 'run_s': time.monotonic() - started}}
+
+
+def _result(tool: tools.BetaAsyncFunctionTool, tool_input: dict[str, object]) -> dict[str, object]:
+    """What ``tool`` returned for ``tool_input``, or what the session runner would have sent back for its raising."""
     try:
         content = asyncio.run(tool.call(tool_input))
     except tools.ToolError as exc:

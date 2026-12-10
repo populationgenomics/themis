@@ -16,6 +16,7 @@ import signal
 import subprocess
 import sys
 import threading
+import types
 import urllib.parse
 from collections.abc import Callable, Iterator, Sequence
 from typing import TextIO, override
@@ -29,7 +30,9 @@ from weaver_data_provider import genome as genome_mod
 from weaver_data_provider import store as store_mod
 
 from tests.tools import conftest
-from tools.resources import build, job, manifest, mirror, status
+from themis.family_data import phenotype_terms
+from themis.services.sample_metadata import phenotype_labels
+from tools.resources import build, job, manifest, mirror, phenotype_ontology, status
 
 _FASTA = gzip.compress(b'>NC_000001.11 Homo sapiens chromosome 1\nACGTACGTAC\nGTACGTACGT\n')
 
@@ -586,6 +589,8 @@ def _seeded_committed_manifest(
         if entry.md5 is not None:
             pinned_md5_by_object[name] = base64.b64encode(bytes.fromhex(entry.md5)).decode('ascii')
         sidecar = {'url': entry.url, 'digest': digest, 'digest_algorithm': 'md5'}
+        if entry.sha256 is not None:
+            sidecar['sha256'] = entry.sha256
         gcs_bucket.blob(name + mirror.PROVENANCE_SUFFIX).upload_from_string(json.dumps(sidecar))
 
     class _PinnedDigestAdapter(requests.adapters.HTTPAdapter):
@@ -643,3 +648,85 @@ def test_the_committed_manifest_declares_what_every_planned_build_reads(
     assert [p.error for p in planned] == [None] * len(planned)
     assert all(p.build is not None for p in planned)
     assert failed == []
+
+
+def _term_table(pinned: manifest.Manifest, bucket: storage.Bucket) -> build.Build:
+    (table,) = [
+        p.build for p in build.plan(pinned, bucket=bucket, genomes=_no_genome_dir) if p.label == 'hpo-ontology terms'
+    ]
+    assert table is not None
+    return table
+
+
+def test_a_term_table_is_built_once_and_states_the_release_the_manifest_pins(
+    gcs_bucket: storage.Bucket, pinned: manifest.Manifest, put_mirrored: conftest.PutMirrored
+) -> None:
+    ontology = pinned.table('hpo-ontology')
+    put_mirrored(ontology, conftest.ONTOLOGY_OBO.encode())
+    planned = _term_table(pinned, gcs_bucket)
+    build.build_all(pinned, bucket=gcs_bucket, dry_run=False)
+    assert build.exists(gcs_bucket, planned)
+    stored = gcs_bucket.blob(f'{planned.prefix}/{phenotype_terms.FILE_NAME}')
+    table = phenotype_terms.decode(stored.download_as_bytes())
+    assert table.release == ontology.version
+    generation = stored.generation
+
+    build.build_all(pinned, bucket=gcs_bucket, dry_run=False)
+    stored.reload()
+    assert stored.generation == generation
+
+
+@pytest.mark.parametrize(
+    ('module', 'counter'),
+    [(phenotype_terms, 'FORMAT'), (phenotype_ontology, 'DERIVATION')],
+    ids=['the-table-s-format', 'the-derivation'],
+)
+def test_a_term_table_built_under_another_format_or_derivation_lands_beside_the_one_it_supersedes(
+    gcs_bucket: storage.Bucket,
+    pinned: manifest.Manifest,
+    put_mirrored: conftest.PutMirrored,
+    monkeypatch: pytest.MonkeyPatch,
+    module: types.ModuleType,
+    counter: str,
+) -> None:
+    put_mirrored(pinned.table('hpo-ontology'), conftest.ONTOLOGY_OBO.encode())
+    before = _term_table(pinned, gcs_bucket)
+    monkeypatch.setattr(module, counter, getattr(module, counter) + 1)
+    after = _term_table(pinned, gcs_bucket)
+    assert after.build_id != before.build_id
+    assert after.prefix.rsplit('/', 1)[0] == before.prefix.rsplit('/', 1)[0]
+
+
+def test_a_term_table_of_a_changed_ontology_file_lands_beside_the_one_it_supersedes(
+    gcs_bucket: storage.Bucket, pinned: manifest.Manifest, put_mirrored: conftest.PutMirrored
+) -> None:
+    ontology = pinned.table('hpo-ontology')
+    put_mirrored(ontology, conftest.ONTOLOGY_OBO.encode())
+    before = _term_table(pinned, gcs_bucket)
+    put_mirrored(ontology, conftest.ONTOLOGY_OBO.replace('Wobbly gait', 'Unsteady gait').encode())
+    assert _term_table(pinned, gcs_bucket).build_id != before.build_id
+
+
+def test_the_label_lookup_loads_the_table_a_build_stores(
+    gcs_bucket: storage.Bucket, pinned: manifest.Manifest, put_mirrored: conftest.PutMirrored
+) -> None:
+    put_mirrored(pinned.table('hpo-ontology'), conftest.ONTOLOGY_OBO.encode())
+    planned = _term_table(pinned, gcs_bucket)
+    build.build_all(pinned, bucket=gcs_bucket, dry_run=False)
+    stored = gcs_bucket.blob(f'{planned.prefix}/{phenotype_terms.FILE_NAME}').download_as_bytes()
+    labels = phenotype_labels.PhenotypeLabels.from_bytes(stored)
+    assert labels.release == pinned.table('hpo-ontology').version
+    assert labels.label('XP:0000011').label == labels.label('XP:0000010').label == 'Wobbly gait'
+    assert labels.label('XP:0000012').replaced_by_label == 'Wobbly gait'
+    for merged_without_one_named_replacement in ('XP:0000013', 'XP:0000014'):
+        assert not labels.label(merged_without_one_named_replacement).HasField('replaced_by_term_id')
+    assert not labels.label('XP:9999999').label
+
+
+def test_a_term_table_of_another_release_than_the_manifest_pins_is_not_stored(
+    gcs_bucket: storage.Bucket, pinned: manifest.Manifest, put_mirrored: conftest.PutMirrored
+) -> None:
+    put_mirrored(pinned.table('hpo-ontology'), conftest.ONTOLOGY_OBO.replace('2026-01-02', '2025-12-31').encode())
+    planned = _term_table(pinned, gcs_bucket)
+    assert 'hpo-ontology terms' in build.build_all(pinned, bucket=gcs_bucket, dry_run=False)
+    assert not build.exists(gcs_bucket, planned)

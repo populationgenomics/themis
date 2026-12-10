@@ -1,0 +1,20 @@
+# Arguments ripgrep reads before its own in the launches that serve the file tools, which name this file in
+# RIPGREP_CONFIG_PATH. The SDK's `grep` file tool searches with ripgrep there and hands its output to the model.
+#
+# The arguments of `ripgreprc`, which a ripgrep config cannot include.
+--no-ignore
+--hidden
+--glob=!.git/
+--glob=!node_modules/
+# Without this, `$` does not match at the end of a line that ends in a carriage return and a line feed. With it, a
+# pattern that holds a carriage return is an error, and a line whose end ripgrep writes itself ends in both: a line
+# it cut, a last line without a line feed, and every line of an output the tool does not ask for, such as `-l`.
+--crlf
+# ripgrep searches files in parallel and prints them as they finish, and the tool keeps only the start of a long
+# output: without an order, which matches the model sees would change from run to run.
+--sort=path
+# A line of more than this many bytes, its line ending counted, is cut to this many graphemes and marked as cut.
+--max-columns=2000
+--max-columns-preview
+# Without this, a search of a single file prints no path before the line number.
+--with-filename

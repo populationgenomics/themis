@@ -14,6 +14,16 @@ def program() -> capture.Capture:
     return capture.capture_program('dev')
 
 
+@pytest.fixture(scope='session')
+def stack_programs(program: capture.Capture) -> dict[str, capture.Capture]:
+    """A run of the program against every stack file, by the stack's name; each besides dev's in a child process."""
+    programs = {'dev': program}
+    for name in capture.stack_names():
+        if name not in programs:
+            programs[name] = capture.capture_program_in_a_child(name)
+    return programs
+
+
 def _top_level_terms(expression: str) -> list[str]:
     """The operands of a parenthesized top-level `+` chain, as `cost_promql.summed` emits one."""
     assert expression.startswith('('), expression

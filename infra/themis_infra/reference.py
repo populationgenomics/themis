@@ -1,11 +1,11 @@
-"""The reference-build Job: the mirror of `resources/reference.toml`, and the stores and genomes built from it.
+"""The reference-build Job: the mirror of `resources/reference.toml`, and what is built from it.
 
 One execution mirrors every pinned upstream into the resources bucket's `reference/` dataset, fetches the
 Entrez status table of each historical set, and builds the hgvs-weaver-data stores and genomes under
-`reference-stores/` and `reference-genomes/` (`tools/resources/job.py`). Every stage skips what already
-exists, so an execution with nothing new to do reads provenance and exits; nothing schedules it. The
-reference workflow (`.github/workflows/reference.yml`) starts it after a deploy of a commit that changed the
-manifest, and by hand.
+`reference-stores/` and `reference-genomes/` and the phenotype term tables under `reference-phenotype-terms/`
+(`tools/resources/job.py`). Every stage skips what already exists, so an execution with nothing new to do reads
+provenance and exits; nothing schedules it. The reference workflow (`.github/workflows/reference.yml`) starts it
+after a deploy of a commit that changed the manifest, and by hand.
 
 The runtime account may add objects to the resources bucket but never replace or delete one, so neither a
 bug in the job nor a run racing another can change what a reader is pinned to, in its own datasets or the
@@ -30,8 +30,9 @@ _WORKFLOW_REF = 'refs/heads/main'
 # The workload identity pool `bootstrap.sh` creates for GitHub Actions.
 _POOL = 'github'
 # A first run downloads about 8 GB over HTTPS and copies 6 GB within GCS, fetches 190,000 versions' status
-# from Entrez at three requests a second, and cuts five artefacts, two of them single-threaded genome builds of
-# about twelve minutes each: a few hours, with room for a slow upstream.
+# from Entrez at three requests a second, and cuts five stores and genomes, two of them single-threaded genome
+# builds of about twelve minutes each, and a phenotype term table in seconds: a few hours, with room for a slow
+# upstream.
 _TIMEOUT_SECONDS = 6 * 3600
 # The builds run at once, a core each. Scratch is memory on Cloud Run, and each build holds its inputs (up to
 # 2.5 GB with a historical set) beside the builder's working set, which reads a GenBank file whole. Measured one

@@ -471,6 +471,125 @@ def test_an_abandoned_download_stops_between_chunks_and_writes_nothing(
     assert not list(gcs_bucket.list_blobs(prefix=f'{pinned.dataset}/{entry.object}'))
 
 
+_MD5 = hashlib.md5(_BYTES).hexdigest()  # noqa: S324
+_SHA256 = hashlib.sha256(_BYTES).hexdigest()
+# Where a test's entry says its bytes are published when the test fetches nothing.
+_PUBLISHER_URL = 'https://publisher.example.org/file'
+
+
+@contextlib.contextmanager
+def _publishing(payload: bytes) -> Iterator[str]:
+    """The URL of an upstream that answers every fetch with ``payload``."""
+    with _upstream_server(lambda handler: _send_bytes(handler, payload)) as base:
+        yield f'{base}/file'
+
+
+def _entry(pinned: manifest.Manifest, url: str, **pins: object) -> manifest.Entry:
+    """The HGNC table's entry as published at ``url``, pinning only the digests ``pins`` names."""
+    table = pinned.table('hgnc-complete-set')
+    return manifest.Entry(**{**table.__dict__, 'url': url, 'md5': None, 'sha256': None, **pins})
+
+
+def _sidecar(bucket: storage.Bucket, pinned: manifest.Manifest, entry: manifest.Entry) -> dict[str, object]:
+    blob = bucket.blob(f'{pinned.dataset}/{entry.object}{mirror.PROVENANCE_SUFFIX}')
+    return json.loads(blob.download_as_bytes())
+
+
+def _stored(bucket: storage.Bucket, pinned: manifest.Manifest, entry: manifest.Entry) -> list[str]:
+    return [blob.name for blob in bucket.list_blobs(prefix=f'{pinned.dataset}/{entry.object}')]
+
+
+# The second is well above `mirror._CHUNK`, so its digest is taken over several chunks.
+@pytest.mark.parametrize('published', [_BYTES, b'x' * _BLOCK], ids=['one-chunk', 'several-chunks'])
+def test_bytes_with_the_pinned_sha256_are_mirrored_once_and_vouched_for_from_then_on(
+    gcs_bucket: storage.Bucket, pinned: manifest.Manifest, published: bytes
+) -> None:
+    with _publishing(published) as url:
+        entry = _entry(pinned, url, sha256=hashlib.sha256(published).hexdigest())
+        assert _mirror(entry, pinned, gcs_bucket).status is mirror.Status.MIRRORED
+        assert _mirror(entry, pinned, gcs_bucket).status is mirror.Status.SKIPPED
+    held = mirror.mirrored(entry, dataset=pinned.dataset, bucket=gcs_bucket)
+    assert gcs_bucket.blob(held.name).download_as_bytes() == published
+
+
+@pytest.mark.parametrize('served', [_BYTES[:-1], _BYTES + b'\n', b''], ids=['truncated', 'extended', 'empty'])
+def test_bytes_without_the_pinned_sha256_are_refused_and_nothing_is_written(
+    gcs_bucket: storage.Bucket, pinned: manifest.Manifest, served: bytes
+) -> None:
+    with _publishing(served) as url:
+        entry = _entry(pinned, url, sha256=_SHA256)
+        with pytest.raises(mirror.MirrorError, match='expected sha256'):
+            _mirror(entry, pinned, gcs_bucket)
+    assert not _stored(gcs_bucket, pinned, entry)
+
+
+def test_an_object_mirrored_before_its_sha256_was_pinned_is_refused_not_trusted(
+    gcs_bucket: storage.Bucket, pinned: manifest.Manifest, put_mirrored: conftest.PutMirrored
+) -> None:
+    put_mirrored(_entry(pinned, _PUBLISHER_URL), _BYTES)
+    entry = _entry(pinned, _PUBLISHER_URL, sha256=_SHA256)
+    with pytest.raises(mirror.MirrorError, match='delete both'):
+        _mirror(entry, pinned, gcs_bucket)
+    with pytest.raises(mirror.MirrorError, match='sha256'):
+        mirror.mirrored(entry, dataset=pinned.dataset, bucket=gcs_bucket)
+
+
+def test_an_object_mirrored_under_another_pinned_sha256_is_refused(
+    gcs_bucket: storage.Bucket, pinned: manifest.Manifest
+) -> None:
+    with _publishing(_BYTES) as url:
+        _mirror(_entry(pinned, url, sha256=_SHA256), pinned, gcs_bucket)
+        repinned = _entry(pinned, url, sha256=hashlib.sha256(b'other bytes').hexdigest())
+        with pytest.raises(mirror.MirrorError, match='delete both'):
+            _mirror(repinned, pinned, gcs_bucket)
+    with pytest.raises(mirror.MirrorError, match='sha256'):
+        mirror.mirrored(repinned, dataset=pinned.dataset, bucket=gcs_bucket)
+
+
+def test_an_object_without_a_sidecar_is_not_adopted_under_a_pinned_sha256(
+    gcs_bucket: storage.Bucket, pinned: manifest.Manifest
+) -> None:
+    entry = _entry(pinned, _PUBLISHER_URL, sha256=_SHA256, md5=_MD5)
+    gcs_bucket.blob(f'{pinned.dataset}/{entry.object}').upload_from_string(_BYTES)
+    with pytest.raises(mirror.MirrorError, match='never replaces an object'):
+        _mirror(entry, pinned, gcs_bucket)
+    assert _stored(gcs_bucket, pinned, entry) == [f'{pinned.dataset}/{entry.object}']
+
+
+def test_an_entry_that_pins_no_sha256_is_mirrored_as_whatever_first_arrives(
+    gcs_bucket: storage.Bucket, pinned: manifest.Manifest
+) -> None:
+    with _publishing(_BYTES) as url:
+        entry = _entry(pinned, url)
+        assert _mirror(entry, pinned, gcs_bucket).status is mirror.Status.MIRRORED
+    recorded = _sidecar(gcs_bucket, pinned, entry)
+    assert not {'sha256', 'sha256_source'} & recorded.keys()
+    assert recorded['digest_source'] == 'first-fetch'
+
+
+def test_the_sidecar_of_an_entry_that_pins_only_a_sha256_does_not_call_its_md5_the_publisher_s(
+    gcs_bucket: storage.Bucket, pinned: manifest.Manifest
+) -> None:
+    with _publishing(_BYTES) as url:
+        entry = _entry(pinned, url, sha256=_SHA256)
+        _mirror(entry, pinned, gcs_bucket)
+    recorded = _sidecar(gcs_bucket, pinned, entry)
+    assert (recorded['sha256'], recorded['sha256_source']) == (_SHA256, 'publisher')
+    assert (recorded['digest'], recorded['digest_algorithm']) == (_MD5, 'md5')
+    assert recorded['digest_source'] not in ('publisher', 'first-fetch')
+
+
+def test_the_sidecar_of_an_entry_that_pins_both_digests_calls_both_the_publisher_s(
+    gcs_bucket: storage.Bucket, pinned: manifest.Manifest
+) -> None:
+    with _publishing(_BYTES) as url:
+        entry = _entry(pinned, url, sha256=_SHA256, md5=_MD5)
+        _mirror(entry, pinned, gcs_bucket)
+    recorded = _sidecar(gcs_bucket, pinned, entry)
+    assert (recorded['digest'], recorded['digest_source']) == (_MD5, 'publisher')
+    assert (recorded['sha256'], recorded['sha256_source']) == (_SHA256, 'publisher')
+
+
 def test_an_abandoned_copy_within_gcs_writes_nothing(gcs_bucket: storage.Bucket, pinned: manifest.Manifest) -> None:
     gcs_bucket.blob('upstream/file').upload_from_string(b'upstream bytes')
     entry = pinned.table('hgnc-complete-set')

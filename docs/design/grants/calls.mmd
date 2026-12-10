@@ -24,79 +24,85 @@ flowchart TB
     n21["themis-ingest"]
     n22["themis-reference-build"]
     n23["themis-reference-dispatch"]
-    n24["themis-sandbox-job"]
-    n25["themis-sheaf"]
-    n26["themis-web"]
-    n27["themis-work-sweep"]
-    n28["themis-work-sweep-scheduler"]
-    n29[("IAP backend themis-evidence-operator-backend")]
-    n30[("IAP backend themis-sheaf-operator-backend")]
-    n31[("queue themis-convert")]
-    n32[("queue themis-convert-bulk")]
-    n33[["themis-auth"]]
-    n34[["themis-convert-bulk-worker"]]
-    n35[["themis-convert-worker"]]
-    n36[["themis-cost-exporter"]]
-    n37[["themis-cost-report"]]
-    n38[["themis-dispatcher"]]
-    n39[["themis-evidence"]]
-    n40[["themis-gene-disease-refresh"]]
-    n41[["themis-hello"]]
-    n42[["themis-reference-build"]]
-    n43[["themis-sandbox"]]
-    n44[["themis-sheaf"]]
-    n45[["themis-web"]]
-    n46[["themis-work-sweep"]]
+    n24["themis-sample-metadata"]
+    n25["themis-sandbox-job"]
+    n26["themis-sheaf"]
+    n27["themis-web"]
+    n28["themis-work-sweep"]
+    n29["themis-work-sweep-scheduler"]
+    n30[("IAP backend themis-evidence-operator-backend")]
+    n31[("IAP backend themis-sheaf-operator-backend")]
+    n32[("queue themis-convert")]
+    n33[("queue themis-convert-bulk")]
+    n34[["themis-auth"]]
+    n35[["themis-convert-bulk-worker"]]
+    n36[["themis-convert-worker"]]
+    n37[["themis-cost-exporter"]]
+    n38[["themis-cost-report"]]
+    n39[["themis-dispatcher"]]
+    n40[["themis-evidence"]]
+    n41[["themis-gene-disease-refresh"]]
+    n42[["themis-hello"]]
+    n43[["themis-reference-build"]]
+    n44[["themis-sample-metadata"]]
+    n45[["themis-sandbox"]]
+    n46[["themis-sheaf"]]
+    n47[["themis-web"]]
+    n48[["themis-work-sweep"]]
     n0 -->|AccountImpersonator| n10
     n0 -->|AccountUser| n10
-    n1 -->|ServiceInvoker| n39
-    n1 -->|ServiceInvoker| n44
-    n1 -->|ServiceInvoker| n45
+    n1 -->|ServiceInvoker| n40
+    n1 -->|ServiceInvoker| n46
+    n1 -->|ServiceInvoker| n47
     n2 -->|FederatedImpersonator| n8
     n3 -->|FederatedImpersonator| n23
-    n4 -->|IapAccessor| n45
-    n5 -->|PublicService| n38
+    n4 -->|IapAccessor| n47
+    n5 -->|PublicService| n39
     n6 -->|AccountImpersonator| n9
     n9 -->|AccountUser| n10
-    n9 -->|IapBackendAccessor| n29
     n9 -->|IapBackendAccessor| n30
-    n9 -->|TaskEnqueuer| n32
-    n10 -->|ServiceInvoker| n34
+    n9 -->|IapBackendAccessor| n31
+    n9 -->|TaskEnqueuer| n33
     n10 -->|ServiceInvoker| n35
-    n14 -->|JobRunner| n37
-    n15 -->|JobRunner| n36
-    n16 -->|SandboxSpawner| n43
+    n10 -->|ServiceInvoker| n36
+    n14 -->|JobRunner| n38
+    n15 -->|JobRunner| n37
+    n16 -->|SandboxSpawner| n45
     n17 -->|AccountUser| n10
-    n17 -->|ServiceInvoker| n33
-    n17 -->|TaskEnqueuer| n31
-    n19 -->|JobRunner| n40
-    n20 -->|ServiceInvoker| n33
+    n17 -->|ServiceInvoker| n34
+    n17 -->|TaskEnqueuer| n32
+    n19 -->|JobRunner| n41
+    n20 -->|ServiceInvoker| n34
     n21 -->|AccountUser| n10
-    n21 -->|TaskEnqueuer| n32
-    n23 -->|JobRunner| n42
-    n24 -->|ServiceInvoker| n39
-    n24 -->|ServiceInvoker| n41
-    n24 -->|ServiceInvoker| n44
-    n25 -->|SelfSigner| n25
-    n25 -->|ServiceInvoker| n33
+    n21 -->|TaskEnqueuer| n33
+    n23 -->|JobRunner| n43
+    n24 -->|ServiceInvoker| n34
+    n25 -->|ServiceInvoker| n34
+    n25 -->|ServiceInvoker| n40
+    n25 -->|ServiceInvoker| n42
+    n25 -->|ServiceInvoker| n44
+    n25 -->|ServiceInvoker| n46
     n26 -->|SelfSigner| n26
-    n26 -->|ServiceInvoker| n33
-    n26 -->|ServiceInvoker| n39
-    n26 -->|ServiceInvoker| n44
-    n27 -->|AccountUser| n10
-    n27 -->|TaskEnqueuer| n32
-    n28 -->|JobRunner| n46
-    n33 -. runs as .-> n7
-    n34 -. runs as .-> n11
+    n26 -->|ServiceInvoker| n34
+    n27 -->|SelfSigner| n27
+    n27 -->|ServiceInvoker| n34
+    n27 -->|ServiceInvoker| n40
+    n27 -->|ServiceInvoker| n46
+    n28 -->|AccountUser| n10
+    n28 -->|TaskEnqueuer| n33
+    n29 -->|JobRunner| n48
+    n34 -. runs as .-> n7
     n35 -. runs as .-> n11
-    n36 -. runs as .-> n12
-    n37 -. runs as .-> n13
-    n38 -. runs as .-> n16
-    n39 -. runs as .-> n17
-    n40 -. runs as .-> n18
-    n41 -. runs as .-> n20
-    n42 -. runs as .-> n22
-    n43 -. runs as .-> n24
-    n44 -. runs as .-> n25
-    n45 -. runs as .-> n26
-    n46 -. runs as .-> n27
+    n36 -. runs as .-> n11
+    n37 -. runs as .-> n12
+    n38 -. runs as .-> n13
+    n39 -. runs as .-> n16
+    n40 -. runs as .-> n17
+    n41 -. runs as .-> n18
+    n42 -. runs as .-> n20
+    n43 -. runs as .-> n22
+    n44 -. runs as .-> n24
+    n45 -. runs as .-> n25
+    n46 -. runs as .-> n26
+    n47 -. runs as .-> n27
+    n48 -. runs as .-> n28

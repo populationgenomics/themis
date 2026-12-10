@@ -39,6 +39,9 @@
 # `md5checksums.txt`. Ensembl publishes `sum` output — a System V checksum, not MD5 — so its
 # objects carry none, and the mirror records the digest it computed on first fetch instead. A
 # `gs://` upstream carries none either: GCS supplies the checksum for a server-side copy.
+#
+# `sha256` is for a publisher that states a SHA-256 and no MD5, as a GitHub release's listing does
+# for each of its assets. The mirror refuses bytes that do not have it.
 
 dataset = "reference"
 
@@ -210,3 +213,27 @@ licence = "cc0-1.0"
 # something. Symbol history and aliases: papers write withdrawn symbols (ASA for ARSA, SEPT9 for
 # SEPTIN9), which is measurably why some variants resolve against no gene at all.
 consumer = "crosswalk"
+
+# --- Ontologies ----------------------------------------------------------------------------------
+# A sample registry records a participant's phenotype terms as ontology ids. The build pass derives
+# a term table from the file mirrored here, which states for each term its label, its alternative
+# ids, whether it is obsolete and what replaces it. The sample metadata service's label lookup is
+# built over such a table.
+
+[[table]]
+id = "hpo-ontology"
+source = "hpo"
+version = "2026-09-01"
+role = "ontology"
+suffix = "obo"
+url = "https://github.com/obophenotype/human-phenotype-ontology/releases/download/v2026-09-01/hp.obo"
+sha256 = "93dace952fcb3ec4728818857f6ba76bc2d5312f4d83266519b8694b8e798f22"
+# The publisher's own terms (https://hpo.jax.org/license): free to use where the Human Phenotype
+# Ontology Consortium is acknowledged and cited, a file displayed publicly states its date or
+# version, and neither the content nor the logical relationships of a file are altered.
+licence = "hpo"
+# The release's own asset, not the `purl.obolibrary.org/obo/hp.obo` address the publisher moves to
+# each new release. `version` is the release's name for itself: the file's header states it as
+# `data-version`, and the build pass refuses a file whose header names another. The digest is the
+# one the release's listing states for the asset.
+consumer = "sample-metadata"

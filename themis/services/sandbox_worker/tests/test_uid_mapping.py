@@ -11,6 +11,7 @@ directions. Root is needed because bwrap drops only from a root worker; the `pyt
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import pathlib
 import shutil
@@ -25,8 +26,16 @@ from anthropic.lib import tools
 from postern import stream
 
 from themis import sheaf
-from themis.services.sandbox_worker import file_tools, git_hatches
+from themis.services.sandbox_worker import (
+    channel_sandbox,
+    file_channel,
+    file_tools,
+    git_hatches,
+    object_storage,
+    worker,
+)
 from themis.services.sandbox_worker.guest import file_tool
+from themis.services.sandbox_worker.tests import fake_storage, fakes, real_channel_process
 from themis.sheaf.wire import bare
 
 pytestmark = [pytest.mark.sandbox_root, pytest.mark.usefixtures('bubblewrap_root')]
@@ -126,10 +135,7 @@ def runner(workspace: pathlib.Path, root: pathlib.Path) -> Iterator[file_tools.G
     requests = root / 'requests'
     requests.mkdir(mode=0o711)
     entry_point = pathlib.Path(file_tool.__file__)
-    # uv links a venv's interpreter through a version-alias directory, a symlink beside `sys.base_prefix`.
-    linked = pathlib.Path(sys.prefix, 'bin', os.readlink(sys.executable)).parent.parent
-    interpreter = {sys.prefix, sys.base_prefix, str(linked), str(entry_point.parent)}
-    binds = [(path, path) for path in sorted(interpreter)]
+    binds = [*fakes.interpreter_binds(), (str(entry_point.parent), str(entry_point.parent))]
     profile = postern.SandboxProfile(
         workspace=workspace,
         host_uid=HOST_UID,
@@ -237,3 +243,50 @@ def test_a_hatch_bound_under_a_directory_the_dedicated_uid_can_traverse_is_reach
 
     assert result.ok, result.stderr
     assert result.stdout.strip() == 'ping'
+
+
+def test_the_boot_gate_passes_for_a_guest_of_the_dedicated_uid(workspace: pathlib.Path) -> None:
+    # A root worker's gate: bwrap is dropped to `HOST_UID` for the self-test's launch as for every other.
+    worker._verify_isolation(_profile(workspace))
+
+
+def test_the_file_channels_port_is_forwarded_into_a_guest_of_the_dedicated_uid(
+    workspace: pathlib.Path, root: pathlib.Path
+) -> None:
+    """The production path under the mapping: a root worker, and a port opened by a program that runs as `HOST_UID`.
+
+    The control socket lies in a directory that only the worker's uid can enter: the file channel's process, which
+    is the real one and runs as that uid, binds it there, postern connects to it as the worker, and the program
+    that opens the port is not given it.
+    """
+    data = bytes(range(256))
+    name = '/data/f-7/s-712/s-712.cram'
+    storage = fake_storage.FakeStorage()
+    storage.put('example-ds-a', 'cram/inst-0042.cram', data)
+    control_dir = root / 'forward'
+    control_dir.mkdir(mode=0o700)
+    control = control_dir / 'control.sock'
+    read = (
+        'import http.client\n'
+        f"connection = http.client.HTTPConnection('127.0.0.1', {file_channel.GUEST_PORT}, timeout=20)\n"
+        f"connection.request('GET', {name!r}, headers={{'Range': 'bytes=10-19'}})\n"
+        'response = connection.getresponse()\n'
+        'print(response.status, response.read().hex())\n'
+    )
+    profile = _profile(workspace)
+    with fake_storage.serving(storage) as endpoint:
+        pool = object_storage.connection_pool(connections=1)
+        with contextlib.closing(object_storage.CloudStorage(pool, endpoint=endpoint)) as reads:
+            files = {name: reads.pin('example-ds-a', 'cram/inst-0042.cram')}
+        with real_channel_process.serving(files, endpoint, control):
+            forwarded = postern.Sandbox(profile, forwards=[channel_sandbox.port_forward(control)])
+            sandbox = channel_sandbox.ChannelSandbox(forwarded)
+            try:
+                # The worker's own self-test of this sandbox: the port opener runs as `HOST_UID` there too.
+                worker._verify_port_forward(forwarded)
+                result = sandbox.run(['python3', '-c', read], timeout=30)
+            finally:
+                sandbox.close()
+
+    assert result.ok, result.stderr
+    assert result.stdout.strip() == f'206 {data[10:20].hex()}'

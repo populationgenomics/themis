@@ -28,8 +28,8 @@ stack itself grants anything on the ACL secret. The repository holds only the se
 because the ACL names people.
 
 A fresh deployment's auth service refuses to start without a valid ACL, and the site's grants name the auth service's
-account, the sandbox job's, and the account the sample metadata service will run as. So the stack deploys those three
-accounts alone first, and the site deploys before the rest of the stack
+account, the sandbox job's, and the sample metadata service's. So the stack deploys those three accounts alone first,
+and the site deploys before the rest of the stack
 ([`fresh-environment.md`](fresh-environment.md#2-first-bring-up-once-per-environment)).
 
 ## Giving someone access
@@ -47,7 +47,7 @@ At CPG the ACL is written by `cpg-infrastructure` from records in `cpg-infrastru
 that dataset in Themis, and each deployment's `project_allowlist` under `themis` in `config-infrastructure.yaml` names
 the `projects.yaml` projects whose datasets the deployment may hold. Every allowed dataset with either list non-empty
 becomes a Project of the same name, its managers and curators those lists' people. Each deployment's `namespace` picks
-which of a dataset's two CPG namespaces the sandbox job's account, which mounts a sample's files into the agent's
+which of a dataset's two CPG namespaces the sandbox job's account, whose worker serves a family's files to the agent's
 sandbox, reads: `test` (`cpg-<ds>-test` and Metamist project `<ds>-test`) for dev, `main` (`cpg-<ds>-main` and Metamist
 project `<ds>`) for prod. A test namespace can hold a real subset of participant data, so the allowlist, not the
 namespace, is what keeps dev to open datasets. The pipeline creates each deployment's secret,

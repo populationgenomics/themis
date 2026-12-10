@@ -1,4 +1,4 @@
-"""Every stack file satisfies the program, and each opt-in is on in dev and off in prod."""
+"""Every stack file satisfies the program, a malformed site setting does not, and each opt-in is on in dev alone."""
 
 from __future__ import annotations
 
@@ -17,17 +17,46 @@ def test_the_project_has_stack_files() -> None:
     assert capture.stack_files()
 
 
-@pytest.mark.parametrize('stack_file', capture.stack_files(), ids=lambda path: path.name)
-def test_the_program_runs_against_every_stack_file(stack_file: pathlib.Path) -> None:
-    # Pulumi's mock runtime is process-global and the session fixture holds dev's run, so each stack gets a process.
-    stack = stack_file.name.removeprefix('Pulumi.').removesuffix('.yaml')
-    result = subprocess.run(  # noqa: S603 — fixed argv: this interpreter, our module, a stack name from our files
-        [sys.executable, '-m', 'themis_infra.capture', stack],
+def _run(stack: str, *replaced: str) -> subprocess.CompletedProcess[str]:
+    """The program's run against a stack file, each `<key>=<value>` of `replaced` standing in for the file's value.
+
+    Pulumi's mock runtime is process-global and the session fixture holds dev's run, so each run gets a process.
+    """
+    return subprocess.run(  # noqa: S603 — fixed argv: this interpreter, our module, a stack name from our files
+        [sys.executable, '-m', 'themis_infra.capture', stack, *replaced],
         cwd=_INFRA,
         capture_output=True,
         text=True,
         check=False,
     )
+
+
+@pytest.mark.parametrize('stack_file', capture.stack_files(), ids=lambda path: path.name)
+def test_the_program_runs_against_every_stack_file(stack_file: pathlib.Path) -> None:
+    result = _run(stack_file.name.removeprefix('Pulumi.').removesuffix('.yaml'))
+    assert result.returncode == 0, result.stderr[-4000:]
+
+
+@pytest.mark.parametrize(
+    ('key', 'value'),
+    [
+        pytest.param('themis:sampleMetadataBackend', 'live', id='backend'),
+        pytest.param('themis:sampleMetadataMetamistUrl', 'http://registry.example', id='registry-url'),
+        pytest.param('themis:sampleMetadataMetamistAudience', '', id='registry-audience'),
+        pytest.param('themis:sampleMetadataRegistryProjectTemplate', 'validation-test', id='registry-template'),
+        pytest.param('themis:datasetStorageTemplate', 'gs://site-test/{project}', id='storage-template'),
+    ],
+)
+def test_the_program_refuses_a_site_setting_its_reader_would_refuse(key: str, value: str) -> None:
+    # The service would refuse it at startup and the worker at the start of every execution; the program's
+    # refusal is what fails a preview first.
+    result = _run('dev', f'{key}={value}')
+    assert result.returncode != 0
+    assert f'ValueError: {key}' in result.stderr, result.stderr[-4000:]
+
+
+def test_the_program_runs_with_a_well_formed_setting_replaced() -> None:
+    result = _run('dev', 'themis:datasetStorageTemplate=gs://site-{project}')
     assert result.returncode == 0, result.stderr[-4000:]
 
 

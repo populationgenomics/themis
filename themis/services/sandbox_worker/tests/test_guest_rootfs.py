@@ -18,10 +18,18 @@ contract tree — the exposed protos cut to the marked rpcs and the types they r
 those cut sources — and nothing else: a stub copied from the full tree would offer rpcs the hatch refuses, and a
 source copied from `schema/proto` would describe them. The model reads a `.proto` for what a stub does not say,
 the field comments, so the sources land at a fixed path beside the stubs.
+
+Beside what it copies, the stage installs what a family's sequencing files are read with: the library in the locked
+`guest` group, and the command-line tools from the distribution's packages, each run once at build. The standard
+command-line tools of the agent's shell come from the distribution's packages too, and the check the build runs on
+the finished root is held to the commands of every package the stage installs. One of them is ripgrep, which the
+guest's `grep` file tool searches with, so the stage lands the two configs that a launch points ripgrep at, and
+searches once under each.
 """
 
 from __future__ import annotations
 
+import argparse
 import ast
 import importlib.metadata
 import itertools
@@ -30,17 +38,27 @@ import re
 import shlex
 import sys
 import tomllib
+from collections.abc import Mapping
 
+import postern
+import pysam
 import pytest
+from postern import _sandbox
 
-from themis.services.sandbox_worker import _generated, git_hatches, worker
-from themis.services.sandbox_worker.guest import file_tool
+from themis.services.sandbox_worker import _generated, git_hatches, guest_links, worker
+from themis.services.sandbox_worker.guest import file_tool, shell
 from themis.services.sandbox_worker.tests import fakes
 from tools.schema import guest_contract
 
 _REPO_ROOT = pathlib.Path(__file__).resolve().parents[4]
 _DOCKERFILE = pathlib.Path(__file__).resolve().parents[1] / 'Dockerfile'
 _GUEST_STAGE = 'guest'
+# The stage that becomes the image, where the guest root lands at the path the profile binds from.
+_RUNTIME_STAGE = 'runtime'
+_FROM_GUEST = f'--from={_GUEST_STAGE}'
+# bwrap's read-only binds: the first fails a launch whose source is missing, the second skips the bind.
+_RO_BIND = '--ro-bind'
+_RO_BIND_TRY = '--ro-bind-try'
 _PROJECT = 'themis'
 _SITE_PACKAGES = '/site-packages/'
 _TESTS = 'tests'
@@ -50,7 +68,58 @@ _LIBRARIES = tuple(_REPO_ROOT / 'themis' / name for name in ('svcv4', 'document_
 _GLOB_CHARACTERS = '*?['
 # The generated guest contract tree, and where the guest stage lands its sources for the model to read.
 _GUEST_CONTRACT = _REPO_ROOT / 'themis' / 'services' / 'sandbox_worker' / 'guest_contract'
+# The guest SDK's modules.
+_GUEST_SDK = _REPO_ROOT / 'themis' / 'services' / 'sandbox_worker' / 'guest'
 _PROTO_ROOT = '/usr/local/share/themis/proto/'
+# What the agent reads a family's sequencing files with: the Python library, and the command-line tools beside it.
+_READ_LIBRARY = 'pysam'
+_READ_PROGRAMS = ('samtools', 'bcftools', 'tabix')
+# The commands the guest is meant to have from each package the guest stage installs, as the build's check is
+# given them, and those the base image brings. A package may hold more commands than the ones stated for it here.
+_COMMANDS_OF_PACKAGE: Mapping[str, tuple[str, ...]] = {
+    'git': ('git',),
+    'samtools': ('samtools',),
+    'bcftools': ('bcftools',),
+    'tabix': ('tabix', 'bgzip'),
+    'time': ('/usr/bin/time',),
+    'gawk': ('gawk', 'awk'),
+    'jq': ('jq',),
+    'less': ('less',),
+    'file': ('file',),
+    'bc': ('bc',),
+    'tree': ('tree',),
+    'xxd': ('xxd',),
+    'bsdextrautils': ('column', 'hexdump'),
+    'procps': ('ps', 'free'),
+    'ripgrep': ('rg',),
+    'patch': ('patch',),
+    'bzip2': ('bzip2',),
+    'xz-utils': ('xz',),
+    'zstd': ('zstd',),
+    'zip': ('zip',),
+    'unzip': ('unzip',),
+    'sqlite3': ('sqlite3',),
+    'bedtools': ('bedtools',),
+    'datamash': ('datamash',),
+    'curl': ('curl',),
+}
+_COMMANDS_OF_THE_BASE_IMAGE = ('python3', 'bash')
+# The packages the guest stage installs for a shared library and no command: pysam's wheel loads libcurl by the
+# file name `libcurl.so.4`, which this package has it under. The stage's check that pysam opens an address is what
+# the build holds the package to.
+_LIBRARY_PACKAGES = ('libcurl4',)
+# How a reader built on htslib words a failure to open: under an address whose scheme it has no reader for, and
+# under an HTTP address on which nothing listens.
+_NO_READER_FOR_THE_SCHEME = 'Protocol not supported'
+_NOTHING_LISTENS = 'Connection refused'
+_ADDRESS_WHERE_NOTHING_LISTENS = re.compile(r'http://127\.0\.0\.1:1/[\w.-]+')
+# The ripgrep configs the worker points a launch at, each by its guest path, to the file in the repo it ships from.
+_RIPGREP_CONFIGS: Mapping[str, pathlib.Path] = {
+    worker._GUEST_RIPGREP_CONFIG: _GUEST_SDK / 'ripgreprc',
+    worker._GUEST_GREP_TOOL_RIPGREP_CONFIG: _GUEST_SDK / 'ripgreprc-grep-tool',
+}
+# How the runtime stage runs the build's check on the guest root.
+_BUILD_CHECK = ('python', '-m', guest_links.__name__)
 _COPY = re.compile(r'^[ \t]*(?i:COPY|ADD)[ \t]+(?P<argv>.+)$', re.MULTILINE)
 _SYSTEM_IDENTITY = re.compile(r"git config --system user\.(name|email) '([^']*)'")
 _RUN = re.compile(r'^[ \t]*(?i:RUN)[ \t]+(?P<argv>.+)$', re.MULTILINE)
@@ -68,8 +137,8 @@ def _instructions() -> str:
     return re.sub(r'\\[ \t]*\r?\n[ \t]*', ' ', body)
 
 
-def _guest_stage() -> str:
-    """The body of the stage that assembles the rootfs: the instructions between its FROM and the next."""
+def _stage(name: str) -> str:
+    """The body of the named stage: the instructions between its FROM and the next."""
     instructions = _instructions()
     stages = list(_FROM.finditer(instructions))
     # A FROM the pattern does not match would not end the preceding stage, so the next stage's COPYs would
@@ -79,10 +148,15 @@ def _guest_stage() -> str:
     bodies = [
         instructions[stage.end() : len(instructions) if following is None else following.start()]
         for stage, following in itertools.zip_longest(stages, stages[1:])
-        if stage['stage'] == _GUEST_STAGE
+        if stage['stage'] == name
     ]
-    assert len(bodies) == 1, f'the Dockerfile does not declare exactly one `{_GUEST_STAGE}` stage'
+    assert len(bodies) == 1, f'the Dockerfile does not declare exactly one `{name}` stage'
     return bodies[0]
+
+
+def _guest_stage() -> str:
+    """The body of the stage that assembles the rootfs."""
+    return _stage(_GUEST_STAGE)
 
 
 def _carried(path: pathlib.Path, destination: str) -> dict[str, pathlib.Path]:
@@ -394,6 +468,95 @@ def test_the_guest_ships_the_distributions_its_modules_import() -> None:
     assert not missing, f'guest modules import distributions the `guest` group does not carry: {missing}'
 
 
+def _guest_commands() -> list[list[str]]:
+    """Every command the guest stage's RUN instructions run, as its arguments: `&&` chains split, mounts dropped."""
+    commands: list[list[str]] = []
+    for run in _RUN.finditer(_guest_stage()):
+        for command in run['argv'].split('&&'):
+            argv = [word for word in shlex.split(command) if not word.startswith('--mount=')]
+            commands.append(argv)
+    return commands
+
+
+def _apt_installed() -> set[str]:
+    """Every package the guest stage names to `apt-get install`."""
+    return {
+        word
+        for argv in _guest_commands()
+        if argv[:2] == ['apt-get', 'install']
+        for word in argv[2:]
+        if not word.startswith('-')
+    }
+
+
+def test_the_guest_ships_the_library_a_familys_reads_and_calls_are_read_with() -> None:
+    """The agent reads a family's CRAMs and VCFs in code, so the import has to resolve inside the sandbox.
+
+    The rootfs installs the locked `guest` group and nothing else, and no module the stage copies imports the
+    library, so the import closure above never asks for it: the group has to carry it by name. It is a compiled
+    extension over a C library its wheel bundles, so the stage also loads it once at build, where a wheel that
+    does not fit the image's platform fails the build and not a session.
+    """
+    assert _READ_LIBRARY in _locked_guest_distributions()
+    loads = [
+        argv for argv in _guest_commands() if argv[:2] == ['python', '-c'] and f'import {_READ_LIBRARY}' in argv[2]
+    ]
+    assert loads, f'the guest stage does not import {_READ_LIBRARY} at build'
+
+
+@pytest.mark.parametrize('program', _READ_PROGRAMS)
+def test_the_guest_stage_installs_each_command_line_reader_and_runs_it_at_build(program: str) -> None:
+    """A tool the agent is told it has is on the guest's PATH, or the command fails a session away from any test.
+
+    Each comes from a package of the distribution, installed as the agent's git is, and the stage runs each
+    once: a package that left out its program, or a program whose shared libraries the install did not bring,
+    fails the build.
+    """
+    assert program in _apt_installed(), f'the guest stage does not install {program}'
+    assert [program, '--version'] in _guest_commands(), f'the guest stage does not run {program} at build'
+
+
+def _address_checks() -> dict[str, list[str]]:
+    """The guest stage's commands that hand a reader an address on which nothing listens, by the reader.
+
+    Returns:
+        Each such command as its words, the pipeline after the reader included.
+    """
+    checks: dict[str, list[str]] = {}
+    for run in _RUN.finditer(_guest_stage()):
+        for argv in _commands(run):
+            if not any(_ADDRESS_WHERE_NOTHING_LISTENS.search(word) for word in argv):
+                continue
+            in_code = argv[:2] == ['python', '-c'] and f'import {_READ_LIBRARY}' in argv[2]
+            checks[_READ_LIBRARY if in_code else argv[0]] = argv
+    return checks
+
+
+@pytest.mark.parametrize('reader', [*_READ_PROGRAMS, _READ_LIBRARY])
+def test_the_guest_stage_holds_each_reader_to_opening_an_http_address(reader: str) -> None:
+    """A session's files are read by HTTP, and a reader gets its HTTP part from outside its own program.
+
+    The distribution's readers load it as a plugin of the shared htslib, and the library's wheel loads a libcurl
+    that the image has to bring. A reader that runs and lacks that part passes every other check of the stage and
+    fails each read of a session's file. So the stage hands each one an address on which nothing listens, and
+    takes only the refused connection for an answer.
+    """
+    checks = _address_checks()
+    assert reader in checks, f'the guest stage gives {reader} no address to open at build'
+    check = checks[reader]
+    assert '2>&1' in check, f'the check of {reader} does not read what it says of the failure'
+    assert check[-3:] == ['grep', '-q', _NOTHING_LISTENS]
+
+
+def test_the_library_words_a_refused_connection_and_a_scheme_without_a_reader_as_the_check_takes_them() -> None:
+    """The stage's check tells the two failures apart by their wording, which is the library's and the system's."""
+    (address,) = set(_ADDRESS_WHERE_NOTHING_LISTENS.findall(' '.join(_address_checks()[_READ_LIBRARY])))
+    with pytest.raises(OSError, match=_NOTHING_LISTENS):
+        pysam.AlignmentFile(address)
+    with pytest.raises(OSError, match=_NO_READER_FOR_THE_SCHEME):
+        pysam.AlignmentFile(address.replace('http://', 'nosuch://'))
+
+
 def test_the_guest_stage_writes_the_gitconfig_the_profile_binds() -> None:
     """The guest's git reaches the hatch only with `protocol.ext.allow`, and postern binds none of the rootfs's /etc.
 
@@ -414,10 +577,235 @@ def test_the_guest_stage_writes_the_gitconfig_the_profile_binds() -> None:
     assert worker._GUEST_GITCONFIG == '/etc/gitconfig'  # where `git config --system` writes
 
 
+def _bound_from_the_rootfs(profile: postern.SandboxProfile, flag: str) -> set[str]:
+    """The guest paths a launch binds from the guest root under one bwrap flag, read off the arguments postern builds.
+
+    The system directories, and which of them a launch fails without, are postern's own choice and no public name
+    carries them, so the arguments are the one place the whole set can be read from.
+    """
+    # Private to postern: an error here after a version bump says the builder moved, and nothing about the binds.
+    argv = _sandbox.build_base_argv(profile, None)
+    return {
+        guest
+        for found, host, guest in zip(argv, argv[1:], argv[2:], strict=False)
+        if found == flag and host == f'{profile.rootfs}{guest}'
+    }
+
+
+def _build_check() -> re.Match[str]:
+    """The runtime stage's one RUN of the build's check on the guest root."""
+    checks = [
+        run
+        for run in _RUN.finditer(_stage(_RUNTIME_STAGE))
+        if tuple(shlex.split(run['argv'])[: len(_BUILD_CHECK)]) == _BUILD_CHECK
+    ]
+    assert len(checks) == 1, f'the runtime stage does not run `{shlex.join(_BUILD_CHECK)}` exactly once'
+    return checks[0]
+
+
+def _build_check_arguments() -> argparse.Namespace:
+    """What the runtime stage hands the build's check, as the check's own parser reads it."""
+    return guest_links.parser().parse_args(shlex.split(_build_check()['argv'])[len(_BUILD_CHECK) :])
+
+
+def test_the_build_checks_the_guests_commands_against_what_a_launch_binds() -> None:
+    """A command linked through a path no bind covers is `not found` in a session, and no earlier step reports it.
+
+    `/usr/bin/awk -> /etc/alternatives/awk -> /usr/bin/gawk` is the case that decides it: every link is in the image,
+    and the guest holds only the bound part of the image. So the build runs `guest_links` over the root once it has
+    landed, with the launch's own root, PATH and bound paths. If the line named a bind that the profile lacks, the
+    check would pass while the command dangles in the guest. If it named as skippable a bind the launch fails
+    without, the check would pass a root that lacks the source, and every launch from that image would fail.
+    """
+    body = _stage(_RUNTIME_STAGE)
+    landed = [copy for copy in _COPY.finditer(body) if copy['argv'].split() == [_FROM_GUEST, '/', worker._GUEST_ROOTFS]]
+    assert len(landed) == 1, 'the runtime stage does not land the guest root at the path the profile binds from'
+    check = _build_check()
+    assert check.start() > landed[0].start(), 'the check runs before the guest root it reads has landed'
+    args = _build_check_arguments()
+    profile = worker._build_profile(None, pathlib.Path('/requests'))
+    assert args.root == profile.rootfs
+    assert ':'.join(str(directory) for directory in args.path) == profile.env['PATH']
+    required = _bound_from_the_rootfs(profile, _RO_BIND)
+    assert {str(bound) for bound in args.required} == required
+    assert {str(bound) for bound in args.if_present} == _bound_from_the_rootfs(profile, _RO_BIND_TRY)
+    under_the_root = {guest for host, guest in profile.required_ro_binds if host == f'{profile.rootfs}{guest}'}
+    assert under_the_root <= required, 'the bwrap arguments read here lack a bind the profile requires'
+
+
+def test_the_build_checks_for_the_commands_of_every_package_the_guest_stage_installs() -> None:
+    """A package that leaves the guest stage takes its commands out of the guest, and no link is left to dangle.
+
+    The build's check finds such a command only when it is told to look for it, so the commands on its line and the
+    packages of the guest stage have to change together. `_COMMANDS_OF_PACKAGE` states which package brings which
+    command, and both lists are held to it: the stage installs exactly the packages stated there, and the check is
+    given exactly their commands and the base image's. A package added with no command to look for fails here, and
+    so does a command that the check is no longer given. A package that is there for a shared library has no
+    command, and is stated apart (`_LIBRARY_PACKAGES`).
+    """
+    assert set(_LIBRARY_PACKAGES) <= _apt_installed(), 'the guest stage does not install a library package stated'
+    installed = _apt_installed() - set(_LIBRARY_PACKAGES)
+    assert installed == set(_COMMANDS_OF_PACKAGE), 'the packages the guest stage installs are not the ones stated'
+    without_a_command = [package for package, commands in _COMMANDS_OF_PACKAGE.items() if not commands]
+    assert not without_a_command, f'packages with no command for the check to look for: {without_a_command}'
+    stated = {command for commands in _COMMANDS_OF_PACKAGE.values() for command in commands}
+    looked_for = {str(command) for command in _build_check_arguments().commands}
+    assert looked_for == stated | set(_COMMANDS_OF_THE_BASE_IMAGE), 'the check is not given the commands stated'
+
+
+def test_a_launch_points_ripgrep_at_a_config_the_guest_stage_lands() -> None:
+    """Pointed at a path that leads to no file it can read, ripgrep warns and searches without its config.
+
+    The guest's `grep` file tool would then pass over hidden files and the files git ignores, and no call would
+    report an error. So for each of the two configs, the three places that state its path have to agree: the
+    environment of a launch, the guest stage's COPY, and the build's check, which fails on a root where the guest
+    cannot read the file. `test_serve_wiring.py` holds each of the worker's sandboxes to its config.
+    """
+    requests = pathlib.Path('/requests')
+    grep_tool = worker._GUEST_GREP_TOOL_RIPGREP_CONFIG
+    named = {
+        worker._build_profile(None, requests).env[worker._RIPGREP_CONFIG_ENV],
+        worker._build_profile((61000, 61000), requests).env[worker._RIPGREP_CONFIG_ENV],
+        worker._build_profile(None, requests, ripgrep_config=grep_tool).env[worker._RIPGREP_CONFIG_ENV],
+    }
+    assert named == set(_RIPGREP_CONFIGS)
+    landed = _guest_rootfs()
+    checked = {str(file) for file in _build_check_arguments().files}
+    for config, source in _RIPGREP_CONFIGS.items():
+        assert landed.get(config) == source, f'the guest stage lands no config at {config}'
+        assert config in checked, f'the build passes a root whose guest cannot read {config}'
+
+
+def _ripgrep_arguments(config: pathlib.Path) -> list[str]:
+    """The arguments a ripgrep config holds: its lines, less the blank ones and the comments."""
+    lines = [line.strip() for line in config.read_text('utf-8').splitlines()]
+    return [line for line in lines if line and not line.startswith('#')]
+
+
+def test_the_grep_tools_ripgrep_config_holds_every_argument_of_the_general_one() -> None:
+    """A ripgrep config cannot include another, so the `grep` tool's config repeats the general one's arguments.
+
+    A launch that serves the file tools names the tool's config alone. The general config's arguments decide which
+    files are searched, so one added there and not to the tool's would leave the `grep` tool passing over a file
+    that the agent's own `rg` reads.
+
+    The tool's config holds more than these: arguments that suit its one form of call and change what `rg` prints
+    in a shell. `test_grep_with_ripgrep.py` holds the general config to printing what ripgrep prints without one.
+    """
+    general = _ripgrep_arguments(_RIPGREP_CONFIGS[worker._GUEST_RIPGREP_CONFIG])
+    grep_tool = _ripgrep_arguments(_RIPGREP_CONFIGS[worker._GUEST_GREP_TOOL_RIPGREP_CONFIG])
+    assert general, 'the general config holds no argument'
+    assert set(general) <= set(grep_tool), f'the grep tool lacks {sorted(set(general) - set(grep_tool))}'
+
+
+# The files ripgrep reads ignore rules from in a directory it searches. It reads the first in any tree, and the
+# second only in a git repository, which a tree is to ripgrep where it holds a directory of the name below.
+_RIPGREP_IGNORE_FILES = ('.ignore', '.gitignore')
+_GIT_DIRECTORY = '.git'
+# In its quotes: the shell replaces a bare `*` with the names in its working directory.
+_IGNORE_EVERY_FILE = "'*'"
+
+
+def _commands(run: re.Match[str]) -> list[list[str]]:
+    """The commands of one RUN instruction, each as its arguments."""
+    return [shlex.split(command) for command in run['argv'].split('&&')]
+
+
+def _commands_as_written(run: re.Match[str]) -> list[str]:
+    """The commands of one RUN instruction in the order of `_commands`, each as its text with single spaces.
+
+    `_commands` drops a command's quotes, so it reads a quoted argument and a bare one as the same.
+    """
+    return [' '.join(command.split()) for command in run['argv'].split('&&')]
+
+
+def _searched_under(argv: list[str]) -> str | None:
+    """The ripgrep config a command searches under, where it is `rg` with the config named in its environment."""
+    assignment = f'{worker._RIPGREP_CONFIG_ENV}='
+    if len(argv) > 1 and argv[0].startswith(assignment) and argv[1] == 'rg':
+        return argv[0].removeprefix(assignment)
+    return None
+
+
+def _copy_that_lands(guest_path: str) -> re.Match[str]:
+    """The guest stage's one COPY that lands a file at `guest_path`."""
+    copies: list[re.Match[str]] = []
+    for copy in _COPY.finditer(_guest_stage()):
+        *sources, destination = [token for token in copy['argv'].split() if not token.startswith('--')]
+        if any(guest_path in _landings(source, destination) for source in sources):
+            copies.append(copy)
+    assert len(copies) == 1, f'the guest stage does not land {guest_path} exactly once'
+    return copies[0]
+
+
+@pytest.mark.parametrize('config', _RIPGREP_CONFIGS)
+def test_the_guest_stage_searches_under_each_ripgrep_config_for_a_match_ripgrep_finds_only_with_it(config: str) -> None:
+    """A config the installed ripgrep rejects, or does not find, fails the image build and not a session's search.
+
+    `rg --version` exits 0 under a config that holds an argument ripgrep does not take, so it shows nothing. A
+    search does: ripgrep exits 2 on such an argument. Pointed at no file it can read, ripgrep searches by its
+    defaults, which pass over a hidden file and over a file that an ignore rule covers, and both configs make it
+    read each. So the stage searches under each config a tree whose every match lies in a hidden directory, with
+    ignore rules at the tree's root that cover every file, where finding nothing exits 1. A tree with only the
+    hidden directory would pass a config that reads hidden files and still obeys ignore rules.
+
+    ripgrep reads such rules from two files, and has an argument that turns off each alone. So the tree holds the
+    rule in both, and the `.git` directory without which ripgrep does not read the second. The rule is read from
+    the Dockerfile's own text, quotes included: without them the shell writes the names in its working directory
+    to the file in place of the rule.
+
+    The search runs once the packages are installed and the config has landed, and the stage removes the tree,
+    since its whole file system becomes the guest's.
+    """
+    stage_runs = list(_RUN.finditer(_guest_stage()))
+    proofs = [run for run in stage_runs if config in map(_searched_under, _commands(run))]
+    assert len(proofs) == 1, f'the guest stage does not search under {config} in exactly one RUN'
+    (proof,) = proofs
+    installs = [run for run in stage_runs if ['apt-get', 'install'] in (argv[:2] for argv in _commands(run))]
+    assert installs, 'no package install parsed out of the guest stage'
+    assert all(proof.start() > install.start() for install in installs), 'the search runs before ripgrep is installed'
+    assert proof.start() > _copy_that_lands(config).start(), f'the search runs before {config} has landed'
+    commands = _commands(proof)
+    (search,) = (argv for argv in commands if _searched_under(argv) == config)
+    *options, separator, tree = search[2:]
+    assert separator == '--', f'the search names no tree after `--`: {search}'
+    pattern = options[options.index('-e') + 1]
+    written = [argv[3] for argv in commands if argv[:3] == ['echo', pattern, '>']]
+    assert written, f'the RUN writes no match for {pattern!r} before it searches'
+    for file in written:
+        inside = pathlib.PurePosixPath(file).relative_to(tree).parent.parts
+        assert any(part.startswith('.') for part in inside), f'{file} is found by a config that reads no hidden file'
+    as_written = _commands_as_written(proof)
+    rules = [f'echo {_IGNORE_EVERY_FILE} > {tree}/{name}' for name in _RIPGREP_IGNORE_FILES]
+    unwritten = [rule for rule in rules if rule not in as_written]
+    assert not unwritten, f'{written} are found by a config that obeys an ignore file: the RUN lacks {unwritten}'
+    repository = f'{tree}/{_GIT_DIRECTORY}'
+    made = [index for index, argv in enumerate(commands) if argv[0] == 'mkdir' and repository in argv]
+    assert made, f'the RUN makes no {repository}, so ripgrep reads no {_RIPGREP_IGNORE_FILES[1]} in the tree'
+    matches = [index for index, argv in enumerate(commands) if argv[:3] == ['echo', pattern, '>']]
+    prepared = [*made, *matches, *(as_written.index(rule) for rule in rules)]
+    assert commands.index(search) > max(prepared), 'the search runs before its tree is whole'
+    assert ['rm', '-r', tree] in commands[commands.index(search) :], f'{tree} is left in the guest root'
+
+
 def test_the_worker_launches_the_file_tool_entry_point_where_the_guest_stage_lands_it() -> None:
     """Every file-tool call fails, a session away from any other test, if the path the worker runs is not shipped."""
     *_, entry_point = worker._GUEST_FILE_TOOL
     assert _guest_rootfs().get(entry_point) == pathlib.Path(file_tool.__file__)
+
+
+def test_the_worker_launches_the_shell_shim_where_the_guest_stage_lands_it() -> None:
+    """Every `shell` call fails, a session away from any other test, if the path the worker runs is not shipped."""
+    *interpreter, shim = worker._GUEST_SHELL
+    assert _guest_rootfs().get(shim) == pathlib.Path(shell.__file__)
+    # Isolated, so that nothing in /workspace is on the import path of the program that runs the command.
+    assert '-I' in interpreter
+
+
+def test_the_guest_stage_runs_the_shell_the_shim_runs_commands_under() -> None:
+    """The shim names its shell by path, so a rootfs without one there has to fail the build, not the first call."""
+    runs = [shlex.split(match['argv']) for match in _RUN.finditer(_guest_stage())]
+    assert any(run[0] == shell.SHELL for run in runs), f'the guest stage never runs {shell.SHELL}'
 
 
 def test_the_host_stand_in_configures_git_as_the_guest_stage_does() -> None:

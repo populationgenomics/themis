@@ -6,6 +6,15 @@ ran there would execute whatever `core.hooksPath` or a clean filter pointed at, 
 credential (sandbox-worker.md). The structural guard is the host uid mapping, which the deploy may or may not
 enable; this scan is the tripwire that holds regardless — for the shapes a reviewer would otherwise have to spot,
 not for code written to evade it.
+
+Two modules in the package spawn a process, and each is held to its one spawn. `guest/shell.py` is the shim that
+runs the model's command. It runs in the guest and never in the worker, and no other module of the package may
+import it. `channel_supervisor.py` runs in the worker and starts the file channel's process. Its one spawn is held
+to the arguments it has: the program is the worker's own interpreter on a module of this package, in the root
+directory and an environment built from nothing, so it is no route to a `git` and to nothing in the working tree.
+The spawn was checked, with these arguments, to run none of a fork's handlers in a process with gRPC channels open,
+and the guard holds the call to them: a function to run before the exec and a change of user or groups, each of
+which makes the interpreter fork, are refused here, and so is every other argument the call does not have.
 """
 
 from __future__ import annotations
@@ -17,9 +26,23 @@ from typing import TypeGuard
 import pytest
 
 _PACKAGE = pathlib.Path(__file__).resolve().parents[1]
+_REPO_ROOT = _PACKAGE.parents[2]
 _SOURCES = sorted(path for path in _PACKAGE.rglob('*.py') if 'tests' not in path.relative_to(_PACKAGE).parts)
-# Every way the stdlib spawns a process: none is the worker's to call, so a `git` can reach neither the working
-# tree nor anything else from here except through postern (the guest) and `themis.sheaf.wire.bare` (the mirror).
+# The shim that runs the model's command in the guest, the one call it spawns it with, and the name a worker module
+# would import it by.
+_GUEST_SHIM = _PACKAGE / 'guest' / 'shell.py'
+_GUEST_SHIM_SPAWN = 'subprocess.Popen'
+_GUEST_SHIM_MODULE = 'themis.services.sandbox_worker.guest.shell'
+# The module that starts the file channel's process, the one call it spawns it with, and the arguments the call
+# names: the process's standard input as a pipe that is written as it is, the one descriptor it inherits beside the
+# standard three, its working directory and its environment.
+_CHANNEL_SUPERVISOR = _PACKAGE / 'channel_supervisor.py'
+_CHANNEL_SUPERVISOR_SPAWN = 'subprocess.Popen'
+_CHANNEL_SUPERVISOR_SPAWN_KEYWORDS = {'stdin', 'bufsize', 'pass_fds', 'close_fds', 'cwd', 'env'}
+_SPAWN_FREE_SOURCES = [path for path in _SOURCES if path not in (_GUEST_SHIM, _CHANNEL_SUPERVISOR)]
+# Every way the stdlib spawns a process: outside the guest's shim and the one spawn of the file channel's process
+# none is the worker's to call, so a `git` can reach neither the working tree nor anything else from here except
+# through postern (the guest) and `themis.sheaf.wire.bare` (the mirror).
 _SPAWNERS = (
     'subprocess',
     'os.system',
@@ -128,12 +151,101 @@ def test_the_scan_covers_the_package() -> None:
     assert {path.name for path in _SOURCES} >= {'worker.py', 'guest_git.py', 'git_hatches.py', 'sync.py'}
 
 
-@pytest.mark.parametrize('source', _SOURCES, ids=lambda path: path.relative_to(_PACKAGE).as_posix())
+@pytest.mark.parametrize('source', _SPAWN_FREE_SOURCES, ids=lambda path: path.relative_to(_PACKAGE).as_posix())
 def test_the_worker_spawns_no_process_of_its_own(source: pathlib.Path) -> None:
     tree = ast.parse(source.read_text('utf-8'))
     assert _spawns(tree) == [], f'{source.name} spawns a process outside postern and the mirror'
     spawning = sorted(name for name in _imported_names(tree) if _is_spawner(name))
     assert not spawning, f'{source.name} imports a process spawner: {spawning}'
+    assert not _imports_the_guest_shim(tree, source), f'{source.name} imports the shim, which spawns where it runs'
+
+
+def _imports_the_guest_shim(tree: ast.AST, source: pathlib.Path) -> bool:
+    """Whether the module at ``source`` imports the shim or a name from it, by an absolute or a relative import."""
+    package = source.parent.relative_to(_REPO_ROOT).parts
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            base = list(package[: len(package) - (node.level - 1)]) if node.level else []
+            base += node.module.split('.') if node.module is not None else []
+            names.update('.'.join([*base, alias.name]) for alias in node.names)
+    return any(name == _GUEST_SHIM_MODULE or name.startswith(f'{_GUEST_SHIM_MODULE}.') for name in names)
+
+
+def test_the_guest_shim_spawns_the_command_and_nothing_else() -> None:
+    tree = ast.parse(_GUEST_SHIM.read_text('utf-8'))
+    assert [spawn.split(' at ')[0] for spawn in _spawns(tree)] == [_GUEST_SHIM_SPAWN]
+    assert sorted(name for name in _imported_names(tree) if _is_spawner(name)) == ['subprocess']
+
+
+def _spawn_calls(tree: ast.AST) -> list[ast.Call]:
+    """Every call whose callee names a process spawner."""
+    aliases = _aliases(tree)
+    return [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and (callee := _dotted(node.func, aliases)) is not None and _is_spawner(callee)
+    ]
+
+
+def _keywords_outside(call: ast.Call, allowed: set[str]) -> list[str]:
+    """The keyword arguments of `call` that `allowed` does not name; an unpacked mapping counts as ``**``."""
+    return sorted(keyword.arg or '**' for keyword in call.keywords if keyword.arg not in allowed)
+
+
+def test_the_channel_supervisor_spawns_the_file_channels_process_and_nothing_else() -> None:
+    tree = ast.parse(_CHANNEL_SUPERVISOR.read_text('utf-8'))
+    assert [spawn.split(' at ')[0] for spawn in _spawns(tree)] == [_CHANNEL_SUPERVISOR_SPAWN]
+    assert sorted(name for name in _imported_names(tree) if _is_spawner(name)) == ['subprocess']
+    (spawn,) = _spawn_calls(tree)
+    assert _keywords_outside(spawn, _CHANNEL_SUPERVISOR_SPAWN_KEYWORDS) == []
+    # One positional argument, the argv: a second would be the buffer size, and a later one the program or a
+    # function to run before the exec.
+    assert len(spawn.args) == 1
+    assert not any(isinstance(argument, ast.Starred) for argument in spawn.args)
+    assert not _imports_the_guest_shim(tree, _CHANNEL_SUPERVISOR)
+
+
+@pytest.mark.parametrize(
+    ('argument', 'found'),
+    [
+        ('preexec_fn=drop', 'preexec_fn'),
+        ('user=1000', 'user'),
+        ('group=1000', 'group'),
+        ('extra_groups=[]', 'extra_groups'),
+        ('start_new_session=True', 'start_new_session'),
+        ('**options', '**'),
+    ],
+)
+def test_the_guard_recognises_a_spawn_that_runs_a_forks_handlers_or_leaves_the_workers_user_or_session(
+    argument: str, found: str
+) -> None:
+    source = f"import subprocess\nsubprocess.Popen(argv, stdin=subprocess.PIPE, cwd='/', env=env, {argument})\n"
+    (spawn,) = _spawn_calls(ast.parse(source))
+    assert _keywords_outside(spawn, _CHANNEL_SUPERVISOR_SPAWN_KEYWORDS) == [found]
+
+
+def test_the_guard_recognises_an_import_of_the_guest_shim() -> None:
+    worker_module, guest_module = _PACKAGE / 'tool.py', _PACKAGE / 'guest' / 'file_tool.py'
+    for source, importer in (
+        ('from themis.services.sandbox_worker.guest import shell\n', worker_module),
+        ('from themis.services.sandbox_worker.guest import shell as guest_shell\n', worker_module),
+        ('import themis.services.sandbox_worker.guest.shell\n', worker_module),
+        ('from themis.services.sandbox_worker.guest.shell import run\n', worker_module),
+        ('from .guest import shell\n', worker_module),
+        ('from .guest.shell import run\n', worker_module),
+        ('from . import shell\n', guest_module),
+        ('from ..guest import shell\n', guest_module),
+    ):
+        assert _imports_the_guest_shim(ast.parse(source), importer), source
+    for source, importer in (
+        ('from themis.services.sandbox_worker.guest import file_tool\n', worker_module),
+        ('from . import file_tools\n', worker_module),
+        ('from . import channel\n', guest_module),
+    ):
+        assert not _imports_the_guest_shim(ast.parse(source), importer), source
 
 
 @pytest.mark.parametrize('source', _SOURCES, ids=lambda path: path.relative_to(_PACKAGE).as_posix())

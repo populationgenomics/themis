@@ -12,6 +12,7 @@ from __future__ import annotations
 import concurrent.futures
 import contextlib
 import dataclasses
+import json
 import os
 import pathlib
 import shutil
@@ -43,7 +44,20 @@ GIT_CONFIG = [
     '-c',
     f'user.email={git_hatches.AGENT_IDENTITY.email}',
 ]
+# An argv for the shell shim where no launch runs it.
+SHELL_ARGV = ('python3', '-I', '/guest/shell.py')
 _CONNECT = pathlib.Path(stream.__file__).parent / '_stream_connect.py'
+
+
+def interpreter_binds() -> list[tuple[str, str]]:
+    """The required read-only binds that give a guest this test's own interpreter and virtualenv, at their own paths.
+
+    For a real guest that has the host's userland rather than the guest rootfs: it runs `sys.executable`, and
+    imports what the test environment installed.
+    """
+    # uv links a venv's interpreter through a version-alias directory, a symlink beside `sys.base_prefix`.
+    linked = pathlib.Path(sys.prefix, 'bin', os.readlink(sys.executable)).parent.parent
+    return [(path, path) for path in sorted({sys.prefix, sys.base_prefix, str(linked)})]
 
 
 def tool_use_event(tool_use_id: str, name: str, tool_input: dict[str, Any]) -> types.SimpleNamespace:
@@ -114,17 +128,26 @@ class FakeClient:
 
 
 class FakeSandbox:
-    """Stands in for ``postern.Sandbox``: ``run_python`` runs a callback against a real workspace dir."""
+    """Stands in for ``postern.Sandbox``: ``run`` records the launch's argv and answers it with a callback's result."""
 
-    def __init__(self, workspace: object, run: Callable[[str], postern.ProcResult]) -> None:
+    def __init__(self, workspace: object, run: Callable[[list[str]], postern.ProcResult]) -> None:
         self.workspace = workspace
         self._run = run
-        self.calls: list[str] = []
+        self.calls: list[list[str]] = []
 
-    def run_python(self, code: str, *, timeout: float = 60) -> postern.ProcResult:
-        del timeout
-        self.calls.append(code)
-        return self._run(code)
+    def run(self, argv: list[str], *, timeout: float = 60, max_output: int | None = None) -> postern.ProcResult:
+        del timeout, max_output
+        self.calls.append(argv)
+        return self._run(argv)
+
+
+# What a guest program says of a start that took 0.25 s and a run that took 1.5 s.
+TIMINGS = {'startup_s': 0.25, 'run_s': 1.5}
+
+
+def shell_reply(output: str, *, status: int = 0) -> postern.ProcResult:
+    """The launch of a shell shim whose command ended with ``status`` and whose text for the model is ``output``."""
+    return postern.ProcResult(0, json.dumps({'exit': status, 'output': output, 'timings': TIMINGS}), '')
 
 
 class HostGitSandbox:

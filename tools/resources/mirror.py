@@ -21,11 +21,21 @@ change under it. Anything at a destination the run cannot vouch for — a corrup
 mirrored from a URL the manifest no longer pins, an object whose sidecar never landed because a run
 stopped between the two writes — fails that entry, naming what to delete. The one exception is the
 last case with a publisher digest: an object without a sidecar whose md5 is the publisher's is
-adopted, its sidecar written, since its bytes are already proven.
+adopted, its sidecar written, since its bytes are already proven. The exception stops at an entry
+that pins a SHA-256: GCS reports no SHA-256 of an object, so its bytes are not proven, and the entry
+fails like the rest.
 What that does **not** catch is an upstream mutating a file it already versioned: detecting that
 needs the bytes again, and a re-run does not fetch them. For an entry carrying the publisher's own
 digest the recorded value is that digest, so the mirror is pinned to the publisher's truth; for an
 entry without one the recorded value is whatever first arrived, and is trusted from then on.
+
+An entry may pin a SHA-256 as well as or in place of an MD5, for a publisher that states one. The
+bytes fetched are refused unless they have it, and the sidecar records it as the publisher's. The
+MD5 beside it is the publisher's only where the manifest pins one; otherwise the sidecar marks it as
+computed here, from the bytes that had the pinned SHA-256. GCS keeps no SHA-256 of an object, so
+from then on the chain is the sidecar's: an object whose sidecar does not record the pinned SHA-256
+is not what the manifest pins, and the object's MD5 is checked against the sidecar's as for any
+entry.
 
 Two transfer paths, because most of the bytes need neither downloading nor hashing. A ``gs://``
 upstream is copied server-side, so the ~4 GB already published to GCS never touches this machine,
@@ -137,6 +147,8 @@ def _up_to_date(entry: manifest.Entry, stored: dict[str, object] | None, destina
         return False
     if entry.md5 is not None and stored.get('digest') != entry.md5:
         return False
+    if entry.sha256 is not None and stored.get('sha256') != entry.sha256:
+        return False
     if not destination.exists():
         return False
     actual = object_digest(destination)
@@ -188,6 +200,10 @@ def mirrored(entry: manifest.Entry, *, dataset: str, bucket: storage.Bucket) -> 
         raise MirrorError(f'{entry.id}: mirrored from {stored.get("url")}, but the manifest pins {entry.url}')
     if entry.md5 is not None and stored.get('digest') != entry.md5:
         raise MirrorError(f'{entry.id}: provenance records {stored.get("digest")}, the manifest pins md5 {entry.md5}')
+    if entry.sha256 is not None and stored.get('sha256') != entry.sha256:
+        raise MirrorError(
+            f'{entry.id}: provenance records sha256 {stored.get("sha256")}, the manifest pins {entry.sha256}'
+        )
     blob = bucket.blob(name)
     if not blob.exists():
         raise MirrorError(f'{entry.id}: provenance exists but the object {name} does not')
@@ -205,14 +221,25 @@ def _check(abandoned: threading.Event, url: str) -> None:
         raise MirrorError(f'{url}: abandoned')
 
 
+@dataclasses.dataclass(frozen=True)
+class _Download:
+    """An upstream's bytes in a temporary file, with the digests and the size taken as they arrived."""
+
+    path: pathlib.Path
+    md5: str
+    sha256: str
+    size: int
+
+
 @contextlib.contextmanager
-def _downloaded(url: str, abandoned: threading.Event) -> Iterator[tuple[pathlib.Path, str, int]]:
-    """The upstream streamed to a temporary file, with its md5 and size; stops if `abandoned` is set.
+def _downloaded(url: str, abandoned: threading.Event) -> Iterator[_Download]:
+    """The upstream streamed to a temporary file, with its digests and size; stops if `abandoned` is set.
 
     Transport compression is declined, because a body the server gzips would be stored decoded and
     silently stop being the bytes the publisher serves.
     """
     digest = hashlib.md5()  # noqa: S324 - matching the publisher's own checksum, not a security use
+    sha256 = hashlib.sha256()
     size = 0
     with tempfile.TemporaryDirectory() as work:
         path = pathlib.Path(work) / 'payload'
@@ -224,9 +251,10 @@ def _downloaded(url: str, abandoned: threading.Event) -> Iterator[tuple[pathlib.
                 for chunk in response.iter_content(chunk_size=_CHUNK):
                     _check(abandoned, url)
                     digest.update(chunk)
+                    sha256.update(chunk)
                     size += len(chunk)
                     handle.write(chunk)
-        yield path, digest.hexdigest(), size
+        yield _Download(path, digest.hexdigest(), sha256.hexdigest(), size)
 
 
 def _copy_within_gcs(
@@ -244,19 +272,31 @@ def _copy_within_gcs(
     raise MirrorError(f'{entry.id}: rewrite did not complete')
 
 
-def _provenance(entry: manifest.Entry, *, digest: str, algorithm: str, size: int) -> bytes:
-    record = {
+def _digest_source(entry: manifest.Entry, sha256: str | None) -> str:
+    """What the sidecar's `digest` is: the publisher's own, or one taken here, and from which bytes.
+
+    Only `publisher` says the publisher states this digest. `computed-over-pinned-sha256` is a digest
+    taken here from bytes that had the SHA-256 the manifest pins, so the mirror is still pinned to the
+    upstream. `first-fetch` is a digest of whatever first arrived, which pins the mirror to itself.
+    """
+    if entry.md5 is not None:
+        return 'publisher'
+    return 'first-fetch' if sha256 is None else 'computed-over-pinned-sha256'
+
+
+def _provenance(entry: manifest.Entry, *, digest: str, algorithm: str, sha256: str | None, size: int) -> bytes:
+    record: dict[str, object] = {
         'entry': entry.id,
         'url': entry.url,
         'digest': digest,
         'digest_algorithm': algorithm,
-        # Whether the digest is the publisher's own assertion or merely what first arrived. Only
-        # the former pins the mirror to the upstream; the latter pins it to itself.
-        'digest_source': 'publisher' if entry.md5 else 'first-fetch',
+        'digest_source': _digest_source(entry, sha256),
         'size': size,
         'licence': entry.licence,
         'mirrored_at': dt.datetime.now(dt.UTC).isoformat(),
     }
+    if sha256 is not None:
+        record |= {'sha256': sha256, 'sha256_source': 'publisher'}
     return json.dumps(record, indent=1, sort_keys=True).encode()
 
 
@@ -280,10 +320,13 @@ def mirror(
     stored = _stored_provenance(bucket, name)
     if _up_to_date(entry, stored, destination):
         return Outcome(entry, Status.SKIPPED)
-    adoptable = stored is None and entry.md5 is not None and destination.exists()
+    # An object's MD5 is GCS's to report; its SHA-256 is not, so an entry that pins one is never adopted.
+    adoptable = stored is None and entry.md5 is not None and entry.sha256 is None and destination.exists()
     if adoptable and object_digest(destination) == (entry.md5, 'md5'):
         if not dry_run:
-            _write_provenance(bucket, name, entry, digest=str(entry.md5), algorithm='md5', size=destination.size or 0)
+            _write_provenance(
+                bucket, name, entry, digest=str(entry.md5), algorithm='md5', sha256=None, size=destination.size or 0
+            )
         return Outcome(entry, Status.ADOPTED, destination.size or 0)
     if stored is not None or destination.exists():
         raise MirrorError(
@@ -299,26 +342,38 @@ def mirror(
         if stored is None:
             raise MirrorError(f'{entry.id}: GCS reported no checksum for the copy, so nothing can be pinned')
         digest, algorithm = stored
+        sha256 = None
         size = destination.size or 0
     else:
-        with _downloaded(entry.url, abandoned) as (path, digest, size):
-            if entry.md5 is not None and digest != entry.md5:
-                raise MirrorError(f'{entry.id}: expected md5 {entry.md5}, upstream served {digest}')
+        with _downloaded(entry.url, abandoned) as download:
+            if entry.md5 is not None and download.md5 != entry.md5:
+                raise MirrorError(f'{entry.id}: expected md5 {entry.md5}, upstream served {download.md5}')
+            if entry.sha256 is not None and download.sha256 != entry.sha256:
+                raise MirrorError(f'{entry.id}: expected sha256 {entry.sha256}, upstream served {download.sha256}')
             _check(abandoned, entry.url)
             # `checksum='md5'` makes GCS reject the object server-side when the bytes that arrived
             # are not the bytes that were sent; the default verifies nothing, so a truncated upload
             # would land and get a sidecar asserting a digest the stored object does not have.
-            destination.upload_from_filename(str(path), checksum='md5', if_generation_match=0)
-        algorithm = 'md5'
-    _write_provenance(bucket, name, entry, digest=digest, algorithm=algorithm, size=size)
+            destination.upload_from_filename(str(download.path), checksum='md5', if_generation_match=0)
+        digest, algorithm, size = download.md5, 'md5', download.size
+        sha256 = entry.sha256
+    _write_provenance(bucket, name, entry, digest=digest, algorithm=algorithm, sha256=sha256, size=size)
     return Outcome(entry, Status.MIRRORED, size)
 
 
 def _write_provenance(
-    bucket: storage.Bucket, name: str, entry: manifest.Entry, *, digest: str, algorithm: str, size: int
+    bucket: storage.Bucket,
+    name: str,
+    entry: manifest.Entry,
+    *,
+    digest: str,
+    algorithm: str,
+    sha256: str | None,
+    size: int,
 ) -> None:
+    """Write the sidecar. `sha256` is the pinned SHA-256 the fetched bytes were checked to have, if any was pinned."""
     bucket.blob(name + PROVENANCE_SUFFIX).upload_from_string(
-        _provenance(entry, digest=digest, algorithm=algorithm, size=size),
+        _provenance(entry, digest=digest, algorithm=algorithm, sha256=sha256, size=size),
         content_type='application/json',
         if_generation_match=0,
     )

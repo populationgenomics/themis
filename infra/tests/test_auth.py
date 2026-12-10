@@ -1,4 +1,4 @@
-"""The auth service starts with the ACL settings it is given, and every caller dials it at the audience it checks."""
+"""The auth service starts with the ACL settings it is given, and only the deploy account reads secrets project-wide."""
 
 from __future__ import annotations
 
@@ -83,32 +83,13 @@ def test_every_stacks_acl_settings_are_accepted(stack_file: pathlib.Path) -> Non
     auth.check_acl_staleness_limit(int(config['themis:aclStalenessLimitSeconds']))
 
 
-def _envs(registration: capture.Registration) -> dict[str, object]:
-    template = registration.state['template']
-    template = template.get('template', template)  # a job nests its task template one level down
-    return {env['name']: env.get('value') for container in template['containers'] for env in container.get('envs', [])}
-
-
-def test_every_caller_dials_auth_at_the_audience_it_checks(program: capture.Capture) -> None:
-    # The auth service's interceptor declines an ID token minted for any URL but its audience, so a caller handed the
-    # other run.app URL would be refused on every call.
-    workloads = capture.of_type(program, 'gcp:cloudrunv2/service:Service') + capture.of_type(
-        program, 'gcp:cloudrunv2/job:Job'
-    )
-    envs = {str(workload.state['name']): _envs(workload) for workload in workloads}
-    audience = envs['themis-auth']['THEMIS_ID_TOKEN_AUDIENCE']
-    dialed = {name: env['THEMIS_AUTH_URL'] for name, env in envs.items() if 'THEMIS_AUTH_URL' in env}
-    assert dialed, 'no workload dials the auth service; the check is vacuous'
-    assert all(url == audience for url in dialed.values()), f'auth checks {audience}, callers dial {dialed}'
-
-
 def test_the_auth_service_reads_the_configured_acl_secret(program: capture.Capture) -> None:
     (service,) = [
         workload
         for workload in capture.of_type(program, 'gcp:cloudrunv2/service:Service')
         if workload.state['name'] == 'themis-auth'
     ]
-    assert _envs(service)['THEMIS_ACL_SECRET'] == capture.stack_config('dev')['themis:aclSecret']
+    assert capture.env_values(service)['THEMIS_ACL_SECRET'] == capture.stack_config('dev')['themis:aclSecret']
 
 
 def test_the_stack_grants_nothing_on_the_acl_secret(program: capture.Capture) -> None:
