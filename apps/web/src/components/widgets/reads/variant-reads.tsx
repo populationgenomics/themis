@@ -35,7 +35,7 @@ export function VariantReads({ variant }: VariantReadsProps): React.ReactNode {
         aria-controls={open ? panel : undefined}
         data-control="show-reads"
         onClick={() => setOpen(!open)}
-        className="rounded-button border border-line-input px-[8px] py-[1px] text-[12.5px] text-ink-body hover:bg-surface-inset focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-agent-fg"
+        className="rounded-button border border-line-input px-[8px] py-[1px] text-[14.5px] text-ink-body hover:bg-surface-inset focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-agent-fg"
       >
         {open ? "Hide reads" : "Show reads"}
       </button>

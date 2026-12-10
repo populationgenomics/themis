@@ -10,7 +10,10 @@
 # and that the tables do not score; a variant on a named transcript that the tables hold in another
 # version alone, which has its genomic name and a line that gives the version held; and a variant
 # on a named Ensembl transcript whose only score of the policy's predictor is an isoform
-# prediction, which is listed without points. No family, so no call is matched to a member.
+# prediction, which is listed without points. The variant on the Ensembl transcript of the pair
+# holds gnomAD's constraint values on that transcript, and the variant on the RefSeq transcript
+# that the tables do not score holds the genomic z-score alone. No family, so no call is matched
+# to a member.
 # Invented genes, diseases and variants, so the links to gnomAD lead nowhere.
 
 ranked {
@@ -96,6 +99,12 @@ ranked {
           no_record: true
           source { name: "variants" versions: "clinvar SmallVariant: 20261005" }
         }
+        constraint {
+          regional_missense { observed_expected: 0.27 high_coverage: true }
+          mpc: 2.31
+          genomic_z: 4.05
+          source { name: "variants, transcripts" versions: "genomic_constraint: file genomic-constraint-example.txt.gz" versions: "mcr: file gnomad-mcr-example.tsv" versions: "mpc: file gnomad-mpc-example.tsv.bgz" }
+        }
       }
     }
     phase: PHASE_UNKNOWN
@@ -109,6 +118,7 @@ ranked {
     }
     gene_facts {
       gene_symbol: "TST61"
+      hgnc { name: "example protein 61" ensembl_gene_id: "ENSG09999990061" uniprot_ids: "O0TS61" source { name: "GeneDisease.DescribeGene" versions: "HGNC: 2026-07-07" } }
       validity { source: "ClinGen Gene Validity" disease: "example retinal dystrophy 61" ontology_id: "MONDO:9999961" statements { classification: "Definitive" } inheritance: "AR" }
       validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
       panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
@@ -164,6 +174,7 @@ ranked {
     }
     gene_facts {
       gene_symbol: "TST62"
+      hgnc { name: "example protein 62" ensembl_gene_id: "ENSG09999990062" uniprot_ids: "O0TS62" source { name: "GeneDisease.DescribeGene" versions: "HGNC: 2026-07-07" } }
       validity { source: "GenCC" disease: "example ataxia 62, dominant" ontology_id: "MONDO:9999962" statements { submitter: "Example Submitter A" classification: "Limited" } inheritance: "Autosomal dominant" }
       validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
       panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
@@ -209,6 +220,10 @@ ranked {
           source { name: "variants" versions: "clinvar SmallVariant: 20261005" }
         }
         gaps { block: BLOCK_SCORES reason: "The family's tables hold no AlphaMissense score on NM_999963.2, a RefSeq transcript that is not MANE Select." }
+        constraint {
+          genomic_z: 1.36
+          source { name: "variants" versions: "genomic_constraint: file genomic-constraint-example.txt.gz" }
+        }
       }
     }
     disease: "Example cardiomyopathy 63"
@@ -221,6 +236,7 @@ ranked {
     }
     gene_facts {
       gene_symbol: "TST63"
+      hgnc { name: "example protein 63" ensembl_gene_id: "ENSG09999990063" uniprot_ids: "O0TS63" source { name: "GeneDisease.DescribeGene" versions: "HGNC: 2026-07-07" } }
       validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
       panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
     }
@@ -274,6 +290,7 @@ ranked {
     hgnc_id: "HGNC:99964"
     gene_facts {
       gene_symbol: "TST64"
+      hgnc { name: "example protein 64" ensembl_gene_id: "ENSG09999990064" uniprot_ids: "O0TS64" source { name: "GeneDisease.DescribeGene" versions: "HGNC: 2026-07-07" } }
       validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
       panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
     }
@@ -333,6 +350,7 @@ ranked {
     }
     gene_facts {
       gene_symbol: "TST65"
+      hgnc { name: "example protein 65" ensembl_gene_id: "ENSG09999990065" uniprot_ids: "O0TS65" source { name: "GeneDisease.DescribeGene" versions: "HGNC: 2026-07-07" } }
       validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
       panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
     }

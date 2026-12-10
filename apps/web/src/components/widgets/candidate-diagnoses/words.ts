@@ -41,12 +41,13 @@ function word<Member extends number>(
   return text;
 }
 
+// The three zygosities of the nuclear genome in the short forms that curators write.
 const ZYGOSITY: Vocabulary<Exclude<Zygosity, Zygosity.UNSPECIFIED>> = {
   name: "zygosity",
   words: {
-    [Zygosity.HETEROZYGOUS]: "heterozygous",
-    [Zygosity.HOMOZYGOUS]: "homozygous",
-    [Zygosity.HEMIZYGOUS]: "hemizygous",
+    [Zygosity.HETEROZYGOUS]: "het",
+    [Zygosity.HOMOZYGOUS]: "hom",
+    [Zygosity.HEMIZYGOUS]: "hemi",
     // The word stands beside an origin, so it names what is unknown.
     [Zygosity.UNKNOWN]: "zygosity unknown",
     [Zygosity.HOMOPLASMIC]: "homoplasmic",
@@ -59,16 +60,32 @@ export function zygosityWord(value: Zygosity): string {
   return word(ZYGOSITY, value);
 }
 
+const ZYGOSITY_SPOKEN: Vocabulary<Exclude<Zygosity, Zygosity.UNSPECIFIED>> = {
+  name: "zygosity",
+  words: {
+    ...ZYGOSITY.words,
+    [Zygosity.HETEROZYGOUS]: "heterozygous",
+    [Zygosity.HOMOZYGOUS]: "homozygous",
+    [Zygosity.HEMIZYGOUS]: "hemizygous",
+  },
+};
+
+/** A zygosity in full, as a screen reader says the short form a line shows. */
+export function zygositySpoken(value: Zygosity): string {
+  return word(ZYGOSITY_SPOKEN, value);
+}
+
 // The family's tables word a call from the alleles of its genotype alone, whatever the member's
-// sex and the chromosome, so each word here is true of every genotype that the value covers:
-// `hom_alt` of a genotype of one allele as of one of two, `hom_ref` of a member whose alleles at
-// the site are other alternate alleles as of one with the reference allele alone.
+// sex and the chromosome: `hom_alt` of a genotype of one allele as of one of two, and `hom_ref` of
+// a member whose alleles at the site are other alternate alleles as of one with the reference
+// allele alone. "hom ref" is the tables' own word, in a curator's shorthand, so it is true of that
+// member only as the tables' word.
 const CALL_ZYGOSITY: Vocabulary<
   Exclude<CallZygosity, CallZygosity.UNSPECIFIED>
 > = {
   name: "zygosity of a call",
   words: {
-    [CallZygosity.HOM_REF]: "does not carry it",
+    [CallZygosity.HOM_REF]: "hom ref",
     [CallZygosity.HET]: "heterozygous",
     [CallZygosity.HOM_ALT]: "this allele only",
   },
@@ -91,6 +108,12 @@ export function callWord(
   if (call.carries === undefined) return "no call";
   return call.carries ? "carries it" : "does not carry it";
 }
+
+/** What stands for a sequenced member of whom the record holds no call at a variant. */
+export const NO_CALL_HELD = "not in the record";
+
+/** The words for a sequenced member whose samples' calls at a variant state different things. */
+export const SAMPLES_CALLS_DIFFER = "its samples' calls differ";
 
 const ORIGIN: Vocabulary<Exclude<Origin, Origin.UNSPECIFIED>> = {
   name: "origin",
@@ -156,6 +179,10 @@ export function phaseWord(value: Phase): string {
   return word(PHASE, value);
 }
 
+/** SpliceAI's name, and which of its scores the record holds: the largest of its four delta scores. */
+export const SPLICEAI = "SpliceAI";
+export const SPLICEAI_SCORE = "(max Δ)";
+
 const PREDICTOR: Vocabulary<Exclude<Predictor, Predictor.UNSPECIFIED>> = {
   name: "predictor",
   words: {
@@ -163,7 +190,7 @@ const PREDICTOR: Vocabulary<Exclude<Predictor, Predictor.UNSPECIFIED>> = {
     [Predictor.ALPHAMISSENSE]: "AlphaMissense",
     [Predictor.ALPHAMISSENSE_ISOFORM]: "AlphaMissense (isoform prediction)",
     [Predictor.ALPHAMISSENSE_MAX]: "AlphaMissense (max over transcripts)",
-    [Predictor.SPLICEAI_MAX]: "SpliceAI (max)",
+    [Predictor.SPLICEAI_MAX]: `${SPLICEAI} ${SPLICEAI_SCORE}`,
   },
 };
 
@@ -202,6 +229,26 @@ const INHERITANCE: Vocabulary<Exclude<Inheritance, Inheritance.UNSPECIFIED>> = {
 /** The mode of inheritance a diagnosis claims. */
 export function inheritanceWord(value: Inheritance): string {
   return word(INHERITANCE, value);
+}
+
+const INHERITANCE_SHORT: Vocabulary<
+  Exclude<Inheritance, Inheritance.UNSPECIFIED>
+> = {
+  name: "mode of inheritance",
+  words: {
+    [Inheritance.AUTOSOMAL_DOMINANT]: "AD",
+    [Inheritance.AUTOSOMAL_RECESSIVE]: "AR",
+    [Inheritance.X_LINKED_DOMINANT]: "XLD",
+    [Inheritance.X_LINKED_RECESSIVE]: "XLR",
+    [Inheritance.MITOCHONDRIAL]: "MT",
+    [Inheritance.IMPRINTED]: "imprinted",
+  },
+};
+
+/** The mode of inheritance a diagnosis claims, as a curator abbreviates it: `AD`, `XLR`. A mode
+ *  with no common abbreviation is its word. */
+export function inheritanceShort(value: Inheritance): string {
+  return word(INHERITANCE_SHORT, value);
 }
 
 const OUTCOME: Vocabulary<Exclude<Outcome, Outcome.UNSPECIFIED>> = {
@@ -298,4 +345,28 @@ export function blockWords(value: Block): BlockWords {
     throw new Error(`the widget has no words for the block numbered ${value}`);
   }
   return words;
+}
+
+// ClinVar's germline classifications in the short forms that curators write, each by the whole of
+// the classification in lower case.
+const CLINVAR_SHORT: ReadonlyMap<string, string> = new Map([
+  ["pathogenic", "P"],
+  ["likely pathogenic", "LP"],
+  ["pathogenic/likely pathogenic", "P/LP"],
+  ["uncertain significance", "VUS"],
+  ["likely benign", "LB"],
+  ["benign", "B"],
+  ["benign/likely benign", "B/LB"],
+  ["conflicting classifications of pathogenicity", "Conflicting"],
+  ["conflicting interpretations of pathogenicity", "Conflicting"],
+]);
+
+/** A ClinVar classification in its short form, as "LP" or "Conflicting", where the whole of it,
+ *  without the spaces around it and in whatever case, is one of the classifications that have
+ *  one. Any other, a classification of several terms among them, is returned as the record states
+ *  it. */
+export function clinvarShort(classification: string): string {
+  return (
+    CLINVAR_SHORT.get(classification.trim().toLowerCase()) ?? classification
+  );
 }

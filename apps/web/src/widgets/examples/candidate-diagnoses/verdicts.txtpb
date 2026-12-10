@@ -36,6 +36,7 @@ ranked {
     }
     gene_facts {
       gene_symbol: "TST1"
+      hgnc { name: "example protein 1" ensembl_gene_id: "ENSG09999990001" uniprot_ids: "O0TS01" source { name: "GeneDisease.DescribeGene" versions: "HGNC: 2026-07-07" } }
     }
   }
   phenotype_fit {
@@ -79,6 +80,7 @@ ranked {
     }
     gene_facts {
       gene_symbol: "TST2"
+      hgnc { name: "example protein 2" ensembl_gene_id: "ENSG09999990002" uniprot_ids: "O0TS02" source { name: "GeneDisease.DescribeGene" versions: "HGNC: 2026-07-07" } }
     }
   }
   phenotype_fit {
@@ -112,6 +114,7 @@ ranked {
     }
     gene_facts {
       gene_symbol: "TST3"
+      hgnc { name: "example protein 3" ensembl_gene_id: "ENSG09999990003" uniprot_ids: "O0TS03" source { name: "GeneDisease.DescribeGene" versions: "HGNC: 2026-07-07" } }
     }
   }
   phenotype_fit {

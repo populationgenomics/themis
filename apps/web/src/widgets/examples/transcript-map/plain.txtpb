@@ -1,0 +1,89 @@
+# proto-file: themis/widgets/models/transcript_map.proto
+# proto-message: themis.widgets.models.TranscriptMap
+#
+# The smallest map: one transcript, one track holding one missense variant.
+
+transcript {
+  accession: "NM_900001.2"
+  gene_symbol: "TSTFWD"
+  protein: "NP_900001.2"
+  genome_build: "GRCh38"
+  chromosome_accession: "NC_000099.1"
+  strand: 1
+  mane_select: true
+  coding_length: 201
+  exons {
+    start: 1
+    end: 60
+    genomic {
+      start: 301
+      end: 360
+    }
+    runs {
+      start: 1
+      genomic_start: 301
+      length: 60
+    }
+  }
+  exons {
+    start: 61
+    end: 150
+    genomic {
+      start: 501
+      end: 590
+    }
+    runs {
+      start: 61
+      genomic_start: 501
+      length: 90
+    }
+  }
+  exons {
+    start: 151
+    end: 270
+    genomic {
+      start: 801
+      end: 920
+    }
+    runs {
+      start: 151
+      genomic_start: 801
+      length: 120
+    }
+  }
+  cds_start: 31
+}
+tracks {
+  label: "This case"
+  variants {
+    items {
+      label: "p.(Lys5Glu)"
+      genomic {
+        start: 343
+        end: 343
+      }
+      consequence: MOLECULAR_CONSEQUENCE_MISSENSE_VARIANT
+    }
+    spec {
+      method: "The proband\'s exome, filtered to rare variants that change the protein"
+    }
+  }
+}
+provenance {
+  source: "hgvs-weaver-data RefSeq store"
+  dataset_versions: "RefSeq SYN_1-historical+SYN_2"
+  dataset_versions: "store"
+  dataset_versions: "genome"
+  dataset_versions: "hgvs-weaver 2.1.0"
+  dataset_versions: "hgvs-weaver-data 0.1.4"
+  query: "NM_900001.2"
+}
+provenance {
+  source: "Ensembl VEP REST"
+  dataset_versions: "VEP 999"
+  dataset_versions: "GRCh38"
+  query: "POST https://rest.ensembl.org/vep/human/hgvs?refseq=1&transcript_version=1: 1 alleles on NM_900001.2"
+  retrieved_at {
+    seconds: 1767225600
+  }
+}

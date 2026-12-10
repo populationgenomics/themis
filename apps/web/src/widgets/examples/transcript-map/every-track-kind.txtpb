@@ -1,0 +1,214 @@
+# proto-file: themis/widgets/models/transcript_map.proto
+# proto-message: themis.widgets.models.TranscriptMap
+#
+# Two tracks of each kind the builder fills: variants of several consequences (one named against a
+# replaced transcript version, one intronic), genomic regions given as exon runs and as a deletion,
+# and protein regions.
+
+transcript {
+  accession: "NM_900001.2"
+  gene_symbol: "TSTFWD"
+  protein: "NP_900001.2"
+  genome_build: "GRCh38"
+  chromosome_accession: "NC_000099.1"
+  strand: 1
+  mane_select: true
+  coding_length: 201
+  exons {
+    start: 1
+    end: 60
+    genomic {
+      start: 301
+      end: 360
+    }
+    runs {
+      start: 1
+      genomic_start: 301
+      length: 60
+    }
+  }
+  exons {
+    start: 61
+    end: 150
+    genomic {
+      start: 501
+      end: 590
+    }
+    runs {
+      start: 61
+      genomic_start: 501
+      length: 90
+    }
+  }
+  exons {
+    start: 151
+    end: 270
+    genomic {
+      start: 801
+      end: 920
+    }
+    runs {
+      start: 151
+      genomic_start: 801
+      length: 120
+    }
+  }
+  cds_start: 31
+}
+tracks {
+  label: "This case"
+  variants {
+    items {
+      label: "p.(Glu6ArgfsTer45)"
+      genomic {
+        start: 345
+        end: 345
+      }
+      consequence: MOLECULAR_CONSEQUENCE_FRAMESHIFT_VARIANT
+    }
+    spec {
+      method: "The proband\'s exome, filtered to rare variants that change the protein"
+    }
+  }
+}
+tracks {
+  label: "Reported in literature"
+  variants {
+    items {
+      label: "p.(Met1?)"
+      genomic {
+        start: 331
+        end: 331
+      }
+      consequence: MOLECULAR_CONSEQUENCE_START_LOST
+    }
+    items {
+      label: "c.30+5G>A"
+      genomic {
+        start: 365
+        end: 365
+      }
+      consequence: MOLECULAR_CONSEQUENCE_INTRON_VARIANT
+    }
+    items {
+      label: "p.(Phe34Leu)"
+      genomic {
+        start: 570
+        end: 570
+      }
+      consequence: MOLECULAR_CONSEQUENCE_MISSENSE_VARIANT
+    }
+    items {
+      label: "p.(Val50=)"
+      genomic {
+        start: 830
+        end: 830
+      }
+      consequence: MOLECULAR_CONSEQUENCE_SYNONYMOUS_VARIANT
+    }
+    items {
+      label: "p.(Asn64Tyr)"
+      genomic {
+        start: 870
+        end: 870
+      }
+      consequence: MOLECULAR_CONSEQUENCE_MISSENSE_VARIANT
+    }
+    items {
+      label: "p.(Ter67TyrextTer12)"
+      genomic {
+        start: 881
+        end: 881
+      }
+      consequence: MOLECULAR_CONSEQUENCE_STOP_LOST
+    }
+    spec {
+      method: "Variants the cited papers report on this transcript"
+    }
+  }
+}
+tracks {
+  label: "Deleted in family 2"
+  genomic_regions {
+    items {
+      label: "Exons 2-3"
+      span {
+        start: 501
+        end: 920
+      }
+    }
+    spec {
+      method: "The deletion the family 2 paper reports, named by exons"
+    }
+  }
+}
+tracks {
+  label: "Deleted in family 3"
+  genomic_regions {
+    items {
+      label: "c.25_40del"
+      span {
+        start: 355
+        end: 510
+      }
+    }
+    spec {
+      method: "The deletion the family 3 report names in c. coordinates"
+    }
+  }
+}
+tracks {
+  label: "Hotspot"
+  protein_regions {
+    items {
+      label: "Residues 30-40"
+      span {
+        start: 30
+        end: 40
+      }
+    }
+    spec {
+      method: "The residues a cited paper calls a mutational hotspot"
+    }
+  }
+}
+tracks {
+  label: "Disordered"
+  protein_regions {
+    items {
+      label: "N-terminal tail"
+      span {
+        start: 1
+        end: 12
+      }
+    }
+    items {
+      label: "C-terminal tail"
+      span {
+        start: 58
+        end: 66
+      }
+    }
+    spec {
+      method: "Stretches the AlphaFold model of the protein predicts as disordered"
+    }
+  }
+}
+provenance {
+  source: "hgvs-weaver-data RefSeq store"
+  dataset_versions: "RefSeq SYN_1-historical+SYN_2"
+  dataset_versions: "store"
+  dataset_versions: "genome"
+  dataset_versions: "hgvs-weaver 2.1.0"
+  dataset_versions: "hgvs-weaver-data 0.1.4"
+  query: "NM_900001.2"
+}
+provenance {
+  source: "Ensembl VEP REST"
+  dataset_versions: "VEP 999"
+  dataset_versions: "GRCh38"
+  query: "POST https://rest.ensembl.org/vep/human/hgvs?refseq=1&transcript_version=1: 7 alleles on NM_900001.2"
+  retrieved_at {
+    seconds: 1767225600
+  }
+}

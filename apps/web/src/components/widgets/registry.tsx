@@ -15,6 +15,7 @@ import { CaseOverviewWidget } from "./case-overview/case-overview";
 import { ChecklistWidget } from "./checklist";
 import type { WidgetContext } from "./revision";
 import { Svcv4ClassificationWidget } from "./svcv4/svcv4-classification";
+import { TranscriptMapWidget } from "./transcript-map/transcript-map";
 
 // The widget types this build draws, each payload type mapped to the component that draws it. Written
 // by hand: behind each entry is a component somebody wrote, so the mapping is a decision, not a naming
@@ -80,6 +81,6 @@ export const WIDGETS: ReadonlyMap<string, RegisteredWidget> = new Map(
     widget(CaseOverviewSchema, CaseOverviewWidget),
     widget(ChecklistSchema, ChecklistWidget),
     widget(Svcv4ClassificationSchema, Svcv4ClassificationWidget),
-    placeholder(TranscriptMapSchema),
+    widget(TranscriptMapSchema, TranscriptMapWidget),
   ].map((entry) => [entry.schema.typeName, entry]),
 );

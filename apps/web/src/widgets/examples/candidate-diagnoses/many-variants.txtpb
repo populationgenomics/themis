@@ -346,14 +346,15 @@ ranked {
     explained_term_ids: "HP:0001263"
     gene_facts {
       gene_symbol: "TST81"
+      hgnc { name: "example protein 81" ensembl_gene_id: "ENSG09999990081" uniprot_ids: "O0TS81" source { name: "GeneDisease.DescribeGene" versions: "HGNC: 2026-07-07" } }
       validity { source: "ClinGen Gene Validity" disease: "example neurodegeneration, type 1" ontology_id: "MONDO:9999981" statements { classification: "Definitive" date: "2020-02-18T17:00:00.000Z" } inheritance: "AR" }
       validity { source: "GenCC" disease: "example neurodegeneration, type 1" ontology_id: "MONDO:9999981" statements { submitter: "Example Submitter A" classification: "Strong" date: "2019-06-11 09:02:44" } inheritance: "Autosomal recessive" }
       validity { source: "GenCC" disease: "example neurodegeneration, type 2" ontology_id: "MONDO:9999982" statements { submitter: "Example Submitter A" classification: "Disputed Evidence" date: "2023-10-05T00:00:00.000000Z" } statements { submitter: "Example Submitter B" classification: "Limited" date: "2017-12-01 10:15:30" } inheritance: "Autosomal dominant" }
       validity { source: "GenCC" disease: "example neurodegeneration, type 2" ontology_id: "MONDO:9999982" statements { submitter: "Example Submitter A" classification: "Moderate" date: "2021-04-27 11:45:00" } inheritance: "Autosomal recessive" }
       validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
-      panels { panel: "Example panel 1, of leukodystrophy" confidence: CONFIDENCE_GREEN inheritance: "BIALLELIC, autosomal or pseudoautosomal" }
-      panels { panel: "Example panel 2, of intellectual disability" confidence: CONFIDENCE_GREEN inheritance: "BIALLELIC, autosomal or pseudoautosomal" }
-      panels { panel: "Example panel 3, of ataxia" confidence: CONFIDENCE_RED inheritance: "Unknown" }
+      panels { panel: "Example panel 1, of leukodystrophy" confidence: CONFIDENCE_GREEN inheritance: "BIALLELIC, autosomal or pseudoautosomal" panel_id: 913 }
+      panels { panel: "Example panel 2, of intellectual disability" confidence: CONFIDENCE_GREEN inheritance: "BIALLELIC, autosomal or pseudoautosomal" panel_id: 914 }
+      panels { panel: "Example panel 3, of ataxia" confidence: CONFIDENCE_RED inheritance: "Unknown" panel_id: 915 }
       panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
     }
   }
@@ -461,6 +462,7 @@ ranked {
     }
     gene_facts {
       gene_symbol: "TST82"
+      hgnc { name: "example protein 82" ensembl_gene_id: "ENSG09999990082" uniprot_ids: "O0TS82" source { name: "GeneDisease.DescribeGene" versions: "HGNC: 2026-07-07" } }
       validity { source: "ClinGen Gene Validity" disease: "example haemoglobin disorder" ontology_id: "MONDO:9999983" statements { classification: "Limited" date: "2024-06-12T16:00:00.000Z" } inheritance: "AR" }
       validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
       panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }

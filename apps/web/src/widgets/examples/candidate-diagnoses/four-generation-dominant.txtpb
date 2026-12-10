@@ -1,0 +1,191 @@
+# proto-file: themis/widgets/models/candidate_diagnoses.proto
+# proto-message: themis.widgets.models.CandidateDiagnoses
+# family: fam-0788
+#
+# A dominant list in a family of four generations with cataract: nine members sequenced, five of
+# them affected. The first entry's variant is in every affected member sequenced and in none of
+# the unaffected ones; the second's is in the affected granddaughter, her unaffected father and her
+# unaffected brother, and in no other affected member. Each diagnosis states its segregation. The
+# first variant holds each of gnomAD's constraint values and the second the genomic z-score alone.
+# Invented values.
+
+ranked {
+  id: "e1"
+  diagnoses {
+    variants {
+      chrom: "chr16"
+      pos: 68000000
+      ref: "G"
+      alt: "A"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_MATERNAL
+      id: "v1"
+      facts {
+        calls { sample_id: "S-0788-14" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 36 alt_reads: 17 genotype_quality: 99 }
+        calls { sample_id: "S-0788-03" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 34 alt_reads: 15 genotype_quality: 99 }
+        calls { sample_id: "S-0788-06" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 61 alt_reads: 30 genotype_quality: 99 }
+        calls { sample_id: "S-0788-07" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 33 alt_reads: 0 genotype_quality: 99 }
+        calls { sample_id: "S-0788-08" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 39 alt_reads: 20 genotype_quality: 99 }
+        calls { sample_id: "S-0788-09" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 35 alt_reads: 0 genotype_quality: 99 }
+        calls { sample_id: "S-0788-10" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 31 alt_reads: 0 genotype_quality: 99 }
+        calls { sample_id: "S-0788-11" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 37 alt_reads: 19 genotype_quality: 99 }
+        calls { sample_id: "S-0788-15" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 32 alt_reads: 0 genotype_quality: 99 }
+        calls_source { name: "variants" versions: "annotation tables: 0.5.1" }
+        annotation {
+          transcript: "NM_999985.1"
+          mane_select: true
+          hgvs_c: "NM_999985.1:c.341G>A"
+          hgvs_p: "NP_999985.1:p.(Arg114His)"
+          hgvs_g: "NC_000016.10:g.68000000G>A"
+          consequences: "missense_variant"
+          gene_symbol: "TST85"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+        population {
+          source { name: "variants" versions: "gnomAD joint archive: file gnomad-joint-example.zip" versions: "gnomad SmallVariant: 4.1" versions: "gnomad-exome SmallVariant: 4.1" }
+        }
+        scores {
+          predictor: PREDICTOR_ALPHAMISSENSE
+          score: 0.95
+          policy_pick: true
+          points: "2.0"
+          source { name: "transcripts" versions: "alphaMissense SmallVariant: 20230919" }
+        }
+        scores { predictor: PREDICTOR_REVEL score: 0.88 source { name: "variants" versions: "REVEL SmallVariant: 20200205" } }
+        scores { predictor: PREDICTOR_SPLICEAI_MAX score: 0.01 source { name: "variants" versions: "spliceAI SmallVariant: 1.3" } }
+        clinvar {
+          no_record: true
+          source { name: "variants" versions: "clinvar SmallVariant: 20261005" }
+        }
+        constraint {
+          regional_missense { observed_expected: 0.44 high_coverage: true }
+          mpc: 1.98
+          genomic_z: 2.21
+          source { name: "variants, transcripts" versions: "genomic_constraint: file genomic-constraint-example.txt.gz" versions: "mcr: file gnomad-mcr-example.tsv" versions: "mpc: file gnomad-mpc-example.tsv.bgz" }
+        }
+      }
+    }
+    disease: "Example congenital cataract 85, with early myopia"
+    ontology_id: "MONDO:9999985"
+    inheritance: INHERITANCE_AUTOSOMAL_DOMINANT
+    id: "d1"
+    hgnc_id: "HGNC:99985"
+    variant_evidence {
+      level: STRENGTH_STRONG
+      reason: "in all five affected members sequenced and in none of the four unaffected, absent from gnomAD and predicted damaging"
+    }
+    segregation {
+      level: STRENGTH_STRONG
+      reason: "all five affected members sequenced carry it over four generations, and none of the four unaffected does"
+    }
+    explained_term_ids: "HP:0000518"
+    explained_term_ids: "HP:0000545"
+    gene_facts {
+      gene_symbol: "TST85"
+      hgnc { name: "example lens crystallin-like protein 85" previous_symbols: "TSTC85" alias_symbols: "ELC85" alias_symbols: "CRYX85" ensembl_gene_id: "ENSG09999990085" uniprot_ids: "O0TS85" source { name: "GeneDisease.DescribeGene" versions: "HGNC: 2026-07-07" } }
+      validity { source: "ClinGen Gene Validity" disease: "example congenital cataract 85" ontology_id: "MONDO:9999985" statements { classification: "Definitive" } inheritance: "AD" }
+      validity { source: "GenCC" disease: "example congenital cataract 85" ontology_id: "MONDO:9999985" statements { submitter: "Example Submitter A" classification: "Definitive" } inheritance: "Autosomal dominant" }
+      validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
+      panels { panel: "Example panel 31, of cataract" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" panel_id: 931 }
+      panels { panel: "Example panel 32, of eye disorders" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" panel_id: 932 }
+      panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
+    }
+  }
+  phenotype_fit {
+    level: STRENGTH_STRONG
+    reason: "explains the cataract and the myopia in every affected generation"
+  }
+  rationale: "A missense that segregates with the cataract through four generations: every affected member sequenced carries it, and no unaffected one does."
+  against: "The great-grandfather who first had the cataract was never sequenced."
+}
+ranked {
+  id: "e2"
+  diagnoses {
+    variants {
+      chrom: "chr3"
+      pos: 120000000
+      ref: "C"
+      alt: "T"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_PATERNAL
+      id: "v1"
+      facts {
+        calls { sample_id: "S-0788-14" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 33 alt_reads: 16 genotype_quality: 99 }
+        calls { sample_id: "S-0788-03" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 30 alt_reads: 0 genotype_quality: 99 }
+        calls { sample_id: "S-0788-06" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 58 alt_reads: 0 genotype_quality: 99 }
+        calls { sample_id: "S-0788-07" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 36 alt_reads: 0 genotype_quality: 99 }
+        calls { sample_id: "S-0788-08" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 34 alt_reads: 0 genotype_quality: 99 }
+        calls { sample_id: "S-0788-09" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 31 alt_reads: 0 genotype_quality: 99 }
+        calls { sample_id: "S-0788-10" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 35 alt_reads: 18 genotype_quality: 99 }
+        calls { sample_id: "S-0788-11" genotype: "0/0" carries: false zygosity: ZYGOSITY_HOM_REF depth: 37 alt_reads: 0 genotype_quality: 99 }
+        calls { sample_id: "S-0788-15" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 32 alt_reads: 14 genotype_quality: 99 }
+        calls_source { name: "variants" versions: "annotation tables: 0.5.1" }
+        annotation {
+          transcript: "NM_999986.1"
+          mane_select: true
+          hgvs_c: "NM_999986.1:c.1207C>T"
+          hgvs_p: "NP_999986.1:p.(Arg403Cys)"
+          hgvs_g: "NC_000003.12:g.120000000C>T"
+          consequences: "missense_variant"
+          gene_symbol: "TST86"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+        population {
+          joint { allele_count: 4 homozygotes: 0 frequency: 0.0000025 }
+          source { name: "variants" versions: "gnomAD joint archive: file gnomad-joint-example.zip" versions: "gnomad SmallVariant: 4.1" versions: "gnomad-exome SmallVariant: 4.1" }
+        }
+        scores {
+          predictor: PREDICTOR_ALPHAMISSENSE
+          score: 0.81
+          policy_pick: true
+          points: "1.0"
+          source { name: "transcripts" versions: "alphaMissense SmallVariant: 20230919" }
+        }
+        scores { predictor: PREDICTOR_REVEL score: 0.62 source { name: "variants" versions: "REVEL SmallVariant: 20200205" } }
+        clinvar {
+          variation_id: "VCV999999085"
+          classification: "Uncertain significance"
+          review_stars: 1
+          conditions: "Example juvenile cataract 86"
+          source { name: "variants" versions: "clinvar SmallVariant: 20261005" }
+        }
+        constraint {
+          genomic_z: -0.62
+          source { name: "variants" versions: "genomic_constraint: file genomic-constraint-example.txt.gz" }
+        }
+      }
+    }
+    disease: "Example juvenile cataract 86"
+    ontology_id: "MONDO:9999986"
+    inheritance: INHERITANCE_AUTOSOMAL_DOMINANT
+    id: "d1"
+    hgnc_id: "HGNC:99986"
+    variant_evidence {
+      level: STRENGTH_WEAK
+      reason: "her unaffected father and brother carry it, and none of the four other affected members sequenced does"
+    }
+    segregation {
+      level: STRENGTH_WEAK
+      reason: "four of the five affected members sequenced do not carry it, and two unaffected members do"
+    }
+    explained_term_ids: "HP:0000518"
+    gene_facts {
+      gene_symbol: "TST86"
+      hgnc { name: "example lens fibre protein 86" alias_symbols: "ELF86" ensembl_gene_id: "ENSG09999990086" uniprot_ids: "O0TS86" source { name: "GeneDisease.DescribeGene" versions: "HGNC: 2026-07-07" } }
+      validity { source: "GenCC" disease: "example juvenile cataract 86" ontology_id: "MONDO:9999986" statements { submitter: "Example Submitter A" classification: "Limited" } inheritance: "Autosomal dominant" }
+      validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
+      panels { panel: "Example panel 31, of cataract" confidence: CONFIDENCE_AMBER inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" panel_id: 931 }
+      panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
+    }
+  }
+  phenotype_fit {
+    level: STRENGTH_WEAK
+    reason: "explains her cataract, and not the myopia or the cataract in the rest of the family"
+  }
+  unexplained_term_ids: "HP:0000545"
+  rationale: "A rare missense in a gene of juvenile cataract, kept as an alternative for the granddaughter alone."
+  against: "It does not segregate: two unaffected members carry it and four affected members do not."
+}
+outcome: OUTCOME_STRONG_CANDIDATE
+summary: "A TST85 missense segregates with the cataract through four generations; a TST86 missense in the granddaughter does not segregate."
+set_aside { candidate: "TST87 c.88G>A p.(Gly30Ser), maternal" reason: "carried by an unaffected uncle and absent from two affected members" }

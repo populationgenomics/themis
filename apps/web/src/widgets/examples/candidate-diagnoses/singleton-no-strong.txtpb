@@ -61,11 +61,12 @@ ranked {
     explained_term_ids: "HP:0003326"
     gene_facts {
       gene_symbol: "TST51"
+      hgnc { name: "example protein 51" ensembl_gene_id: "ENSG09999990051" uniprot_ids: "O0TS51" source { name: "GeneDisease.DescribeGene" versions: "HGNC: 2026-07-07" } }
       validity { source: "ClinGen Gene Validity" disease: "example connective tissue disorder 1" ontology_id: "MONDO:9999901" statements { classification: "Definitive" } inheritance: "AD" }
       validity { source: "GenCC" disease: "example connective tissue disorder 1" ontology_id: "MONDO:9999901" statements { submitter: "Example Submitter A" classification: "Definitive" } inheritance: "Autosomal dominant" }
       validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
-      panels { panel: "Example panel 1, of aortopathy and connective tissue disorders" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, NOT imprinted" }
-      panels { panel: "Example panel 2, of joint hypermobility" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, NOT imprinted" }
+      panels { panel: "Example panel 1, of aortopathy and connective tissue disorders" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, NOT imprinted" panel_id: 910 }
+      panels { panel: "Example panel 2, of joint hypermobility" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, NOT imprinted" panel_id: 911 }
       panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
     }
   }
@@ -200,9 +201,10 @@ ranked {
     explained_term_ids: "HP:0003701"
     gene_facts {
       gene_symbol: "TST52"
+      hgnc { name: "example protein 52" ensembl_gene_id: "ENSG09999990052" uniprot_ids: "O0TS52" source { name: "GeneDisease.DescribeGene" versions: "HGNC: 2026-07-07" } }
       validity { source: "ClinGen Gene Validity" disease: "example connective tissue disorder 2" ontology_id: "MONDO:9999902" statements { classification: "Definitive" } inheritance: "AR" }
       validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
-      panels { panel: "Example panel 2, of joint hypermobility" confidence: CONFIDENCE_GREEN inheritance: "BIALLELIC, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 2, of joint hypermobility" confidence: CONFIDENCE_GREEN inheritance: "BIALLELIC, autosomal or pseudoautosomal" panel_id: 911 }
       panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
     }
   }
@@ -278,10 +280,11 @@ ranked {
     explained_term_ids: "HP:0002761"
     gene_facts {
       gene_symbol: "TST53"
+      hgnc { name: "example protein 53" ensembl_gene_id: "ENSG09999990053" uniprot_ids: "O0TS53" source { name: "GeneDisease.DescribeGene" versions: "HGNC: 2026-07-07" } }
       validity { source: "ClinGen Gene Validity" disease: "example connective tissue disorder 3" ontology_id: "MONDO:9999903" statements { classification: "Definitive" } inheritance: "AD" }
       validity { source: "GenCC" disease: "example connective tissue disorder 3" ontology_id: "MONDO:9999903" statements { submitter: "Example Submitter A" classification: "Definitive" } inheritance: "Autosomal dominant" }
       validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
-      panels { panel: "Example panel 1, of aortopathy and connective tissue disorders" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, NOT imprinted" }
+      panels { panel: "Example panel 1, of aortopathy and connective tissue disorders" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, NOT imprinted" panel_id: 910 }
       panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
     }
   }

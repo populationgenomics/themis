@@ -74,8 +74,9 @@ ranked {
       gene_symbol: "TST1"
       validity { source: "GenCC" disease: "example syndrome 1" ontology_id: "MONDO:9999901" statements { submitter: "Example Submitter A" classification: "Limited" } inheritance: "X-linked recessive" }
       validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
-      panels { panel: "Example panel 1" confidence: CONFIDENCE_RED inheritance: "X-LINKED: hemizygous mutation in males, biallelic mutations in females" }
+      panels { panel: "Example panel 1" confidence: CONFIDENCE_RED inheritance: "X-LINKED: hemizygous mutation in males, biallelic mutations in females" panel_id: 921 }
       panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
+      gaps { block: BLOCK_TRANSCRIPT_MAP reason: "No map is drawn: the diagnosis's variants are annotated on ENST00000999991.1, and a map is drawn on a RefSeq transcript whose accession starts with NM_." }
     }
   }
   phenotype_fit {
@@ -112,7 +113,7 @@ ranked {
       reason: "seen in the reads, and absent from the family's tables"
     }
     gene_facts {
-      gaps { block: BLOCK_VALIDITY reason: "GeneDisease.DescribeGene gave no answer (DEADLINE_EXCEEDED)." }
+      gaps { block: BLOCK_VALIDITY reason: "GeneDisease.DescribeGene gave no answer within 20.0 seconds, the time limit that `fill` itself set for the call." }
       gaps { block: BLOCK_PANELS reason: "The Analysis has no snapshot of PanelApp Australia." }
     }
   }

@@ -4,9 +4,11 @@ import {
   type CandidateDiagnoses_CandidateDiagnosis as CandidateDiagnosis,
   type CandidateDiagnoses_ClinVar as ClinVar,
   type CandidateDiagnoses_PanelEntry_Confidence as Confidence,
+  type CandidateDiagnoses_Constraint as Constraint,
   CandidateDiagnoses_Variant_Disomy as Disomy,
   type CandidateDiagnoses_Entry as Entry,
   type CandidateDiagnoses_Gap as Gap,
+  type CandidateDiagnoses_GeneFacts as GeneFacts,
   type CandidateDiagnoses_MemberCall as MemberCall,
   type CandidateDiagnoses_PanelEntry as PanelEntry,
   type CandidateDiagnoses_Population as Population,
@@ -130,6 +132,9 @@ export function fullAllele(allele: string): FullAllele {
     tail: allele.slice(-FULL_END),
   };
 }
+
+// The record's name of the mitochondrial genome.
+const MITOCHONDRIAL = "chrM";
 
 // The record's symbolic allele for a uniparental disomy.
 const UNIPARENTAL_DISOMY = "<UPD>";
@@ -282,6 +287,10 @@ export function countOverNumber(
  *  gnomAD itself. */
 export const NO_GNOMAD_ENTRY = "No gnomAD entry";
 
+/** Why a variant's line has a dash in place of its gnomAD counts where the tables hold none. */
+export const NO_GNOMAD_ENTRY_REASON =
+  "No gnomAD entry: the family's tables hold none for this allele, and they do not show whether gnomAD covered its position.";
+
 /** Whether a population block holds a count: the joint counts, or those of a callset. A block
  *  that holds none says that its source has no entry for the allele. */
 export function hasGnomadEntry(population: Population): boolean {
@@ -321,7 +330,7 @@ export function populationSaid(population: Population): PopulationSaid {
     said.joint.push(
       joint.frequency === undefined
         ? plural(joint.alleleCount, "allele", "alleles")
-        : `AF ${frequencyText(joint.frequency)}`,
+        : frequencyText(joint.frequency),
     );
     if (joint.homozygotes !== undefined)
       said.joint.push(`${grouped(joint.homozygotes)} hom`);
@@ -385,8 +394,8 @@ export function populationLines(population: Population): string[] {
   };
   return [
     joint === undefined
-      ? "Joint: the source states no joint count"
-      : `Joint: ${[
+      ? "Total: the source states no total count"
+      : `Total: ${[
           alleles(joint.alleleCount),
           ...(joint.frequency === undefined
             ? []
@@ -406,6 +415,68 @@ export function scoreText(score: number): string {
   return String(score);
 }
 
+/** A value that the record holds in 32 bits, in the fewest digits that write that number and no
+ *  other, with a minus sign before a negative one: `0.42`, `−0.35`. A reader of the wire gets
+ *  such a value as the 64-bit number nearest to it, which written out whole is
+ *  `0.41999998688697815`. */
+function floatText(value: number): string {
+  const held = Math.fround(value);
+  let text = String(held);
+  for (let digits = 1; digits <= 9; digits++) {
+    const shorter = Number(held.toPrecision(digits));
+    if (Math.fround(shorter) === held) {
+      text = String(shorter);
+      break;
+    }
+  }
+  return held < 0 ? `\u2212${text.slice(1)}` : text;
+}
+
+/** Which of a variant's constraint values a line of its evidence shows. */
+export type ConstraintKey = "regionalMissense" | "mpc" | "genomicZ";
+
+/** One of a variant's constraint values as its evidence shows it. */
+interface ConstraintLine {
+  key: ConstraintKey;
+  label: string;
+  value: string;
+  /** What the record states beside the value; none where it states nothing. */
+  note?: string;
+}
+
+/** The constraint values that the record states of a variant, each under its label: the regional
+ *  missense constraint, the MPC score and the genomic constraint, in that order. A value that the
+ *  record leaves unset has no line. */
+export function constraintLines(constraint: Constraint): ConstraintLine[] {
+  const lines: ConstraintLine[] = [];
+  const region = constraint.regionalMissense;
+  if (region?.observedExpected !== undefined) {
+    lines.push({
+      key: "regionalMissense",
+      label: "Regional missense constraint (o/e)",
+      value: floatText(region.observedExpected),
+      ...(region.highCoverage === undefined
+        ? {}
+        : {
+            note: region.highCoverage
+              ? "region with high coverage in gnomAD"
+              : "region without high coverage in gnomAD",
+          }),
+    });
+  }
+  if (constraint.mpc !== undefined) {
+    lines.push({ key: "mpc", label: "MPC", value: floatText(constraint.mpc) });
+  }
+  if (constraint.genomicZ !== undefined) {
+    lines.push({
+      key: "genomicZ",
+      label: "Genomic constraint (z)",
+      value: floatText(constraint.genomicZ),
+    });
+  }
+  return lines;
+}
+
 /** The points of a score as a number. The record holds them as decimal text; raises for a text
  *  that is no number, which the record's rules refuse. */
 function pointsValue(points: string): number {
@@ -418,8 +489,31 @@ function pointsValue(points: string): number {
 
 /** The points of a score as a chip prints them after the words "SVCv4 initial": with their sign,
  *  a true minus and no trailing zero (`+2`, `+0.5`, `−1`, `0`). */
-export function pointsSigned(points: string): string {
+function pointsSigned(points: string): string {
   return signedNumber(pointsValue(points));
+}
+
+/** How a fact bears on the diagnosis it is drawn under: for it, partly for it, neither, or against
+ *  it. */
+export type Support = "strong" | "moderate" | "neutral" | "against";
+
+/** How a score bears on the diagnosis by the initial points that its predictor's SVCv4 threshold
+ *  table gives it: moderate evidence toward pathogenic or more (+2 and up) is for it, supporting
+ *  evidence (+1) partly for it, no points neither, and points toward benign against it. Undefined
+ *  for a score the record states no points for. */
+export function pointsSupport(points: string): Support | undefined {
+  if (points === "") return undefined;
+  const value = pointsValue(points);
+  if (value >= 2) return "strong";
+  if (value > 0) return "moderate";
+  if (value === 0) return "neutral";
+  return "against";
+}
+
+/** How a score bears on the diagnosis: by its points, for the score of the policy's predictor where
+ *  the record states them; undefined for every other score. */
+export function scoreSupport(score: PredictorScore): Support | undefined {
+  return score.policyPick ? pointsSupport(score.points) : undefined;
 }
 
 /** The points of a score as the widget says them. The record holds the initial points of the
@@ -485,15 +579,21 @@ export interface LeadingDiagnosis {
  *  inheritance it claims, in the entry's order. A diagnosis whose gene the record names by no
  *  symbol is worded by its disease, which says more to a person than an HGNC id. */
 export function leadingEntry(entry: Entry): LeadingDiagnosis[] {
-  return entry.diagnoses.map((diagnosis) => {
-    const gene = geneName(diagnosis);
-    const symbol = gene?.symbol === true;
-    return {
-      name: symbol ? gene.text : diagnosis.disease,
-      symbol,
-      inheritance: inheritanceWord(diagnosis.inheritance),
-    };
-  });
+  return entry.diagnoses.map((diagnosis) => ({
+    ...diagnosisName(diagnosis),
+    inheritance: inheritanceWord(diagnosis.inheritance),
+  }));
+}
+
+/** A diagnosis in a word: its gene's symbol, or its disease where the record holds no symbol. */
+export function diagnosisName(diagnosis: CandidateDiagnosis): {
+  name: string;
+  symbol: boolean;
+} {
+  const gene = geneName(diagnosis);
+  return gene?.symbol === true
+    ? { name: gene.text, symbol: true }
+    : { name: diagnosis.disease, symbol: false };
 }
 
 /** A gene's curations in the order of their source, then their disease's label, its id and their
@@ -537,13 +637,159 @@ export function panelLevels(panels: readonly PanelEntry[]): PanelLevel[] {
     .map(([confidence, count]) => ({ confidence, entries: count }));
 }
 
-/** The page of gnomAD's browser for a variant. The link names no dataset, so the browser opens
- *  the release that is its current one, which need not be the release the record's counts are of.
- *  Undefined for a symbolic allele, which the browser has no variant page for. */
+/** The source names that `GeneDisease.DescribeGene` gives its curations of validity. */
+const CLINGEN = "ClinGen Gene Validity";
+const GENCC = "GenCC";
+
+/** ClinGen's page for a gene, by its HGNC id: every curation of the gene. */
+function clingenUrl(hgncId: string): string {
+  return `https://search.clinicalgenome.org/kb/genes/${hgncId}`;
+}
+
+/** The page of a curation of a gene's validity: ClinGen's page for the disease the curation states,
+ *  where it states a MONDO term, which lists the disease's curations with this gene's among them,
+ *  and otherwise ClinGen's page for the gene; and GenCC's page for the gene's submissions grouped by
+ *  disease. Undefined for a source the widget has no page for, or a gene the record names by no HGNC
+ *  id. */
+export function curationUrl(
+  curation: Validity,
+  hgncId: string,
+): string | undefined {
+  if (hgncId === "") return undefined;
+  if (curation.source === CLINGEN) {
+    return /^MONDO:[0-9]{7}$/.test(curation.ontologyId)
+      ? `https://search.clinicalgenome.org/kb/conditions/${curation.ontologyId}`
+      : clingenUrl(hgncId);
+  }
+  if (curation.source === GENCC) return `${genccUrl(hgncId)}/disease`;
+  return undefined;
+}
+
+/** GenCC's page for a gene, by its HGNC id: every submission about the gene. */
+function genccUrl(hgncId: string): string {
+  return `https://thegencc.org/genes/${hgncId}`;
+}
+
+/** The page of gnomAD v4's browser for a variant, by its genomic change on GRCh38. Undefined for a
+ *  symbolic allele, which the browser has no variant page for, and for a variant on chrM, which
+ *  gnomAD v4 does not hold. */
 export function gnomadUrl(variant: Variant): string | undefined {
-  if (isSymbolic(variant)) return undefined;
+  if (isSymbolic(variant) || variant.chrom === MITOCHONDRIAL) return undefined;
   const chrom = variant.chrom.replace(/^chr/, "");
-  return `https://gnomad.broadinstitute.org/variant/${chrom}-${variant.pos}-${variant.ref}-${variant.alt}`;
+  return `https://gnomad.broadinstitute.org/variant/${chrom}-${variant.pos}-${variant.ref}-${variant.alt}?dataset=gnomad_r4`;
+}
+
+/** A way to write a variant that an analyst copies: what it is called, and the text, or why the
+ *  variant has none in that form. */
+export interface VariantFormat {
+  label: string;
+  text?: string;
+  none?: string;
+}
+
+/** The ways a variant can be copied: its HGVS c. name, as the record's annotation states it with
+ *  its transcript, and its place as `chrom-pos-ref-alt`, as its row states it. A variant has no
+ *  HGVS c. name where the record states none, and no `chrom-pos-ref-alt` where its allele is
+ *  symbolic: a structural variant or a uniparental disomy has no bases to write. Such a variant is
+ *  copied as the region it covers instead, as `chrom:first-last`: a structural variant's row
+ *  states the base before the event at `pos`, as a call file's row does, so it covers `pos + 1` to
+ *  `end`, and a `<UPD>` covers `pos` to `end` itself. */
+export function variantFormats(variant: Variant): VariantFormat[] {
+  const hgvsC = variant.facts?.annotation?.hgvsC ?? "";
+  const formats: VariantFormat[] = [
+    hgvsC === ""
+      ? {
+          label: "HGVS c.",
+          none: "The record states no HGVS c. name for this variant.",
+        }
+      : { label: "HGVS c.", text: hgvsC },
+    isSymbolic(variant)
+      ? {
+          label: "chrom-pos-ref-alt",
+          none: `Its allele, ${variant.alt}, is symbolic and has no bases to write.`,
+        }
+      : {
+          label: "chrom-pos-ref-alt",
+          text: `${variant.chrom}-${variant.pos}-${variant.ref}-${variant.alt}`,
+        },
+  ];
+  if (isSymbolic(variant)) {
+    const first = isUniparentalDisomy(variant) ? variant.pos : variant.pos + 1;
+    formats.push({
+      label: "region",
+      text: `${variant.chrom}:${first}-${variant.end}`,
+    });
+  }
+  return formats;
+}
+
+/** The Broad Institute's SpliceAI lookup for a variant, by its genomic change on GRCh38. Undefined
+ *  for a symbolic allele or a variant on chrM, which the lookup cannot score. */
+export function spliceaiUrl(variant: Variant): string | undefined {
+  if (isSymbolic(variant) || variant.chrom === MITOCHONDRIAL) return undefined;
+  const chrom = variant.chrom.startsWith("chr")
+    ? variant.chrom
+    : `chr${variant.chrom}`;
+  return `https://spliceailookup.broadinstitute.org/#variant=${chrom}-${variant.pos}-${variant.ref}-${variant.alt}&hg=38&bc=basic&distance=500&mask=0&ra=0`;
+}
+
+/** PanelApp Australia's page for the gene's entry on one panel, by the panel's id. Undefined where
+ *  the record states no id of the panel or no symbol of the gene. */
+export function panelEntryUrl(
+  entry: PanelEntry,
+  gene: GeneFacts,
+): string | undefined {
+  if (entry.panelId === undefined || gene.geneSymbol === "") return undefined;
+  return `https://panelapp-aus.org/panels/${entry.panelId}/gene/${encodeURIComponent(gene.geneSymbol)}/`;
+}
+
+/** A page about a gene on another site: its link's words, and the address. */
+export interface GenePage {
+  label: string;
+  href: string;
+}
+
+/** The pages about a diagnosis's gene on other sites: DECIPHER's, by its symbol; UniProt's for
+ *  each of the gene's products, by its accession; gnomAD's and GTEx's, by the gene's Ensembl id;
+ *  and last HGNC's, by the gene's HGNC id. A page whose key the record does not hold is left out,
+ *  so a diagnosis that rests on no single gene has none. */
+export function genePages(diagnosis: CandidateDiagnosis): GenePage[] {
+  const pages: GenePage[] = [];
+  const gene = diagnosis.geneFacts;
+  if (gene !== undefined && gene.geneSymbol !== "") {
+    pages.push({
+      label: "DECIPHER",
+      href: `https://www.deciphergenomics.org/gene/${encodeURIComponent(gene.geneSymbol)}`,
+    });
+  }
+  for (const accession of gene?.hgnc?.uniprotIds ?? []) {
+    pages.push({
+      label: `UniProt ${accession}`,
+      href: `https://www.uniprot.org/uniprotkb/${accession}/entry`,
+    });
+  }
+  const ensembl = gene?.hgnc?.ensemblGeneId ?? "";
+  if (ensembl !== "") {
+    pages.push(
+      {
+        label: "gnomAD",
+        href: gnomadGeneUrl(ensembl),
+      },
+      { label: "GTEx", href: `https://gtexportal.org/home/gene/${ensembl}` },
+    );
+  }
+  if (diagnosis.hgncId !== "") {
+    pages.push({
+      label: "HGNC",
+      href: `https://www.genenames.org/data/gene-symbol-report/hgnc_id/${diagnosis.hgncId}`,
+    });
+  }
+  return pages;
+}
+
+/** gnomAD v4's page for a gene, by its Ensembl id. */
+function gnomadGeneUrl(ensemblGeneId: string): string {
+  return `https://gnomad.broadinstitute.org/gene/${ensemblGeneId}?dataset=gnomad_r4`;
 }
 
 /** ClinVar's page for the variation a ClinVar block names by its VCV accession. Undefined where
@@ -552,11 +798,6 @@ export function clinvarUrl(clinvar: ClinVar): string | undefined {
   const accession = /^VCV0*([0-9]+)/.exec(clinvar.variationId);
   if (accession === null) return undefined;
   return `https://www.ncbi.nlm.nih.gov/clinvar/variation/${accession[1]}/`;
-}
-
-/** The first line of a text, which the row that opens the whole text shows. */
-export function firstLine(text: string): string {
-  return text.trim().split("\n", 1)[0].trim();
 }
 
 // A candidate set aside is free text: a gene, a variant, a region, or a phrase about several. Up

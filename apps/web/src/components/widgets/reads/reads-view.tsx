@@ -298,8 +298,8 @@ export function ReadsView({
           take the rows beneath, and the controls a row above the loci where a row is too short
           for both. The rows of the narrow header fill from its foot, which is what puts the
           controls, the last in a row, on top once they leave it. */}
-      <header className="flex flex-wrap-reverse items-end gap-x-[12px] gap-y-[2px] rounded-t-[7px] border-b border-line-row bg-surface-warm-panel px-[10px] py-[5px] text-[12px] leading-[18px] text-ink-muted @[560px]:flex-nowrap @[560px]:items-start">
-        <span className="order-2 flex flex-auto flex-col py-[2px] font-mono text-[11.5px] whitespace-nowrap text-ink-label @[560px]:order-none @[560px]:flex-none">
+      <header className="flex flex-wrap-reverse items-end gap-x-[12px] gap-y-[2px] rounded-t-[7px] border-b border-line-row bg-surface-warm-panel px-[10px] py-[5px] text-[14px] leading-[20px] text-ink-muted @[560px]:flex-nowrap @[560px]:items-start">
+        <span className="order-2 flex flex-auto flex-col py-[2px] font-mono text-[13.5px] whitespace-nowrap text-ink-label @[560px]:order-none @[560px]:flex-none">
           {shown.map((locus) => (
             <span key={locus}>{locus}</span>
           ))}
@@ -348,7 +348,7 @@ export function ReadsView({
       {state.status === "ready" && state.unread.length > 0 && (
         <ul
           data-section="reads-unread"
-          className="border-b border-line-row px-[10px] py-[5px] text-[12px] text-amber-uncertainty-body"
+          className="border-b border-line-row px-[10px] py-[5px] text-[14px] text-amber-uncertainty-body"
         >
           {state.unread.map((line) => (
             <li key={line}>{line}</li>
@@ -358,7 +358,7 @@ export function ReadsView({
       {state.status === "loading" && (
         <p
           role="status"
-          className="px-[10px] py-[10px] text-[12px] text-ink-muted"
+          className="px-[10px] py-[10px] text-[14px] text-ink-muted"
         >
           Loading reads…
         </p>
@@ -366,7 +366,7 @@ export function ReadsView({
       {state.status === "failed" && (
         <ul
           role="alert"
-          className="px-[10px] py-[10px] text-[12px] text-ink-body"
+          className="px-[10px] py-[10px] text-[14px] text-ink-body"
         >
           {state.reasons.map((reason) => (
             <li key={reason}>{reason}</li>

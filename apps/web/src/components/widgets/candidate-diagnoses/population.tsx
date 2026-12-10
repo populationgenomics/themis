@@ -138,7 +138,7 @@ function Group({
         ) : (
           <>
             {unbroken(name)}{" "}
-            <span className="font-mono text-[11.5px] text-ink-muted">
+            <span className="font-mono text-[13.5px] text-ink-muted">
               {group.group}
             </span>
           </>
@@ -207,8 +207,8 @@ export function PopulationTable({
         <tbody>
           {joint === undefined ? (
             <NotHeld
-              name="Joint"
-              why="no joint count stated"
+              name="Total"
+              why="no total count stated"
               columns={hemizygotes ? 5 : 4}
             />
           ) : (
@@ -217,7 +217,7 @@ export function PopulationTable({
                 scope="row"
                 className={`py-[2px] ${GAP} text-left font-normal`}
               >
-                Joint
+                Total
               </th>
               <td className={NUMBER}>{grouped(joint.alleleCount)}</td>
               {/* The source states no joint allele number. */}

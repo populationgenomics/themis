@@ -75,12 +75,14 @@ const DRAWN_BY: Partial<Record<string, string>> = {
   [CASE_OVERVIEW]: "case-overview",
   "themis.widgets.models.Checklist": "checklist",
   "themis.widgets.models.Svcv4Classification": "svcv4-classification",
+  "themis.widgets.models.TranscriptMap": "transcript-map",
 };
 
 /** What each Candidates example of a family draws, with its first diagnosis open, that only the
  *  family's record holds: the external id of a member one of whose samples has a call, or the
  *  label of a phenotype term. The payload states sample ids and term ids alone. */
 const CANDIDATES_FROM_THE_FAMILY: Partial<Record<string, string>> = {
+  "candidate-diagnoses/four-generation-dominant": "FAM-0788-14",
   "candidate-diagnoses/gaps": "FAM-0417-01",
   "candidate-diagnoses/no-evidence": "Global developmental delay",
   "candidate-diagnoses/quad-recessive": "FAM-0522-01",
@@ -172,6 +174,7 @@ describe("the committed examples", () => {
     expect(types).toContain("themis.widgets.models.CaseOverview");
     expect(types).toContain("themis.widgets.models.Checklist");
     expect(types).toContain("themis.widgets.models.Svcv4Classification");
+    expect(types).toContain("themis.widgets.models.TranscriptMap");
   });
 
   test.each(
@@ -318,7 +321,7 @@ describe("the committed examples", () => {
     );
 
     test.each(named(CANDIDATE_DIAGNOSES))(
-      "%s draws, with its first diagnosis opened, what only its family's record holds",
+      "%s draws, with its first diagnosis and its first variant opened, what only its family's record holds",
       async (id, example) => {
         const fromRecord = CANDIDATES_FROM_THE_FAMILY[id];
         if (fromRecord === undefined) {
@@ -339,6 +342,18 @@ describe("the committed examples", () => {
           throw new Error(`${id} draws no diagnosis to open`);
         }
         await React.act(async () => click(container, evidence));
+        // A variant's calls, which name the family's members, open from the chevron on its line.
+        const [facts] = findAll(
+          container,
+          (node) =>
+            node instanceof MiniElement &&
+            (node.getAttribute("data-disclosure") ?? "").startsWith(
+              "Facts about ",
+            ),
+        );
+        if (facts instanceof MiniElement) {
+          await React.act(async () => click(container, facts));
+        }
         expect(container.textContent).toContain(fromRecord);
         await unmount();
       },

@@ -76,6 +76,7 @@ ranked {
     }
     gene_facts {
       gene_symbol: "TST71"
+      hgnc { name: "example protein 71" ensembl_gene_id: "ENSG09999990071" uniprot_ids: "O0TS71" source { name: "GeneDisease.DescribeGene" versions: "HGNC: 2026-07-07" } }
       validity {
         source: "ClinGen Gene Validity"
         disease: "example hearing loss 71"
@@ -94,11 +95,11 @@ ranked {
         inheritance: "Autosomal dominant"
       }
       validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
-      panels { panel: "Example panel 71, of hearing loss" confidence: CONFIDENCE_GREEN inheritance: "BIALLELIC, autosomal or pseudoautosomal" }
-      panels { panel: "Example panel 72, of intellectual disability" confidence: CONFIDENCE_RED inheritance: "Unknown" }
-      panels { panel: "Example panel 73, of early-onset hearing loss" confidence: CONFIDENCE_GREEN inheritance: "BIALLELIC, autosomal or pseudoautosomal" }
-      panels { panel: "Example panel 74, of epilepsy" confidence: CONFIDENCE_AMBER inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
-      panels { panel: "Example panel 75, of autism" confidence: CONFIDENCE_RED inheritance: "Unknown" }
+      panels { panel: "Example panel 71, of hearing loss" confidence: CONFIDENCE_GREEN inheritance: "BIALLELIC, autosomal or pseudoautosomal" panel_id: 916 }
+      panels { panel: "Example panel 72, of intellectual disability" confidence: CONFIDENCE_RED inheritance: "Unknown" panel_id: 917 }
+      panels { panel: "Example panel 73, of early-onset hearing loss" confidence: CONFIDENCE_GREEN inheritance: "BIALLELIC, autosomal or pseudoautosomal" panel_id: 918 }
+      panels { panel: "Example panel 74, of epilepsy" confidence: CONFIDENCE_AMBER inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" panel_id: 919 }
+      panels { panel: "Example panel 75, of autism" confidence: CONFIDENCE_RED inheritance: "Unknown" panel_id: 920 }
       panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
     }
   }
@@ -164,9 +165,10 @@ ranked {
     }
     gene_facts {
       gene_symbol: "TST72"
+      hgnc { name: "example protein 72" ensembl_gene_id: "ENSG09999990072" uniprot_ids: "O0TS72" source { name: "GeneDisease.DescribeGene" versions: "HGNC: 2026-07-07" } }
       validity { source: "GenCC" disease: "example X-linked syndrome 72" ontology_id: "MONDO:9999972" statements { submitter: "Example Submitter A" classification: "Moderate" } inheritance: "X-linked recessive" }
       validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
-      panels { panel: "Example panel 72, of intellectual disability" confidence: CONFIDENCE_GREEN inheritance: "X-LINKED: hemizygous mutation in males, biallelic mutations in females" }
+      panels { panel: "Example panel 72, of intellectual disability" confidence: CONFIDENCE_GREEN inheritance: "X-LINKED: hemizygous mutation in males, biallelic mutations in females" panel_id: 917 }
       panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
     }
   }
@@ -209,6 +211,7 @@ ranked {
     hgnc_id: "HGNC:99973"
     gene_facts {
       gene_symbol: "TST73"
+      hgnc { name: "example protein 73" ensembl_gene_id: "ENSG09999990073" uniprot_ids: "O0TS73" source { name: "GeneDisease.DescribeGene" versions: "HGNC: 2026-07-07" } }
       validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
       panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
     }

@@ -25,7 +25,7 @@ import {
 // made from it, and the clinical record of each member who has one. Every string of the registry
 // is drawn as text.
 
-const ID = "font-mono text-[11.5px] whitespace-nowrap";
+const ID = "font-mono text-[13.5px] whitespace-nowrap";
 
 export function FamilyRecord({
   family,
@@ -38,10 +38,10 @@ export function FamilyRecord({
 }): React.ReactElement {
   const recorded = membersWithRecord(family);
   return (
-    <div data-section="family-record" className="pt-[6px] pb-[4px] text-[13px]">
+    <div data-section="family-record" className="pt-[6px] pb-[4px] text-[15px]">
       {family.description !== "" && (
         <div data-section="description" className="mb-[12px]">
-          <div className="mb-[2px] text-[12px] text-ink-faint">
+          <div className="mb-[2px] text-[14px] text-ink-faint">
             The registry&apos;s description of the family
           </div>
           <p
@@ -55,7 +55,7 @@ export function FamilyRecord({
       {recorded.map((member) => (
         <ClinicalRecord key={member.participantId} member={member} />
       ))}
-      <p className="m-0 mt-[12px] text-[11.5px] leading-[1.5] text-ink-faint">
+      <p className="m-0 mt-[12px] text-[13.5px] leading-[1.5] text-ink-faint">
         Phenotype terms are from the{" "}
         <a
           href="https://human-phenotype-ontology.org"
@@ -100,7 +100,7 @@ function MemberTable({
     <ScrollBox label={`Members of ${family.externalId}`}>
       <table
         data-section="members"
-        className="w-full border-collapse text-[12.5px]"
+        className="w-full border-collapse text-[14.5px]"
       >
         <caption className="sr-only">Members of {family.externalId}</caption>
         <thead>
@@ -223,7 +223,7 @@ function Kinds({
       {kinds.map((kind) => (
         <li
           key={kind}
-          className="rounded-tag bg-surface-inset px-[6px] py-[0.5px] text-[11.5px] whitespace-nowrap text-ink-body"
+          className="rounded-tag bg-surface-inset px-[6px] py-[0.5px] text-[13.5px] whitespace-nowrap text-ink-body"
         >
           {kindWords(kind).short}
         </li>
@@ -241,13 +241,13 @@ function ClinicalRecord({ member }: { member: Member }): React.ReactElement {
       aria-label={`Clinical record of ${member.externalId}`}
       className="mt-[14px] border-t border-line-row pt-[9px]"
     >
-      <h4 className="m-0 mb-[5px] text-[12.5px] font-normal">
+      <h4 className="m-0 mb-[5px] text-[14.5px] font-normal">
         <span className={`${ID} text-ink-primary`}>{member.externalId}</span>
         <span className="pl-[8px] text-ink-muted">
           {memberDescription(member)}
         </span>
       </h4>
-      <dl className="m-0 grid grid-cols-[58px_minmax(0,1fr)] gap-x-[8px] gap-y-[5px] text-[12.5px]">
+      <dl className="m-0 grid grid-cols-[58px_minmax(0,1fr)] gap-x-[8px] gap-y-[5px] text-[14.5px]">
         {member.ageOfOnset !== "" && (
           <>
             <dt className="text-ink-label">Onset</dt>
@@ -308,7 +308,7 @@ function TermList({
           {terms.map((term) => (
             <li
               key={term.termId}
-              className={`inline-flex max-w-full flex-wrap items-baseline gap-x-[5px] rounded-chip border px-[6px] py-[0.5px] text-[12px] leading-[18px] ${
+              className={`inline-flex max-w-full flex-wrap items-baseline gap-x-[5px] rounded-chip border px-[6px] py-[0.5px] text-[14px] leading-[20px] ${
                 found === "present"
                   ? "border-line-soft bg-surface-cream text-ink-body"
                   : "border-dashed border-line-input bg-white text-ink-muted"
@@ -319,16 +319,16 @@ function TermList({
                   {unbroken(term.label)}
                 </span>
               )}
-              <span className="font-mono text-[10.5px] whitespace-nowrap text-ink-faint">
+              <span className="font-mono text-[12.5px] whitespace-nowrap text-ink-faint">
                 {term.termId}
               </span>
               {term.obsolete && (
-                <span className="text-[11px] text-amber-uncertainty-heading">
+                <span className="text-[13px] text-amber-uncertainty-heading">
                   obsolete
                   {term.replacedBy !== null && (
                     <>
                       , now {term.replacedBy.label}{" "}
-                      <span className="font-mono text-[10.5px] whitespace-nowrap">
+                      <span className="font-mono text-[12.5px] whitespace-nowrap">
                         {term.replacedBy.termId}
                       </span>
                     </>

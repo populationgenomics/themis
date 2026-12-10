@@ -187,6 +187,16 @@
   --color-svcv4-vus-band-alt: #ece8e1;
   --color-svcv4-cut: rgba(255, 255, 255, 0.9);
 
+  /* How a fact bears on a candidate diagnosis: for it, partly for it, neither, or against it.
+     strong equals status-done-fg, neutral ink-neutral and against error-text by value; moderate
+     is the scale's own brown. Each reads at ≥ 4.9:1 on white and on the doc pane. moderate and
+     against are close for a red-green colour-blind reader (ΔE ≈ 5), so where the two sit side by
+     side the difference is also said in words. */
+  --color-support-strong: #3f7a4e;
+  --color-support-moderate: #8a5a2e;
+  --color-support-neutral: #6e6a65;
+  --color-support-against: #b23a2e;
+
   /* <mark> highlight fill + 3px bleed. */
   --color-mark: #fce7a1;
 

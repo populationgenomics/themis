@@ -30,8 +30,7 @@ import { callWord } from "./words";
 // The calls of a variant in the family's samples, each named by the member the registry gives the
 // sample to: the genotype as the tables write it, what the tables state of the call in words, the
 // depth, the reads that carry the alternate allele, the allele balance worked out from the two,
-// and the genotype quality. No word is read off the genotype's text, the chromosome or a member's
-// sex: the tables have none for a hemizygous call, and the record states none.
+// and the genotype quality.
 
 /** Why the calls are drawn by their samples' ids alone while the family's record is not at
  *  hand. */
@@ -88,7 +87,7 @@ function MemberCell({
   family: FamilyState;
 }): React.ReactElement {
   const sample = (
-    <span className="font-mono text-[11.5px] text-ink-muted">
+    <span className="font-mono text-[13.5px] text-ink-muted">
       {call.sampleId}
     </span>
   );
@@ -119,7 +118,7 @@ function MemberCell({
 
 // The calls of a large family scroll inside the table's box, under its headings. The box holds
 // about twelve rows, so that the calls of a family of usual size are all in view.
-const SCROLLS = "max-h-[316px]";
+const SCROLLS = "max-h-[365px]";
 const STAYS = `${HEAD} sticky top-0 bg-white`;
 
 /** Whether the tables state that the member carries the allele, as the call's words are drawn: a
@@ -188,7 +187,7 @@ export function CallsTable({
                   <MemberCell call={call} family={family} />
                 </th>
                 <td
-                  className={`py-[2px] ${GAP} align-top font-mono text-[11.5px] whitespace-nowrap`}
+                  className={`py-[2px] ${GAP} align-top font-mono text-[13.5px] whitespace-nowrap`}
                 >
                   {call.genotype === "" ? <Blank /> : call.genotype}
                 </td>
@@ -223,7 +222,7 @@ export function CallsTable({
       </ScrollBox>
       <GapLine reason={gapReason(evidence.gaps, Block.CALLS)} />
       {family.status !== "ready" && (
-        <p className={`m-0 mt-[3px] text-[12px] ${STATEMENT}`}>
+        <p className={`m-0 mt-[3px] text-[14px] ${STATEMENT}`}>
           {familyUnread(family)}
         </p>
       )}

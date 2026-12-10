@@ -12,6 +12,8 @@ Running it, the example format and the browser commands are in `docs/runbooks/wi
 
 - An example holds invented content only, never a real case's or session's: the repository mirrors publicly.
 - For an SVCv4 example, compute the numbers with `themis.svcv4.widget.build`; never write totals by hand.
+- The transcript-map examples are written by `python -m themis.services.sandbox_worker.tests.transcript_map_examples`:
+  change an example there and rerun it; never type a coordinate.
 - Select by the pages' handles, never by generated ids or guessed sleeps: click `[data-example="<widget>/<name>"]` or
   `[data-open-all="<widget>"]`, then `wait '[data-widget="<widget>"]'`; shoot a part with
   `--selector '[data-section="<part>"]'`.

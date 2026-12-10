@@ -22,6 +22,7 @@
         "@opentelemetry/resources": "2.11.0",
         "@opentelemetry/sdk-trace-base": "2.11.0",
         "@opentelemetry/sdk-trace-node": "2.11.0",
+        "@populationgenomics/gene-glyph": "1.2.0",
         "@tanstack/react-query": "^5.104.5",
         "@tanstack/react-virtual": "3.14.26",
         "buffer": "6.0.3",
@@ -358,6 +359,8 @@
     "@opentelemetry/semantic-conventions": ["@opentelemetry/semantic-conventions@1.43.0", "", {}, "sha512-eSYWTm620tTk45EKSedaUL8MFYI8hW164hIXsgIHyxu3VobUB3fFCu5t0hQby6OoWRPsG1KkKUG2M5UadiLiVg=="],
 
     "@pkgjs/parseargs": ["@pkgjs/parseargs@0.11.0", "", {}, "sha512-+1VkjdD0QBLPodGrJUeqarH8VAIvQODIbwh9XpP5Syisf7YoQgsJKPNFoqqLQlu+VQ/tVSshMR6loPMn8U+dPg=="],
+
+    "@populationgenomics/gene-glyph": ["@populationgenomics/gene-glyph@1.2.0", "", { "peerDependencies": { "react": ">=18.0.0 <20.0.0", "react-dom": ">=18.0.0 <20.0.0" } }, "sha512-rAjVdzrQQjHVqXQIiqIFuCxSAeA0rqrEYQrrV91NMT0ntVwZGBXwrM2/62dY4SpEPpx/ZzbE80jHyJqD4nBOjQ=="],
 
     "@protobufjs/aspromise": ["@protobufjs/aspromise@1.1.2", "", {}, "sha512-j+gKExEuLmKwvz3OgROXtrJ2UG2x8Ch2YZUxahh+s1F2HZ+wAceUNLkvy6zKCPVRkU++ZWQrdxsUeQXmcg4uoQ=="],
 

@@ -130,6 +130,7 @@ ranked {
     }
     gene_facts {
       gene_symbol: "TST2"
+      hgnc { name: "example protein 2" ensembl_gene_id: "ENSG09999990002" uniprot_ids: "O0TS02" source { name: "GeneDisease.DescribeGene" versions: "HGNC: 2026-07-07" } }
       validity { source: "ClinGen Gene Validity" disease: "example neurodevelopmental disorder" ontology_id: "MONDO:9999901" statements { classification: "Definitive" } inheritance: "AR" }
       validity { source: "GenCC" disease: "example neurodevelopmental disorder" ontology_id: "MONDO:9999901" statements { submitter: "Example Submitter A" classification: "Strong" } inheritance: "Autosomal recessive" }
       validity { source: "GenCC" disease: "example epilepsy, X-linked" ontology_id: "MONDO:9999903" statements { submitter: "Example Submitter A" classification: "Limited" } inheritance: "XL" }
@@ -215,6 +216,7 @@ ranked {
     }
     gene_facts {
       gene_symbol: "TST3"
+      hgnc { name: "example protein 3" ensembl_gene_id: "ENSG09999990003" uniprot_ids: "O0TS03" source { name: "GeneDisease.DescribeGene" versions: "HGNC: 2026-07-07" } }
       validity { source: "ClinGen Gene Validity" disease: "example epilepsy, dominant" ontology_id: "MONDO:9999902" statements { classification: "Limited" } inheritance: "AD" }
       validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
       panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }

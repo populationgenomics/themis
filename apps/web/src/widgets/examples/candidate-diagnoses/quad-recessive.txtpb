@@ -104,14 +104,15 @@ ranked {
     explained_term_ids: "HP:0001324"
     gene_facts {
       gene_symbol: "TST41"
+      hgnc { name: "example protein 41" ensembl_gene_id: "ENSG09999990041" uniprot_ids: "O0TS41" source { name: "GeneDisease.DescribeGene" versions: "HGNC: 2026-07-07" } }
       validity { source: "ClinGen Gene Validity" disease: "example neurodegenerative disorder" ontology_id: "MONDO:9999901" statements { classification: "Definitive" } inheritance: "AR" }
       validity { source: "GenCC" disease: "example neurodegenerative disorder 1" ontology_id: "MONDO:9999902" statements { submitter: "Example Submitter A" classification: "Definitive" } inheritance: "Autosomal recessive" }
       validity { source: "GenCC" disease: "example neurodegenerative disorder, infantile" ontology_id: "MONDO:9999903" statements { submitter: "Example Submitter A" classification: "Definitive" } inheritance: "Autosomal recessive" }
       validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
-      panels { panel: "Example panel 1, of ataxia" confidence: CONFIDENCE_GREEN inheritance: "BIALLELIC, autosomal or pseudoautosomal" }
-      panels { panel: "Example panel 2, of early-onset parkinsonism" confidence: CONFIDENCE_GREEN inheritance: "BIALLELIC, autosomal or pseudoautosomal" }
-      panels { panel: "Example panel 3, of visual impairment" confidence: CONFIDENCE_AMBER inheritance: "BIALLELIC, autosomal or pseudoautosomal" }
-      panels { panel: "Example panel 4, of regression" confidence: CONFIDENCE_GREEN inheritance: "BIALLELIC, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 1, of ataxia" confidence: CONFIDENCE_GREEN inheritance: "BIALLELIC, autosomal or pseudoautosomal" panel_id: 905 }
+      panels { panel: "Example panel 2, of early-onset parkinsonism" confidence: CONFIDENCE_GREEN inheritance: "BIALLELIC, autosomal or pseudoautosomal" panel_id: 906 }
+      panels { panel: "Example panel 3, of visual impairment" confidence: CONFIDENCE_AMBER inheritance: "BIALLELIC, autosomal or pseudoautosomal" panel_id: 907 }
+      panels { panel: "Example panel 4, of regression" confidence: CONFIDENCE_GREEN inheritance: "BIALLELIC, autosomal or pseudoautosomal" panel_id: 908 }
       panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
     }
   }
@@ -239,11 +240,12 @@ ranked {
     explained_term_ids: "HP:0001260"
     gene_facts {
       gene_symbol: "TST42"
+      hgnc { name: "example protein 42" ensembl_gene_id: "ENSG09999990042" uniprot_ids: "O0TS42" source { name: "GeneDisease.DescribeGene" versions: "HGNC: 2026-07-07" } }
       validity { source: "ClinGen Gene Validity" disease: "example neurodegenerative disorder 2" ontology_id: "MONDO:9999904" statements { classification: "Definitive" } inheritance: "AR" }
       validity { source: "GenCC" disease: "example neurodegenerative disorder 2" ontology_id: "MONDO:9999904" statements { submitter: "Example Submitter A" classification: "Definitive" } inheritance: "Autosomal recessive" }
       validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
-      panels { panel: "Example panel 4, of regression" confidence: CONFIDENCE_GREEN inheritance: "BIALLELIC, autosomal or pseudoautosomal" }
-      panels { panel: "Example panel 5, of genetic epilepsy" confidence: CONFIDENCE_GREEN inheritance: "BIALLELIC, autosomal or pseudoautosomal" }
+      panels { panel: "Example panel 4, of regression" confidence: CONFIDENCE_GREEN inheritance: "BIALLELIC, autosomal or pseudoautosomal" panel_id: 908 }
+      panels { panel: "Example panel 5, of genetic epilepsy" confidence: CONFIDENCE_GREEN inheritance: "BIALLELIC, autosomal or pseudoautosomal" panel_id: 909 }
       panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
     }
   }
@@ -308,9 +310,10 @@ ranked {
     explained_term_ids: "HP:0000505"
     gene_facts {
       gene_symbol: "TST43"
+      hgnc { name: "example protein 43" ensembl_gene_id: "ENSG09999990043" uniprot_ids: "O0TS43" source { name: "GeneDisease.DescribeGene" versions: "HGNC: 2026-07-07" } }
       validity { source: "ClinGen Gene Validity" disease: "example ataxia syndrome" ontology_id: "MONDO:9999905" statements { classification: "Definitive" } inheritance: "AD" }
       validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
-      panels { panel: "Example panel 1, of ataxia" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" }
+      panels { panel: "Example panel 1, of ataxia" confidence: CONFIDENCE_GREEN inheritance: "MONOALLELIC, autosomal or pseudoautosomal, imprinted status unknown" panel_id: 905 }
       panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
     }
   }

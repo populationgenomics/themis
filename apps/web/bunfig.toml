@@ -1,6 +1,10 @@
 # Supply-chain age gate: refuse dependency versions published less than 7 days ago,
 # so a compromised fresh release is filtered before it can be installed (the repo-wide
-# policy). Applies to direct and transitive deps; carve out trusted packages via
-# minimumReleaseAgeExcludes if ever needed.
+# policy). Applies to direct and transitive deps.
 [install]
 minimumReleaseAge = 604800  # 7 days, in seconds
+# Exempt by name: gene-glyph is published by its release workflow on its protected
+# main branch, through npm trusted publishing with a provenance attestation
+# (docs/design/transcript-map-widget.md). Keep it exact-pinned in package.json: a range would
+# take a fresh release on install with no gate at all.
+minimumReleaseAgeExcludes = ["@populationgenomics/gene-glyph"]

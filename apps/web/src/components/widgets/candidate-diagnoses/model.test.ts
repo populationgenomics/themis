@@ -52,7 +52,6 @@ import {
   cutParts,
   disomyWords,
   evidenceHoldings,
-  firstLine,
   frequencyText,
   fullAllele,
   gapReason,
@@ -67,6 +66,7 @@ import {
   plural,
   populationLines,
   structuralSpan,
+  variantFormats,
   variantName,
   withoutAccession,
 } from "./model";
@@ -106,9 +106,9 @@ const VOCABULARIES: Vocabulary[] = [
     schema: CandidateDiagnoses_Variant_ZygositySchema,
     wordOf: zygosityWord,
     words: [
-      [Zygosity.HETEROZYGOUS, "heterozygous"],
-      [Zygosity.HOMOZYGOUS, "homozygous"],
-      [Zygosity.HEMIZYGOUS, "hemizygous"],
+      [Zygosity.HETEROZYGOUS, "het"],
+      [Zygosity.HOMOZYGOUS, "hom"],
+      [Zygosity.HEMIZYGOUS, "hemi"],
       [Zygosity.UNKNOWN, "zygosity unknown"],
       [Zygosity.HOMOPLASMIC, "homoplasmic"],
       [Zygosity.HETEROPLASMIC, "heteroplasmic"],
@@ -119,7 +119,7 @@ const VOCABULARIES: Vocabulary[] = [
     schema: CandidateDiagnoses_MemberCall_ZygositySchema,
     wordOf: callZygosityWord,
     words: [
-      [CallZygosity.HOM_REF, "does not carry it"],
+      [CallZygosity.HOM_REF, "hom ref"],
       [CallZygosity.HET, "heterozygous"],
       [CallZygosity.HOM_ALT, "this allele only"],
     ],
@@ -175,7 +175,7 @@ const VOCABULARIES: Vocabulary[] = [
       [Predictor.ALPHAMISSENSE, "AlphaMissense"],
       [Predictor.ALPHAMISSENSE_ISOFORM, "AlphaMissense (isoform prediction)"],
       [Predictor.ALPHAMISSENSE_MAX, "AlphaMissense (max over transcripts)"],
-      [Predictor.SPLICEAI_MAX, "SpliceAI (max)"],
+      [Predictor.SPLICEAI_MAX, "SpliceAI (max Δ)"],
     ],
   },
   {
@@ -268,6 +268,7 @@ describe("a block of facts", () => {
     [Block.CLINVAR, "ClinVar"],
     [Block.VALIDITY, "Gene-disease validity"],
     [Block.PANELS, "PanelApp Australia panels"],
+    [Block.TRANSCRIPT_MAP, "Gene view"],
   ])("of member %d is named %s", (block, name) => {
     expect(blockWords(block).name).toBe(name);
   });
@@ -680,7 +681,7 @@ describe("a population block", () => {
         }),
       ),
     ).toEqual([
-      "Joint: 5 alleles, frequency 4.1e-6, 1 homozygote",
+      "Total: 5 alleles, frequency 4.1e-6, 1 homozygote",
       "Exomes: 3 of 1,210,000 alleles, 1 homozygote, 2 hemizygotes",
       "Genomes: 2 of 152,000 alleles",
     ]);
@@ -690,7 +691,7 @@ describe("a population block", () => {
     expect(
       populationLines(population({ exomes: { alleleCount: BigInt(3) } })),
     ).toEqual([
-      "Joint: the source states no joint count",
+      "Total: the source states no total count",
       "Exomes: 3 alleles",
       "Genomes: the callset does not hold the allele",
     ]);
@@ -801,7 +802,7 @@ describe("a call's words", () => {
   test.each([
     [{ zygosity: CallZygosity.HET, carries: true }, "heterozygous"],
     [{ zygosity: CallZygosity.HOM_ALT, carries: true }, "this allele only"],
-    [{ zygosity: CallZygosity.HOM_REF, carries: false }, "does not carry it"],
+    [{ zygosity: CallZygosity.HOM_REF, carries: false }, "hom ref"],
   ])(
     "are those of the zygosity that the call states: %o reads as %s",
     (call, words) => {
@@ -906,8 +907,40 @@ describe("a gene's curations", () => {
   });
 });
 
+describe("the region a variant is copied as", () => {
+  test.each([
+    ["<DEL>", 1_000_000, 1_000_400, "chr8:1000001-1000400"],
+    ["<DUP>", 1_000_000, 1_000_400, "chr8:1000001-1000400"],
+    ["<UPD>", 1, 145_138_636, "chr8:1-145138636"],
+  ] as const)("of a %s at %d to %d is %s", (alt, pos, end, region) => {
+    const variant = create(CandidateDiagnoses_VariantSchema, {
+      chrom: "chr8",
+      pos,
+      ref: "N",
+      alt,
+      end,
+    });
+    expect(
+      variantFormats(variant).find((format) => format.label === "region")?.text,
+    ).toBe(region);
+  });
+
+  test("is not offered for a variant written in bases", () => {
+    const variant = create(CandidateDiagnoses_VariantSchema, {
+      chrom: "chr8",
+      pos: 1_000_000,
+      ref: "G",
+      alt: "A",
+    });
+    expect(variantFormats(variant).map((format) => format.label)).toEqual([
+      "HGVS c.",
+      "chrom-pos-ref-alt",
+    ]);
+  });
+});
+
 describe("the link to a variant's page", () => {
-  test("in gnomAD names the variant by its row, without the chromosome's prefix", () => {
+  test("in gnomAD names the variant by its row, without the chromosome's prefix, in gnomAD v4", () => {
     const variant = create(CandidateDiagnoses_VariantSchema, {
       chrom: "chr6",
       pos: 60_000_060,
@@ -915,8 +948,18 @@ describe("the link to a variant's page", () => {
       alt: "A",
     });
     expect(gnomadUrl(variant)).toBe(
-      "https://gnomad.broadinstitute.org/variant/6-60000060-AC-A",
+      "https://gnomad.broadinstitute.org/variant/6-60000060-AC-A?dataset=gnomad_r4",
     );
+  });
+
+  test("in gnomAD is absent for a variant on chrM, which gnomAD v4 does not hold", () => {
+    const variant = create(CandidateDiagnoses_VariantSchema, {
+      chrom: "chrM",
+      pos: 3_243,
+      ref: "A",
+      alt: "G",
+    });
+    expect(gnomadUrl(variant)).toBeUndefined();
   });
 
   test("in gnomAD is absent for a symbolic allele", () => {
@@ -947,13 +990,6 @@ describe("the link to a variant's page", () => {
       clinvarUrl(create(CandidateDiagnoses_ClinVarSchema, { noRecord: true })),
     ).toBeUndefined();
   });
-});
-
-test("the first line of a text ends at its first line break", () => {
-  expect(firstLine("  It arose de novo.\nIt lies in the pore.")).toBe(
-    "It arose de novo.",
-  );
-  expect(firstLine("One paragraph alone.")).toBe("One paragraph alone.");
 });
 
 describe("what a variant's full evidence holds", () => {

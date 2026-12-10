@@ -6,6 +6,7 @@ import type {
 } from "@/models/widgets";
 import { addressName, type GuardAddress } from "@/widgets/guard-operation";
 import type { FamilyState } from "../family/family";
+import type { WidgetProps } from "../registry";
 import type { GuardState } from "../use-judgements";
 
 // What every level of the Candidates widget draws under: the family of the document's Analysis as
@@ -19,6 +20,8 @@ export interface Scope {
    *  offered. On a revision that is only read, each shows its state and no control. */
   offered: boolean;
   onCitation: (citation: Citation) => void;
+  /** What this widget was drawn with beside its payload, which a widget drawn inside it is given. */
+  host: Omit<WidgetProps<unknown>, "payload">;
 }
 
 /** Where an entry's verdict or note sits in the payload. */

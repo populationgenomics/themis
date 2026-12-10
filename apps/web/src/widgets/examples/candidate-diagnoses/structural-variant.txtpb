@@ -39,9 +39,11 @@ ranked {
     }
     gene_facts {
       gene_symbol: "TST1"
+      hgnc { name: "example skeletal growth factor 1" source { name: "GeneDisease.DescribeGene" versions: "HGNC: 2026-07-07" } }
       validity { source: "ClinGen Gene Validity" disease: "example skeletal dysplasia" ontology_id: "MONDO:9999901" statements { classification: "Moderate" } inheritance: "AR" }
       validity_source { name: "GeneDisease.DescribeGene" versions: "ClinGen Gene Validity: 2026-10-01" versions: "GenCC: 2026-09-18" }
       panels_source { name: "panelapp_australia.entries" versions: "PanelApp Australia: crawled 2026-11-02T03:10:00Z" }
+      gaps { block: BLOCK_TRANSCRIPT_MAP reason: "No map is drawn: the diagnosis holds no sequence variant, and no source of this block covers a structural variant." }
     }
   }
   phenotype_fit {

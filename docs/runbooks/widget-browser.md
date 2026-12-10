@@ -130,8 +130,8 @@ The commands take [Playwright selectors](https://playwright.dev/docs/other-locat
 - a part of the Case widget: `[data-section="…"]`, among them `summary`, `terms`, `pedigree`, `data` and, once its row
   is opened, `family-record`; a member in the pedigree: `[data-member="<participant id>"]`;
 - an entry of the Candidates widget: `[data-entry="<rank>"]`. Its other parts are `[data-section="…"]` again: `outcome`
-  and `set-aside` on the widget, `rationale` in an opened entry, `evidence` in an opened diagnosis and `all-evidence` in
-  an opened variant;
+  and `set-aside` on the widget, `rationale` in an opened entry, `evidence` in an opened diagnosis, `gene-view` inside
+  it where the gene's facts hold a map, and `all-evidence` in an opened variant;
 - the reads view: `[data-control="show-reads"]` is the button on a variant, and `[data-section="reads"]` the view it
   opens.
 

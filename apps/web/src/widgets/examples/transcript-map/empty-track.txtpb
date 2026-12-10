@@ -1,0 +1,97 @@
+# proto-file: themis/widgets/models/transcript_map.proto
+# proto-message: themis.widgets.models.TranscriptMap
+#
+# A minus-strand transcript whose first exon lies wholly in the 5' UTR, with an empty track: a lane
+# stating that its label names nothing on this transcript.
+
+transcript {
+  accession: "NM_900002.1"
+  gene_symbol: "TSTREV"
+  protein: "NP_900002.1"
+  genome_build: "GRCh38"
+  chromosome_accession: "NC_000099.1"
+  strand: -1
+  coding_length: 183
+  exons {
+    start: 1
+    end: 50
+    genomic {
+      start: 2901
+      end: 2950
+    }
+    runs {
+      start: 1
+      genomic_start: 2901
+      length: 50
+    }
+  }
+  exons {
+    start: 51
+    end: 150
+    genomic {
+      start: 2601
+      end: 2700
+    }
+    runs {
+      start: 51
+      genomic_start: 2601
+      length: 100
+    }
+  }
+  exons {
+    start: 151
+    end: 270
+    genomic {
+      start: 2301
+      end: 2420
+    }
+    runs {
+      start: 151
+      genomic_start: 2301
+      length: 120
+    }
+  }
+  cds_start: 61
+}
+tracks {
+  label: "This case"
+  variants {
+    items {
+      label: "p.(Leu2PhefsTer4)"
+      genomic {
+        start: 2685
+        end: 2685
+      }
+      consequence: MOLECULAR_CONSEQUENCE_FRAMESHIFT_VARIANT
+    }
+    spec {
+      method: "The proband\'s exome, filtered to rare variants that change the protein"
+    }
+  }
+}
+tracks {
+  label: "Pathogenic in a database"
+  variants {
+    spec {
+      method: "ClinVar records classified pathogenic or likely pathogenic, from the ClinVar RPCs"
+    }
+  }
+}
+provenance {
+  source: "hgvs-weaver-data RefSeq store"
+  dataset_versions: "RefSeq SYN_1-historical+SYN_2"
+  dataset_versions: "store"
+  dataset_versions: "genome"
+  dataset_versions: "hgvs-weaver 2.1.0"
+  dataset_versions: "hgvs-weaver-data 0.1.4"
+  query: "NM_900002.1"
+}
+provenance {
+  source: "Ensembl VEP REST"
+  dataset_versions: "VEP 999"
+  dataset_versions: "GRCh38"
+  query: "POST https://rest.ensembl.org/vep/human/hgvs?refseq=1&transcript_version=1: 1 alleles on NM_900002.1"
+  retrieved_at {
+    seconds: 1767225600
+  }
+}

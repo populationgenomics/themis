@@ -19,12 +19,15 @@ import {
 } from "@/components/ui/tooltip";
 import {
   CandidateDiagnoses_Variant_Origin as Origin,
+  CandidateDiagnoses_PredictorScore_Predictor as Predictor,
+  type CandidateDiagnoses_PredictorScore as PredictorScore,
   type CandidateDiagnoses_Rating as Rating,
   type CandidateDiagnoses_Source as Source,
   CandidateDiagnoses_Strength as Strength,
   type CandidateDiagnoses_Variant as Variant,
 } from "@/models/widgets";
 import { isCut, PROSE, SCROLL_BOX, unbroken } from "../case-analysis-layout";
+import { SourceEntries } from "../source-entries";
 import {
   NAMED_TRANSCRIPT_HELP,
   ORIGIN_AXIS_HELP,
@@ -41,23 +44,40 @@ import {
   hgvsName,
   hgvsText,
   isSymbolic,
+  type Support,
+  scoreSupport,
+  spliceaiUrl,
   structuralSpan,
 } from "./model";
-import { originWord, strengthWord } from "./words";
+import {
+  originWord,
+  predictorWord,
+  SPLICEAI,
+  SPLICEAI_SCORE,
+  strengthWord,
+} from "./words";
 
 // The small parts every level of the Candidates widget draws with: a label with help, a rating's
-// meter, a quiet tag, the dash of a fact the record lacks, a source in small print, and a variant
-// by its name or as the row of a call file.
+// meter, a quiet tag, the dash of a fact the record lacks, a source in small print or in the help
+// on a heading, and a variant by its name or as the row of a call file.
 
 /** A text of the widget's own where the record gives no value to draw. */
 export const STATEMENT = "text-ink-muted";
+
+/** The colour of a fact's text by how it bears on the diagnosis. */
+export const SUPPORT_TONE: Record<Support, string> = {
+  strong: "text-support-strong",
+  moderate: "text-support-moderate",
+  neutral: "text-support-neutral",
+  against: "text-support-against",
+};
 
 /** What a part that takes focus draws around itself while the keyboard is on it. */
 export const FOCUS =
   "rounded-[3px] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-agent-fg";
 
 /** A sequence-like string: an HGVS expression, a coordinate, an allele, an id. */
-export const SEQUENCE = "font-mono text-[12.5px]";
+export const SEQUENCE = "font-mono text-[14.5px]";
 
 /** What a text with help belongs to, found from the text: the passage, the line or the row whose
  *  other parts a reader needs beside the help. */
@@ -233,13 +253,15 @@ function boxOf(element: Element): Anchor {
 
 /** A text with help on hover and on keyboard focus. The text is a tab stop, so that the keyboard
  *  opens the help, and is marked as holding more by a dotted line under it. The help opens at the
- *  text, clear of the whole of what the text belongs to (`useHelpPanel`). */
+ *  text, clear of the whole of what the text belongs to (`useHelpPanel`). With `href` the text is
+ *  also a link, to a page of another site that opens in a new tab. */
 export function Help({
   help,
   children,
   className = "",
   plain = false,
   of,
+  href,
 }: {
   help: ReactNode;
   children: ReactNode;
@@ -248,6 +270,7 @@ export function Help({
   plain?: boolean;
   /** What the text belongs to. Without one the help opens under the text itself. */
   of?: HelpOf;
+  href?: string;
 }): React.ReactElement {
   const textId = `${useId()}-text`;
   const { handlers, panel } = useHelpPanel((text) => {
@@ -261,17 +284,32 @@ export function Help({
       bottom: Math.max(own.bottom, around.bottom),
     };
   });
+  const look = `${plain ? "" : "underline decoration-line-input decoration-dotted underline-offset-[3px]"} ${FOCUS} ${className}`;
   return (
     <>
-      <span
-        // biome-ignore lint/a11y/noNoninteractiveTabindex: the text takes focus so that the keyboard opens its help
-        tabIndex={0}
-        aria-describedby={textId}
-        className={`cursor-help ${plain ? "" : "underline decoration-line-input decoration-dotted underline-offset-[3px]"} ${FOCUS} ${className}`}
-        {...handlers}
-      >
-        {children}
-      </span>
+      {href === undefined ? (
+        <span
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: the text takes focus so that the keyboard opens its help
+          tabIndex={0}
+          aria-describedby={textId}
+          className={`cursor-help ${look}`}
+          {...handlers}
+        >
+          {children}
+        </span>
+      ) : (
+        <a
+          href={href}
+          target="_blank"
+          rel="noreferrer"
+          aria-describedby={textId}
+          className={`cursor-pointer ${look}`}
+          {...handlers}
+        >
+          {children}
+          <span className="sr-only"> (opens in a new tab)</span>
+        </a>
+      )}
       {/* The help as the text's description, for a screen reader, which opens no panel. */}
       <span id={textId} hidden data-tooltip-text="">
         {help}
@@ -288,10 +326,13 @@ export function Help({
 export function OriginWord({
   origin,
   of,
+  headed = false,
 }: {
   origin: Origin;
   /** What the word belongs to, which its help opens under. */
   of?: HelpOf;
+  /** The word stands beside a label that names the origin, so an unknown one reads "unknown". */
+  headed?: boolean;
 }): React.ReactElement {
   if (origin === Origin.UNSPECIFIED) {
     throw new Error(
@@ -317,7 +358,7 @@ export function OriginWord({
         </>
       }
     >
-      {originWord(origin)}
+      {headed && origin === Origin.UNKNOWN ? "unknown" : originWord(origin)}
     </Help>
   );
 }
@@ -325,29 +366,52 @@ export function OriginWord({
 /** A quiet tag: a fact from a source, in the text face. `TAG` holds its text on one line;
  *  `TAG_BOX` alone is for a text that may have to break inside its tag. */
 export const TAG_BOX =
-  "inline-block rounded-tag bg-surface-inset px-[5px] text-[12px] leading-[1.5] text-ink-label";
+  "inline-block rounded-tag bg-surface-inset px-[5px] text-[14px] leading-[1.5] text-ink-label";
 export const TAG = `${TAG_BOX} whitespace-nowrap`;
-/** A tag that stands out among the tags beside it by a line around it, at the size of `TAG_BOX`. */
-export const TAG_OUTLINED =
-  "inline-block rounded-tag bg-white px-[5px] text-[12px] leading-[1.5] text-ink-primary ring-1 ring-line-input ring-inset";
 
 /** The place of a fact the record lacks: a quiet dash that says what is missing and why, on hover
  *  and focus and to a screen reader. */
-export function Absent({ reason }: { reason: string }): React.ReactElement {
+export function Absent({
+  reason,
+  href,
+}: {
+  reason: string;
+  /** A source's page to look the value up on, which the dash links to in a new tab. */
+  href?: string;
+}): React.ReactElement {
   const { handlers, panel } = useHelpPanel(boxOf);
+  const dash = (
+    <>
+      <span aria-hidden>—</span>
+      <span className="sr-only">{reason}</span>
+    </>
+  );
   return (
     // The reason is the dash's own text for a screen reader, so the panel repeats it for none.
     <>
-      <span
-        // biome-ignore lint/a11y/noNoninteractiveTabindex: the dash takes focus so that the keyboard opens the reason
-        tabIndex={0}
-        data-absent
-        className={`inline-block min-w-[24px] cursor-help text-ink-ghost ${FOCUS}`}
-        {...handlers}
-      >
-        <span aria-hidden>—</span>
-        <span className="sr-only">{reason}</span>
-      </span>
+      {href === undefined ? (
+        <span
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: the dash takes focus so that the keyboard opens the reason
+          tabIndex={0}
+          data-absent
+          className={`inline-block min-w-[24px] cursor-help text-ink-ghost ${FOCUS}`}
+          {...handlers}
+        >
+          {dash}
+        </span>
+      ) : (
+        <a
+          href={href}
+          target="_blank"
+          rel="noreferrer"
+          data-absent
+          className={`inline-block min-w-[24px] ${LINK_OUT} ${FOCUS}`}
+          {...handlers}
+        >
+          {dash}
+          <span className="sr-only"> (opens in a new tab)</span>
+        </a>
+      )}
       {panel(reason)}
     </>
   );
@@ -384,7 +448,7 @@ export function GapLine({
 }): React.ReactElement | null {
   if (reason === undefined) return null;
   return (
-    <span className={`block text-[12px] leading-[1.5] ${STATEMENT}`}>
+    <span className={`block text-[14px] leading-[1.5] ${STATEMENT}`}>
       {unbroken(reason)}
     </span>
   );
@@ -421,21 +485,31 @@ export function breakable(term: string): ReactNode {
   ));
 }
 
+/** A consequence term as a reader says it: without the `_variant` that ends most terms, and with a
+ *  space for each underscore, so `splice_region_variant` reads `splice region` and `stop_gained`
+ *  reads `stop gained`. */
+function shortConsequence(term: string): string {
+  return term.replace(/_variant$/, "").replaceAll("_", " ");
+}
+
 /** The consequence terms of an annotation, every one in the record's order, which is the order of
  *  the family's tables: the most severe term first. A list that showed one term would hide that the
  *  annotator states others of the same variant on the same transcript. A line breaks between two
- *  terms before it breaks inside one. */
+ *  terms before it breaks inside one. `shortened` draws each term in its short form, as a variant's
+ *  line and card do; the full evidence draws each as the tables write it. */
 export function Consequences({
   terms,
+  shortened = false,
 }: {
   terms: readonly string[];
+  shortened?: boolean;
 }): ReactNode {
   return terms.map((term, index) => (
     // biome-ignore lint/suspicious/noArrayIndexKey: the terms are drawn in the record's order
     <Fragment key={index}>
       {index > 0 && " "}
       <span className="inline-block max-w-full">
-        {breakable(term)}
+        {shortened ? shortConsequence(term) : breakable(term)}
         {index < terms.length - 1 && ","}
       </span>
     </Fragment>
@@ -444,65 +518,22 @@ export function Consequences({
 
 /** The rows of a list of named values: in two columns where the widget is wide enough. */
 export const ROWS =
-  "m-0 grid grid-cols-1 gap-y-[2px] text-[12.5px] leading-[1.55] @[520px]:grid-cols-[96px_minmax(0,1fr)] @[520px]:gap-x-[10px]";
+  "m-0 grid grid-cols-1 gap-y-[2px] text-[14.5px] leading-[1.55] @[520px]:grid-cols-[96px_minmax(0,1fr)] @[520px]:gap-x-[10px]";
 export const TERM = "text-ink-label";
 export const VALUE = "m-0 min-w-0";
 
 /** A table inside an opened panel, its headings, the gap after a column and a cell of numbers. A
  *  table is as wide as its columns need, so that a row's numbers stay near what they are of, and
  *  its columns stand closer in a narrow widget, where they would otherwise not all fit. */
-export const TABLE = "border-collapse text-[12.5px] leading-[1.5]";
+export const TABLE = "border-collapse text-[14.5px] leading-[1.5]";
 /** The gap after a column, on a cell that is not its row's last. */
 export const GAP =
   "[&:not(:last-child)]:pr-[12px] @[560px]:[&:not(:last-child)]:pr-[22px]";
-export const HEAD = `border-b border-line-row py-[2px] ${GAP} text-left align-bottom text-[11.5px] font-medium text-ink-label`;
+export const HEAD = `border-b border-line-row py-[2px] ${GAP} text-left align-bottom text-[13.5px] font-medium text-ink-label`;
 export const NUMBER = `py-[2px] ${GAP} text-right align-top tabular-nums`;
 
-/** A source's name and the versions of the datasets behind its answer, as the entries of a line:
- *  each version a box of its own with the comma that ends it, so that a line too narrow for all
- *  of them breaks after an entry before it breaks inside one. The name stands in the first
- *  version's box, so that no line holds the name alone. An entry wider than its line breaks
- *  between its words, and no line ends inside a word of one (`unbroken`). */
-export function SourceEntries({
-  name,
-  joint,
-  versions,
-}: {
-  /** The source's name as the line draws it. */
-  name: ReactNode;
-  /** What stands between the name and the first version. */
-  joint: string;
-  versions: readonly string[];
-}): ReactNode {
-  const [first, ...rest] = versions;
-  return (
-    <>
-      <span data-source-entry className="inline-block max-w-full">
-        {name}
-        {first !== undefined && (
-          <>
-            {joint}
-            {unbroken(first)}
-          </>
-        )}
-        {rest.length > 0 && ","}
-      </span>
-      {rest.map((version, index) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: the versions are the line in its order
-        <Fragment key={index}>
-          {" "}
-          <span data-source-entry className="inline-block max-w-full">
-            {unbroken(version)}
-            {index < rest.length - 1 && ","}
-          </span>
-        </Fragment>
-      ))}
-    </>
-  );
-}
-
-/** Where a block of facts came from, in small print: the rpc or the table that answered, and the
- *  versions of the datasets behind the answer. */
+/** Where a block of facts came from, in small print: the rpc or the tables that answered, and the
+ *  datasets behind the answer, each with its version or its file. */
 export function SourceLine({
   source,
 }: {
@@ -510,12 +541,12 @@ export function SourceLine({
 }): React.ReactElement | null {
   if (source === undefined) return null;
   return (
-    <p className="m-0 mt-[3px] text-[11.5px] leading-[1.5] text-ink-faint wrap-anywhere">
+    <p className="m-0 mt-[3px] text-[13.5px] leading-[1.5] text-ink-faint wrap-anywhere">
       <SourceEntries
         name={
           <>
             Source{" "}
-            <span className="font-mono text-[11px]">
+            <span className="font-mono text-[13px]">
               {unbroken(source.name)}
             </span>
           </>
@@ -524,6 +555,42 @@ export function SourceLine({
         versions={source.versions}
       />
     </p>
+  );
+}
+
+/** A source of a block of facts as the help on the block's heading names it: the rpc or the tables
+ *  that answered, and the datasets behind the answer, each with its version or its file. */
+export interface NamedSource {
+  name: string;
+  versions: readonly string[];
+}
+
+/** The sources of a block of facts, a line each, as the help on the block's heading holds them. */
+export function SourceWords({
+  sources,
+}: {
+  sources: readonly NamedSource[];
+}): React.ReactElement {
+  return (
+    <>
+      {sources.map((source, index) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: the sources are drawn in the record's order
+        <span key={index} data-source className="block wrap-anywhere">
+          <SourceEntries
+            name={
+              <>
+                Source{" "}
+                <span className="font-mono text-[12px]">
+                  {unbroken(source.name)}
+                </span>
+              </>
+            }
+            joint=": "
+            versions={source.versions}
+          />
+        </span>
+      ))}
+    </>
   );
 }
 
@@ -593,7 +660,7 @@ function RatingHelpText({ help }: { help: RatingHelp }): React.ReactElement {
 /** A rating's passage, which the help on its label opens under. */
 const PASSAGE = within("[data-rating]");
 
-/** One of the two ratings, as a passage of its own: its label with help, a three-segment meter, the
+/** One of the ratings, as a passage of its own: its label with help, a three-segment meter, the
  *  level's word and the reason, which runs on from the level. A rating that the record leaves out,
  *  as an entry or a diagnosis may, reads "not rated" and draws no meter. `whole` draws the reason
  *  in full; otherwise the passage is cut after its second line, and a reason that the cut hides a
@@ -614,11 +681,11 @@ export function RatingLine({
     <p
       ref={passage}
       data-rating={label}
-      className={`m-0 min-w-0 text-[12.5px] leading-[1.55] wrap-anywhere ${PROSE} ${whole ? "" : "line-clamp-2"}`}
+      className={`m-0 min-w-0 text-[14.5px] leading-[1.55] wrap-anywhere ${PROSE} ${whole ? "" : "line-clamp-2"}`}
     >
       <Help
         help={<RatingHelpText help={help} />}
-        className="text-ink-label"
+        className="font-semibold text-ink-primary"
         of={PASSAGE}
       >
         {label}
@@ -700,6 +767,25 @@ function CutReason({
   );
 }
 
+/** The heading of a block of facts that the record holds from a source: the block's name, which
+ *  says on hover and on keyboard focus where the block came from. A block that the record states
+ *  no source of has a plain heading. */
+export function SourcedHeading({
+  children,
+  sources,
+}: {
+  children: ReactNode;
+  /** The block's sources, in the record's order; none where the record states none. */
+  sources: readonly NamedSource[];
+}): React.ReactElement {
+  if (sources.length === 0) return <PartHeading>{children}</PartHeading>;
+  return (
+    <PartHeading>
+      <Help help={<SourceWords sources={sources} />}>{children}</Help>
+    </PartHeading>
+  );
+}
+
 /** A small heading inside an opened panel. */
 export function PartHeading({
   children,
@@ -707,11 +793,15 @@ export function PartHeading({
   children: ReactNode;
 }): React.ReactElement {
   return (
-    <h5 className="m-0 mb-[3px] text-[12px] leading-[1.5] font-semibold text-ink-label">
+    <h5 className="m-0 mb-[3px] text-[14px] leading-[1.5] font-semibold text-ink-label">
       {children}
     </h5>
   );
 }
+
+/** How a link to a page of another site looks: blue and underlined. */
+export const LINK_OUT =
+  "text-agent-fg underline underline-offset-2 hover:text-ink-primary";
 
 /** A link to a page of another site about what the widget shows, opened in a new tab. */
 export function OutLink({
@@ -726,7 +816,7 @@ export function OutLink({
       href={href}
       target="_blank"
       rel="noreferrer"
-      className={`whitespace-nowrap text-agent-fg underline underline-offset-2 hover:text-ink-primary ${FOCUS}`}
+      className={`whitespace-nowrap ${LINK_OUT} ${FOCUS}`}
     >
       {children}
       <span className="sr-only"> (opens in a new tab)</span>
@@ -741,7 +831,7 @@ function Allele({ allele }: { allele: string }): React.ReactElement {
       {/* At most twenty letters, so it is never broken: a symbolic allele reads as one word. */}
       <span className="whitespace-nowrap">{text.shown}</span>
       {text.cut && (
-        <span className="font-sans text-[12px] whitespace-nowrap text-ink-muted">
+        <span className="font-sans text-[14px] whitespace-nowrap text-ink-muted">
           {" "}
           ({grouped(allele.length)} bp)
         </span>
@@ -780,11 +870,11 @@ export function CallFileRow({
       <span className="inline-block">
         <Allele allele={variant.alt} />
         {span !== undefined && (
-          <span className="font-sans text-[12.5px] text-ink-muted">,</span>
+          <span className="font-sans text-[14.5px] text-ink-muted">,</span>
         )}
       </span>
       {span !== undefined && (
-        <span className="font-sans text-[12.5px] text-ink-muted">
+        <span className="font-sans text-[14.5px] text-ink-muted">
           {" "}
           <span className="inline-block whitespace-nowrap">
             end{" "}
@@ -805,7 +895,7 @@ function Hgvs({ expression }: { expression: string }): React.ReactElement {
     <>
       {text.shown}
       {text.cut && (
-        <span className="font-sans text-[12px] font-normal whitespace-nowrap text-ink-muted">
+        <span className="font-sans text-[14px] font-normal whitespace-nowrap text-ink-muted">
           {" "}
           ({grouped(expression.length)} characters)
         </span>
@@ -910,11 +1000,11 @@ function InFullFold({
         aria-expanded={open}
         aria-controls={open ? boxId : undefined}
         onClick={() => setOpen((shown) => !shown)}
-        className={`flex items-baseline gap-[6px] text-left text-[12.5px] text-ink-muted hover:text-ink-body ${FOCUS}`}
+        className={`flex items-baseline gap-[6px] text-left text-[14.5px] text-ink-muted hover:text-ink-body ${FOCUS}`}
       >
         <span
           aria-hidden
-          className={`w-[10px] shrink-0 text-[10px] transition-transform motion-reduce:transition-none ${open ? "rotate-90" : ""}`}
+          className={`w-[10px] shrink-0 text-[12px] transition-transform motion-reduce:transition-none ${open ? "rotate-90" : ""}`}
         >
           ▸
         </span>
@@ -944,7 +1034,7 @@ function InFull({
       aria-labelledby={labelledBy}
       // biome-ignore lint/a11y/noNoninteractiveTabindex: a box that scrolls takes focus, so that the keyboard scrolls it
       tabIndex={0}
-      className="tscroll mt-[3px] mb-[3px] max-h-[128px] select-text overflow-auto break-all rounded-button border border-line-softest bg-surface-inset px-[11px] py-[7px] font-mono text-[11.5px] leading-[1.5] text-ink-label focus-visible:outline-2 focus-visible:outline-agent-fg"
+      className="tscroll mt-[3px] mb-[3px] max-h-[148px] select-text overflow-auto break-all rounded-button border border-line-softest bg-surface-inset px-[11px] py-[7px] font-mono text-[13.5px] leading-[1.5] text-ink-label focus-visible:outline-2 focus-visible:outline-agent-fg"
     >
       {head}
       {omitted > 0 && (
@@ -955,4 +1045,44 @@ function InFull({
       {tail}
     </div>
   );
+}
+
+/** A predictor's name as the widget writes it. SpliceAI's name is a link to the Broad Institute's
+ *  SpliceAI lookup for the variant, opened in a new tab, and which of its scores it is follows the
+ *  link as plain text. */
+export function PredictorName({
+  score,
+  variant,
+}: {
+  score: PredictorScore;
+  variant: Variant;
+}): React.ReactElement {
+  const url =
+    score.predictor === Predictor.SPLICEAI_MAX
+      ? spliceaiUrl(variant)
+      : undefined;
+  if (url === undefined) return <>{predictorWord(score.predictor)}</>;
+  return (
+    <>
+      <a
+        href={url}
+        target="_blank"
+        rel="noreferrer"
+        className={`${LINK_OUT} ${FOCUS}`}
+      >
+        {SPLICEAI}
+        <span className="sr-only"> (opens in a new tab)</span>
+      </a>{" "}
+      {SPLICEAI_SCORE}
+    </>
+  );
+}
+
+/** The colour of a score: by how it bears on the diagnosis (`scoreSupport`), where it does; the plain
+ *  text colour otherwise. */
+export function scoreTone(score: PredictorScore): string {
+  const support = scoreSupport(score);
+  return support === undefined
+    ? "text-ink-primary"
+    : `font-medium ${SUPPORT_TONE[support]}`;
 }

@@ -223,7 +223,7 @@ export function ScrollBox({
         <p
           aria-hidden
           data-rows-shown
-          className="m-0 mt-[2px] text-[12px] leading-[1.5] text-ink-muted"
+          className="m-0 mt-[2px] text-[14px] leading-[1.5] text-ink-muted"
         >
           {rows.shown} of {rows.total} rows shown
         </p>

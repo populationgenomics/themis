@@ -18,6 +18,9 @@ export interface MenuItem {
   description?: ReactNode;
   /** Present makes the item a single-select radio; the check marks the active one. */
   selected?: boolean;
+  /** An item that cannot be chosen now, which the menu still lists and announces, its
+   *  description saying why; choosing it does nothing. */
+  disabled?: boolean;
 }
 
 export function DropdownMenu({
@@ -162,17 +165,40 @@ export function DropdownMenu({
                   {emptyLabel}
                 </div>
               )
-            : items.map((item) => (
-                <MenuItemButton
-                  key={item.key}
-                  item={item}
-                  className={itemClassName}
-                  onSelect={() => {
-                    item.onSelect();
-                    close({ restoreFocus: true });
-                  }}
-                />
-              ))}
+            : items.map((item) =>
+                item.disabled ? (
+                  // Announced and arrow-reachable as the empty menu's item is, and inert.
+                  <div
+                    key={item.key}
+                    role="menuitem"
+                    aria-disabled="true"
+                    tabIndex={-1}
+                    className={cn(
+                      "flex w-full px-3 py-1.5 text-left text-[13px] text-ink-faint",
+                      itemClassName,
+                    )}
+                  >
+                    <span className="min-w-0 flex-1">
+                      {item.label}
+                      {item.description !== undefined && (
+                        <span className="block w-[260px] whitespace-normal text-[11.5px] text-ink-faintest">
+                          {item.description}
+                        </span>
+                      )}
+                    </span>
+                  </div>
+                ) : (
+                  <MenuItemButton
+                    key={item.key}
+                    item={item}
+                    className={itemClassName}
+                    onSelect={() => {
+                      item.onSelect();
+                      close({ restoreFocus: true });
+                    }}
+                  />
+                ),
+              )}
         </div>
       )}
     </div>

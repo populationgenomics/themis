@@ -18,23 +18,49 @@ import {
 
 // The family's pedigree in the standard symbols: a square for a man, a circle for a woman, a
 // diamond where the registry records no sex; filled for an affected member, a question mark where
-// the status is unknown. Under each symbol stands what was sequenced of the member. The registry
+// the status is unknown. Under each symbol stands what was sequenced of the member, or the lines a
+// caller gives for it. The registry
 // marks no index case, so no symbol carries an arrow. Children for whom the family's record states
 // one parent hang from that parent alone, and their bar says on hover that it states no other.
 
-/** The spacing of two symbols in a row, the size of one, and the height of a row, in pixels. */
+/** The spacing of two symbols in a row and the size of one, in pixels. */
 const UNIT = 44;
 const SIZE = 18;
-const ROW = 62;
-/** From a row's top: the middle and the bottom of its symbols, and where a sibship's bar hangs. */
+/** From a row's top: the middle and the bottom of its symbols. */
 const SYMBOL_MIDDLE = 13;
 const SYMBOL_BOTTOM = SYMBOL_MIDDLE + SIZE / 2;
-const BAR = 53;
-/** The last row has no bar beneath it, so it ends under its labels. */
-const LAST_ROW = 50;
+/** The height of one line of the text under a symbol. */
+const LABEL_LINE = 13;
+
+/** The heights of a row whose symbols have `lines` lines of text under them: the row, where a
+ *  sibship's bar hangs in it, and the last row, which has no bar beneath it and so ends under its
+ *  text. */
+interface Rows {
+  row: number;
+  bar: number;
+  last: number;
+}
+
+function rowsFor(lines: number): Rows {
+  return {
+    row: 36 + LABEL_LINE * lines,
+    bar: 27 + LABEL_LINE * lines,
+    last: 24 + LABEL_LINE * lines,
+  };
+}
+
+/** The rows of a pedigree that draws what was sequenced of each member, in at most two lines. */
+const SEQUENCED_ROWS = rowsFor(2);
+
+/** One line of the text under a symbol, with its own colour where it has one. */
+export interface SymbolLabel {
+  text: string;
+  className?: string;
+}
 
 const centre = (placed: PlacedMember): number => UNIT / 2 + placed.x * UNIT;
-const top = (placed: PlacedMember): number => placed.generation * ROW;
+const top = (placed: PlacedMember, rows: Rows): number =>
+  placed.generation * rows.row;
 
 /** The sequencing types of a member's samples, each once, in alphabetical order. */
 function sequenced(member: Member): string[] {
@@ -49,7 +75,7 @@ function MemberSymbol({ member }: { member: Member }): React.ReactElement {
   const unknown =
     member.affected === AffectedStatus.AFFECTED ||
     member.affected === AffectedStatus.UNAFFECTED ? null : (
-      <span className="text-[11px] leading-none font-medium text-ink-primary">
+      <span className="text-[13px] leading-none font-medium text-ink-primary">
         ?
       </span>
     );
@@ -76,8 +102,12 @@ function MemberSymbol({ member }: { member: Member }): React.ReactElement {
 
 function PlacedSymbol({
   placed,
+  rows,
+  labels,
 }: {
   placed: PlacedMember;
+  rows: Rows;
+  labels?: readonly SymbolLabel[];
 }): React.ReactElement {
   const { member } = placed;
   const types = sequenced(member);
@@ -85,12 +115,16 @@ function PlacedSymbol({
     <div
       data-member={member.participantId}
       className="absolute flex flex-col items-center"
-      style={{ left: centre(placed) - UNIT / 2, top: top(placed), width: UNIT }}
+      style={{
+        left: centre(placed) - UNIT / 2,
+        top: top(placed, rows),
+        width: UNIT,
+      }}
     >
       <Tooltip
         content={
           <span className="flex flex-col">
-            <span className="font-mono text-[11.5px] whitespace-nowrap">
+            <span className="font-mono text-[13.5px] whitespace-nowrap">
               {member.externalId}
             </span>
             <span>{memberDescription(member)}</span>
@@ -109,9 +143,19 @@ function PlacedSymbol({
       <span
         aria-hidden
         // A line as tall as its letters, which the cut of a long label would otherwise clip.
-        className="flex w-[40px] flex-col items-center bg-white text-[9.5px] leading-[12px] text-ink-muted"
+        className="flex w-[40px] flex-col items-center bg-white text-[10.5px] leading-[13px] text-ink-muted"
       >
-        {types.length === 0 ? (
+        {labels !== undefined ? (
+          labels.map((label, index) => (
+            <span
+              // biome-ignore lint/suspicious/noArrayIndexKey: a symbol's lines are drawn as given
+              key={index}
+              className={`max-w-full truncate ${label.className ?? ""}`}
+            >
+              {label.text}
+            </span>
+          ))
+        ) : types.length === 0 ? (
           <span className="text-ink-faintest">–</span>
         ) : (
           <>
@@ -129,11 +173,17 @@ function PlacedSymbol({
 
 /** The lines of a layout: one between partners, a drop from them, or from a lone parent, to the
  *  bar their children hang from, and a riser to each child. */
-function Lines({ layout }: { layout: PedigreeLayout }): React.ReactElement {
+function Lines({
+  layout,
+  rows,
+}: {
+  layout: PedigreeLayout;
+  rows: Rows;
+}): React.ReactElement {
   const lines: [number, number, number, number][] = [];
   for (const union of layout.unions) {
     const [first, second] = union.parents;
-    const rowTop = top(first);
+    const rowTop = top(first, rows);
     const middle =
       second === undefined
         ? centre(first)
@@ -150,21 +200,21 @@ function Lines({ layout }: { layout: PedigreeLayout }): React.ReactElement {
       middle,
       rowTop + (second === undefined ? SYMBOL_BOTTOM : SYMBOL_MIDDLE),
       middle,
-      rowTop + BAR,
+      rowTop + rows.bar,
     ]);
     const span = barSpan(union);
     lines.push([
       UNIT / 2 + span.from * UNIT,
-      rowTop + BAR,
+      rowTop + rows.bar,
       UNIT / 2 + span.to * UNIT,
-      rowTop + BAR,
+      rowTop + rows.bar,
     ]);
     for (const child of union.children) {
       lines.push([
         centre(child),
-        rowTop + BAR,
+        rowTop + rows.bar,
         centre(child),
-        top(child) + SYMBOL_MIDDLE - SIZE / 2,
+        top(child, rows) + SYMBOL_MIDDLE - SIZE / 2,
       ]);
     }
   }
@@ -209,8 +259,10 @@ function oneParentWords(union: Union): string {
  *  on hover: one bar under one parent would otherwise read as a full sibship. */
 function OneParentBars({
   layout,
+  rows,
 }: {
   layout: PedigreeLayout;
+  rows: Rows;
 }): React.ReactNode {
   return layout.unions
     .filter((union) => union.parents.length === 1)
@@ -227,7 +279,7 @@ function OneParentBars({
             className="absolute cursor-help"
             style={{
               left: UNIT / 2 + span.from * UNIT - BAR_TARGET / 2,
-              top: top(parent) + BAR - BAR_TARGET + BELOW_BAR,
+              top: top(parent, rows) + rows.bar - BAR_TARGET + BELOW_BAR,
               width: (span.to - span.from) * UNIT + BAR_TARGET,
               height: BAR_TARGET,
             }}
@@ -238,14 +290,20 @@ function OneParentBars({
 }
 
 /** The pedigree of the family as `layout` places it. A pedigree wider than its box scrolls inside
- *  the box. */
+ *  the box. Under each symbol stands what was sequenced of the member, or, where `labels` is
+ *  given, the lines it gives for the member, of which no member has more than `labelLines`. */
 export function Pedigree({
   family,
   layout,
+  labels,
+  labelLines = 2,
 }: {
   family: DescribeProjectFamilyResponse;
   layout: PedigreeLayout;
+  labels?: (member: Member) => readonly SymbolLabel[];
+  labelLines?: number;
 }): React.ReactElement {
+  const rows = labels === undefined ? SEQUENCED_ROWS : rowsFor(labelLines);
   return (
     <ScrollBox
       label={`Pedigree of ${family.externalId}`}
@@ -259,14 +317,19 @@ export function Pedigree({
         className="relative mb-[4px] shrink-0"
         style={{
           width: (layout.width + 1) * UNIT,
-          height: (layout.generations - 1) * ROW + LAST_ROW,
+          height: (layout.generations - 1) * rows.row + rows.last,
         }}
       >
-        <Lines layout={layout} />
+        <Lines layout={layout} rows={rows} />
         {layout.members.map((placed) => (
-          <PlacedSymbol key={placed.member.participantId} placed={placed} />
+          <PlacedSymbol
+            key={placed.member.participantId}
+            placed={placed}
+            rows={rows}
+            labels={labels?.(placed.member)}
+          />
         ))}
-        <OneParentBars layout={layout} />
+        <OneParentBars layout={layout} rows={rows} />
       </div>
     </ScrollBox>
   );

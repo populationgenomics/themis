@@ -6,7 +6,7 @@ import {
 } from "@/models/widgets";
 
 // The help the Candidates widget shows on hover and focus, all of it in this file. The texts of the
-// outcome, of the two ratings, of an unset rating, of an origin and of a phase are the comments of
+// outcome, of the three ratings, of an unset rating, of an origin and of a phase are the comments of
 // schema/proto/themis/widgets/models/candidate_diagnoses.proto, word for word but for a field's
 // name, which a reader of the widget does not see.
 
@@ -37,6 +37,15 @@ export const VARIANT_EVIDENCE_HELP: RatingHelp = {
       "The evidence points to these variants, and a part of what would establish it is missing.",
     [Strength.WEAK]:
       "The evidence is thin, as where a variant's effect is uncertain or a recessive disease has one variant found and no second.",
+  },
+};
+
+export const SEGREGATION_HELP: RatingHelp = {
+  axis: "How well the variants segregate with the disease among the sequenced members, under this mode of inheritance. Unset where the family's data say nothing about it.",
+  levels: {
+    [Strength.STRONG]: "every sequenced member fits.",
+    [Strength.MODERATE]: "one member's genotype is left to explain.",
+    [Strength.WEAK]: "the variants do not go with the disease.",
   },
 };
 
@@ -90,10 +99,6 @@ export const PHASE_HELP: Record<Exclude<Phase, Phase.UNSPECIFIED>, string> = {
     "The data do not show whether the variants lie on both copies or all on one.",
 };
 
-/** What the chip that counts a gene's curations says. */
-export const CURATIONS_HELP =
-  "How many gene-disease validity curations the sources hold for the gene, for whatever disease. The record does not state which of them is about this diagnosis's disease. The diagnosis's evidence lists each with the disease that its source states.";
-
 /** What the chip that counts a gene's entries on PanelApp's panels says. */
 export const PANELS_HELP =
   "How many gene entries of PanelApp Australia's panels the record holds for the gene at each confidence level, whatever the panel is about. Every entry of the record is counted: for a panel that lists the gene more than once, the run writes one entry for each combination of level and mode of inheritance that the panel states. The record does not state which panel bears on this diagnosis. The diagnosis's evidence lists each entry with its panel and its level.";
@@ -110,9 +115,6 @@ export const PREDICTOR_HELP =
 export const CLINVAR_HELP =
   "ClinVar's aggregate classification of the variant, its review status in stars, 0 to 4, and the conditions of ClinVar's record in ClinVar's words, which include its words for a submission that names no condition, as the source named in the variant's full evidence holds them. The record does not state whether one of the conditions is this diagnosis's disease.";
 
-export const POPULATION_HELP =
-  "gnomAD's counts of the allele, as the family's tables state them. The joint frequency and the joint homozygotes count the exome and the genome callset together, over every ancestry group, whatever mode of inheritance the diagnosis claims. An allele can be far more frequent in one ancestry group than overall: the variant's full evidence lists each callset's groups. The tables state no joint allele number and no joint hemizygotes; hemizygotes are stated by callset, and only on chrX outside the pseudoautosomal regions. A callset's frequency is its own count over its own allele number. No gnomAD entry: the family's tables hold none for this allele, and they do not show whether gnomAD covered its position.";
-
 /** What the date of a curation's statement is, at the head of its column. */
 export const STATEMENT_DATE_HELP =
   "The date that the source states for the statement, as the source writes it: ClinGen's date of the classification, or the date that a GenCC submitter gives its submission, which the submitters write in several forms. An empty cell: the source states no date. A curation's statements stand in the order of the source's table, which is no order in time.";
@@ -123,4 +125,24 @@ export const GENOTYPE_HELP =
 
 /** What the words of a call say, at the head of their column. */
 export const CALL_HELP =
-  'What the family\'s tables state of the call. They work it out from the alleles of the genotype alone, whatever the member\'s sex and the chromosome, and have no word for a hemizygous call. "This allele only": every allele of the genotype is this allele, in a genotype of one allele as in a genotype of two. "Does not carry it": no allele of the genotype is this allele, and the member can carry another alternate allele at the site. "No call": the tables state nothing of the allele in the member.';
+  'What the family\'s tables state of the call. They work it out from the alleles of the genotype alone, whatever the member\'s sex and the chromosome, and have no word for a hemizygous call. "This allele only": every allele of the genotype is this allele, in a genotype of one allele as in a genotype of two. "Hom ref": no allele of the genotype is this allele, and the member can carry another alternate allele at the site, which the tables write as 0. "Does not carry it": the call states no zygosity, and no allele is this one. "No call": the tables state nothing of the allele in the member.';
+
+/** What the count of carriers among the affected members says. */
+export const AFFECTED_HELP =
+  "Of the family's affected members who were sequenced and whose call states whether they carry this allele, how many carry it, as the calls in the variant's evidence state. A member whose call states neither, or whose samples' calls differ, is not counted.";
+
+/** What a variant's constraint values are, at the head of their row. */
+export const CONSTRAINT_HELP =
+  "gnomAD's measures of constraint where the variant lies, as the family's tables state them: how far the variation that gnomAD observes there falls short of what a model of mutation expects. The record holds each value that the tables state, and marks none as constrained.";
+
+/** What the regional missense constraint of a variant is. */
+export const REGIONAL_MISSENSE_HELP =
+  "The ratio of observed to expected missense variation in the region of gnomAD's regional missense constraint that holds the variant on its transcript: a lower ratio means a more constrained region.";
+
+/** What the MPC score of a variant is. */
+export const MPC_HELP =
+  "gnomAD's MPC score of the missense change on the variant's transcript, a score of how damaging the change is that counts the missense constraint of its region: a higher score means more constrained.";
+
+/** What the genomic constraint of a variant is. */
+export const GENOMIC_CONSTRAINT_HELP =
+  "gnomAD's genomic constraint z-score of the 1 kb window of the genome that holds the variant: a higher score means a more constrained window.";

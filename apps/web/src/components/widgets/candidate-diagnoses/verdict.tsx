@@ -57,7 +57,7 @@ export function VerdictControl({
               aria-pressed={pressed}
               disabled={!guard.editable}
               onClick={() => guard.set(pressed ? Verdict.UNSPECIFIED : choice)}
-              className={`border-l border-line-input px-[8px] py-[1.5px] text-[12px] whitespace-nowrap first:rounded-l-[7px] first:border-l-0 last:rounded-r-[7px] disabled:cursor-default ${FOCUS} focus-visible:relative ${
+              className={`border-l border-line-input px-[8px] py-[1.5px] text-[14px] whitespace-nowrap first:rounded-l-[7px] first:border-l-0 last:rounded-r-[7px] disabled:cursor-default ${FOCUS} focus-visible:relative ${
                 pressed
                   ? `font-semibold ${TONE[choice]}`
                   : "text-ink-label enabled:hover:bg-surface-inset"
@@ -84,12 +84,12 @@ export function VerdictShown({
   const current = shown(guard);
   if (current === Verdict.UNSPECIFIED) {
     return (
-      <span className={`shrink-0 text-[12px] ${STATEMENT}`}>No verdict</span>
+      <span className={`shrink-0 text-[14px] ${STATEMENT}`}>No verdict</span>
     );
   }
   return (
     <span
-      className={`inline-block shrink-0 rounded-button px-[8px] py-[1.5px] text-[12px] font-semibold ${TONE[current]}`}
+      className={`inline-block shrink-0 rounded-button px-[8px] py-[1.5px] text-[14px] font-semibold ${TONE[current]}`}
     >
       <span className="sr-only">Verdict: </span>
       {verdictWord(current)}

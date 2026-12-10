@@ -121,12 +121,12 @@ function Heading({
   const family = state.status === "ready" ? state.family : null;
   return (
     <header className="flex flex-wrap items-baseline gap-x-[14px] gap-y-[2px] px-[14px] pt-[10px] pb-[8px]">
-      <h3 id={id} className="m-0 text-[13.5px] font-semibold text-ink-primary">
+      <h3 id={id} className="m-0 text-[15.5px] font-semibold text-ink-primary">
         Case
         {family !== null && (
           <>
             {" "}
-            <span className="font-mono text-[12.5px] font-medium whitespace-nowrap">
+            <span className="font-mono text-[14.5px] font-medium whitespace-nowrap">
               {family.externalId}
             </span>
           </>
@@ -152,7 +152,7 @@ function Facts({
   return (
     <dl
       data-section="facts"
-      className="m-0 flex min-w-0 flex-wrap gap-x-[14px] gap-y-[1px] text-[12.5px]"
+      className="m-0 flex min-w-0 flex-wrap gap-x-[14px] gap-y-[1px] text-[14.5px]"
     >
       <Fact name="Sequenced">
         {sequenced} of {counted(family.members.length, "member", "members")}
@@ -170,7 +170,7 @@ function Facts({
                     before it breaks inside one. */}
                 <span className="inline-block max-w-full">
                   {member.ageOfOnset} in{" "}
-                  <span className="font-mono text-[11.5px] whitespace-nowrap">
+                  <span className="font-mono text-[13.5px] whitespace-nowrap">
                     {member.externalId}
                   </span>
                   {index < withOnset.length - 1 && ";"}
@@ -245,7 +245,7 @@ function Ready({
           layout === null ? (
             <p
               data-section="pedigree"
-              className="m-0 max-w-[230px] text-[12.5px] leading-[1.45] text-ink-muted"
+              className="m-0 max-w-[230px] text-[14.5px] leading-[1.45] text-ink-muted"
             >
               No pedigree is drawn: the fathers and mothers that the registry
               records for this family&apos;s members cannot be laid out in rows
@@ -268,7 +268,7 @@ function Ready({
           controls={panel}
           label="The family's record"
         >
-          <span className="block text-[12.5px] text-ink-muted">
+          <span className="block text-[14.5px] text-ink-muted">
             <span className="text-ink-label">The family&apos;s record</span>
             {": "}
             {recordContents(family)}
@@ -305,13 +305,13 @@ function Summary({
       className="flex flex-wrap items-start gap-x-[10px] gap-y-[5px]"
     >
       {/* The paragraph takes the line up to the tick, which so keeps its place at the line's end. */}
-      <p className="m-0 min-w-0 flex-1 basis-[260px] text-[14px] leading-[1.5] text-ink-primary [overflow-wrap:anywhere]">
+      <p className="m-0 min-w-0 flex-1 basis-[260px] text-[16px] leading-[1.5] text-ink-primary [overflow-wrap:anywhere]">
         <span className={`block ${PROSE}`}>{unbroken(text)}</span>
       </p>
       {readOnly ? (
         <>
           <span
-            className={`inline-flex shrink-0 items-center gap-[4px] pt-[2px] text-[12px] ${
+            className={`inline-flex shrink-0 items-center gap-[4px] pt-[2px] text-[14px] ${
               ticked ? "text-status-done-fg" : "text-ink-faint"
             }`}
           >
@@ -323,10 +323,10 @@ function Summary({
               data-section="note"
               className="order-last w-full basis-full rounded-[9px] border border-user-bubble-border bg-user-bubble-bg px-[10px] py-[7px]"
             >
-              <div className="mb-[2px] text-[11.5px] text-ink-muted">
+              <div className="mb-[2px] text-[13.5px] text-ink-muted">
                 A curator&apos;s note
               </div>
-              <p className="m-0 whitespace-pre-wrap text-[13.5px] leading-[1.5] text-ink-body">
+              <p className="m-0 whitespace-pre-wrap text-[15.5px] leading-[1.5] text-ink-body">
                 {noteText}
               </p>
             </div>
@@ -343,7 +343,7 @@ function Summary({
               : "flex shrink-0 items-center gap-[8px]"
           }
         >
-          <label className="inline-flex shrink-0 cursor-pointer items-center gap-[5px] pt-[2px] text-[12.5px] text-ink-label has-disabled:cursor-default">
+          <label className="inline-flex shrink-0 cursor-pointer items-center gap-[5px] pt-[2px] text-[14.5px] text-ink-label has-disabled:cursor-default">
             <input
               type="checkbox"
               checked={ticked}
@@ -391,7 +391,7 @@ function NoFamily({
       {highlighted.map((id) => (
         <li
           key={id}
-          className="rounded-chip border border-line-soft bg-surface-cream px-[7px] py-[1px] font-mono text-[11.5px] leading-[18px] text-ink-body"
+          className="rounded-chip border border-line-soft bg-surface-cream px-[7px] py-[1px] font-mono text-[13.5px] leading-[20px] text-ink-body"
         >
           {id}
         </li>
@@ -425,7 +425,7 @@ function NoFamily({
         {ids}
         <div
           data-section="family-error"
-          className="flex flex-wrap items-center gap-x-[10px] gap-y-[5px] rounded-[7px] border border-amber-uncertainty-border bg-amber-uncertainty-bg px-[10px] py-[7px] text-[12.5px] text-amber-uncertainty-body"
+          className="flex flex-wrap items-center gap-x-[10px] gap-y-[5px] rounded-[7px] border border-amber-uncertainty-border bg-amber-uncertainty-bg px-[10px] py-[7px] text-[14.5px] text-amber-uncertainty-body"
         >
           <p role="alert" className="m-0 min-w-0 flex-1 basis-[220px]">
             The family&apos;s members, terms and data are not shown.{" "}
@@ -441,7 +441,7 @@ function NoFamily({
       {ids}
       <p
         data-section="family-none"
-        className="m-0 text-[12.5px] text-ink-muted"
+        className="m-0 text-[14.5px] text-ink-muted"
       >
         This Analysis is not a case analysis of a family, so there is no family
         record to show beside the summary.
@@ -480,7 +480,7 @@ function Terms({
           ))}
         </ul>
       )}
-      <span className="pl-[3px] text-[12px] text-ink-muted">
+      <span className="pl-[3px] text-[14px] text-ink-muted">
         {all.present === 0 && all.absent === 0
           ? "The registry records no phenotype term for this family."
           : terms.length === 0
@@ -502,7 +502,7 @@ function Terms({
 }
 
 const CHIP =
-  "inline-flex max-w-full items-baseline gap-[5px] rounded-chip border px-[7px] py-[1px] text-[12px] leading-[18px]";
+  "inline-flex max-w-full items-baseline gap-[5px] rounded-chip border px-[7px] py-[1px] text-[14px] leading-[20px]";
 
 /** In how many members the registry records a term as present and as absent, in the words of its
  *  chip: "present in 2", "absent in 1", "present in 1, absent in 1". The registry marks no index
@@ -524,7 +524,7 @@ function TermChip({ term }: { term: HighlightedTerm }): React.ReactElement {
   const recorded = recordedIn(term);
   const name =
     term.label === "" ? (
-      <span className="font-mono text-[11.5px]">{term.id}</span>
+      <span className="font-mono text-[13.5px]">{term.id}</span>
     ) : (
       <span className="min-w-0 [overflow-wrap:anywhere]">
         {unbroken(term.label)}
@@ -534,7 +534,7 @@ function TermChip({ term }: { term: HighlightedTerm }): React.ReactElement {
     <Tooltip
       content={
         <span className="flex flex-col">
-          <span className="font-mono text-[11.5px]">{term.id}</span>
+          <span className="font-mono text-[13.5px]">{term.id}</span>
           {term.label === "" && recorded !== undefined && (
             <span>The ontology release has no label for this id.</span>
           )}
@@ -560,12 +560,12 @@ function TermChip({ term }: { term: HighlightedTerm }): React.ReactElement {
       >
         {name}
         {term.obsolete && (
-          <span className="text-[11px] text-amber-uncertainty-heading">
+          <span className="text-[13px] text-amber-uncertainty-heading">
             obsolete
           </span>
         )}
         <span
-          className={`text-[11px] whitespace-nowrap ${present ? "text-ink-muted" : "text-ink-faint"}`}
+          className={`text-[13px] whitespace-nowrap ${present ? "text-ink-muted" : "text-ink-faint"}`}
         >
           {recorded ?? "not in the record"}
         </span>
@@ -582,7 +582,7 @@ function Data({
   const lines = dataLines(family);
   if (lines.length === 0) {
     return (
-      <p data-section="data" className="m-0 text-[12.5px] text-ink-muted">
+      <p data-section="data" className="m-0 text-[14.5px] text-ink-muted">
         No member of this family was sequenced.
       </p>
     );
@@ -599,7 +599,7 @@ function Data({
 function DataRow({ line }: { line: DataLine }): React.ReactElement {
   const type = sequencingTypeLabel(line.sequencingType);
   return (
-    <div className="flex flex-wrap items-baseline gap-x-[6px] gap-y-[3px] text-[12.5px]">
+    <div className="flex flex-wrap items-baseline gap-x-[6px] gap-y-[3px] text-[14.5px]">
       <dt className="flex min-w-[124px] items-baseline gap-[5px]">
         <span className="font-medium text-ink-label [overflow-wrap:anywhere]">
           {type}
@@ -625,7 +625,7 @@ function DataRow({ line }: { line: DataLine }): React.ReactElement {
             >
               <span
                 data-kind={kind}
-                className="rounded-tag bg-surface-inset px-[6px] py-[0.5px] text-[11.5px] whitespace-nowrap text-ink-body"
+                className="rounded-tag bg-surface-inset px-[6px] py-[0.5px] text-[13.5px] whitespace-nowrap text-ink-body"
               >
                 {words.short}
                 {members < line.members && (

@@ -27,7 +27,7 @@ export const READS_VIEW_CSS = `
   max-width: calc(50% - 10px);
   padding: 1px 6px;
   font-family: inherit;
-  font-size: 11.5px;
+  font-size: 13.5px;
   color: var(--color-ink-label);
   background-color: rgb(255 255 255 / 0.92);
   border-color: var(--color-line-input);
@@ -58,7 +58,7 @@ export const READS_VIEW_CSS = `
 }
 .igv-ui-alert-dialog-container {
   font-family: inherit;
-  font-size: 12px;
+  font-size: 14px;
   color: var(--color-ink-body);
   border-color: var(--color-line-input);
   border-radius: 8px;

@@ -23,8 +23,9 @@ import {
   OUTCOME_HELP,
   PHENOTYPE_FIT_HELP,
 } from "./help-text";
-import { firstLine, leadingEntry, plural, setAsideNames } from "./model";
+import { leadingEntry, plural, setAsideNames } from "./model";
 import { Help, PartHeading, RatingLine, STATEMENT, within } from "./parts";
+import { PedigreeButton, PedigreeFold } from "./pedigree";
 import { entryAddress, guardAddresses, guardAt, type Scope } from "./scope";
 import { TermList, termsUnread } from "./terms";
 import { VerdictControl, VerdictShown } from "./verdict";
@@ -34,15 +35,17 @@ import { outcomeWord } from "./words";
 // (docs/design/analysis-scenarios.md): a header with the call on the list and the leading entry,
 // then the entries in rank order, each a numbered block with "or" on the rule above it and the
 // diagnoses of one entry held in one bracket and joined by "and", and last the candidates set
-// aside. Three levels open from it: an entry's rationale, a diagnosis's evidence, in which each
-// variant's card folds, and a variant's full evidence. A curator gives each entry a verdict and a
+// aside. Several things open from it: an entry's rationale, a diagnosis's evidence of its gene and
+// its curations, each variant's evidence from the chevron on its line, and a variant's full
+// evidence one click further. A curator gives each entry a verdict and a
 // note, and ticks a variant whose reads they checked. The registry validates a payload before it
 // is drawn.
 
 export function CandidateDiagnosesWidget(
   props: WidgetProps<CandidateDiagnoses>,
 ): React.ReactElement {
-  const { payload, onCitation, revision } = props;
+  const { payload, ...host } = props;
+  const { onCitation, revision } = host;
   const title = useId();
   const guards = useJudgements(
     props,
@@ -54,6 +57,7 @@ export function CandidateDiagnosesWidget(
     guards,
     offered: revision.curatorEmail !== null,
     onCitation,
+    host,
   };
   const entries = payload.ranked;
   return (
@@ -66,11 +70,11 @@ export function CandidateDiagnosesWidget(
         <div className="flex flex-wrap items-baseline gap-x-[10px] gap-y-[2px]">
           <h3
             id={title}
-            className="m-0 flex-1 text-[13.5px] font-semibold text-ink-primary"
+            className="m-0 flex-1 text-[15.5px] font-semibold text-ink-primary"
           >
             Candidates
           </h3>
-          <span className="text-[12.5px] text-ink-muted">
+          <span className="text-[14.5px] text-ink-muted">
             {entries.length === 0
               ? "no entries"
               : plural(entries.length, "entry", "entries")}
@@ -89,14 +93,14 @@ export function CandidateDiagnosesWidget(
         )}
         {payload.summary !== "" && (
           <p
-            className={`m-0 mt-[6px] text-[13.5px] leading-[1.55] text-ink-body ${PROSE}`}
+            className={`m-0 mt-[6px] text-[15.5px] leading-[1.55] text-ink-body ${PROSE}`}
           >
             {unbroken(payload.summary)}
           </p>
         )}
       </header>
       {entries.length === 0 ? (
-        <p className="m-0 border-t border-line-primary px-[14px] py-[11px] text-[13.5px] leading-[1.5] text-ink-muted">
+        <p className="m-0 border-t border-line-primary px-[14px] py-[11px] text-[15.5px] leading-[1.5] text-ink-muted">
           The run searched and found no candidate diagnosis.
         </p>
       ) : (
@@ -117,7 +121,7 @@ export function CandidateDiagnosesWidget(
 }
 
 const CALL =
-  "inline-block shrink-0 rounded-badge border px-[8px] py-[1px] text-[12.5px] font-semibold whitespace-nowrap";
+  "inline-block shrink-0 rounded-badge border px-[8px] py-[1px] text-[14.5px] font-semibold whitespace-nowrap";
 
 /** The colours of a call on the list: green for a strong candidate, amber for a possible one,
  *  slate for none. */
@@ -162,7 +166,7 @@ function OutcomeChip({
 function Leading({ entry }: { entry: Entry }): React.ReactElement {
   const diagnoses = leadingEntry(entry);
   return (
-    <span className="min-w-0 text-[15.5px] leading-[1.4] text-ink-primary wrap-anywhere">
+    <span className="min-w-0 text-[17.5px] leading-[1.4] text-ink-primary wrap-anywhere">
       {diagnoses.map((diagnosis, index) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: the words follow the entry's diagnoses in their order
         <Fragment key={index}>
@@ -170,7 +174,7 @@ function Leading({ entry }: { entry: Entry }): React.ReactElement {
           <span className={`font-semibold ${diagnosis.symbol ? "italic" : ""}`}>
             {unbroken(diagnosis.name)}
           </span>{" "}
-          <span className="text-[14px] text-ink-muted">
+          <span className="text-[16px] text-ink-muted">
             {diagnosis.inheritance}
           </span>
         </Fragment>
@@ -195,6 +199,7 @@ function EntryBlock({
   const id = useId();
   const rankId = `${id}-rank`;
   const captionId = `${id}-caption`;
+  const pedigreePanel = `${id}-pedigree`;
   const count = entry.diagnoses.length;
   // What of the entry is open: a diagnosis's evidence by the diagnosis's id, and the two parts of
   // its footer.
@@ -216,6 +221,12 @@ function EntryBlock({
       whole={reasonsWhole}
     />
   );
+  // The entry's pedigree opens under its first diagnosis's title, the one its button stands beside.
+  const pedigree = scope.family.status !== "none" && opened.has(PEDIGREE) && (
+    <DisclosurePanel id={pedigreePanel} className="mt-[6px] mb-[14px]">
+      <PedigreeFold entry={entry} family={scope.family} />
+    </DisclosurePanel>
+  );
   const diagnosisProps = (diagnosis: CandidateDiagnosis) => ({
     entry,
     diagnosis,
@@ -228,21 +239,38 @@ function EntryBlock({
     <li
       data-entry={rank}
       aria-labelledby={`${rankId} ${captionId}`}
-      className="relative grid grid-cols-[26px_minmax(0,1fr)] border-t border-line-primary px-[14px] pt-[12px] pb-[11px]"
+      // The rank's column is wide enough for the pedigree's button under the rank and, beside it,
+      // the bracket of an entry of several diagnoses.
+      className="relative grid grid-cols-[34px_minmax(0,1fr)] border-t border-line-primary px-[14px] pt-[12px] pb-[11px]"
     >
       {rank > 1 && (
-        <span className="absolute top-[-9px] left-[14px] bg-white pr-[8px] text-[12px] leading-[17px] font-medium text-ink-label">
+        // Centred on the divider by its lowercase letters, which sit below the middle of the line box,
+        // in a gap of the divider as wide on each side, its letters over the rank's.
+        <span className="absolute top-[-12px] left-[6px] bg-white px-[8px] text-[14px] leading-[19px] font-medium text-ink-label">
           or
         </span>
       )}
-      <span
-        id={rankId}
-        className="text-[14.5px] leading-[1.5] font-semibold text-ink-primary tabular-nums"
-      >
-        <span className="sr-only select-none">Rank </span>
-        {rank}
-        <span className="sr-only select-none">:</span>
-      </span>
+      {/* The rank, and centred under it the button of the entry's pedigree where the Analysis names
+          a family. Moved left by half the button's overhang, so that a rank of one digit stays where
+          it stands without one. */}
+      <div className="-ml-[6px] flex w-fit flex-col items-center gap-[8px]">
+        <span
+          id={rankId}
+          className="text-[16.5px] leading-[1.5] font-semibold text-ink-primary tabular-nums"
+        >
+          <span className="sr-only select-none">Rank </span>
+          {rank}
+          <span className="sr-only select-none">:</span>
+        </span>
+        {scope.family.status !== "none" && (
+          <PedigreeButton
+            open={opened.has(PEDIGREE)}
+            onToggle={() => toggle(PEDIGREE)}
+            controls={pedigreePanel}
+            rank={rank}
+          />
+        )}
+      </div>
       <div className="min-w-0">
         {count === 1 ? (
           <Diagnosis
@@ -250,12 +278,13 @@ function EntryBlock({
             headingId={captionId}
             namedBy={`${rankId} ${captionId}`}
             entryFit={fit}
+            pedigree={pedigree}
           />
         ) : (
           <>
             <p
               id={captionId}
-              className="m-0 text-[12.5px] leading-[1.55] font-semibold text-ink-label"
+              className="m-0 text-[14.5px] leading-[1.55] font-semibold text-ink-label"
             >
               {count} diagnoses, claimed together
             </p>
@@ -271,7 +300,7 @@ function EntryBlock({
                   return (
                     <li key={diagnosis.id}>
                       {index > 0 && (
-                        <div className="py-[4px] pl-[22px] text-[12px] leading-[17px] font-medium text-ink-label">
+                        <div className="py-[12px] pl-[22px] text-[14px] leading-[19px] font-medium text-ink-label">
                           and
                         </div>
                       )}
@@ -279,13 +308,14 @@ function EntryBlock({
                         {...diagnosisProps(diagnosis)}
                         headingId={headingId}
                         namedBy={`${rankId} ${captionId} ${headingId}`}
+                        pedigree={index === 0 ? pedigree : undefined}
                       />
                     </li>
                   );
                 })}
               </ul>
             </div>
-            <div className="mt-[5px] pl-[22px]">{fit}</div>
+            <div className="mt-[10px] pl-[22px]">{fit}</div>
           </>
         )}
         <EntryFooter
@@ -308,6 +338,7 @@ const NOTHING_OPEN: ReadonlySet<string> = new Set();
 const DIAGNOSIS = "diagnosis:";
 const TERMS = "terms";
 const RATIONALE = "rationale";
+const PEDIGREE = "pedigree";
 
 /** What stands under an entry's diagnoses: the terms it leaves unexplained, the rationale for its
  *  rank, and a curator's verdict and note on it. Its entry holds which of the two is open. */
@@ -335,35 +366,37 @@ function EntryFooter({
   const noteText = typeof note.view.value === "string" ? note.view.value : "";
   const unexplained = entry.unexplainedTermIds.length;
   const unread = termsUnread(scope.family);
-  const line = firstLine(entry.rationale);
   const argues =
     entry.rationale.trim() !== "" ||
     entry.against.trim() !== "" ||
     entry.citations.length > 0;
   return (
-    <div className="mt-[3px]">
+    <div className="mt-[8px]">
       {unexplained > 0 && (
         <div data-section="unexplained">
           <DisclosureRow
             open={terms}
             onToggle={onTerms}
             controls={termsPanel}
-            label={`Terms that entry ${rank} leaves unexplained`}
+            label={`Phenotypes that entry ${rank} leaves unexplained`}
           >
-            <span className="text-[12.5px] text-amber-uncertainty-heading">
-              {plural(unexplained, "recorded term", "recorded terms")}{" "}
+            <span className="text-[14.5px] text-support-against">
+              {plural(unexplained, "recorded phenotype", "recorded phenotypes")}{" "}
               unexplained
             </span>
           </DisclosureRow>
           {terms && (
             <DisclosurePanel id={termsPanel} className="mb-[4px] py-[2px]">
               <TermList
-                ids={entry.unexplainedTermIds}
+                terms={entry.unexplainedTermIds.map((id) => ({
+                  id,
+                  support: "against",
+                }))}
                 family={scope.family}
                 none=""
               />
               {unread !== undefined && (
-                <p className={`m-0 mt-[3px] text-[12px] ${STATEMENT}`}>
+                <p className={`m-0 mt-[3px] text-[14px] ${STATEMENT}`}>
                   {unread}
                 </p>
               )}
@@ -380,15 +413,13 @@ function EntryFooter({
               controls={argumentPanel}
               label={`Rationale for entry ${rank}`}
             >
-              <span
-                className={`block text-[12.5px] ${argument ? "font-medium text-ink-label" : "truncate text-ink-muted"}`}
-              >
-                {argument || line === "" ? "Rationale" : line}
+              <span className="block text-[14.5px] font-medium text-ink-label">
+                Rationale
               </span>
             </DisclosureRow>
           ) : (
             // Moved in by the disclosure's gutter, so it starts where a rationale's line does.
-            <span className={`block pl-[22px] text-[12.5px] ${STATEMENT}`}>
+            <span className={`block pl-[22px] text-[14.5px] ${STATEMENT}`}>
               No rationale stated
             </span>
           )}
@@ -403,10 +434,10 @@ function EntryFooter({
             <VerdictShown guard={verdict} />
             {noteText !== "" && (
               <div className="order-last w-full basis-full rounded-[9px] border border-user-bubble-border bg-user-bubble-bg px-[10px] py-[7px]">
-                <div className="mb-[2px] text-[11.5px] text-ink-muted">
+                <div className="mb-[2px] text-[13.5px] text-ink-muted">
                   A curator's note
                 </div>
-                <p className="m-0 whitespace-pre-wrap text-[13.5px] leading-[1.5] text-ink-body">
+                <p className="m-0 whitespace-pre-wrap text-[15.5px] leading-[1.5] text-ink-body">
                   {noteText}
                 </p>
               </div>
@@ -436,7 +467,7 @@ function Argument({
   return (
     <div
       data-section="argument"
-      className={`py-[3px] text-[13.5px] leading-[1.55] ${PROSE}`}
+      className={`py-[3px] text-[15.5px] leading-[1.55] ${PROSE}`}
     >
       {entry.rationale.trim() === "" ? (
         <p className={`m-0 ${STATEMENT}`}>The entry states no rationale.</p>
@@ -465,7 +496,7 @@ function Argument({
 
 /** The tag that names a citation's source, as the SVCv4 classification draws a paper's. */
 const PAPER_TAG =
-  "shrink-0 rounded-tag border border-agent-border bg-agent-tint px-[5px] py-[1px] font-mono text-[10.5px] leading-[1.4] whitespace-nowrap text-agent-fg";
+  "shrink-0 rounded-tag border border-agent-border bg-agent-tint px-[5px] py-[1px] font-mono text-[12.5px] leading-[1.4] whitespace-nowrap text-agent-fg";
 
 /** What an entry cites, one line for each citation: the paper it is of, and the passage, which
  *  opens the paper at it. The record names a paper by its id alone, so the papers of an entry that
@@ -485,7 +516,7 @@ function Cited({
         <li
           // biome-ignore lint/suspicious/noArrayIndexKey: citations carry no id, and are drawn as written
           key={index}
-          className="flex items-baseline gap-[8px] py-[1px] text-[13px]"
+          className="flex items-baseline gap-[8px] py-[1px] text-[15px]"
         >
           <span className={PAPER_TAG}>
             paper
@@ -542,7 +573,7 @@ function SetAsideRow({
       >
         {/* One line of a box that wraps: a name that does not fit beside those before it goes to a
             second line, which is out of the box, and so do all after it. */}
-        <span className="flex h-[19.5px] min-w-0 flex-wrap items-baseline gap-x-[14px] overflow-hidden text-[12.5px] leading-[19.5px] text-ink-muted">
+        <span className="flex h-[21.5px] min-w-0 flex-wrap items-baseline gap-x-[14px] overflow-hidden text-[14.5px] leading-[21.5px] text-ink-muted">
           <span className="font-medium whitespace-nowrap text-ink-label">
             {items.length} set aside
           </span>
@@ -562,7 +593,7 @@ function SetAsideRow({
               <li
                 // biome-ignore lint/suspicious/noArrayIndexKey: two candidates may read the same
                 key={index}
-                className="grid grid-cols-1 gap-x-[14px] border-t border-line-row py-[4px] text-[12.5px] leading-[1.55] first:border-t-0 @[560px]:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]"
+                className="grid grid-cols-1 gap-x-[14px] border-t border-line-row py-[4px] text-[14.5px] leading-[1.55] first:border-t-0 @[560px]:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]"
               >
                 <span className="font-medium text-ink-primary wrap-anywhere">
                   {unbroken(item.candidate)}

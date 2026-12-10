@@ -6,8 +6,10 @@ import type {
   CandidateDiagnoses_Variant as Variant,
 } from "@/models/widgets";
 import { ScrollBox, unbroken } from "../case-analysis-layout";
+import { SourceEntries } from "../source-entries";
 import { MANE_SELECT_HELP } from "./help-text";
 import {
+  constraintLines,
   hasGnomadEntry,
   initialPointsWords,
   NO_GNOMAD_ENTRY,
@@ -26,7 +28,6 @@ import {
   PartHeading,
   ROWS,
   SEQUENCE,
-  SourceEntries,
   SourceLine,
   STATEMENT,
   TABLE,
@@ -39,9 +40,10 @@ import { PopulationTable } from "./population";
 import { blockWords, predictorWord } from "./words";
 
 // Everything the record holds of one variant, two clicks down from its diagnosis: the row of the
-// call file, the annotation on its transcript, every predictor score, the population counts with
-// each callset's ancestry groups, what the source holds of ClinVar's record, each block under the
-// source it came from, and each line saying what a block lacks or why it is absent.
+// call file, the annotation on its transcript, every predictor score, gnomAD's constraint values,
+// the population counts with each callset's ancestry groups, what the source holds of ClinVar's
+// record, each block under the source it came from, and each line saying what a block lacks or why
+// it is absent.
 
 const STARS = [1, 2, 3, 4];
 
@@ -100,6 +102,7 @@ export function AllEvidence({
   const evidence = variant.facts;
   const annotation = evidence?.annotation;
   const population = evidence?.population;
+  const constraint = evidence?.constraint;
   const clinvar = evidence?.clinvar;
   const named = variant.transcript?.accession;
   return (
@@ -188,7 +191,7 @@ export function AllEvidence({
                     >
                       {predictorWord(score.predictor)}
                       {score.source !== undefined && (
-                        <span className="block text-[11.5px] text-ink-faint wrap-anywhere">
+                        <span className="block text-[13.5px] text-ink-faint wrap-anywhere">
                           <SourceEntries
                             name={unbroken(score.source.name)}
                             joint=", "
@@ -216,12 +219,28 @@ export function AllEvidence({
           </ScrollBox>
         </Part>
       )}
+      {constraint !== undefined && (
+        <Part title="Constraint in gnomAD">
+          <dl className="m-0 text-[14.5px] leading-[1.55]">
+            {constraintLines(constraint).map((line) => (
+              <div key={line.key} className="flex flex-wrap gap-x-[9px]">
+                <dt className={TERM}>{line.label}</dt>
+                <dd className={`${VALUE} tabular-nums`}>{line.value}</dd>
+                {line.note !== undefined && (
+                  <dd className={`${VALUE} ${STATEMENT}`}>{line.note}</dd>
+                )}
+              </div>
+            ))}
+          </dl>
+          <SourceLine source={constraint.source} />
+        </Part>
+      )}
       {population !== undefined && (
         <Part title="Population counts in gnomAD">
           {hasGnomadEntry(population) ? (
             <PopulationTable population={population} groups />
           ) : (
-            <p className="m-0 text-[12.5px]">{NO_GNOMAD_ENTRY}</p>
+            <p className="m-0 text-[14.5px]">{NO_GNOMAD_ENTRY}</p>
           )}
           <SourceLine source={population.source} />
         </Part>
@@ -229,7 +248,7 @@ export function AllEvidence({
       {clinvar !== undefined && (
         <Part title="ClinVar">
           {clinvar.noRecord ? (
-            <p className="m-0 text-[12.5px]">
+            <p className="m-0 text-[14.5px]">
               No ClinVar record in the family's tables
             </p>
           ) : (
@@ -254,7 +273,7 @@ export function AllEvidence({
       )}
       {evidence?.callsSource !== undefined && (
         <Part title="Calls">
-          <p className="m-0 text-[12.5px]">
+          <p className="m-0 text-[14.5px]">
             {plural(evidence.calls.length, "sample", "samples")}, in the table
             above.
           </p>
@@ -286,7 +305,7 @@ function Conditions({ clinvar }: { clinvar: ClinVar }): React.ReactElement {
       {named.length === 0 ? (
         <Unstated />
       ) : (
-        <ConditionList conditions={named} className="max-h-[196px]" />
+        <ConditionList conditions={named} className="max-h-[227px]" />
       )}
     </Named>
   );
@@ -360,7 +379,7 @@ function Expression({
       {value === "" ? (
         <Unstated />
       ) : (
-        <ScrollBox label={term} className="max-h-[136px]">
+        <ScrollBox label={term} className="max-h-[157px]">
           <span className={`${SEQUENCE} block break-all`}>{value}</span>
         </ScrollBox>
       )}

@@ -2,7 +2,8 @@
 
 import { unbroken } from "../case-analysis-layout";
 import { type FamilyState, termLabel } from "../family/family";
-import { PartHeading, STATEMENT, TAG } from "./parts";
+import type { Support } from "./model";
+import { PartHeading, STATEMENT, SUPPORT_TONE, TAG } from "./parts";
 
 // Phenotype terms the record names by the registry's ids, drawn with the labels the family's
 // record carries for them.
@@ -22,25 +23,28 @@ export function termsUnread(family: FamilyState): string | undefined {
   }
 }
 
+/** A term in the list's colour, which goes on its label, or on its id where no label is drawn. */
 function Term({
   id,
   family,
+  tone,
 }: {
   id: string;
   family: FamilyState;
+  tone: string;
 }): React.ReactElement {
-  const code = (
-    <span className="font-mono text-[11.5px] whitespace-nowrap text-ink-muted">
+  const code = (colour: string): React.ReactElement => (
+    <span className={`font-mono text-[13.5px] whitespace-nowrap ${colour}`}>
       {id}
     </span>
   );
-  if (family.status !== "ready") return code;
+  if (family.status !== "ready") return code(tone);
   const term = termLabel(family.family, id);
   if (term.label === "") {
     return (
       <>
-        {code}{" "}
-        <span className={`text-[12px] ${STATEMENT}`}>
+        {code(tone)}{" "}
+        <span className={`text-[14px] ${STATEMENT}`}>
           no label in the family's record
         </span>
       </>
@@ -48,40 +52,57 @@ function Term({
   }
   return (
     <>
-      {unbroken(term.label)} {code}
+      <span className={tone}>{unbroken(term.label)}</span>{" "}
+      {code("text-ink-muted")}
       {term.obsolete && <span className={`ml-[5px] ${TAG}`}>obsolete</span>}
     </>
   );
 }
 
+/** A term of a list: how it bears on the diagnosis the list is drawn under, and what more is said
+ *  of it, where anything is. */
+export interface MarkedTerm {
+  id: string;
+  support: Support;
+  note?: React.ReactNode;
+}
+
 /** A list of terms, under a heading where it is given one; `none` says what an empty list means. */
 export function TermList({
   title,
-  ids,
+  terms,
   family,
   none,
-  tone = "",
 }: {
   title?: string;
-  ids: readonly string[];
+  terms: readonly MarkedTerm[];
   family: FamilyState;
   none: string;
-  /** The colour of the terms' labels, where the list's meaning has one. */
-  tone?: string;
 }): React.ReactElement {
   return (
     <div className="min-w-0">
       {title !== undefined && <PartHeading>{title}</PartHeading>}
-      {ids.length === 0 ? (
-        <p className={`m-0 text-[12.5px] ${STATEMENT}`}>{none}</p>
+      {terms.length === 0 ? (
+        <p className={`m-0 text-[14.5px] ${STATEMENT}`}>{none}</p>
       ) : (
         <ul className="m-0 list-none p-0">
-          {ids.map((id) => (
+          {terms.map((term) => (
             <li
-              key={id}
-              className={`text-[12.5px] leading-[1.55] wrap-anywhere ${tone}`}
+              key={term.id}
+              data-support={term.support}
+              className="text-[14.5px] leading-[1.55] wrap-anywhere"
             >
-              <Term id={id} family={family} />
+              <Term
+                id={term.id}
+                family={family}
+                tone={SUPPORT_TONE[term.support]}
+              />
+              {term.note !== undefined && (
+                <span className={`text-[14px] ${STATEMENT}`}>
+                  {" "}
+                  · {term.note}
+                </span>
+              )}
             </li>
           ))}
         </ul>
