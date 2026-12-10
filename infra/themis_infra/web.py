@@ -189,6 +189,7 @@ class WebService(pulumi.ComponentResource):
         fulltext_bucket: pulumi.Input[str],
         sheaf_url: pulumi.Input[str],
         sheaf_bucket: pulumi.Input[str],
+        sample_metadata_url: pulumi.Input[str],
         anthropic_environment_id: str,
         anthropic_agent_id: str,
         anthropic_federation_rule_id: str,
@@ -317,6 +318,7 @@ class WebService(pulumi.ComponentResource):
                             _env('THEMIS_FULLTEXT_BUCKET', fulltext_bucket),
                             _env('THEMIS_SHEAF_URL', sheaf_url),
                             _env('THEMIS_SHEAF_BUCKET', sheaf_bucket),
+                            _env('THEMIS_SAMPLE_METADATA_URL', sample_metadata_url),
                             # The IAP-assertion audience the app verifies:
                             # /projects/<number>/locations/<region>/services/<name>.
                             _env('THEMIS_PROJECT_NUMBER', project_number),

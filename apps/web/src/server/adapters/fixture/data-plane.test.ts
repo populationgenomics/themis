@@ -285,16 +285,29 @@ describe("the attributes stored with a fixture session", () => {
     );
   });
 
-  test("are the empty scope and the empty mask for every seeded Analysis", async () => {
+  test("are the empty mask for every seeded Analysis, and the scope a create of it would default to", async () => {
     const data = new FixtureDataPlane(new FixtureWorkspace());
     const runs = await everyRun(data);
-    expect(runs.length).toBeGreaterThan(0);
+    const families = [];
     for (const run of runs) {
-      expect(data.sessionOf(run.id)).toEqual({
-        dataScope: { familyIds: [] },
-        clinvarMask: { smallVariants: [], structuralVariants: [] },
+      const scenario = run.inputs?.scenario;
+      const session = data.sessionOf(run.id);
+      expect(session.clinvarMask).toEqual({
+        smallVariants: [],
+        structuralVariants: [],
       });
+      if (scenario?.case === "caseAnalysis") {
+        families.push(scenario.value.familyId);
+        expect(session.dataScope).toEqual({
+          familyIds: [scenario.value.familyId],
+        });
+      } else {
+        expect(session.dataScope).toEqual({ familyIds: [] });
+      }
     }
+    // Both defaults are seeded, so neither branch above passes for want of a run.
+    expect(families.length).toBeGreaterThan(0);
+    expect(runs.length).toBeGreaterThan(families.length);
   });
 
   test("are not-found for an Analysis the fixture does not hold", () => {

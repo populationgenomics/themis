@@ -93,7 +93,7 @@ def test_nothing_from_a_submission_reaches_the_run(tmp_path: pathlib.Path) -> No
     assert marked not in (tmp_path / 'second' / 'v1' / scenario.KICKOFF).read_text('utf-8')
 
 
-def test_the_kickoff_records_the_last_complete_submissions_date_and_that_no_service_applies_it(
+def test_the_kickoff_records_the_last_complete_submissions_date_beside_the_inputs_and_nothing_else(
     tmp_path: pathlib.Path,
 ) -> None:
     no_class = {**curation_rows.full_rows(), rows.VERDICT: curation_rows.verdict(svcv4_pb2.CLASSIFICATION_UNSPECIFIED)}
@@ -102,7 +102,7 @@ def test_the_kickoff_records_the_last_complete_submissions_date_and_that_no_serv
     )
     document = _kickoff(tmp_path, stored)
     assert document['date_to_pin'] == curation_rows.at(20).isoformat()
-    assert document['date_applied'] is False
+    assert sorted(document) == ['date_to_pin', 'inputs']
 
 
 def test_a_variant_id_that_cannot_name_a_directory_is_refused(tmp_path: pathlib.Path) -> None:

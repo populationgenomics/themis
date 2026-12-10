@@ -1,4 +1,4 @@
-"""The rules on a create request's data scope, ClinVar mask and model choice, as protovalidate reads them in Python.
+"""The rules on a create's data scope, mask, model choice and family inputs, as protovalidate reads them in Python.
 
 A Python client validates the request before it sends it, and the web tier validates it again in
 TypeScript (apps/web/src/server/rpc/handler.test.ts). The two runtimes evaluate one set of rules, so
@@ -11,8 +11,11 @@ from typing import cast
 
 import protovalidate
 import pytest
+from google.protobuf import message
 from google.protobuf.internal import containers
 
+from buf.validate import validate_pb2
+from themis.services.sample_metadata import description
 from themis.workbench.models import workbench_pb2
 
 
@@ -203,3 +206,87 @@ def test_an_effort_level_the_contract_defines_breaks_no_rule(effort: workbench_p
     request = _request()
     request.effort = effort
     assert _violated_rules(request) == []
+
+
+def _case_analysis_request(family_id: str) -> workbench_pb2.CreateAnalysisRequest:
+    return workbench_pb2.CreateAnalysisRequest(
+        project_id='validation',
+        inputs=workbench_pb2.AnalysisInputs(case_analysis=workbench_pb2.CaseAnalysisInputs(family_id=family_id)),
+    )
+
+
+def _field_rules(message_type: type[message.Message], field: str) -> validate_pb2.FieldRules:
+    options = message_type.DESCRIPTOR.fields_by_name[field].GetOptions()
+    # grpcio-tools types the extension as a bare FieldDescriptor, not the handle Extensions[] expects.
+    return options.Extensions[validate_pb2.field]  # pyright: ignore[reportArgumentType]
+
+
+def test_a_case_analysis_holds_its_family_id_to_the_rule_of_a_family_id_in_a_scope() -> None:
+    """A proto option cannot refer to another field's, so the rule is written twice and compared here."""
+    in_inputs = _field_rules(workbench_pb2.CaseAnalysisInputs, 'family_id')
+    in_scope = _field_rules(workbench_pb2.DataScope, 'family_ids').repeated.items
+    assert in_inputs.string.pattern
+    assert in_inputs == in_scope
+
+
+@pytest.mark.parametrize('family_id', ['', '  ', 'f 7', 'f\x007', 'f/7', '..', 'famille-é', 'f' * 65])
+def test_a_case_analysis_of_a_family_id_that_is_not_path_safe_is_rejected(family_id: str) -> None:
+    assert _violated_rules(_case_analysis_request(family_id)) == ['string.pattern']
+
+
+@pytest.mark.parametrize('family_id', ['7', 'f-7', 'F_7', 'f' * 64])
+def test_a_case_analysis_of_a_path_safe_family_id_breaks_no_rule(family_id: str) -> None:
+    assert _violated_rules(_case_analysis_request(family_id)) == []
+
+
+def _case_analysis_request_with_body(kickoff_body: str) -> workbench_pb2.CreateAnalysisRequest:
+    request = _case_analysis_request('f-7')
+    request.inputs.case_analysis.kickoff_body = kickoff_body
+    return request
+
+
+@pytest.mark.parametrize('kickoff_body', ['', '  ', '\n\t'])
+def test_a_case_analysis_of_a_blank_kickoff_body_is_rejected(kickoff_body: str) -> None:
+    """A set field is checked even where it holds the empty string, so the default body has one form: unset."""
+    assert _violated_rules(_case_analysis_request_with_body(kickoff_body)) == ['kickoff_body.non_blank']
+
+
+def test_a_case_analysis_of_a_kickoff_body_past_its_bound_is_rejected() -> None:
+    assert _violated_rules(_case_analysis_request_with_body('x' * 10_001)) == ['string.max_len']
+
+
+@pytest.mark.parametrize(
+    'kickoff_body', ['Search the mitochondrial genome only.', 'First paragraph.\n\nSecond paragraph.', 'x' * 10_000]
+)
+def test_a_case_analysis_of_a_kickoff_body_within_its_bound_breaks_no_rule(kickoff_body: str) -> None:
+    assert _violated_rules(_case_analysis_request_with_body(kickoff_body)) == []
+
+
+def _case_analysis_request_with_external_id(family_external_id: str) -> workbench_pb2.CreateAnalysisRequest:
+    request = _case_analysis_request('f-7')
+    request.inputs.case_analysis.family_external_id = family_external_id
+    return request
+
+
+def test_a_case_analysis_bounds_its_external_id_as_the_sample_metadata_service_bounds_one() -> None:
+    """The service refuses to answer a longer external id, so every one it can answer can be stored."""
+    in_inputs = _field_rules(workbench_pb2.CaseAnalysisInputs, 'family_external_id')
+    assert in_inputs.string.max_len == description.MAX_EXTERNAL_ID_CHARACTERS
+
+
+@pytest.mark.parametrize('family_external_id', ['', '  ', '\n\t'])
+def test_a_case_analysis_of_a_blank_external_id_is_rejected(family_external_id: str) -> None:
+    """A set field is checked even where it holds the empty string, so no external id has one form: unset."""
+    assert _violated_rules(_case_analysis_request_with_external_id(family_external_id)) == [
+        'family_external_id.non_blank'
+    ]
+
+
+def test_a_case_analysis_of_an_external_id_past_its_bound_is_rejected() -> None:
+    assert _violated_rules(_case_analysis_request_with_external_id('x' * 256)) == ['string.max_len']
+
+
+@pytest.mark.parametrize('family_external_id', ['fam-19', 'Fam 19/β', '..', 'é' * 255])
+def test_a_case_analysis_of_an_external_id_within_its_bound_breaks_no_rule(family_external_id: str) -> None:
+    """The bound counts characters, and an external id need not be path-safe."""
+    assert _violated_rules(_case_analysis_request_with_external_id(family_external_id)) == []

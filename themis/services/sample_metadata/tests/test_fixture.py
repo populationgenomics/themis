@@ -408,9 +408,33 @@ def test_a_name_the_registry_does_not_hold_is_seeded_as_null_and_answered_as_non
 
 
 @pytest.mark.parametrize('document', [{_SECTION: {}}, harness.toy_seed()], ids=['an-empty-registry', 'another-project'])
-def test_a_project_with_no_seeded_dataset_gives_no_usable_answer(document: object) -> None:
+def test_a_project_with_no_seeded_dataset_has_no_dataset_whatever_is_asked_about_it(document: object) -> None:
     # An empty answer here would read as families without files.
-    with pytest.raises(backend_mod.RegistryUnavailableError, match='ds-unseeded'):
+    with pytest.raises(backend_mod.NoDatasetError, match='ds-unseeded'):
         _records(document, 'ds-unseeded', ['f-7'])
-    with pytest.raises(backend_mod.RegistryUnavailableError, match='ds-unseeded'):
+    with pytest.raises(backend_mod.NoDatasetError, match='ds-unseeded'):
         _description(document, 'ds-unseeded', 'f-7')
+    with pytest.raises(backend_mod.NoDatasetError, match='ds-unseeded'):
+        asyncio.run(fixture.backend_from_seed(document, source='test').list_project_families('ds-unseeded'))
+
+
+def test_a_project_s_listing_holds_its_families_as_their_descriptions_state_them() -> None:
+    backend = fixture.backend_from_seed(harness.toy_seed(), source='test')
+    listed = {family.family_id: family for family in asyncio.run(backend.list_project_families(harness.PROJECT))}
+    assert set(listed) == {'f-7', 'f-8'}
+    described = _description(harness.toy_seed(), harness.PROJECT, 'f-7')
+    assert described is not None
+    assert (listed['f-7'].project_id, listed['f-7'].external_id) == (harness.PROJECT, described.external_id)
+    assert [
+        (member.participant_id, member.external_id, member.sex, member.affected, member.sequencing_types)
+        for member in listed['f-7'].members
+    ] == [
+        (
+            member.participant_id,
+            member.external_id,
+            member.sex,
+            member.affected,
+            tuple(sample.sequencing_type for sample in member.samples),
+        )
+        for member in described.members
+    ]

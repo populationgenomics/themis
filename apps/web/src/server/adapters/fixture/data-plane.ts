@@ -175,6 +175,12 @@ const SEEDS: ReadonlyArray<{
       "Driven by another harness rather than the workbench, so the run produces a working document and its conversation lives wherever it was driven from.",
     ),
   },
+  {
+    projectId: FIXTURE_PROJECT,
+    agedHours: 2,
+    reveal: "start",
+    inputs: caseAnalysis("f-7", "fam-19"),
+  },
 ];
 
 function variantClassification(
@@ -193,6 +199,18 @@ function variantClassification(
 function freeForm(prompt: string): AnalysisInputs {
   return create(AnalysisInputsSchema, {
     scenario: { case: "freeForm", value: { prompt } },
+  });
+}
+
+function caseAnalysis(
+  familyId: string,
+  familyExternalId: string,
+): AnalysisInputs {
+  return create(AnalysisInputsSchema, {
+    scenario: {
+      case: "caseAnalysis",
+      value: { familyId, familyExternalId },
+    },
   });
 }
 

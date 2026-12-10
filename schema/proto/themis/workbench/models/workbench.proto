@@ -185,6 +185,47 @@ message FreeFormInputs {
   ];
 }
 
+// The inputs of a case analysis: the analysis of one family's case
+// (docs/design/analysis-scenarios.md). The family is the only required input. Who is affected, and
+// with what, the agent reads from the site's sample registry. The family also bounds the data scope
+// a create request may state (CreateAnalysisRequest.data_scope).
+message CaseAnalysisInputs {
+  // The family, by the id the site's sample registry assigns it. Held to the rule of a family's id
+  // in a data scope (DataScope.family_ids). Checked for shape only, never against the registry.
+  string family_id = 1 [(buf.validate.field).string.pattern = "^[A-Za-z0-9_-]{1,64}$"];
+  // The body of the kickoff, which is everything after its first line, where the creator wrote
+  // their own. Unset, the kickoff has the scenario's default body. Read by the kickoff
+  // (apps/web/src/server/kickoff.ts), which writes the first line from `family_id` and then this
+  // text as given. Where set it is non-blank and bounded like the prose fields above.
+  optional string kickoff_body = 2 [
+    (buf.validate.field).cel = {
+      id: "kickoff_body.non_blank"
+      message: "kickoff_body must contain a non-whitespace character"
+      expression: "this.matches('\\\\S')"
+    },
+    (buf.validate.field).string.max_len = 10000
+  ];
+  // What the family is called: its external id, the name under which the submitting clinic or
+  // laboratory knows it, as the creator stated it at creation. Unset where the creator stated
+  // none, as a tool that creates an Analysis from `family_id` alone does. It is a label for people
+  // and nothing else. Read by the surfaces that name an Analysis (apps/web/src/lib/scenario.ts),
+  // which show it with `family_id` beside it, and show `family_id` labelled as the registry's id
+  // where this is unset. `family_id` stays the key: no path, no lookup, no data scope and no line
+  // of the kickoff is ever built from this text. Stored as stated and never checked against the
+  // registry, so it need not be what the registry calls the family now. Where set it is non-blank
+  // and at most 255 characters, the bound of a family's external id in the sample metadata
+  // contract (DescribeFamilyResponse.external_id), and as there it has no character rule: an
+  // external id need not be path-safe.
+  optional string family_external_id = 3 [
+    (buf.validate.field).cel = {
+      id: "family_external_id.non_blank"
+      message: "family_external_id must contain a non-whitespace character"
+      expression: "this.matches('\\\\S')"
+    },
+    (buf.validate.field).string.max_len = 255
+  ];
+}
+
 // What an Analysis was asked to do: the scenario, and the inputs that scenario takes. Exactly one
 // member is set, and which one IS the scenario — read the scenario off the oneof case, never off a
 // field beside it. Every surface that names or previews an Analysis renders from here, per scenario.
@@ -194,6 +235,7 @@ message AnalysisInputs {
 
     VariantClassificationInputs variant_classification = 1;
     FreeFormInputs free_form = 2;
+    CaseAnalysisInputs case_analysis = 3;
   }
 }
 
@@ -245,6 +287,11 @@ message CreateAnalysisRequest {
   // The Analysis's data scope (docs/design/access-control.md, "The data scope of an Analysis").
   // Unset, the Analysis gets its scenario's default. A deployment that cannot apply a data scope
   // refuses a request that states one, as INVALID_ARGUMENT.
+  //
+  // The default is the empty scope, except for a scenario that works on the case of one family
+  // (CaseAnalysisInputs). Unset, such an Analysis gets the scope that lists that one
+  // family. A scope stated for it has to include that family, so one that leaves the family out,
+  // as the empty scope does, is INVALID_ARGUMENT.
   DataScope data_scope = 5;
   // The Analysis's ClinVar mask (docs/design/sandbox-rpc-exposure.md, "The ClinVar mask"). Unset,
   // the Analysis gets the empty mask. A deployment that cannot apply a mask refuses a request that

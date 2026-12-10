@@ -5,8 +5,8 @@ only internal traffic and the load balancer's. A request counts as internal only
 same-project VPC. A `run.app` host resolves publicly to an address Cloud Run reaches over the internet, so a
 caller with no VPC attachment reaches the service's public front end and is rejected before IAM. This module
 provisions that VPC. The hello, sheaf, evidence and sample metadata services attach to it because they call
-auth, the web tier because it calls auth, evidence and sheaf, and the sandbox Job because it calls auth, hello,
-evidence, sheaf and sample metadata.
+auth, the web tier because it calls auth, evidence, sheaf and sample metadata, and the sandbox Job because it
+calls auth, hello, evidence, sheaf and sample metadata.
 
 Each attaches with Direct VPC egress for private ranges only. An attached workload sends all of its DNS queries
 to the VPC's DNS. For each internal service that is dialed over the network, the network has a private zone whose

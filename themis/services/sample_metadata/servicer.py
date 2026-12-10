@@ -13,6 +13,17 @@ Contract: `schema/proto/themis/rpc/sample_metadata.proto`; design: `docs/design/
 and refuses a family beyond the contract's bounds, and the registry client holds a fixed number of
 requests open across calls (`metamist.MAX_OPEN_REQUESTS`). The only outbound request goes to the
 registry's configured address, with the family's id as a query variable.
+
+`ListProjectFamilies`, `DescribeProjectFamily` and `ResolveProjectSampleReads` are the web tier's and read
+no session. A request names the Project, which the web tier states after its own membership check; the
+gate admits no other caller to them but the operator. Each answers for a family only if the port states
+it belongs to that Project. A listing is built through `listing`. A family's clinical record is the port's
+answer to `DescribeFamily`'s own question, built through `description`, with the family's file sets by
+kind and samples and none of their files. Where a sample's aligned reads lie is the port's answer to
+`ListFamilyFileLocations`'s own question about the one family, so it is where the worker reads them from
+for the agent. A Project the registry holds no dataset for is NOT_FOUND to these three, and to the rpcs of
+a session it is a registry that gave no usable answer, as every `backend.RegistryUnavailableError` is.
+Design: `docs/design/project-families.md`.
 """
 
 from __future__ import annotations
@@ -34,13 +45,18 @@ from themis.rpc import auth_pb2, sample_metadata_pb2, sample_metadata_pb2_grpc
 from themis.services.sample_metadata import backend as backend_mod
 from themis.services.sample_metadata import description as description_mod
 from themis.services.sample_metadata import file_sets as file_sets_mod
+from themis.services.sample_metadata import listing as listing_mod
 from themis.services.sample_metadata import phenotype_labels
 
 MAX_FILES_PER_SESSION = 2048
+MAX_PROJECT_ID_CHARACTERS = 255
 MAX_FAMILY_ID_CHARACTERS = 255
 
 # One wording for a family outside the session's Project, one outside its data scope and an id that names nothing.
 _NO_SUCH_FAMILY = 'the session has no such family'
+_NO_DATASET = 'the registry holds no dataset for the Project'
+# One wording for a family the dataset does not hold, a sample that is not the family's and a sample without the set.
+_NO_SUCH_READS = "the Project's dataset holds no aligned reads of such a sample of such a family"
 
 _logger = logging.getLogger(__name__)
 
@@ -157,6 +173,67 @@ def _require_description_contract(family_id: str, description: backend_mod.Famil
         )
 
 
+def _unavailable() -> interceptor_mod.StatusError:
+    """The status of a registry that gave no usable answer. Called while that error is handled, which it logs."""
+    _logger.exception('the sample registry gave no usable answer')
+    return interceptor_mod.StatusError(grpc.StatusCode.UNAVAILABLE, 'the sample registry gave no usable answer')
+
+
+def _requested_project_id(project_id: str) -> str:
+    """The Project a web-tier request names.
+
+    Raises:
+        interceptor_mod.StatusError: INVALID_ARGUMENT when the id is blank or over-long.
+    """
+    if not project_id.strip() or len(project_id) > MAX_PROJECT_ID_CHARACTERS:
+        raise interceptor_mod.StatusError(
+            grpc.StatusCode.INVALID_ARGUMENT,
+            f'a Project id is non-blank and has at most {MAX_PROJECT_ID_CHARACTERS} characters',
+        )
+    return project_id
+
+
+def _require_requested_id(what: str, ident: str) -> None:
+    """Hold the id of a family or of a sample that a web-tier request names to the contract's rule for one.
+
+    Args:
+        what: What the id names, as the refusal words it: `a family id`.
+        ident: The id.
+
+    Raises:
+        interceptor_mod.StatusError: INVALID_ARGUMENT when the id is not path-safe.
+    """
+    if not guest_paths.is_path_safe(ident):
+        raise interceptor_mod.StatusError(
+            grpc.StatusCode.INVALID_ARGUMENT, f'{what} is {description_mod.PATH_SAFE_RULE}'
+        )
+
+
+def _require_listing_contract(families: Sequence[backend_mod.ListedFamily]) -> None:
+    """Check what the port promises of a listing and the registry cannot break.
+
+    Raises:
+        interceptor_mod.StatusError: INTERNAL when the adapter answered a family twice, or a member twice
+            for one family.
+    """
+    seen: set[str] = set()
+    for family in families:
+        if family.family_id in seen:
+            raise interceptor_mod.StatusError(
+                grpc.StatusCode.INTERNAL,
+                f'the registry adapter answered {_named("family", family.family_id)} twice; '
+                'the port answers a family once',
+            )
+        seen.add(family.family_id)
+        participant_ids = [member.participant_id for member in (*family.members, *family.faulty_members)]
+        if len(set(participant_ids)) != len(participant_ids):
+            raise interceptor_mod.StatusError(
+                grpc.StatusCode.INTERNAL,
+                f'the registry adapter answered one member twice for {_named("family", family.family_id)}; '
+                'the port answers a member once',
+            )
+
+
 def _locations(family_id: str, file_set: file_sets_mod.FileSet) -> sample_metadata_pb2.FileSetLocations:
     """One file set's answer to the worker.
 
@@ -179,7 +256,7 @@ def _locations(family_id: str, file_set: file_sets_mod.FileSet) -> sample_metada
 
 
 class Servicer(sample_metadata_pb2_grpc.SampleMetadataServicer):
-    """Answers from the registry behind `backend`, for the session each call carries and no further."""
+    """Answers from the registry behind `backend`: for a call's session, or for the Project the web tier names."""
 
     def __init__(self, backend: backend_mod.SampleMetadataBackend, labels: phenotype_labels.PhenotypeLabels) -> None:
         """Answer from `backend`, and label a member's phenotype terms from `labels`.
@@ -223,10 +300,7 @@ class Servicer(sample_metadata_pb2_grpc.SampleMetadataServicer):
         try:
             described = await self._backend.describe_family(project_id, family_id)
         except backend_mod.RegistryUnavailableError as e:
-            _logger.exception('the sample registry gave no usable answer')
-            raise interceptor_mod.StatusError(
-                grpc.StatusCode.UNAVAILABLE, 'the sample registry gave no usable answer'
-            ) from e
+            raise _unavailable() from e
         if described is None or described.project_id != project_id:
             raise interceptor_mod.StatusError(grpc.StatusCode.NOT_FOUND, _NO_SUCH_FAMILY)
         _require_description_contract(family_id, described)
@@ -234,6 +308,79 @@ class Servicer(sample_metadata_pb2_grpc.SampleMetadataServicer):
             return description_mod.describe(family_id, described, labels=self._labels)
         except file_sets_mod.RegistryFaultError as e:
             raise interceptor_mod.StatusError(grpc.StatusCode.FAILED_PRECONDITION, str(e)) from e
+
+    @override
+    async def ListProjectFamilies(
+        self, request: sample_metadata_pb2.ListProjectFamiliesRequest, context: grpc.aio.ServicerContext
+    ) -> sample_metadata_pb2.ListProjectFamiliesResponse:
+        del context
+        project_id = _requested_project_id(request.project_id)
+        try:
+            answered = await self._backend.list_project_families(project_id)
+        except backend_mod.NoDatasetError as e:
+            raise interceptor_mod.StatusError(grpc.StatusCode.NOT_FOUND, _NO_DATASET) from e
+        except backend_mod.RegistryUnavailableError as e:
+            raise _unavailable() from e
+        # A family the port answers for another Project is no family of this listing.
+        families = [family for family in answered if family.project_id == project_id]
+        _require_listing_contract(families)
+        try:
+            return listing_mod.listing(families)
+        except file_sets_mod.RegistryFaultError as e:
+            raise interceptor_mod.StatusError(grpc.StatusCode.FAILED_PRECONDITION, str(e)) from e
+
+    @override
+    async def DescribeProjectFamily(
+        self, request: sample_metadata_pb2.DescribeProjectFamilyRequest, context: grpc.aio.ServicerContext
+    ) -> sample_metadata_pb2.DescribeProjectFamilyResponse:
+        del context
+        project_id = _requested_project_id(request.project_id)
+        family_id = request.family_id
+        _require_requested_id('a family id', family_id)
+        try:
+            described = await self._backend.describe_family(project_id, family_id)
+        except backend_mod.NoDatasetError as e:
+            raise interceptor_mod.StatusError(grpc.StatusCode.NOT_FOUND, _NO_DATASET) from e
+        except backend_mod.RegistryUnavailableError as e:
+            raise _unavailable() from e
+        if described is None or described.project_id != project_id:
+            raise interceptor_mod.StatusError(grpc.StatusCode.NOT_FOUND, "the Project's dataset holds no such family")
+        _require_description_contract(family_id, described)
+        try:
+            return description_mod.clinical_record(family_id, described, labels=self._labels)
+        except file_sets_mod.RegistryFaultError as e:
+            raise interceptor_mod.StatusError(grpc.StatusCode.FAILED_PRECONDITION, str(e)) from e
+
+    @override
+    async def ResolveProjectSampleReads(
+        self, request: sample_metadata_pb2.ResolveProjectSampleReadsRequest, context: grpc.aio.ServicerContext
+    ) -> sample_metadata_pb2.ResolveProjectSampleReadsResponse:
+        del context
+        project_id = _requested_project_id(request.project_id)
+        family_id, sample_id = request.family_id, request.sample_id
+        _require_requested_id('a family id', family_id)
+        _require_requested_id('a sample id', sample_id)
+        try:
+            answered = await self._backend.list_family_file_locations(project_id, [family_id])
+        except backend_mod.NoDatasetError as e:
+            raise interceptor_mod.StatusError(grpc.StatusCode.NOT_FOUND, _NO_DATASET) from e
+        except backend_mod.RegistryUnavailableError as e:
+            raise _unavailable() from e
+        family = answered.get(family_id)
+        if family is None or family.project_id != project_id:
+            raise interceptor_mod.StatusError(grpc.StatusCode.NOT_FOUND, _NO_SUCH_READS)
+        _require_port_contract([(family_id, family)])
+        if sample_id not in family.sample_ids:
+            raise interceptor_mod.StatusError(grpc.StatusCode.NOT_FOUND, _NO_SUCH_READS)
+        try:
+            reads = file_sets_mod.sample_reads(family_id, family, sample_id)
+        except file_sets_mod.RegistryFaultError as e:
+            raise interceptor_mod.StatusError(grpc.StatusCode.FAILED_PRECONDITION, str(e)) from e
+        if reads is None:
+            raise interceptor_mod.StatusError(grpc.StatusCode.NOT_FOUND, _NO_SUCH_READS)
+        return sample_metadata_pb2.ResolveProjectSampleReadsResponse(
+            reads_uri=reads.file_uri, index_uri=reads.index_uri
+        )
 
     async def _families_of_the_session(
         self, project_id: str, family_ids: list[str]
@@ -250,10 +397,7 @@ class Servicer(sample_metadata_pb2_grpc.SampleMetadataServicer):
         try:
             answered = await self._backend.list_family_file_locations(project_id, family_ids)
         except backend_mod.RegistryUnavailableError as e:
-            _logger.exception('the sample registry gave no usable answer')
-            raise interceptor_mod.StatusError(
-                grpc.StatusCode.UNAVAILABLE, 'the sample registry gave no usable answer'
-            ) from e
+            raise _unavailable() from e
         families = [
             (family_id, answered[family_id])
             for family_id in family_ids

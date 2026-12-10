@@ -6,219 +6,27 @@ import dataclasses
 import datetime
 import json
 import pathlib
-from collections.abc import Mapping
 from typing import override
 
 import pytest
 
 from themis.workbench.models import workbench_pb2
-from tools.run_review.run import runner, sessions
+from tools.run_review import rounds
+from tools.run_review.run import runner
+from tools.run_review.tests import mask_files, scripted
 
-START = datetime.datetime(2026, 10, 5, 9, 0, tzinfo=datetime.UTC)
-COMMIT = 'c' * 40
-DIGEST = 'sha256:' + 'd' * 64
-TIMING = runner.Timing(
-    deadline=datetime.timedelta(minutes=60),
-    settle=datetime.timedelta(minutes=3),
-    poll_every=datetime.timedelta(minutes=1),
-)
-INPUTS = workbench_pb2.AnalysisInputs(
-    variant_classification=workbench_pb2.VariantClassificationInputs(
-        transcript='NM_000138.5', hgvs_c='c.7003C>T', clinical_context='proband_narrative: tall'
-    )
-)
-REQUEST = runner.RunRequest(project_id='p', inputs=INPUTS)
-
-
-class UnreachableError(Exception):
-    """What the fakes raise for a call that may succeed if made again."""
-
-
-class RefusedError(Exception):
-    """What the fake app raises for a request it refused before acting on it."""
-
-
-def idle(stop_reason: str) -> dict[str, object]:
-    return {'type': 'session.status_idle', 'id': f'idle-{stop_reason}', 'stop_reason': {'type': stop_reason}}
-
-
-RUNNING: dict[str, object] = {'type': 'session.status_running', 'id': 'running'}
-
-
-class Clock:
-    def __init__(self) -> None:
-        self.at = START
-
-    def now(self) -> datetime.datetime:
-        return self.at
-
-    def sleep(self, seconds: float) -> None:
-        self.at += datetime.timedelta(seconds=seconds)
-
-
-@dataclasses.dataclass
-class Session(sessions.Sessions):
-    """A session whose events are processed at fixed offsets from the start; an interrupt ends it a minute later."""
-
-    clock: Clock
-    script: list[tuple[datetime.timedelta, Mapping[str, object]]]
-    # Reads of the log that fail, transiently, before one succeeds.
-    unreachable_reads: int = 0
-    # Events listed with no `processed_at` until their offset: queued behind earlier ones.
-    queued: frozenset[str] = frozenset()
-    thread_ids: tuple[object, ...] = ('thread_main', 'thread_reviewer')
-
-    def end_after_interrupt(self) -> None:
-        offset = self.clock.at - START + datetime.timedelta(minutes=1)
-        self.script.append((offset, {**idle('end_turn'), 'id': f'idle-after-interrupt-{offset}'}))
-
-    def _listed(self) -> list[dict[str, object]]:
-        listed: list[dict[str, object]] = []
-        for offset, event in sorted(self.script, key=lambda item: item[0]):
-            if START + offset <= self.clock.at:
-                listed.append({**event, 'processed_at': (START + offset).isoformat()})
-            elif event.get('id') in self.queued:
-                listed.append({**event, 'processed_at': None})
-        return listed
-
-    @override
-    def session(self, session_id: str) -> dict[str, object]:
-        return {
-            'id': session_id,
-            'agent': {
-                'id': 'agent_1',
-                'version': 7,
-                'model': {'id': 'claude-model'},
-                'skills': [{'type': 'custom', 'skill_id': 's', 'version': '3'}],
-            },
-        }
-
-    @override
-    def events(self, session_id: str, *, since: datetime.datetime | None) -> list[dict[str, object]]:
-        if self.unreachable_reads:
-            self.unreachable_reads -= 1
-            raise UnreachableError('the API is unreachable')
-        return [
-            event
-            for event in self._listed()
-            if since is None
-            or event['processed_at'] is None
-            or datetime.datetime.fromisoformat(str(event['processed_at'])) >= since
-        ]
-
-    @override
-    def threads(self, session_id: str) -> list[dict[str, object]]:
-        return [{'id': thread_id} for thread_id in self.thread_ids]
-
-    @override
-    def thread_events(self, session_id: str, thread_id: str) -> list[dict[str, object]]:
-        late: dict[str, object] = {
-            'type': 'agent.message',
-            'id': 'late',
-            'processed_at': (START + datetime.timedelta(minutes=9)).isoformat(),
-        }
-        early: dict[str, object] = {'type': 'agent.message', 'id': 'early', 'processed_at': START.isoformat()}
-        return [late, early]
-
-    @override
-    def agent_metadata(self, agent_id: str, version: int) -> dict[str, str]:
-        return {'skill:classifying': f's@3 {DIGEST} {COMMIT}'}
-
-
-@dataclasses.dataclass
-class App:
-    """The BFF: it lists every Analysis it created, and can fail a create after making it."""
-
-    session: Session
-    analyses: list[workbench_pb2.Analysis] = dataclasses.field(default_factory=list)
-    interrupted: list[datetime.datetime] = dataclasses.field(default_factory=list)
-    # How many interrupts the session ignores before it idles; a session whose worker died ignores all.
-    ignored_interrupts: int = 0
-    unreachable_interrupts: int = 0
-    # Listing fails once the run's Analysis exists, between the create and the read of its session.
-    list_fails_once_created: bool = False
-    create_fails_after_creating: bool = False
-    create_refused: bool = False
-    # How far the app's clock is behind the harness's, as the Analysis's `created_at` shows it.
-    clock_behind: datetime.timedelta = datetime.timedelta(0)
-
-    def __post_init__(self) -> None:
-        other = workbench_pb2.Analysis(id='an_other', session_id='sesn_other', inputs=INPUTS)
-        other.created_at.FromDatetime(START - datetime.timedelta(days=1))
-        self.analyses.append(other)
-
-    @property
-    def created(self) -> int:
-        return len(self.analyses) - 1
-
-    def list_analyses(self, project_id: str) -> workbench_pb2.ListAnalysesResponse:
-        if self.list_fails_once_created and self.created:
-            raise UnreachableError('the BFF is unreachable')
-        return workbench_pb2.ListAnalysesResponse(analyses=self.analyses)
-
-    def create_analysis(self, request: workbench_pb2.CreateAnalysisRequest) -> workbench_pb2.CreateAnalysisResponse:
-        if self.create_refused:
-            raise RefusedError('invalid_argument: the request was refused at the boundary')
-        n = self.created + 1
-        analysis = workbench_pb2.Analysis(id=f'an_{n}', session_id=f'sesn_{n}', inputs=request.inputs)
-        analysis.created_at.FromDatetime(self.session.clock.at - self.clock_behind)
-        self.analyses.append(analysis)
-        if self.create_fails_after_creating:
-            raise UnreachableError('the answer to CreateAnalysis was lost')
-        return workbench_pb2.CreateAnalysisResponse(id=analysis.id)
-
-    def interrupt(self, analysis_id: str) -> None:
-        if self.unreachable_interrupts:
-            self.unreachable_interrupts -= 1
-            raise UnreachableError('the BFF is unreachable')
-        self.interrupted.append(self.session.clock.at)
-        if self.ignored_interrupts:
-            self.ignored_interrupts -= 1
-        else:
-            self.session.end_after_interrupt()
-
-
-@dataclasses.dataclass
-class Harness:
-    clock: Clock
-    session: Session
-    app: App
-    cloned_at: list[datetime.datetime]
-    clone_fails: bool = False
-    logged: list[str] = dataclasses.field(default_factory=list)
-
-    def deps(self) -> runner.Deps:
-        return runner.Deps(
-            workbench=self.app,
-            sessions=self.session,
-            clone=self.clone,
-            now=self.clock.now,
-            sleep=self.clock.sleep,
-            log=self.logged.append,
-            our_skills=frozenset({'classifying'}),
-            transient=(UnreachableError,),
-            rejected=(RefusedError,),
-        )
-
-    def clone(self, analysis_id: str, destination: pathlib.Path) -> None:
-        if self.clone_fails:
-            raise runner.CloneError('git clone failed')
-        destination.mkdir(parents=True)
-        self.cloned_at.append(self.clock.at)
-
-    def execute(self, run_dir: pathlib.Path) -> runner.RunRecord:
-        return runner.execute(REQUEST, run_dir, timing=TIMING, deps=self.deps())
-
-
-def harness(*script: tuple[int, Mapping[str, object]]) -> Harness:
-    clock = Clock()
-    session = Session(clock, [(datetime.timedelta(minutes=minutes), event) for minutes, event in script])
-    return Harness(clock, session, App(session), [])
-
-
-KICKOFF = (0, {'type': 'user.message', 'id': 'k'})
-WORKING = (1, RUNNING)
-SHELL_CALL = (5, idle('requires_action'))
+START = scripted.START
+TIMING = scripted.TIMING
+REQUEST = scripted.REQUEST
+RUNNING = scripted.RUNNING
+KICKOFF = scripted.KICKOFF
+WORKING = scripted.WORKING
+SHELL_CALL = scripted.SHELL_CALL
+UnreachableError = scripted.UnreachableError
+RefusedError = scripted.RefusedError
+App = scripted.App
+harness = scripted.harness
+idle = scripted.idle
 
 
 def _ending(record: runner.RunRecord) -> str:
@@ -423,6 +231,156 @@ def test_a_run_created_before_the_harness_failed_is_not_created_again(tmp_path: 
     assert (record.session_id, record.collected_at is not None) == ('sesn_1', True)
 
 
+def _scope_of(*family_ids: str) -> workbench_pb2.CreateAnalysisResponse:
+    """A create reply that states the data scope listing `family_ids`, and nothing of a ClinVar mask."""
+    return workbench_pb2.CreateAnalysisResponse(data_scope=workbench_pb2.DataScope(family_ids=family_ids))
+
+
+def _empty_scope_and_empty_mask() -> workbench_pb2.CreateAnalysisResponse:
+    applied = _scope_of()
+    applied.clinvar_mask_size.SetInParent()
+    return applied
+
+
+def test_what_the_create_reply_says_was_applied_is_recorded_with_the_run(tmp_path: pathlib.Path) -> None:
+    h = harness(KICKOFF, WORKING, (10, idle('end_turn')))
+    h.app.applied = _empty_scope_and_empty_mask()
+    h.execute(tmp_path)
+    record = runner.load(tmp_path)
+    assert record is not None
+    assert record.created is not None
+    # The empty scope and the empty mask's size are recorded as stated, apart from a reply that states neither.
+    assert record.created.applied == {'data_scope': {}, 'clinvar_mask_size': {}}
+    expected = _empty_scope_and_empty_mask()
+    expected.id = 'an_1'
+    assert record.created.reply() == expected
+
+
+def test_a_request_s_clinvar_mask_is_sent_with_the_create_and_the_run_s_record_holds_its_size_alone(
+    tmp_path: pathlib.Path,
+) -> None:
+    h = harness(KICKOFF, WORKING, (10, idle('end_turn')))
+    h.app.applied = workbench_pb2.CreateAnalysisResponse(clinvar_mask_size=mask_files.size_reply())
+    request = dataclasses.replace(REQUEST, clinvar_mask=mask_files.request_mask())
+    record = runner.execute(request, tmp_path, timing=TIMING, deps=h.deps())
+    assert [sent.clinvar_mask for sent in h.app.requests] == [mask_files.request_mask()]
+    assert record.created is not None
+    assert record.created.applied == {
+        'clinvar_mask_size': {'small_variant_entries': 2, 'structural_variant_entries': 1}
+    }
+    # Nothing the run half wrote or logged, and no text of the request, holds a position of the mask.
+    assert mask_files.positions_in([*mask_files.texts_under(tmp_path), *h.logged, repr(request), str(request)]) == []
+
+
+def test_a_request_without_a_clinvar_mask_states_none() -> None:
+    assert not REQUEST.create_request().HasField('clinvar_mask')
+
+
+def test_a_reply_that_states_nothing_applied_is_recorded_as_one_that_was_seen(tmp_path: pathlib.Path) -> None:
+    """A deployment that applies neither attribute states neither, which is not a reply that was lost."""
+    h = harness(KICKOFF, WORKING, (10, idle('end_turn')))
+    record = h.execute(tmp_path)
+    assert record.created is not None
+    assert record.created.applied == {}
+    assert record.created.reply() is not None
+
+
+def test_a_run_found_after_its_answer_was_lost_records_no_reply(tmp_path: pathlib.Path) -> None:
+    h = harness(KICKOFF, WORKING, (10, idle('end_turn')))
+    h.app.applied = _empty_scope_and_empty_mask()
+    h.app.create_fails_after_creating = True
+    with pytest.raises(UnreachableError):
+        h.execute(tmp_path)
+    h.app.create_fails_after_creating = False
+    record = h.execute(tmp_path)
+    assert record.created is not None
+    assert record.created.applied is None
+    assert record.created.reply() is None
+
+
+def test_a_run_recorded_without_its_reply_reads_as_one_whose_reply_was_not_seen(tmp_path: pathlib.Path) -> None:
+    h = harness(KICKOFF, WORKING, (10, idle('end_turn')))
+    h.execute(tmp_path)
+    written = json.loads((tmp_path / runner.RUN_RECORD).read_text('utf-8'))
+    del written['created']['applied']
+    (tmp_path / runner.RUN_RECORD).write_text(json.dumps(written), 'utf-8')
+    record = runner.load(tmp_path)
+    assert record is not None
+    assert record.created is not None
+    assert record.created.applied is None
+
+
+def _refuses_a_listed_family(reply: workbench_pb2.CreateAnalysisResponse) -> str | None:
+    return 'a scope that lists a family' if reply.data_scope.family_ids else None
+
+
+def test_a_reply_the_request_refuses_fails_the_run_once_it_is_recorded_and_on_every_later_pass(
+    tmp_path: pathlib.Path,
+) -> None:
+    h = harness(KICKOFF, WORKING, (10, idle('end_turn')))
+    h.app.applied = _scope_of('f-1')
+    request = dataclasses.replace(REQUEST, refuses=_refuses_a_listed_family)
+    for _ in range(2):
+        with pytest.raises(runner.RefusedReplyError, match='an_1 was created, and its create reply is refused'):
+            runner.execute(request, tmp_path, timing=TIMING, deps=h.deps())
+    record = runner.load(tmp_path)
+    assert record is not None
+    assert record.created is not None
+    assert (h.app.created, record.created.analysis_id, record.ending) == (1, 'an_1', None)
+    assert record.failure is not None
+    assert h.cloned_at == []
+
+
+def test_a_refused_run_has_its_session_recorded_and_is_interrupted_once(tmp_path: pathlib.Path) -> None:
+    """Nothing watches a refused run, so the round's deadline would never stop its session."""
+    h = harness(KICKOFF, WORKING, (10, idle('end_turn')))
+    h.app.applied = _scope_of('f-1')
+    request = dataclasses.replace(REQUEST, refuses=_refuses_a_listed_family)
+    with pytest.raises(runner.RefusedReplyError, match='Its session sesn_1 was interrupted'):
+        runner.execute(request, tmp_path, timing=TIMING, deps=h.deps())
+    with pytest.raises(runner.RefusedReplyError, match='Its session sesn_1 was interrupted at '):
+        runner.execute(request, tmp_path, timing=TIMING, deps=h.deps())
+    record = runner.load(tmp_path)
+    assert record is not None
+    assert (record.session_id, len(record.interrupts), h.app.interrupted) == ('sesn_1', 1, [START])
+
+
+def test_an_interrupt_of_a_refused_run_that_fails_is_sent_on_the_next_pass(tmp_path: pathlib.Path) -> None:
+    h = harness(KICKOFF, WORKING, (10, idle('end_turn')))
+    h.app.applied = _scope_of('f-1')
+    h.app.unreachable_interrupts = 1
+    request = dataclasses.replace(REQUEST, refuses=_refuses_a_listed_family)
+    with pytest.raises(runner.RefusedReplyError, match='failed and is sent again on the next pass'):
+        runner.execute(request, tmp_path, timing=TIMING, deps=h.deps())
+    assert h.app.interrupted == []
+    with pytest.raises(runner.RefusedReplyError, match='was interrupted'):
+        runner.execute(request, tmp_path, timing=TIMING, deps=h.deps())
+    record = runner.load(tmp_path)
+    assert record is not None
+    assert (len(record.interrupts), len(h.app.interrupted)) == (1, 1)
+
+
+def test_a_reply_the_request_accepts_lets_the_run_go_on(tmp_path: pathlib.Path) -> None:
+    h = harness(KICKOFF, WORKING, (10, idle('end_turn')))
+    h.app.applied = _empty_scope_and_empty_mask()
+    request = dataclasses.replace(REQUEST, refuses=_refuses_a_listed_family)
+    record = runner.execute(request, tmp_path, timing=TIMING, deps=h.deps())
+    assert record.collected_at is not None
+
+
+def test_a_run_whose_reply_was_lost_goes_on_and_says_that_nothing_was_held_to_it(tmp_path: pathlib.Path) -> None:
+    h = harness(KICKOFF, WORKING, (10, idle('end_turn')))
+    h.app.applied = _scope_of('f-1')
+    h.app.create_fails_after_creating = True
+    request = dataclasses.replace(REQUEST, refuses=_refuses_a_listed_family)
+    with pytest.raises(UnreachableError):
+        runner.execute(request, tmp_path, timing=TIMING, deps=h.deps())
+    h.app.create_fails_after_creating = False
+    record = runner.execute(request, tmp_path, timing=TIMING, deps=h.deps())
+    assert record.collected_at is not None
+    assert any('was never seen' in line for line in h.logged)
+
+
 def test_a_clone_left_by_an_unrecorded_pass_is_replaced(tmp_path: pathlib.Path) -> None:
     h = harness(KICKOFF, WORKING, (10, idle('end_turn')))
     h.execute(tmp_path)
@@ -480,6 +438,35 @@ def test_a_run_record_from_other_inputs_is_refused(tmp_path: pathlib.Path) -> No
         runner.execute(other, tmp_path, timing=TIMING, deps=h.deps())
 
 
+@pytest.mark.parametrize('collected_at', [None, '2026-10-05T10:30:00+00:00'], ids=['not collected', 'collected'])
+def test_a_run_record_of_a_scenario_the_harness_does_not_have_is_refused_by_the_scenario_s_name(
+    tmp_path: pathlib.Path, collected_at: str | None
+) -> None:
+    """A collected run too, which no pass would otherwise hold to the inputs of its request."""
+    record = runner.RunRecord(inputs={'scenario_of_another_harness': {'family_id': 'f-7'}}, collected_at=collected_at)
+    rounds.write_json(tmp_path / runner.RUN_RECORD, dataclasses.asdict(record))
+    before = (tmp_path / runner.RUN_RECORD).read_bytes()
+    h = harness(KICKOFF, WORKING, (10, idle('end_turn')))
+    with pytest.raises(
+        rounds.OtherScenarioError,
+        match=r"run\.json .*the scenario 'scenario_of_another_harness'",
+    ):
+        h.execute(tmp_path)
+    assert h.app.created == 0
+    assert (tmp_path / runner.RUN_RECORD).read_bytes() == before
+
+
+def test_a_run_record_whose_inputs_hold_a_field_the_contract_does_not_name_is_refused_and_says_which(
+    tmp_path: pathlib.Path,
+) -> None:
+    inputs: rounds.Json = {'variant_classification': {'transcript': 'NM_000138.5', 'a_field_of_a_newer_contract': 'x'}}
+    rounds.write_json(tmp_path / runner.RUN_RECORD, dataclasses.asdict(runner.RunRecord(inputs=inputs)))
+    h = harness(KICKOFF, WORKING, (10, idle('end_turn')))
+    with pytest.raises(runner.RunError, match=r'holds inputs that the contract.*a_field_of_a_newer_contract'):
+        h.execute(tmp_path)
+    assert h.app.created == 0
+
+
 def test_an_analysis_the_project_does_not_list_is_refused(tmp_path: pathlib.Path) -> None:
     h = harness(KICKOFF)
 
@@ -491,6 +478,125 @@ def test_an_analysis_the_project_does_not_list_is_refused(tmp_path: pathlib.Path
     h.app = Unlisted(h.session)
     with pytest.raises(runner.RunError, match='does not list the created Analysis'):
         h.execute(tmp_path)
+
+
+class _OtherInputs(App):
+    """An app that creates an Analysis with another clinical context than its request states."""
+
+    @override
+    def create_analysis(self, request: workbench_pb2.CreateAnalysisRequest) -> workbench_pb2.CreateAnalysisResponse:
+        reply = super().create_analysis(request)
+        self.analyses[-1].inputs.variant_classification.clinical_context = 'proband_narrative: short'
+        return reply
+
+
+def test_an_analysis_listed_with_other_inputs_than_the_request_stated_fails_the_run_on_every_pass(
+    tmp_path: pathlib.Path,
+) -> None:
+    h = harness(KICKOFF, WORKING, (10, idle('end_turn')))
+    h.app = _OtherInputs(h.session)
+    for _ in range(2):
+        with pytest.raises(runner.RunError, match='an_1 was created, and p lists it with other inputs'):
+            h.execute(tmp_path)
+    record = runner.load(tmp_path)
+    assert record is not None
+    assert (h.app.created, record.session_id, record.ending) == (1, None, None)
+    assert record.failure is not None
+    assert h.cloned_at == []
+
+
+def test_a_run_listed_with_other_inputs_is_interrupted_once(tmp_path: pathlib.Path) -> None:
+    """Nothing watches the run, so the round's deadline would never stop its session."""
+    h = harness(KICKOFF, WORKING, (10, idle('end_turn')))
+    h.app = _OtherInputs(h.session)
+    with pytest.raises(runner.RunError, match='Its session sesn_1 was interrupted'):
+        h.execute(tmp_path)
+    with pytest.raises(runner.RunError, match='Its session sesn_1 was interrupted at '):
+        h.execute(tmp_path)
+    record = runner.load(tmp_path)
+    assert record is not None
+    assert (len(record.interrupts), h.app.interrupted) == (1, [START])
+
+
+@pytest.mark.parametrize(
+    ('inputs', 'field'),
+    [
+        (
+            workbench_pb2.AnalysisInputs(
+                case_analysis=workbench_pb2.CaseAnalysisInputs(
+                    family_id='f-7', kickoff_body='\N{BYTE ORDER MARK}Rank three entries.'
+                )
+            ),
+            'case_analysis.kickoff_body',
+        ),
+        (
+            workbench_pb2.AnalysisInputs(
+                variant_classification=workbench_pb2.VariantClassificationInputs(
+                    transcript='NM_000138.5',
+                    hgvs_c='c.7003C>T',
+                    clinical_context='\N{BYTE ORDER MARK}proband_narrative: tall',
+                )
+            ),
+            'variant_classification.clinical_context',
+        ),
+    ],
+    ids=["a case analysis's kickoff body", 'a clinical context'],
+)
+def test_a_request_with_a_string_input_that_starts_with_a_byte_order_mark_is_refused_before_its_intent_is_recorded(
+    tmp_path: pathlib.Path, inputs: workbench_pb2.AnalysisInputs, field: str
+) -> None:
+    h = harness(KICKOFF, WORKING, (10, idle('end_turn')))
+    request = runner.RunRequest(project_id='p', inputs=inputs)
+    with pytest.raises(runner.RunError, match=f'a byte-order mark .* at the start of {field}, which the app drops'):
+        runner.execute(request, tmp_path, timing=TIMING, deps=h.deps())
+    record = runner.load(tmp_path)
+    assert record is not None
+    assert (record.intent, h.app.created) == (None, 0)
+
+
+class _DropsALeadingMark(App):
+    """An app that stores a clinical context without a leading U+FEFF, as the web tier decodes every string."""
+
+    @override
+    def create_analysis(self, request: workbench_pb2.CreateAnalysisRequest) -> workbench_pb2.CreateAnalysisResponse:
+        reply = super().create_analysis(request)
+        stored = self.analyses[-1].inputs.variant_classification
+        stored.clinical_context = stored.clinical_context.removeprefix('\N{BYTE ORDER MARK}')
+        return reply
+
+
+def _stating(clinical_context: str) -> runner.RunRequest:
+    return runner.RunRequest(
+        project_id='p',
+        inputs=workbench_pb2.AnalysisInputs(
+            variant_classification=workbench_pb2.VariantClassificationInputs(
+                transcript='NM_000138.5', hgvs_c='c.7003C>T', clinical_context=clinical_context
+            )
+        ),
+    )
+
+
+def test_a_request_the_app_would_store_without_its_byte_order_mark_creates_no_run_to_interrupt(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Sent, the request would be listed with other inputs than it stated, and its run interrupted."""
+    h = harness(KICKOFF, WORKING, (10, idle('end_turn')))
+    h.app = _DropsALeadingMark(h.session)
+    request = _stating('\N{BYTE ORDER MARK}proband_narrative: tall')
+    with pytest.raises(runner.RunError, match='no create request was sent'):
+        runner.execute(request, tmp_path, timing=TIMING, deps=h.deps())
+    assert (h.app.created, h.app.interrupted) == (0, [])
+
+
+def test_a_byte_order_mark_past_the_start_of_a_string_input_is_sent_as_stated(tmp_path: pathlib.Path) -> None:
+    """Only one at the start is dropped, so the Analysis is listed with the inputs the request stated."""
+    h = harness(KICKOFF, WORKING, (10, idle('end_turn')))
+    h.app = _DropsALeadingMark(h.session)
+    request = _stating('proband_narrative: \N{BYTE ORDER MARK}tall')
+    record = runner.execute(request, tmp_path, timing=TIMING, deps=h.deps())
+    assert record.collected_at is not None
+    stored = h.app.analyses[-1].inputs.variant_classification.clinical_context
+    assert stored == 'proband_narrative: \N{BYTE ORDER MARK}tall'
 
 
 def test_a_settle_period_below_the_floor_is_refused() -> None:

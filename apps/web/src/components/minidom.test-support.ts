@@ -131,6 +131,18 @@ export class MiniElement extends MiniNode {
     this.currentValue = text;
   }
 
+  /** An input's kind, which react-dom reads to tell a text field from a checkbox. As in a browser,
+   *  an input that states none is a text field. */
+  get type(): string {
+    return (
+      this.getAttribute("type") ?? (this.tagName === "INPUT" ? "text" : "")
+    );
+  }
+
+  set type(next: string) {
+    this.setAttribute("type", next);
+  }
+
   get options(): MiniElement[] {
     return findAll(
       this,
@@ -194,10 +206,31 @@ export class MiniElement extends MiniNode {
     return key in this.attributes;
   }
 
-  /** Take focus: the document records it, so a test can ask where focus went. */
+  /** Take focus, as a browser moves it: the document records where it is, the element that held it
+   *  hears `focusout`, and this one hears `focusin`, each naming the other. */
   focus(): void {
-    if (this.ownerDocument !== null) this.ownerDocument.activeElement = this;
+    const document = this.ownerDocument;
+    if (document === null || document.activeElement === this) return;
+    const previous = document.activeElement;
+    document.activeElement = this;
+    if (previous !== null) bubble(previous, "focusout", this);
+    bubble(this, "focusin", previous);
   }
+
+  /** Give focus up to nothing, as a browser does when a person clicks outside every control. */
+  blur(): void {
+    const document = this.ownerDocument;
+    if (document === null || document.activeElement !== this) return;
+    document.activeElement = null;
+    bubble(this, "focusout", null);
+  }
+
+  /** Nothing is selected, which react-dom asks of a focused text field on a key. */
+  selectionStart = 0;
+  selectionEnd = 0;
+
+  /** Nothing is laid out, so nothing scrolls. */
+  scrollIntoView(): void {}
 
   /** Only `:focus-visible` is answered: nothing here has keyboard modality, so it never matches. A
    *  selector this stub cannot answer fails the test rather than guessing. */
@@ -304,6 +337,30 @@ class MiniDocument extends MiniNode {
   }
 }
 
+/** Dispatch a focus event on `target` to the listeners on it and on each node above it, which is
+ *  where React put its own. An element that has left the document reaches none. */
+function bubble(
+  target: MiniElement,
+  type: "focusin" | "focusout",
+  relatedTarget: MiniElement | null,
+): void {
+  const event = {
+    type,
+    target,
+    relatedTarget,
+    bubbles: true,
+    cancelable: false,
+    timeStamp: 0,
+    defaultPrevented: false,
+    preventDefault() {},
+    stopPropagation() {},
+    composedPath: () => [],
+  };
+  for (let at: MiniNode | null = target; at !== null; at = at.parentNode) {
+    for (const listener of [...(at.listeners[type] ?? [])]) listener(event);
+  }
+}
+
 /** Every node beneath and including `node` that `matches`. */
 export function findAll(
   node: MiniNode,
@@ -371,6 +428,38 @@ export function input(
     composedPath: () => [],
   };
   for (const listener of root.listeners.input ?? []) listener(event);
+}
+
+/** Press `key` on `target`, with the modifiers named, and dispatch `keydown` to the listeners React
+ *  put on `root`. */
+export function press(
+  root: MiniNode,
+  target: MiniElement,
+  key: string,
+  modifiers: { metaKey?: boolean; ctrlKey?: boolean } = {},
+): void {
+  for (let at: MiniNode | null = target; at !== null; at = at.parentNode) {
+    if (at instanceof MiniElement && at.disabled) return;
+  }
+  const event = {
+    type: "keydown",
+    target,
+    key,
+    metaKey: modifiers.metaKey ?? false,
+    ctrlKey: modifiers.ctrlKey ?? false,
+    altKey: false,
+    shiftKey: false,
+    bubbles: true,
+    cancelable: true,
+    timeStamp: 0,
+    defaultPrevented: false,
+    preventDefault() {
+      this.defaultPrevented = true;
+    },
+    stopPropagation() {},
+    composedPath: () => [],
+  };
+  for (const listener of root.listeners.keydown ?? []) listener(event);
 }
 
 /** Put a mini DOM on the global object; returns its document and what removes it again. */

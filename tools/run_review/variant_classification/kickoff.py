@@ -5,8 +5,8 @@ transcript, the coding change and the clinical context. The clinical context is 
 stated as the one to classify against, then the registration's own clinical context, verbatim but for
 its surrounding whitespace, which every curator was shown read-only. A curator's submission is the
 answer a run is read against, so nothing from one reaches the kickoff. The date the round would pin
-the run's evidence to is that of the latest complete submission; no service applies such a date yet,
-so the round records it together with that fact, and the run is never sent it
+the run's evidence to is that of the latest complete submission. Nothing in the platform holds a run
+to a date, so the round records it for the reader, and the run is never sent it
 (docs/design/run-review-loop.md §"What the kickoff carries", §"The date a run may see up to").
 """
 
@@ -21,10 +21,6 @@ import protovalidate
 from themis.svcv4.models import svcv4_pb2
 from themis.workbench.models import workbench_pb2
 from tools.run_review.variant_classification import reference
-
-# Whether a service limited the run's evidence to `date_to_pin`. None does yet; the round records that
-# beside the date so the reader never assumes a cutoff.
-DATE_APPLIED = False
 
 # Each mode a registration can state, as the clinical context names it.
 MODE_WORDS: Mapping[svcv4_pb2.ModeOfInheritance.ValueType, str] = {

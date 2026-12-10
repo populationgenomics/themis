@@ -129,6 +129,28 @@ export class WorkspacePublishError extends Error {
   }
 }
 
+/** Thrown when the site's sample registry holds a record that breaks a rule of the sample metadata
+ *  contract, or a Project beyond a bound of its listing. A state of the registry that asking again
+ *  does not change. Maps to Connect `FailedPrecondition`, and its message reaches the curator: it is
+ *  the service's own, which names the record at fault by the registry's id and repeats no value of
+ *  a record. */
+export class RegistryFaultError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "RegistryFaultError";
+  }
+}
+
+/** Thrown when no answer about a Project's families could be had: the registry gave the sample
+ *  metadata service no usable answer, or that service did not answer in time. Asking again later
+ *  may succeed. Maps to Connect `Unavailable`; the message stays server-side. */
+export class RegistryUnavailableError extends Error {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = "RegistryUnavailableError";
+  }
+}
+
 function named(error: unknown, name: string): error is Error {
   return error instanceof Error && error.name === name;
 }
@@ -185,4 +207,16 @@ export function isWorkspacePublishError(
   error: unknown,
 ): error is WorkspacePublishError {
   return named(error, "WorkspacePublishError");
+}
+
+export function isRegistryFaultError(
+  error: unknown,
+): error is RegistryFaultError {
+  return named(error, "RegistryFaultError");
+}
+
+export function isRegistryUnavailableError(
+  error: unknown,
+): error is RegistryUnavailableError {
+  return named(error, "RegistryUnavailableError");
 }

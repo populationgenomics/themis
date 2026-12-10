@@ -2,6 +2,12 @@ import { describe, expect, test } from "bun:test";
 import { create } from "@bufbuild/protobuf";
 import { ProjectGrantSchema, Role } from "@/gen/themis/rpc/auth_pb";
 import {
+  type DescribeProjectFamilyResponse,
+  DescribeProjectFamilyResponseSchema,
+  type ListProjectFamiliesResponse,
+  ListProjectFamiliesResponseSchema,
+} from "@/models/sample-metadata";
+import {
   type PublishIntent,
   PublishIntentSchema,
   type PublishResponse,
@@ -35,6 +41,7 @@ import type {
   CreatedAnalysis,
   DocumentFiles,
   DocumentSeeding,
+  ProjectFamiliesPort,
   SessionAttributes,
   WorkspaceRepository,
 } from "./ports";
@@ -175,6 +182,30 @@ const NEVER = new AbortController().signal;
 /** The Poll's budget for its tip read, short so a stalled read costs the suite little. */
 const POLL_TIP_BUDGET_MS = 50;
 
+/** A family port that records the Project each call reached it for. */
+class FakeFamilies implements ProjectFamiliesPort {
+  readonly reached: { method: string; projectId: string }[] = [];
+
+  async listProjectFamilies(
+    projectId: string,
+  ): Promise<ListProjectFamiliesResponse> {
+    this.reached.push({ method: "list", projectId });
+    return create(ListProjectFamiliesResponseSchema, {});
+  }
+
+  async describeProjectFamily(
+    projectId: string,
+  ): Promise<DescribeProjectFamilyResponse> {
+    this.reached.push({ method: "describe", projectId });
+    return create(DescribeProjectFamilyResponseSchema, {});
+  }
+}
+
+/** The family port of a backend whose test reads no family. */
+function noFamilies(): ProjectFamiliesPort {
+  throw new Error("this test reads no family");
+}
+
 function backend(extra: Record<string, string> = {}): {
   authz: AuthorizedBackend;
   data: FakeDataPlane;
@@ -192,6 +223,7 @@ function backend(extra: Record<string, string> = {}): {
       data,
       workspace,
       null,
+      noFamilies,
       membership,
       USER,
       POLL_TIP_BUDGET_MS,
@@ -406,11 +438,70 @@ function seedingBackend(documents: DocumentSeeding | null): AuthorizedBackend {
     new FakeDataPlane({}),
     new FakeWorkspace(),
     documents,
+    noFamilies,
     membershipOf(["proj_a"]),
     USER,
     POLL_TIP_BUDGET_MS,
   );
 }
+
+describe("AuthorizedBackend family reads", () => {
+  /** A backend of a member of proj_a, its family port, and how often that port was asked for. */
+  function familyBackend(): {
+    authz: AuthorizedBackend;
+    families: FakeFamilies;
+    built: () => number;
+  } {
+    const families = new FakeFamilies();
+    let built = 0;
+    const authz = new AuthorizedBackend(
+      new FakeDataPlane({}),
+      new FakeWorkspace(),
+      null,
+      () => {
+        built += 1;
+        return families;
+      },
+      membershipOf(["proj_a"]),
+      USER,
+      POLL_TIP_BUDGET_MS,
+    );
+    return { authz, families, built: () => built };
+  }
+
+  const calls: ReadonlyArray<
+    [string, (authz: AuthorizedBackend, projectId: string) => Promise<unknown>]
+  > = [
+    ["list", (authz, id) => authz.listProjectFamilies(id, NEVER)],
+    ["describe", (authz, id) => authz.describeProjectFamily(id, "f-7", NEVER)],
+  ];
+
+  test.each(calls)(
+    "a member's %s reaches the registry for their Project",
+    async (method, call) => {
+      const { authz, families } = familyBackend();
+      await call(authz, "proj_a");
+      expect(families.reached).toEqual([{ method, projectId: "proj_a" }]);
+    },
+  );
+
+  test.each(calls)(
+    "a non-member's %s is not-found, and the Project they named reaches no registry",
+    async (_method, call) => {
+      const { authz, families, built } = familyBackend();
+      const error = await call(authz, "proj_b").catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(ResourceNotFoundError);
+      expect(families.reached).toEqual([]);
+      expect(built()).toBe(0);
+    },
+  );
+
+  test("a backend that reads no family never builds the family port", async () => {
+    // A live deployment that cannot build the port still serves every other method.
+    const { authz } = backend();
+    await expect(authz.listAnalyses("proj_a")).resolves.toBeDefined();
+  });
+});
 
 describe("AuthorizedBackend seeding", () => {
   const FILES: DocumentFiles = { "working_document.md": "# Seeded" };

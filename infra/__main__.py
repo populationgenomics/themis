@@ -63,7 +63,9 @@ _COST_EXPORTER_IMAGE_ENV = 'THEMIS_COST_EXPORTER_IMAGE'
 # The cost of a wider window is that a genuinely failed spawn takes this long to become re-pollable.
 _RECLAIM_OLDER_THAN_MS = 600_000
 # Caps the whole session execution: a classification with the literature sweep and the reviewer thread runs for hours.
-_TASK_TIMEOUT_SECONDS = 14400
+# Above the run-review deadline and the three interrupt graces after it (tools/run_review): a run interrupted at the
+# deadline ends its turn and pushes before the task is stopped.
+_TASK_TIMEOUT_SECONDS = 18000
 
 config = pulumi.Config()
 gcp_config = pulumi.Config('gcp')
@@ -279,8 +281,8 @@ sample_metadata_account = sample_metadata.runtime_account(
     project=project, opts=pulumi.ResourceOptions(depends_on=[base])
 )
 # Every caller of an internal-ingress service attaches here (Direct VPC egress): the web tier and the data-plane
-# services reach auth over it, the web tier evidence and sheaf too, and the sandbox worker auth, hello, evidence,
-# sheaf and sample metadata.
+# services reach auth over it, the web tier evidence, sheaf and sample metadata too, and the sandbox worker auth,
+# hello, evidence, sheaf and sample metadata.
 # Each of those services takes the URL its callers dial from the network, which answers its host privately.
 services_net = services_network.ServicesNetwork(
     project=project,
@@ -343,9 +345,9 @@ resources = storage.resources_bucket(
     region=region,
     opts=pulumi.ResourceOptions(depends_on=[base]),
 )
-# Themis's only reader of the site's sample registry (family-data.md): it describes a family to the agent and
-# tells the sandbox worker which files of a session's families to serve. It reads the phenotype term table from
-# the resources bucket when it starts.
+# Themis's only reader of the site's sample registry (family-data.md): it describes a family to the agent, tells
+# the sandbox worker which files of a session's families to serve, and lists a Project's families to the web tier
+# (project-families.md). It reads the phenotype term table from the resources bucket when it starts.
 sample_metadata_service = sample_metadata.SampleMetadataService(
     project=project,
     project_number=project_number,
@@ -732,6 +734,7 @@ site = web.WebService(
     fulltext_bucket=fulltext.name,
     sheaf_url=sheaf_service.url,
     sheaf_bucket=sheaf_service.repository_bucket,
+    sample_metadata_url=sample_metadata_service.url,
     anthropic_environment_id=anthropic_environment_id,
     anthropic_agent_id=anthropic_agent_id,
     anthropic_federation_rule_id=anthropic_federation_rule_id,
@@ -805,6 +808,17 @@ grants.ServiceInvoker(
     project=project,
     location=region,
     target='sheaf',
+)
+# The BFF lists a Project's families and reads a family's clinical record, as itself and with no session, after its
+# own check that the person is a member of the Project (project-families.md). The service admits the web tier to
+# those two rpcs alone.
+grants.ServiceInvoker(
+    'themis-web',
+    member=web_member,
+    service=sample_metadata_service.service_name,
+    project=project,
+    location=region,
+    target='sample-metadata',
 )
 # themis-clu, by hand: the corpus, the sheaf protocol, and — where the stack allows it — any live
 # session. It passes IAP on each operator backend, and IAP calls the service as its own agent, so the

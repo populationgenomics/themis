@@ -34,8 +34,9 @@ calling it a defect.
   context; the run received nothing else about the variant. The clinical context opens with the registered entity,
   stated as the one to classify against, and then carries the registration's clinical context, which every curator was
   also shown, read-only. All of it comes from the registration; nothing a curator wrote reached the run. `date_to_pin`
-  is the date of the latest submission among the curators in the reference, and `date_applied` is false because no
-  service limits the evidence a run sees to a date yet.
+  is the date of the latest submission among the curators in the reference. Nothing limits the evidence a run sees to
+  that date, so a run can have read what no curator had. Compare it with the training cutoff of the model in
+  `provenance.model`: a model trained on later text can state from memory what it never retrieved.
 - `run/run.json`: how the run ended (`ending.kind`, and the event that decided it), each interrupt the round sent at the
   deadline (`interrupts`), every error event the session reported (`errors`), and the agent version, model and skill
   versions it ran, with the commit each of our skills was published from (`provenance`).
@@ -47,7 +48,9 @@ calling it a defect.
   `origin/main`, every revision is a commit, and `git log --first-parent refs/sheaf/reflog` times each push.
 - `rendered/record.yaml`: the run's final classification record decoded into text: the routing, every code with its
   status, cell, points, evidence, reasoning and confidence, the tally and the class. The classification library computed
-  every number in it, so read the facts and the assessment, not the sums.
+  every number in it, so read the facts and the assessment, not the sums. A comment line at its top that begins "The
+  working document does not draw this file" means the record breaks a rule of its own, which the line names; the record
+  below it is still what the run left.
 - `rendered/registration.yaml`: the variant as registered, the entity with its mode under the member name the record's
   entity uses, the clinical context, the curators whose submissions are the reference, any curator left out because
   their submission left the consequence class or the class unset, and any assigned curator who had not submitted when

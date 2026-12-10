@@ -1,18 +1,20 @@
 """One run, from creation to collection: create it as a curator would, wait for it to end, collect what it left.
 
-The run is created with the BFF's `CreateAnalysis`. Its session's event log is read from Anthropic
-until the session says the run ended (`state`). A run still going at its deadline is interrupted
-through the BFF's `Interrupt`, and the record says the round sent it, since nothing in the log marks
-the idle that follows as an interrupt. After the end the harness waits out the settle period, so the
-worker's teardown push has landed, then writes the raw event logs, the session and its provenance, and
-clones the repository. It renders nothing.
+The run is created with the BFF's `CreateAnalysis`, and the Analysis the Project then lists has to hold
+the inputs the request stated. A request the app would store as another text than it states, one with a
+string input that starts with a byte-order mark, is refused before it is sent. The session's event log
+is read from Anthropic until the session says the run ended (`state`). A run still going at its deadline
+is interrupted through the BFF's `Interrupt`, and the record says the round sent it, since nothing in
+the log marks the idle that follows as an interrupt. After the end the harness waits out the settle
+period, so the worker's teardown push has landed, then writes the raw event logs, the session and its
+provenance, and clones the repository. It renders nothing.
 
 Every step is recorded in `run.json` as it happens. The intent to create comes first, with the ids of
 the Analyses the Project already lists with the same inputs, so a harness that stopped between sending
 `CreateAnalysis` and recording its answer finds the one Analysis new since then rather than creating a
-second. A run the harness stopped on, an
-event it does not model or an interrupt the session never answered, is left uncollected and read again
-on the next pass. A run that raised is recorded with the cause and resumed on the next pass.
+second. A run the harness stopped on, an event it does not model or an interrupt the session never
+answered, is left uncollected and read again on the next pass. A run that raised is recorded with the
+cause and resumed on the next pass.
 """
 
 from __future__ import annotations
@@ -28,7 +30,7 @@ from typing import Protocol
 from google.protobuf import json_format
 
 from themis.workbench.models import workbench_pb2
-from tools.run_review import rounds
+from tools.run_review import protos, rounds
 from tools.run_review.run import provenance, sessions, state
 
 RUN_RECORD = 'run.json'
@@ -53,10 +55,19 @@ _STOPPING = frozenset({state.Kind.UNMODELLED.value, INTERRUPT_UNANSWERED})
 _SUPERSEDED = 'superseded-{at:%Y%m%dT%H%M%SZ}'
 # Sorts an event with no `processed_at` after every processed one.
 _EPOCH = datetime.datetime(1970, 1, 1, tzinfo=datetime.UTC)
+# The web tier decodes each string of a request with a `TextDecoder`, which drops this character from the
+# start of a string, so the app stores and lists a string that starts with it as another text.
+BYTE_ORDER_MARK = '\N{BYTE ORDER MARK}'
+# The scenarios a run's record can hold the inputs of: an Analysis's inputs are those of one member of the oneof.
+_SCENARIOS = frozenset(workbench_pb2.AnalysisInputs.DESCRIPTOR.fields_by_name)
 
 
 class RunError(Exception):
-    """The BFF or the session answered in a shape a run cannot proceed on, or the round's record of it is."""
+    """A run cannot proceed on its request, on what the BFF or the session answered, or on the round's record of it."""
+
+
+class RefusedReplyError(RunError):
+    """The run was created, and its create reply states something its scenario does not accept."""
 
 
 class CloneError(Exception):
@@ -71,13 +82,25 @@ class Workbench(Protocol):
 
 @dataclasses.dataclass(frozen=True)
 class RunRequest:
-    """What a run is created from: the Project, and a scenario's inputs, exactly as `CreateAnalysis` takes them."""
+    """What a run is created from: the Project, and a scenario's inputs, exactly as `CreateAnalysis` takes them.
+
+    The request states no data scope, so the Analysis gets its scenario's default. `clinvar_mask` is the ClinVar
+    mask the request states; with None it states none, and the Analysis gets the empty mask. The mask is no
+    input of the Analysis: the run's record holds the inputs and never the mask, and the text of an instance
+    leaves it out, so that nothing written or logged from a request holds an entry. `refuses` is how a scenario
+    holds the deployment to what it asked for: given the create reply, it returns why the run must not go on, or
+    None for a reply it accepts. A request without it accepts every reply.
+    """
 
     project_id: str
     inputs: workbench_pb2.AnalysisInputs
+    refuses: Callable[[workbench_pb2.CreateAnalysisResponse], str | None] | None = None
+    clinvar_mask: workbench_pb2.ClinVarMask | None = dataclasses.field(default=None, repr=False)
 
     def create_request(self) -> workbench_pb2.CreateAnalysisRequest:
-        return workbench_pb2.CreateAnalysisRequest(project_id=self.project_id, inputs=self.inputs)
+        return workbench_pb2.CreateAnalysisRequest(
+            project_id=self.project_id, inputs=self.inputs, clinvar_mask=self.clinvar_mask
+        )
 
 
 @dataclasses.dataclass(frozen=True)
@@ -138,11 +161,18 @@ class Ending:
 
 @dataclasses.dataclass(frozen=True)
 class Created:
-    """The Analysis the run is: its id, when it was created and when the round interrupts it, by the harness's clock."""
+    """The Analysis the run is: its id, when it was created and when the round interrupts it, by the harness's clock.
+
+    `applied` is what the create reply says the deployment applied to the Analysis, its data scope and the size
+    of its ClinVar mask, as the reply's JSON without the id. A reply holds the mask's size and none of its
+    entries. It is None for a run whose reply the harness never saw: one found in the Project's list after its
+    answer was lost, since the list states neither.
+    """
 
     analysis_id: str
     created_at: str
     deadline_at: str
+    applied: rounds.Json | None = None
 
     @classmethod
     def from_json(cls, raw: object, where: str) -> Created:
@@ -151,9 +181,16 @@ class Created:
             analysis_id=fields.text('analysis_id'),
             created_at=fields.text('created_at'),
             deadline_at=fields.text('deadline_at'),
+            applied=fields.mapping_where_recorded('applied'),
         )
         fields.finish()
         return created
+
+    def reply(self) -> workbench_pb2.CreateAnalysisResponse | None:
+        """The create reply as it was recorded, or None where the harness never saw it."""
+        if self.applied is None:
+            return None
+        return json_format.ParseDict({**self.applied, 'id': self.analysis_id}, workbench_pb2.CreateAnalysisResponse())
 
 
 @dataclasses.dataclass(frozen=True)
@@ -203,14 +240,19 @@ class RunRecord:
         """Read back what `_save` wrote.
 
         Raises:
+            rounds.OtherScenarioError: If the inputs are those of a scenario the contract, as these stubs have it,
+                does not name.
             rounds.RoundError: If a field is missing, of another type, or not one a run records.
         """
         fields = rounds.Fields(raw, where)
+        inputs = fields.mapping('inputs')
+        for scenario in inputs:
+            rounds.require_scenario(scenario, _SCENARIOS, where)
         intent = fields.optional_mapping('intent')
         created = fields.optional_mapping('created')
         ending = fields.optional_mapping('ending')
         record = cls(
-            inputs=fields.mapping('inputs'),
+            inputs=inputs,
             intent=None if intent is None else Intent.from_json(intent, f'{where}: `intent`'),
             created=None if created is None else Created.from_json(created, f'{where}: `created`'),
             session_id=fields.optional_text('session_id'),
@@ -230,6 +272,7 @@ def load(run_dir: pathlib.Path) -> RunRecord | None:
     """The run's record, or None for a run not yet intended.
 
     Raises:
+        rounds.OtherScenarioError: If the record is of a run of a scenario this harness does not have.
         rounds.RoundError: If the record exists and is not one.
     """
     raw = rounds.read_json(run_dir / RUN_RECORD)
@@ -282,12 +325,16 @@ def execute(request: RunRequest, run_dir: pathlib.Path, *, timing: Timing, deps:
         `collection_error` says what stopped it.
 
     Raises:
-        RunError: If the BFF names no analysis id, an interrupted create cannot be matched to exactly one
-            Analysis, the Project does not list the Analysis with a session, or the watch met more transient
+        rounds.OtherScenarioError: If `run_dir` records a run of a scenario this harness does not have, collected
+            or not. Nothing is written.
+        RunError: If a string input of a request not yet sent starts with a byte-order mark, the BFF names no
+            analysis id, an interrupted create cannot be matched to exactly one Analysis, the Project does not
+            list the Analysis with a session or lists it with other inputs than the request's, the record of a
+            run not yet collected holds inputs the contract does not read, or the watch met more transient
             failures in a row than it allows.
         provenance.ProvenanceError: If the session's agent snapshot or the agent's records cannot be read.
         web_app.AccessRefusedError, web_app.RpcError, anthropic.APIError: From the calls, as raised.
-        Each is recorded in `failure` before it propagates.
+        Each but the first is recorded in `failure` before it propagates.
     """
     record = load(run_dir)
     if record is None:
@@ -306,7 +353,14 @@ def execute(request: RunRequest, run_dir: pathlib.Path, *, timing: Timing, deps:
 def _advance(record: RunRecord, request: RunRequest, run_dir: pathlib.Path, *, timing: Timing, deps: Deps) -> None:
     if record.collected_at is not None:
         return
-    if json_format.ParseDict(record.inputs, workbench_pb2.AnalysisInputs()) != request.inputs:
+    try:
+        recorded = json_format.ParseDict(record.inputs, workbench_pb2.AnalysisInputs())
+    except json_format.ParseError as e:
+        raise RunError(
+            f'{run_dir / RUN_RECORD} holds inputs that the contract, as these stubs have it, does not read, so the '
+            f'run cannot be held to the inputs the round now holds: {e}'
+        ) from e
+    if recorded != request.inputs:
         raise RunError(f'{run_dir / RUN_RECORD} was created from other inputs than the round now holds')
     if record.created is None:
         if record.intent is None:
@@ -314,8 +368,11 @@ def _advance(record: RunRecord, request: RunRequest, run_dir: pathlib.Path, *, t
         else:
             record.created, record.session_id = _reconcile(record.intent, request, timing=timing, deps=deps)
         _save(run_dir, record)
+    _require_accepted(record, record.created, request, run_dir, deps)
     if record.session_id is None:
-        record.session_id = _session_of(record.created.analysis_id, request.project_id, deps)
+        listed = _listed(record.created.analysis_id, request.project_id, deps)
+        _require_stored(record, record.created, listed, request, run_dir, deps)
+        record.session_id = listed.session_id
         _save(run_dir, record)
     if record.ending is None or record.stopped:
         record.ending = _watch(record, record.created, record.session_id, run_dir, timing=timing, deps=deps)
@@ -332,21 +389,128 @@ def _create(record: RunRecord, request: RunRequest, run_dir: pathlib.Path, *, ti
     """Record the intent, then send `CreateAnalysis`; a request the app provably did not act on clears the intent.
 
     Raises:
-        RunError: If the BFF names no analysis id.
+        RunError: If the app would store the request's inputs as other than stated, or the BFF names no
+            analysis id.
     """
+    _require_storable(request)
     record.intent = Intent(sent_at=deps.now().isoformat(), preexisting=_same_inputs(request, deps))
     _save(run_dir, record)
     try:
-        analysis_id = deps.workbench.create_analysis(request.create_request()).id
+        reply = deps.workbench.create_analysis(request.create_request())
     except deps.rejected:
         record.intent = None
         _save(run_dir, record)
         raise
     created = deps.now()
-    if not analysis_id:
+    if not reply.id:
         raise RunError('CreateAnalysis named no analysis id')
-    deps.log(f'created {analysis_id}')
-    return _created(analysis_id, created, timing)
+    deps.log(f'created {reply.id}')
+    applied = json_format.MessageToDict(reply, preserving_proto_field_name=True)
+    del applied['id']
+    return _created(reply.id, created, timing, applied)
+
+
+def _require_storable(request: RunRequest) -> None:
+    """Refuse a request with a string input the app would store as another text than the request states.
+
+    The Analysis would hold the string without its leading byte-order mark, and `_require_stored` would find
+    the listed inputs to differ from the request's and interrupt a run that is otherwise as asked for.
+
+    Raises:
+        RunError: If a string among the request's inputs starts with `BYTE_ORDER_MARK`.
+    """
+    marked = [path for path, string in protos.strings(request.inputs) if string.startswith(BYTE_ORDER_MARK)]
+    if marked:
+        raise RunError(
+            f'the request states a byte-order mark (U+FEFF) at the start of {", ".join(marked)}, which the app '
+            'drops from the inputs it stores, so the Analysis would be listed with other inputs than the request '
+            'stated; no create request was sent'
+        )
+
+
+def _require_accepted(
+    record: RunRecord, created: Created, request: RunRequest, run_dir: pathlib.Path, deps: Deps
+) -> None:
+    """Hold the create reply to what the request's scenario needs of it, on every pass, so a refused run stays so.
+
+    A refused run is never watched, so the round's deadline would not stop it: its session is recorded and
+    interrupted here, once, before the refusal is raised. An interrupt that fails is sent on the next pass.
+
+    A run whose reply the harness never saw cannot be held to anything: what the deployment applied to it is
+    not known, and the pass goes on with that logged.
+
+    Raises:
+        RefusedReplyError: If the request refuses the reply.
+        RunError: If the Project does not list the refused run with its session.
+    """
+    if request.refuses is None:
+        return
+    reply = created.reply()
+    if reply is None:
+        deps.log(
+            f'the reply to the create of {created.analysis_id} was never seen, so the data scope and the ClinVar '
+            'mask the deployment applied to it are not known'
+        )
+        return
+    reason = request.refuses(reply)
+    if reason is None:
+        return
+    if record.session_id is None:
+        record.session_id = _listed(created.analysis_id, request.project_id, deps).session_id
+        _save(run_dir, record)
+    stopped = _interrupt_unwatched(record, created, record.session_id, run_dir, deps)
+    raise RefusedReplyError(f'{created.analysis_id} was created, and its create reply is refused: {reason}. {stopped}')
+
+
+def _require_stored(
+    record: RunRecord,
+    created: Created,
+    listed: workbench_pb2.Analysis,
+    request: RunRequest,
+    run_dir: pathlib.Path,
+    deps: Deps,
+) -> None:
+    """Hold the Analysis the Project lists to the inputs the request stated, before its session is recorded.
+
+    Equal inputs show what the app stored for the Analysis. They do not show which kickoff its session was sent:
+    the web tier writes the kickoff from the inputs as its own build of the schema reads them, and the list does
+    not carry it. A web tier built without one of the request's fields keeps that field among those it does not
+    know, stores and lists it unchanged, and writes the kickoff without it.
+
+    A run refused here has no session recorded, so every later pass reads the list and refuses it again. Nothing
+    watches it either, so its session is interrupted once, as that of a run whose reply is refused is.
+
+    Raises:
+        RunError: If the listed Analysis holds other inputs than the request's.
+    """
+    if listed.inputs == request.inputs:
+        return
+    stopped = _interrupt_unwatched(record, created, listed.session_id, run_dir, deps)
+    raise RunError(
+        f'{created.analysis_id} was created, and {request.project_id} lists it with other inputs than the request '
+        f'stated, so it is not the run that was asked for. {stopped}'
+    )
+
+
+def _interrupt_unwatched(
+    record: RunRecord, created: Created, session_id: str, run_dir: pathlib.Path, deps: Deps
+) -> str:
+    """Interrupt, once, a run the pass refuses to go on with, and say what became of its session.
+
+    An interrupt that fails transiently is not recorded, so the next pass sends it.
+    """
+    if record.interrupts:
+        return f'Its session {session_id} was interrupted at {record.interrupts[-1]}'
+    try:
+        deps.workbench.interrupt(created.analysis_id)
+    except deps.transient as e:
+        return (
+            f'The interrupt of its session {session_id} failed and is sent again on the next pass '
+            f'({type(e).__name__}: {e})'
+        )
+    record.interrupts.append(deps.now().isoformat())
+    _save(run_dir, record)
+    return f'Its session {session_id} was interrupted'
 
 
 def _same_inputs(request: RunRequest, deps: Deps) -> list[str]:
@@ -375,21 +539,32 @@ def _reconcile(intent: Intent, request: RunRequest, *, timing: Timing, deps: Dep
     [analysis] = matches
     deps.log(f'found {analysis.id}, which an interrupted pass created')
     # The harness's clock, not the app's: the deadline is compared with the harness's own `now`.
-    created = _created(analysis.id, datetime.datetime.fromisoformat(intent.sent_at), timing)
+    created = _created(analysis.id, datetime.datetime.fromisoformat(intent.sent_at), timing, None)
     return created, analysis.session_id or None
 
 
-def _created(analysis_id: str, at: datetime.datetime, timing: Timing) -> Created:
-    return Created(analysis_id=analysis_id, created_at=at.isoformat(), deadline_at=(at + timing.deadline).isoformat())
+def _created(analysis_id: str, at: datetime.datetime, timing: Timing, applied: rounds.Json | None) -> Created:
+    return Created(
+        analysis_id=analysis_id,
+        created_at=at.isoformat(),
+        deadline_at=(at + timing.deadline).isoformat(),
+        applied=applied,
+    )
 
 
-def _session_of(analysis_id: str, project_id: str, deps: Deps) -> str:
-    """The session the BFF created for `analysis_id`, matched by id: another run's Analysis may be newer."""
+def _listed(analysis_id: str, project_id: str, deps: Deps) -> workbench_pb2.Analysis:
+    """The Analysis the Project lists as `analysis_id`, with the session the BFF created for it.
+
+    Matched by id: another run's Analysis may be newer.
+
+    Raises:
+        RunError: If the Project does not list the Analysis once, or lists it without a session.
+    """
     listed = [a for a in deps.workbench.list_analyses(project_id).analyses if a.id == analysis_id]
     if len(listed) != 1 or not listed[0].session_id:
         raise RunError(f'{project_id} does not list the created Analysis {analysis_id} with its session')
     deps.log(f'{analysis_id} runs in session {listed[0].session_id}')
-    return listed[0].session_id
+    return listed[0]
 
 
 class _EventLog:

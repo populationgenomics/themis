@@ -21,7 +21,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file themis/workbench/models/workbench.proto.
  */
 export const file_themis_workbench_models_workbench: GenFile = /*@__PURE__*/
-  fileDesc("Cid0aGVtaXMvd29ya2JlbmNoL21vZGVscy93b3JrYmVuY2gucHJvdG8SIXRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaCIZCglOYXJyYXRpb24SDAoEdGV4dBgBIAEoCSIuCgpUb29sUmVzdWx0Eg4KBm91dHB1dBgBIAEoCRIQCghpc19lcnJvchgCIAEoCCJXCghEaWZmTGluZRI9CgRraW5kGAEgASgOMi8udGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLkRpZmZMaW5lS2luZBIMCgR0ZXh0GAIgASgJIvYBCghUb29sQ2FsbBIMCgRuYW1lGAEgASgJEg4KBmludGVudBgCIAEoCRIPCgdjb21tYW5kGAMgASgJEj0KBnJlc3VsdBgEIAEoCzItLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5Ub29sUmVzdWx0EkEKCGxhbmd1YWdlGAUgASgOMi8udGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLlRvb2xMYW5ndWFnZRI5CgRkaWZmGAYgAygLMisudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLkRpZmZMaW5lIlcKB1JlZnVzYWwSFQoIY2F0ZWdvcnkYASABKAlIAIgBARIYCgtleHBsYW5hdGlvbhgCIAEoCUgBiAEBQgsKCV9jYXRlZ29yeUIOCgxfZXhwbGFuYXRpb24iogEKCFN1YkFnZW50EhEKCXRocmVhZF9pZBgBIAEoCRJBCgZzdGF0dXMYAiABKA4yMS50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guU3ViQWdlbnRTdGF0dXMSEwoGcHJvbXB0GAMgASgJSACIAQESFAoHc3VtbWFyeRgEIAEoCUgBiAEBQgkKB19wcm9tcHRCCgoIX3N1bW1hcnkingMKEUNvbnZlcnNhdGlvbkV2ZW50EgoKAmlkGAEgASgJEi8KC29jY3VycmVkX2F0GAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBJBCglhc3Npc3RhbnQYAiABKAsyLC50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guTmFycmF0aW9uSAASPAoEdXNlchgDIAEoCzIsLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5OYXJyYXRpb25IABI7CgR0b29sGAQgASgLMisudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLlRvb2xDYWxsSAASQAoJc3ViX2FnZW50GAYgASgLMisudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLlN1YkFnZW50SAASPQoHcmVmdXNhbBgHIAEoCzIqLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5SZWZ1c2FsSABCDQoEa2luZBIFukgCCAEiIQoHUHJvamVjdBIKCgJpZBgBIAEoCUoECAIQA1IEbmFtZSKkAwobVmFyaWFudENsYXNzaWZpY2F0aW9uSW5wdXRzEn4KCnRyYW5zY3JpcHQYASABKAlCarpIZ7oBXwoUdHJhbnNjcmlwdC5ub25fYmxhbmsSMnRyYW5zY3JpcHQgbXVzdCBjb250YWluIGEgbm9uLXdoaXRlc3BhY2UgY2hhcmFjdGVyGhN0aGlzLm1hdGNoZXMoJ1xcUycpcgMY/wEScgoGaGd2c19jGAIgASgJQmK6SF+6AVcKEGhndnNfYy5ub25fYmxhbmsSLmhndnNfYyBtdXN0IGNvbnRhaW4gYSBub24td2hpdGVzcGFjZSBjaGFyYWN0ZXIaE3RoaXMubWF0Y2hlcygnXFxTJylyAxj/ARKQAQoQY2xpbmljYWxfY29udGV4dBgDIAEoCUJ2ukhzugFrChpjbGluaWNhbF9jb250ZXh0Lm5vbl9ibGFuaxI4Y2xpbmljYWxfY29udGV4dCBtdXN0IGNvbnRhaW4gYSBub24td2hpdGVzcGFjZSBjaGFyYWN0ZXIaE3RoaXMubWF0Y2hlcygnXFxTJylyAxiQTiKEAQoORnJlZUZvcm1JbnB1dHMScgoGcHJvbXB0GAEgASgJQmK6SF+6AVcKEHByb21wdC5ub25fYmxhbmsSLnByb21wdCBtdXN0IGNvbnRhaW4gYSBub24td2hpdGVzcGFjZSBjaGFyYWN0ZXIaE3RoaXMubWF0Y2hlcygnXFxTJylyAxiQTiLNAQoOQW5hbHlzaXNJbnB1dHMSYAoWdmFyaWFudF9jbGFzc2lmaWNhdGlvbhgBIAEoCzI+LnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5WYXJpYW50Q2xhc3NpZmljYXRpb25JbnB1dHNIABJGCglmcmVlX2Zvcm0YAiABKAsyMS50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guRnJlZUZvcm1JbnB1dHNIAEIRCghzY2VuYXJpbxIFukgCCAEiugIKCEFuYWx5c2lzEgoKAmlkGAEgASgJEhIKCnNlc3Npb25faWQYAiABKAkSEgoKcHJvamVjdF9pZBgDIAEoCRIuCgpjcmVhdGVkX2F0GAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBJJCgZpbnB1dHMYBiABKAsyMS50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guQW5hbHlzaXNJbnB1dHNCBrpIA8gBARIVCghtb2RlbF9pZBgHIAEoCUgAiAEBEjkKBmVmZm9ydBgIIAEoDjIpLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5FZmZvcnQSEgoKY3JlYXRlZF9ieRgJIAEoCUILCglfbW9kZWxfaWRKBAgEEAVSBnByb21wdCLmAwoVQ3JlYXRlQW5hbHlzaXNSZXF1ZXN0EhsKCnByb2plY3RfaWQYAiABKAlCB7pIBHICEAESSQoGaW5wdXRzGAMgASgLMjEudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLkFuYWx5c2lzSW5wdXRzQga6SAPIAQESQAoKZGF0YV9zY29wZRgFIAEoCzIsLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5EYXRhU2NvcGUSRAoMY2xpbnZhcl9tYXNrGAYgASgLMi4udGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLkNsaW5WYXJNYXNrEn0KCG1vZGVsX2lkGAcgASgJQma6SGO6AVsKEm1vZGVsX2lkLm5vbl9ibGFuaxIwbW9kZWxfaWQgbXVzdCBjb250YWluIGEgbm9uLXdoaXRlc3BhY2UgY2hhcmFjdGVyGhN0aGlzLm1hdGNoZXMoJ1xcUycpcgMY/wFIAIgBARJDCgZlZmZvcnQYCCABKA4yKS50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guRWZmb3J0Qgi6SAWCAQIQAUILCglfbW9kZWxfaWRKBAgBEAJSBnByb21wdCJHCglEYXRhU2NvcGUSOgoKZmFtaWx5X2lkcxgBIAMoCUImukgjkgEgEIACGAEiGXIXMhVeW0EtWmEtejAtOV8tXXsxLDY0fSQipwMKC0NsaW5WYXJNYXNrEloKDnNtYWxsX3ZhcmlhbnRzGAEgAygLMjcudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLkNsaW5WYXJNYXNrLkludGVydmFsQgm6SAaSAQMQgAISXwoTc3RydWN0dXJhbF92YXJpYW50cxgCIAMoCzI3LnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5DbGluVmFyTWFzay5JbnRlcnZhbEIJukgGkgEDEIACGtoBCghJbnRlcnZhbBI7CgpjaHJvbW9zb21lGAEgASgJQie6SCRyIjIgXmNocihbMS05XXwxWzAtOV18MlswLTJdfFh8WXxNKSQSFgoFc3RhcnQYAiABKA1CB7pIBCoCKAESCwoDZW5kGAMgASgNOmy6SGkaZwopY2xpbnZhcl9tYXNrLmludGVydmFsLnN0YXJ0X25vdF9hZnRlcl9lbmQSInN0YXJ0IG11c3Qgbm90IGJlIGdyZWF0ZXIgdGhhbiBlbmQaFnRoaXMuc3RhcnQgPD0gdGhpcy5lbmQiVAoPQ2xpblZhck1hc2tTaXplEh0KFXNtYWxsX3ZhcmlhbnRfZW50cmllcxgBIAEoDRIiChpzdHJ1Y3R1cmFsX3ZhcmlhbnRfZW50cmllcxgCIAEoDSKUAgoWQ3JlYXRlQW5hbHlzaXNSZXNwb25zZRIKCgJpZBgBIAEoCRJACgpkYXRhX3Njb3BlGAQgASgLMiwudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLkRhdGFTY29wZRJNChFjbGludmFyX21hc2tfc2l6ZRgFIAEoCzIyLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5DbGluVmFyTWFza1NpemUSFQoIbW9kZWxfaWQYBiABKAlIAIgBARI5CgZlZmZvcnQYByABKA4yKS50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guRWZmb3J0QgsKCV9tb2RlbF9pZCIyChNMaXN0QW5hbHlzZXNSZXF1ZXN0EhsKCnByb2plY3RfaWQYASABKAlCB7pIBHICEAEiVQoUTGlzdEFuYWx5c2VzUmVzcG9uc2USPQoIYW5hbHlzZXMYASADKAsyKy50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guQW5hbHlzaXMiFQoTTGlzdFByb2plY3RzUmVxdWVzdCJUChRMaXN0UHJvamVjdHNSZXNwb25zZRI8Cghwcm9qZWN0cxgBIAMoCzIqLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5Qcm9qZWN0IisKC1BvbGxSZXF1ZXN0EhwKC2FuYWx5c2lzX2lkGAEgASgJQge6SARyAhABIsQBCgxQb2xsUmVzcG9uc2USRAoGZXZlbnRzGAEgAygLMjQudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLkNvbnZlcnNhdGlvbkV2ZW50Ek4KDXdvcmtzcGFjZV90aXAYAyABKAsyLy50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guV29ya3NwYWNlVGlwQga6SAPIAQFKBAgCEANSGHdvcmtpbmdfZG9jdW1lbnRfdmVyc2lvbiLOAQoMV29ya3NwYWNlVGlwEicKBmNvbW1pdBgBIAEoCUIVukgSchAyDl5bMC05YS1mXXs0MH0kSAASKwoJbm9fY29tbWl0GAIgASgLMhYuZ29vZ2xlLnByb3RvYnVmLkVtcHR5SAASLQoLdW5hdmFpbGFibGUYAyABKAsyFi5nb29nbGUucHJvdG9idWYuRW1wdHlIABIpCgdkYW1hZ2VkGAQgASgLMhYuZ29vZ2xlLnByb3RvYnVmLkVtcHR5SABCDgoFc3RhdGUSBbpIAggBIkkKDVRocmVhZFJlcXVlc3QSHAoLYW5hbHlzaXNfaWQYASABKAlCB7pIBHICEAESGgoJdGhyZWFkX2lkGAIgASgJQge6SARyAhABIlYKDlRocmVhZFJlc3BvbnNlEkQKBmV2ZW50cxgBIAMoCzI0LnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5Db252ZXJzYXRpb25FdmVudCKaAQoMU3RlZXJSZXF1ZXN0EhwKC2FuYWx5c2lzX2lkGAEgASgJQge6SARyAhABEmwKBHRleHQYAiABKAlCXrpIW7oBUwoOdGV4dC5ub25fYmxhbmsSLHRleHQgbXVzdCBjb250YWluIGEgbm9uLXdoaXRlc3BhY2UgY2hhcmFjdGVyGhN0aGlzLm1hdGNoZXMoJ1xcUycpcgMYkE4iDwoNU3RlZXJSZXNwb25zZSIwChBJbnRlcnJ1cHRSZXF1ZXN0EhwKC2FuYWx5c2lzX2lkGAEgASgJQge6SARyAhABIhMKEUludGVycnVwdFJlc3BvbnNlIj0KD1dvcmtpbmdEb2N1bWVudBIYCgd2ZXJzaW9uGAEgASgFQge6SAQaAigBEhAKCG1hcmtkb3duGAIgASgJIloKD0RvY3VtZW50UmVxdWVzdBIcCgthbmFseXNpc19pZBgBIAEoCUIHukgEcgIQARIdCgd2ZXJzaW9uGAIgASgFQge6SAQaAigBSACIAQFCCgoIX3ZlcnNpb24iWAoQRG9jdW1lbnRSZXNwb25zZRJECghkb2N1bWVudBgBIAEoCzIyLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5Xb3JraW5nRG9jdW1lbnQqsgEKDFRvb2xMYW5ndWFnZRIdChlUT09MX0xBTkdVQUdFX1VOU1BFQ0lGSUVEEAASGAoUVE9PTF9MQU5HVUFHRV9QWVRIT04QARIXChNUT09MX0xBTkdVQUdFX1NIRUxMEAISGgoWVE9PTF9MQU5HVUFHRV9NQVJLRE9XThADEhYKElRPT0xfTEFOR1VBR0VfSlNPThAEEhwKGFRPT0xfTEFOR1VBR0VfVFlQRVNDUklQVBAFKoABCgxEaWZmTGluZUtpbmQSHgoaRElGRl9MSU5FX0tJTkRfVU5TUEVDSUZJRUQQABIaChZESUZGX0xJTkVfS0lORF9DT05URVhUEAESGgoWRElGRl9MSU5FX0tJTkRfUkVNT1ZFRBACEhgKFERJRkZfTElORV9LSU5EX0FEREVEEAMqpAEKDlN1YkFnZW50U3RhdHVzEiAKHFNVQl9BR0VOVF9TVEFUVVNfVU5TUEVDSUZJRUQQABIcChhTVUJfQUdFTlRfU1RBVFVTX1JVTk5JTkcQARIZChVTVUJfQUdFTlRfU1RBVFVTX0lETEUQAhIZChVTVUJfQUdFTlRfU1RBVFVTX0RPTkUQAxIcChhTVUJfQUdFTlRfU1RBVFVTX1JFRlVTRUQQBCp2CgZFZmZvcnQSFgoSRUZGT1JUX1VOU1BFQ0lGSUVEEAASDgoKRUZGT1JUX0xPVxABEhEKDUVGRk9SVF9NRURJVU0QAhIPCgtFRkZPUlRfSElHSBADEhAKDEVGRk9SVF9YSElHSBAEEg4KCkVGRk9SVF9NQVgQBWIGcHJvdG8z", [file_buf_validate_validate, file_google_protobuf_empty, file_google_protobuf_timestamp]);
+  fileDesc("Cid0aGVtaXMvd29ya2JlbmNoL21vZGVscy93b3JrYmVuY2gucHJvdG8SIXRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaCIZCglOYXJyYXRpb24SDAoEdGV4dBgBIAEoCSIuCgpUb29sUmVzdWx0Eg4KBm91dHB1dBgBIAEoCRIQCghpc19lcnJvchgCIAEoCCJXCghEaWZmTGluZRI9CgRraW5kGAEgASgOMi8udGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLkRpZmZMaW5lS2luZBIMCgR0ZXh0GAIgASgJIvYBCghUb29sQ2FsbBIMCgRuYW1lGAEgASgJEg4KBmludGVudBgCIAEoCRIPCgdjb21tYW5kGAMgASgJEj0KBnJlc3VsdBgEIAEoCzItLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5Ub29sUmVzdWx0EkEKCGxhbmd1YWdlGAUgASgOMi8udGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLlRvb2xMYW5ndWFnZRI5CgRkaWZmGAYgAygLMisudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLkRpZmZMaW5lIlcKB1JlZnVzYWwSFQoIY2F0ZWdvcnkYASABKAlIAIgBARIYCgtleHBsYW5hdGlvbhgCIAEoCUgBiAEBQgsKCV9jYXRlZ29yeUIOCgxfZXhwbGFuYXRpb24iogEKCFN1YkFnZW50EhEKCXRocmVhZF9pZBgBIAEoCRJBCgZzdGF0dXMYAiABKA4yMS50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guU3ViQWdlbnRTdGF0dXMSEwoGcHJvbXB0GAMgASgJSACIAQESFAoHc3VtbWFyeRgEIAEoCUgBiAEBQgkKB19wcm9tcHRCCgoIX3N1bW1hcnkingMKEUNvbnZlcnNhdGlvbkV2ZW50EgoKAmlkGAEgASgJEi8KC29jY3VycmVkX2F0GAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBJBCglhc3Npc3RhbnQYAiABKAsyLC50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guTmFycmF0aW9uSAASPAoEdXNlchgDIAEoCzIsLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5OYXJyYXRpb25IABI7CgR0b29sGAQgASgLMisudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLlRvb2xDYWxsSAASQAoJc3ViX2FnZW50GAYgASgLMisudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLlN1YkFnZW50SAASPQoHcmVmdXNhbBgHIAEoCzIqLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5SZWZ1c2FsSABCDQoEa2luZBIFukgCCAEiIQoHUHJvamVjdBIKCgJpZBgBIAEoCUoECAIQA1IEbmFtZSKkAwobVmFyaWFudENsYXNzaWZpY2F0aW9uSW5wdXRzEn4KCnRyYW5zY3JpcHQYASABKAlCarpIZ7oBXwoUdHJhbnNjcmlwdC5ub25fYmxhbmsSMnRyYW5zY3JpcHQgbXVzdCBjb250YWluIGEgbm9uLXdoaXRlc3BhY2UgY2hhcmFjdGVyGhN0aGlzLm1hdGNoZXMoJ1xcUycpcgMY/wEScgoGaGd2c19jGAIgASgJQmK6SF+6AVcKEGhndnNfYy5ub25fYmxhbmsSLmhndnNfYyBtdXN0IGNvbnRhaW4gYSBub24td2hpdGVzcGFjZSBjaGFyYWN0ZXIaE3RoaXMubWF0Y2hlcygnXFxTJylyAxj/ARKQAQoQY2xpbmljYWxfY29udGV4dBgDIAEoCUJ2ukhzugFrChpjbGluaWNhbF9jb250ZXh0Lm5vbl9ibGFuaxI4Y2xpbmljYWxfY29udGV4dCBtdXN0IGNvbnRhaW4gYSBub24td2hpdGVzcGFjZSBjaGFyYWN0ZXIaE3RoaXMubWF0Y2hlcygnXFxTJylyAxiQTiKEAQoORnJlZUZvcm1JbnB1dHMScgoGcHJvbXB0GAEgASgJQmK6SF+6AVcKEHByb21wdC5ub25fYmxhbmsSLnByb21wdCBtdXN0IGNvbnRhaW4gYSBub24td2hpdGVzcGFjZSBjaGFyYWN0ZXIaE3RoaXMubWF0Y2hlcygnXFxTJylyAxiQTiKXAwoSQ2FzZUFuYWx5c2lzSW5wdXRzEi8KCWZhbWlseV9pZBgBIAEoCUIcukgZchcyFV5bQS1aYS16MC05Xy1dezEsNjR9JBKJAQoMa2lja29mZl9ib2R5GAIgASgJQm66SGu6AWMKFmtpY2tvZmZfYm9keS5ub25fYmxhbmsSNGtpY2tvZmZfYm9keSBtdXN0IGNvbnRhaW4gYSBub24td2hpdGVzcGFjZSBjaGFyYWN0ZXIaE3RoaXMubWF0Y2hlcygnXFxTJylyAxiQTkgAiAEBEpsBChJmYW1pbHlfZXh0ZXJuYWxfaWQYAyABKAlCerpId7oBbwocZmFtaWx5X2V4dGVybmFsX2lkLm5vbl9ibGFuaxI6ZmFtaWx5X2V4dGVybmFsX2lkIG11c3QgY29udGFpbiBhIG5vbi13aGl0ZXNwYWNlIGNoYXJhY3RlchoTdGhpcy5tYXRjaGVzKCdcXFMnKXIDGP8BSAGIAQFCDwoNX2tpY2tvZmZfYm9keUIVChNfZmFtaWx5X2V4dGVybmFsX2lkIp0CCg5BbmFseXNpc0lucHV0cxJgChZ2YXJpYW50X2NsYXNzaWZpY2F0aW9uGAEgASgLMj4udGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLlZhcmlhbnRDbGFzc2lmaWNhdGlvbklucHV0c0gAEkYKCWZyZWVfZm9ybRgCIAEoCzIxLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5GcmVlRm9ybUlucHV0c0gAEk4KDWNhc2VfYW5hbHlzaXMYAyABKAsyNS50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guQ2FzZUFuYWx5c2lzSW5wdXRzSABCEQoIc2NlbmFyaW8SBbpIAggBIroCCghBbmFseXNpcxIKCgJpZBgBIAEoCRISCgpzZXNzaW9uX2lkGAIgASgJEhIKCnByb2plY3RfaWQYAyABKAkSLgoKY3JlYXRlZF9hdBgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASSQoGaW5wdXRzGAYgASgLMjEudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLkFuYWx5c2lzSW5wdXRzQga6SAPIAQESFQoIbW9kZWxfaWQYByABKAlIAIgBARI5CgZlZmZvcnQYCCABKA4yKS50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guRWZmb3J0EhIKCmNyZWF0ZWRfYnkYCSABKAlCCwoJX21vZGVsX2lkSgQIBBAFUgZwcm9tcHQi5gMKFUNyZWF0ZUFuYWx5c2lzUmVxdWVzdBIbCgpwcm9qZWN0X2lkGAIgASgJQge6SARyAhABEkkKBmlucHV0cxgDIAEoCzIxLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5BbmFseXNpc0lucHV0c0IGukgDyAEBEkAKCmRhdGFfc2NvcGUYBSABKAsyLC50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guRGF0YVNjb3BlEkQKDGNsaW52YXJfbWFzaxgGIAEoCzIuLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5DbGluVmFyTWFzaxJ9Cghtb2RlbF9pZBgHIAEoCUJmukhjugFbChJtb2RlbF9pZC5ub25fYmxhbmsSMG1vZGVsX2lkIG11c3QgY29udGFpbiBhIG5vbi13aGl0ZXNwYWNlIGNoYXJhY3RlchoTdGhpcy5tYXRjaGVzKCdcXFMnKXIDGP8BSACIAQESQwoGZWZmb3J0GAggASgOMikudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLkVmZm9ydEIIukgFggECEAFCCwoJX21vZGVsX2lkSgQIARACUgZwcm9tcHQiRwoJRGF0YVNjb3BlEjoKCmZhbWlseV9pZHMYASADKAlCJrpII5IBIBCAAhgBIhlyFzIVXltBLVphLXowLTlfLV17MSw2NH0kIqcDCgtDbGluVmFyTWFzaxJaCg5zbWFsbF92YXJpYW50cxgBIAMoCzI3LnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5DbGluVmFyTWFzay5JbnRlcnZhbEIJukgGkgEDEIACEl8KE3N0cnVjdHVyYWxfdmFyaWFudHMYAiADKAsyNy50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guQ2xpblZhck1hc2suSW50ZXJ2YWxCCbpIBpIBAxCAAhraAQoISW50ZXJ2YWwSOwoKY2hyb21vc29tZRgBIAEoCUInukgkciIyIF5jaHIoWzEtOV18MVswLTldfDJbMC0yXXxYfFl8TSkkEhYKBXN0YXJ0GAIgASgNQge6SAQqAigBEgsKA2VuZBgDIAEoDTpsukhpGmcKKWNsaW52YXJfbWFzay5pbnRlcnZhbC5zdGFydF9ub3RfYWZ0ZXJfZW5kEiJzdGFydCBtdXN0IG5vdCBiZSBncmVhdGVyIHRoYW4gZW5kGhZ0aGlzLnN0YXJ0IDw9IHRoaXMuZW5kIlQKD0NsaW5WYXJNYXNrU2l6ZRIdChVzbWFsbF92YXJpYW50X2VudHJpZXMYASABKA0SIgoac3RydWN0dXJhbF92YXJpYW50X2VudHJpZXMYAiABKA0ilAIKFkNyZWF0ZUFuYWx5c2lzUmVzcG9uc2USCgoCaWQYASABKAkSQAoKZGF0YV9zY29wZRgEIAEoCzIsLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5EYXRhU2NvcGUSTQoRY2xpbnZhcl9tYXNrX3NpemUYBSABKAsyMi50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guQ2xpblZhck1hc2tTaXplEhUKCG1vZGVsX2lkGAYgASgJSACIAQESOQoGZWZmb3J0GAcgASgOMikudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLkVmZm9ydEILCglfbW9kZWxfaWQiMgoTTGlzdEFuYWx5c2VzUmVxdWVzdBIbCgpwcm9qZWN0X2lkGAEgASgJQge6SARyAhABIlUKFExpc3RBbmFseXNlc1Jlc3BvbnNlEj0KCGFuYWx5c2VzGAEgAygLMisudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLkFuYWx5c2lzIhUKE0xpc3RQcm9qZWN0c1JlcXVlc3QiVAoUTGlzdFByb2plY3RzUmVzcG9uc2USPAoIcHJvamVjdHMYASADKAsyKi50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guUHJvamVjdCIrCgtQb2xsUmVxdWVzdBIcCgthbmFseXNpc19pZBgBIAEoCUIHukgEcgIQASLEAQoMUG9sbFJlc3BvbnNlEkQKBmV2ZW50cxgBIAMoCzI0LnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5Db252ZXJzYXRpb25FdmVudBJOCg13b3Jrc3BhY2VfdGlwGAMgASgLMi8udGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLldvcmtzcGFjZVRpcEIGukgDyAEBSgQIAhADUhh3b3JraW5nX2RvY3VtZW50X3ZlcnNpb24izgEKDFdvcmtzcGFjZVRpcBInCgZjb21taXQYASABKAlCFbpIEnIQMg5eWzAtOWEtZl17NDB9JEgAEisKCW5vX2NvbW1pdBgCIAEoCzIWLmdvb2dsZS5wcm90b2J1Zi5FbXB0eUgAEi0KC3VuYXZhaWxhYmxlGAMgASgLMhYuZ29vZ2xlLnByb3RvYnVmLkVtcHR5SAASKQoHZGFtYWdlZBgEIAEoCzIWLmdvb2dsZS5wcm90b2J1Zi5FbXB0eUgAQg4KBXN0YXRlEgW6SAIIASJJCg1UaHJlYWRSZXF1ZXN0EhwKC2FuYWx5c2lzX2lkGAEgASgJQge6SARyAhABEhoKCXRocmVhZF9pZBgCIAEoCUIHukgEcgIQASJWCg5UaHJlYWRSZXNwb25zZRJECgZldmVudHMYASADKAsyNC50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guQ29udmVyc2F0aW9uRXZlbnQimgEKDFN0ZWVyUmVxdWVzdBIcCgthbmFseXNpc19pZBgBIAEoCUIHukgEcgIQARJsCgR0ZXh0GAIgASgJQl66SFu6AVMKDnRleHQubm9uX2JsYW5rEix0ZXh0IG11c3QgY29udGFpbiBhIG5vbi13aGl0ZXNwYWNlIGNoYXJhY3RlchoTdGhpcy5tYXRjaGVzKCdcXFMnKXIDGJBOIg8KDVN0ZWVyUmVzcG9uc2UiMAoQSW50ZXJydXB0UmVxdWVzdBIcCgthbmFseXNpc19pZBgBIAEoCUIHukgEcgIQASITChFJbnRlcnJ1cHRSZXNwb25zZSI9Cg9Xb3JraW5nRG9jdW1lbnQSGAoHdmVyc2lvbhgBIAEoBUIHukgEGgIoARIQCghtYXJrZG93bhgCIAEoCSJaCg9Eb2N1bWVudFJlcXVlc3QSHAoLYW5hbHlzaXNfaWQYASABKAlCB7pIBHICEAESHQoHdmVyc2lvbhgCIAEoBUIHukgEGgIoAUgAiAEBQgoKCF92ZXJzaW9uIlgKEERvY3VtZW50UmVzcG9uc2USRAoIZG9jdW1lbnQYASABKAsyMi50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guV29ya2luZ0RvY3VtZW50KrIBCgxUb29sTGFuZ3VhZ2USHQoZVE9PTF9MQU5HVUFHRV9VTlNQRUNJRklFRBAAEhgKFFRPT0xfTEFOR1VBR0VfUFlUSE9OEAESFwoTVE9PTF9MQU5HVUFHRV9TSEVMTBACEhoKFlRPT0xfTEFOR1VBR0VfTUFSS0RPV04QAxIWChJUT09MX0xBTkdVQUdFX0pTT04QBBIcChhUT09MX0xBTkdVQUdFX1RZUEVTQ1JJUFQQBSqAAQoMRGlmZkxpbmVLaW5kEh4KGkRJRkZfTElORV9LSU5EX1VOU1BFQ0lGSUVEEAASGgoWRElGRl9MSU5FX0tJTkRfQ09OVEVYVBABEhoKFkRJRkZfTElORV9LSU5EX1JFTU9WRUQQAhIYChRESUZGX0xJTkVfS0lORF9BRERFRBADKqQBCg5TdWJBZ2VudFN0YXR1cxIgChxTVUJfQUdFTlRfU1RBVFVTX1VOU1BFQ0lGSUVEEAASHAoYU1VCX0FHRU5UX1NUQVRVU19SVU5OSU5HEAESGQoVU1VCX0FHRU5UX1NUQVRVU19JRExFEAISGQoVU1VCX0FHRU5UX1NUQVRVU19ET05FEAMSHAoYU1VCX0FHRU5UX1NUQVRVU19SRUZVU0VEEAQqdgoGRWZmb3J0EhYKEkVGRk9SVF9VTlNQRUNJRklFRBAAEg4KCkVGRk9SVF9MT1cQARIRCg1FRkZPUlRfTUVESVVNEAISDwoLRUZGT1JUX0hJR0gQAxIQCgxFRkZPUlRfWEhJR0gQBBIOCgpFRkZPUlRfTUFYEAViBnByb3RvMw", [file_buf_validate_validate, file_google_protobuf_empty, file_google_protobuf_timestamp]);
 
 /**
  * An agent (coordinator or sub-agent) narration turn, or a user kickoff/steer turn: a GitHub-flavoured
@@ -357,6 +357,58 @@ export const FreeFormInputsSchema: GenMessage<FreeFormInputs> = /*@__PURE__*/
   messageDesc(file_themis_workbench_models_workbench, 9);
 
 /**
+ * The inputs of a case analysis: the analysis of one family's case
+ * (docs/design/analysis-scenarios.md). The family is the only required input. Who is affected, and
+ * with what, the agent reads from the site's sample registry. The family also bounds the data scope
+ * a create request may state (CreateAnalysisRequest.data_scope).
+ *
+ * @generated from message themis.workbench.models.workbench.CaseAnalysisInputs
+ */
+export type CaseAnalysisInputs = Message<"themis.workbench.models.workbench.CaseAnalysisInputs"> & {
+  /**
+   * The family, by the id the site's sample registry assigns it. Held to the rule of a family's id
+   * in a data scope (DataScope.family_ids). Checked for shape only, never against the registry.
+   *
+   * @generated from field: string family_id = 1;
+   */
+  familyId: string;
+
+  /**
+   * The body of the kickoff, which is everything after its first line, where the creator wrote
+   * their own. Unset, the kickoff has the scenario's default body. Read by the kickoff
+   * (apps/web/src/server/kickoff.ts), which writes the first line from `family_id` and then this
+   * text as given. Where set it is non-blank and bounded like the prose fields above.
+   *
+   * @generated from field: optional string kickoff_body = 2;
+   */
+  kickoffBody?: string | undefined;
+
+  /**
+   * What the family is called: its external id, the name under which the submitting clinic or
+   * laboratory knows it, as the creator stated it at creation. Unset where the creator stated
+   * none, as a tool that creates an Analysis from `family_id` alone does. It is a label for people
+   * and nothing else. Read by the surfaces that name an Analysis (apps/web/src/lib/scenario.ts),
+   * which show it with `family_id` beside it, and show `family_id` labelled as the registry's id
+   * where this is unset. `family_id` stays the key: no path, no lookup, no data scope and no line
+   * of the kickoff is ever built from this text. Stored as stated and never checked against the
+   * registry, so it need not be what the registry calls the family now. Where set it is non-blank
+   * and at most 255 characters, the bound of a family's external id in the sample metadata
+   * contract (DescribeFamilyResponse.external_id), and as there it has no character rule: an
+   * external id need not be path-safe.
+   *
+   * @generated from field: optional string family_external_id = 3;
+   */
+  familyExternalId?: string | undefined;
+};
+
+/**
+ * Describes the message themis.workbench.models.workbench.CaseAnalysisInputs.
+ * Use `create(CaseAnalysisInputsSchema)` to create a new message.
+ */
+export const CaseAnalysisInputsSchema: GenMessage<CaseAnalysisInputs> = /*@__PURE__*/
+  messageDesc(file_themis_workbench_models_workbench, 10);
+
+/**
  * What an Analysis was asked to do: the scenario, and the inputs that scenario takes. Exactly one
  * member is set, and which one IS the scenario — read the scenario off the oneof case, never off a
  * field beside it. Every surface that names or previews an Analysis renders from here, per scenario.
@@ -379,6 +431,12 @@ export type AnalysisInputs = Message<"themis.workbench.models.workbench.Analysis
      */
     value: FreeFormInputs;
     case: "freeForm";
+  } | {
+    /**
+     * @generated from field: themis.workbench.models.workbench.CaseAnalysisInputs case_analysis = 3;
+     */
+    value: CaseAnalysisInputs;
+    case: "caseAnalysis";
   } | { case: undefined; value?: undefined };
 };
 
@@ -387,7 +445,7 @@ export type AnalysisInputs = Message<"themis.workbench.models.workbench.Analysis
  * Use `create(AnalysisInputsSchema)` to create a new message.
  */
 export const AnalysisInputsSchema: GenMessage<AnalysisInputs> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 10);
+  messageDesc(file_themis_workbench_models_workbench, 11);
 
 /**
  * An Analysis: a collaborative working session bound to a Project (GLOSSARY). `session_id` is the
@@ -457,7 +515,7 @@ export type Analysis = Message<"themis.workbench.models.workbench.Analysis"> & {
  * Use `create(AnalysisSchema)` to create a new message.
  */
 export const AnalysisSchema: GenMessage<Analysis> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 11);
+  messageDesc(file_themis_workbench_models_workbench, 12);
 
 /**
  * The create request: the scenario inputs to run, and the Project the analysis lands in. Inputs
@@ -481,6 +539,11 @@ export type CreateAnalysisRequest = Message<"themis.workbench.models.workbench.C
    * The Analysis's data scope (docs/design/access-control.md, "The data scope of an Analysis").
    * Unset, the Analysis gets its scenario's default. A deployment that cannot apply a data scope
    * refuses a request that states one, as INVALID_ARGUMENT.
+   *
+   * The default is the empty scope, except for a scenario that works on the case of one family
+   * (CaseAnalysisInputs). Unset, such an Analysis gets the scope that lists that one
+   * family. A scope stated for it has to include that family, so one that leaves the family out,
+   * as the empty scope does, is INVALID_ARGUMENT.
    *
    * @generated from field: themis.workbench.models.workbench.DataScope data_scope = 5;
    */
@@ -525,7 +588,7 @@ export type CreateAnalysisRequest = Message<"themis.workbench.models.workbench.C
  * Use `create(CreateAnalysisRequestSchema)` to create a new message.
  */
 export const CreateAnalysisRequestSchema: GenMessage<CreateAnalysisRequest> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 12);
+  messageDesc(file_themis_workbench_models_workbench, 13);
 
 /**
  * A data scope as a create request states it and as its reply echoes it: the families the agent
@@ -553,7 +616,7 @@ export type DataScope = Message<"themis.workbench.models.workbench.DataScope"> &
  * Use `create(DataScopeSchema)` to create a new message.
  */
 export const DataScopeSchema: GenMessage<DataScope> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 13);
+  messageDesc(file_themis_workbench_models_workbench, 14);
 
 /**
  * A ClinVar mask as a create request states it: the positions on the GRCh38 reference genome at
@@ -587,7 +650,7 @@ export type ClinVarMask = Message<"themis.workbench.models.workbench.ClinVarMask
  * Use `create(ClinVarMaskSchema)` to create a new message.
  */
 export const ClinVarMaskSchema: GenMessage<ClinVarMask> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 14);
+  messageDesc(file_themis_workbench_models_workbench, 15);
 
 /**
  * A stretch of one chromosome, counted from 1 with both ends included.
@@ -622,7 +685,7 @@ export type ClinVarMask_Interval = Message<"themis.workbench.models.workbench.Cl
  * Use `create(ClinVarMask_IntervalSchema)` to create a new message.
  */
 export const ClinVarMask_IntervalSchema: GenMessage<ClinVarMask_Interval> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 14, 0);
+  messageDesc(file_themis_workbench_models_workbench, 15, 0);
 
 /**
  * How many entries each list of a stored ClinVar mask holds. A reply carries the sizes and none of
@@ -647,7 +710,7 @@ export type ClinVarMaskSize = Message<"themis.workbench.models.workbench.ClinVar
  * Use `create(ClinVarMaskSizeSchema)` to create a new message.
  */
 export const ClinVarMaskSizeSchema: GenMessage<ClinVarMaskSize> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 15);
+  messageDesc(file_themis_workbench_models_workbench, 16);
 
 /**
  * The create reply: the minted analysis id, which the client puts in the URL, and what the
@@ -713,7 +776,7 @@ export type CreateAnalysisResponse = Message<"themis.workbench.models.workbench.
  * Use `create(CreateAnalysisResponseSchema)` to create a new message.
  */
 export const CreateAnalysisResponseSchema: GenMessage<CreateAnalysisResponse> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 16);
+  messageDesc(file_themis_workbench_models_workbench, 17);
 
 /**
  * The Project whose Analyses to list.
@@ -732,7 +795,7 @@ export type ListAnalysesRequest = Message<"themis.workbench.models.workbench.Lis
  * Use `create(ListAnalysesRequestSchema)` to create a new message.
  */
 export const ListAnalysesRequestSchema: GenMessage<ListAnalysesRequest> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 17);
+  messageDesc(file_themis_workbench_models_workbench, 18);
 
 /**
  * The prior Analyses the session browser lists, newest first.
@@ -751,7 +814,7 @@ export type ListAnalysesResponse = Message<"themis.workbench.models.workbench.Li
  * Use `create(ListAnalysesResponseSchema)` to create a new message.
  */
 export const ListAnalysesResponseSchema: GenMessage<ListAnalysesResponse> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 18);
+  messageDesc(file_themis_workbench_models_workbench, 19);
 
 /**
  * The request for the caller's Projects. Empty: the caller is the verified identity on the request,
@@ -767,7 +830,7 @@ export type ListProjectsRequest = Message<"themis.workbench.models.workbench.Lis
  * Use `create(ListProjectsRequestSchema)` to create a new message.
  */
 export const ListProjectsRequestSchema: GenMessage<ListProjectsRequest> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 19);
+  messageDesc(file_themis_workbench_models_workbench, 20);
 
 /**
  * The Projects the user belongs to — the app-bar's Project selector.
@@ -786,7 +849,7 @@ export type ListProjectsResponse = Message<"themis.workbench.models.workbench.Li
  * Use `create(ListProjectsResponseSchema)` to create a new message.
  */
 export const ListProjectsResponseSchema: GenMessage<ListProjectsResponse> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 20);
+  messageDesc(file_themis_workbench_models_workbench, 21);
 
 /**
  * The Analysis to poll.
@@ -805,7 +868,7 @@ export type PollRequest = Message<"themis.workbench.models.workbench.PollRequest
  * Use `create(PollRequestSchema)` to create a new message.
  */
 export const PollRequestSchema: GenMessage<PollRequest> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 21);
+  messageDesc(file_themis_workbench_models_workbench, 22);
 
 /**
  * One poll tick. `events` is the whole projected stream every tick: replace by id, never append.
@@ -833,7 +896,7 @@ export type PollResponse = Message<"themis.workbench.models.workbench.PollRespon
  * Use `create(PollResponseSchema)` to create a new message.
  */
 export const PollResponseSchema: GenMessage<PollResponse> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 22);
+  messageDesc(file_themis_workbench_models_workbench, 23);
 
 /**
  * Where a Poll found the workspace's collaborative branch. Exactly one member is set: read the state
@@ -889,7 +952,7 @@ export type WorkspaceTip = Message<"themis.workbench.models.workbench.WorkspaceT
  * Use `create(WorkspaceTipSchema)` to create a new message.
  */
 export const WorkspaceTipSchema: GenMessage<WorkspaceTip> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 23);
+  messageDesc(file_themis_workbench_models_workbench, 24);
 
 /**
  * The spawned thread whose own conversation to fetch. No field names a session: it is read off the
@@ -915,7 +978,7 @@ export type ThreadRequest = Message<"themis.workbench.models.workbench.ThreadReq
  * Use `create(ThreadRequestSchema)` to create a new message.
  */
 export const ThreadRequestSchema: GenMessage<ThreadRequest> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 24);
+  messageDesc(file_themis_workbench_models_workbench, 25);
 
 /**
  * A spawned thread's own stream, in the same projection the coordinator's is in: the coordinator's
@@ -937,7 +1000,7 @@ export type ThreadResponse = Message<"themis.workbench.models.workbench.ThreadRe
  * Use `create(ThreadResponseSchema)` to create a new message.
  */
 export const ThreadResponseSchema: GenMessage<ThreadResponse> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 25);
+  messageDesc(file_themis_workbench_models_workbench, 26);
 
 /**
  * A curator turn appended to a running Analysis — an answer, a correction, a constraint the run must
@@ -964,7 +1027,7 @@ export type SteerRequest = Message<"themis.workbench.models.workbench.SteerReque
  * Use `create(SteerRequestSchema)` to create a new message.
  */
 export const SteerRequestSchema: GenMessage<SteerRequest> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 26);
+  messageDesc(file_themis_workbench_models_workbench, 27);
 
 /**
  * The steer reply. Empty: the turn is accepted, and the poll is what surfaces it and whatever the
@@ -980,7 +1043,7 @@ export type SteerResponse = Message<"themis.workbench.models.workbench.SteerResp
  * Use `create(SteerResponseSchema)` to create a new message.
  */
 export const SteerResponseSchema: GenMessage<SteerResponse> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 27);
+  messageDesc(file_themis_workbench_models_workbench, 28);
 
 /**
  * Halt the Analysis's current step: the run stops what it is doing and goes idle, ready for the
@@ -1001,7 +1064,7 @@ export type InterruptRequest = Message<"themis.workbench.models.workbench.Interr
  * Use `create(InterruptRequestSchema)` to create a new message.
  */
 export const InterruptRequestSchema: GenMessage<InterruptRequest> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 28);
+  messageDesc(file_themis_workbench_models_workbench, 29);
 
 /**
  * The interrupt reply. Empty: the poll is what surfaces the halted step.
@@ -1016,7 +1079,7 @@ export type InterruptResponse = Message<"themis.workbench.models.workbench.Inter
  * Use `create(InterruptResponseSchema)` to create a new message.
  */
 export const InterruptResponseSchema: GenMessage<InterruptResponse> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 29);
+  messageDesc(file_themis_workbench_models_workbench, 30);
 
 /**
  * A produced working document: its version and markdown body.
@@ -1040,7 +1103,7 @@ export type WorkingDocument = Message<"themis.workbench.models.workbench.Working
  * Use `create(WorkingDocumentSchema)` to create a new message.
  */
 export const WorkingDocumentSchema: GenMessage<WorkingDocument> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 30);
+  messageDesc(file_themis_workbench_models_workbench, 31);
 
 /**
  * The working document to fetch. `version` absent asks for the current document; naming a version
@@ -1065,7 +1128,7 @@ export type DocumentRequest = Message<"themis.workbench.models.workbench.Documen
  * Use `create(DocumentRequestSchema)` to create a new message.
  */
 export const DocumentRequestSchema: GenMessage<DocumentRequest> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 31);
+  messageDesc(file_themis_workbench_models_workbench, 32);
 
 /**
  * The working document as a produced/not-produced result. `document` unset is the not-produced
@@ -1085,7 +1148,7 @@ export type DocumentResponse = Message<"themis.workbench.models.workbench.Docume
  * Use `create(DocumentResponseSchema)` to create a new message.
  */
 export const DocumentResponseSchema: GenMessage<DocumentResponse> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 32);
+  messageDesc(file_themis_workbench_models_workbench, 33);
 
 /**
  * The syntax a tool call's `command` is written in. UNSPECIFIED where that text is not one lexable

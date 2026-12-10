@@ -5,12 +5,18 @@ import {
   type QueryClient,
   type UseQueryResult,
   useMutation,
+  useQueries,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
 import { workbench } from "@/lib/rpc";
+import type {
+  DescribeProjectFamilyResponse,
+  ListProjectFamiliesResponse,
+} from "@/models/sample-metadata";
 import {
   type AnalysisInputs,
+  type DataScope,
   type PollResponse,
   SubAgentStatus,
   type ThreadResponse,
@@ -22,7 +28,9 @@ import type { FileAtCommit, RecordedTip } from "@/workspace-copy/copy";
 // generated Workbench client (`@/lib/rpc`), and the working document it signals, read from the
 // browser's copy of the workspace repository (`@/workspace-copy/client`). Stored state that is fixed
 // for the life of a page (Projects, a Project's Analyses, an Analysis's identity) is read by that
-// page's server component instead — see docs/design/workbench-navigation.md.
+// page's server component instead — see docs/design/workbench-navigation.md. A Project's families
+// are the exception among page-lifetime reads: they come from the sample registry, which no page's
+// first paint waits for, so the browser asks for them (docs/design/project-families.md).
 //
 // The poll drives the workbench: one ~2.5s tick returns the FULL projected event list each time
 // (replace-by-id, never append), plus the workspace branch's tip. The copy is brought up to date,
@@ -32,8 +40,63 @@ const POLL_INTERVAL_MS = 2500;
 
 export function useCreateAnalysis() {
   return useMutation({
-    mutationFn: (input: { inputs: AnalysisInputs; projectId: string }) =>
-      workbench.createAnalysis(input),
+    mutationFn: (input: {
+      inputs: AnalysisInputs;
+      projectId: string;
+      dataScope?: DataScope;
+    }) => workbench.createAnalysis(input),
+  });
+}
+
+// A read of the sample registry is asked once and kept until its page goes: the page states its own
+// lifetime by the query client it reads under. A failed read is not tried again by itself, since
+// each try is a request to the registry; the page offers the retry.
+const REGISTRY_READ = {
+  staleTime: Number.POSITIVE_INFINITY,
+  gcTime: Number.POSITIVE_INFINITY,
+  retry: false,
+  refetchOnWindowFocus: false,
+  refetchOnReconnect: false,
+} as const;
+
+/** The two Workbench methods the family list reads through. The page's tests hand it their own. */
+export type FamilyReads = Pick<
+  typeof workbench,
+  "listProjectFamilies" | "describeProjectFamily"
+>;
+
+/** Every family of a Project's dataset with its members: the Project's family list
+ *  (docs/design/project-families.md). The registry is asked once `enabled` is true, which lets a
+ *  page that may never show a family ask only when it does. */
+export function useProjectFamilies(
+  projectId: string,
+  reads: Pick<FamilyReads, "listProjectFamilies"> = workbench,
+  { enabled }: { enabled: boolean } = { enabled: true },
+): UseQueryResult<ListProjectFamiliesResponse> {
+  return useQuery({
+    queryKey: ["project-families", projectId],
+    queryFn: ({ signal }) =>
+      reads.listProjectFamilies({ projectId }, { signal }),
+    enabled,
+    ...REGISTRY_READ,
+  });
+}
+
+/** The clinical record of each family in `familyIds`, in their order: one read a family, made when
+ *  the family first appears in the list and kept after it leaves, so a row opened again shows what
+ *  it showed. */
+export function useFamilyRecords(
+  projectId: string,
+  familyIds: readonly string[],
+  reads: FamilyReads = workbench,
+): UseQueryResult<DescribeProjectFamilyResponse>[] {
+  return useQueries({
+    queries: familyIds.map((familyId) => ({
+      queryKey: ["family-record", projectId, familyId],
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        reads.describeProjectFamily({ projectId, familyId }, { signal }),
+      ...REGISTRY_READ,
+    })),
   });
 }
 

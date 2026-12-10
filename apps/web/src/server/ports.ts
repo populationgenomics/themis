@@ -5,6 +5,10 @@ import type {
   Representation,
 } from "@/models/literature";
 import type {
+  DescribeProjectFamilyResponse,
+  ListProjectFamiliesResponse,
+} from "@/models/sample-metadata";
+import type {
   PublishIntent,
   PublishResponse,
   RefDocSnapshot,
@@ -209,6 +213,32 @@ export interface WorkspaceRepository {
    *  than at the bucket. Raises `ResourceNotFoundError` for a pack the repository does not hold, and
    *  on a backend whose URLs never point here. */
   servePack(analysis: Analysis, packId: string): Promise<Response>;
+}
+
+/** A Project's families as the site's sample registry holds them, read through the sample metadata
+ *  service's two web rpcs (docs/design/project-families.md). Raw like the data plane, with NO
+ *  authorization: each method takes the Project `AuthorizedBackend` already found the caller to be
+ *  a member of, and the service trusts it. The fixture serves a seeded registry offline; the live
+ *  adapter calls the service as the web tier, with no session.
+ *
+ *  Each method answers with the service's own message and raises `ResourceNotFoundError` where the
+ *  registry holds no dataset for the Project, `RegistryFaultError` for a fault in the registry's
+ *  records or a Project beyond a bound, and `RegistryUnavailableError` where no answer could be had.
+ *  `signal` is the caller's request: the read stops when it goes. */
+export interface ProjectFamiliesPort {
+  /** Every family of the Project's dataset with its members. */
+  listProjectFamilies(
+    projectId: string,
+    signal: AbortSignal,
+  ): Promise<ListProjectFamiliesResponse>;
+
+  /** One family's clinical record. Raises `ResourceNotFoundError` for a family the Project's
+   *  dataset does not hold, too. */
+  describeProjectFamily(
+    projectId: string,
+    familyId: string,
+    signal: AbortSignal,
+  ): Promise<DescribeProjectFamilyResponse>;
 }
 
 /** A document's files, by repository path. */

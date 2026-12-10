@@ -280,7 +280,7 @@ def sample_metadata_server(
         session_resolver=session_resolver,
         verify_caller=auth_fixture.caller_presumed(auth_fixture.SANDBOX_JOB_EMAIL),
     )
-    servicer = servicer_mod.Servicer(backend, harness.labels())  # pyright: ignore[reportAbstractUsage] — ListProjectFamilies and DescribeProjectFamily are declared ahead of their handlers
+    servicer = servicer_mod.Servicer(backend, harness.labels())
     with in_process_grpc.serving_in_thread(
         lambda server: sample_metadata_pb2_grpc.add_SampleMetadataServicer_to_server(servicer, server),
         server_interceptors=(interceptor_mod.AuthInterceptor(authorizer),),

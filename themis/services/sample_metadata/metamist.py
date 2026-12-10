@@ -8,17 +8,25 @@ their active specimens (what Metamist calls samples), to the analyses that cover
 analysis with every sequencing group it lists, archived ones included. Every id it answers is the one
 Metamist assigned, which is what the contract keys a family, a sample and a file set by.
 
-One call of either port method is one request: a GraphQL POST of `QUERY` for the files of any number of
-families, or of `DESCRIBE_QUERY` for one family's description, with no retry. One deadline covers the
-call's wait for a request slot, its token and the request. The request carries an identity token of the
-service's own account, which the proxy in front of Metamist demands. A test checks both queries against
-the schema that Metamist's Python client publishes; the service itself does not use that client.
+One call of a port method is one request: a GraphQL POST of `QUERY` for the files of any number of
+families, of `DESCRIBE_QUERY` for one family's description, or of `LIST_QUERY` for the families of a
+whole registry project, with no retry. One deadline covers the call's wait for a request slot, its token
+and the request. The request carries an identity token of the service's own account, which the proxy in
+front of Metamist demands. A test checks each query against the schema that Metamist's Python client
+publishes; the service itself does not use that client.
 
 A call is one span, `metamist.graphql`. Under it, `metamist.id_token` covers the call's identity token, which
 is minted at the platform's metadata server when none is held or the held one nears its expiry. Where the
 request opens a connection, the TCP connection and the TLS handshake are each a span under the call's too.
 A span of work that failed has an error status and the type of the error as `error.type`, and holds nothing
 of the error's text. No span holds the token, its audience or the registry's address.
+
+A Project's listing reads three lists of the registry project and joins them here: its families, its
+pedigree rows, and its participants with the sequencing groups of their active specimens. A pedigree row
+places a participant in a family and holds their parents, sex and affected status. A listing holds every
+family of the registry project, and is read in one request. By Metamist's query code the request costs
+it six SQL statements, its check of the account's access included, whatever the number of families
+(`docs/design/project-families.md` §"What a listing costs the registry").
 
 A family's description reads the family's own fields, each participant's, and the family's pedigree
 rows, which hold a participant's parents, sex and affected status. Of a participant's phenotype values
@@ -27,6 +35,10 @@ it reads four keys, the terms present and absent, the age of onset and the notes
 The Project a family is stated to belong to is read from the registry's answer: the registry project the
 answer places the family in, read back through the deployment's naming template. A family the answer
 places in a registry project that the template yields for no Project is left out.
+
+A Project has no dataset where Metamist answers that it finds no registry project of the name the
+template gives the Project. Metamist answers so for a project that does not exist and for one in which
+the service's account has no role, and the adapter cannot tell the two apart either.
 
 What the registry answered is judged in two places. An answer the adapter cannot read as the query's is
 no usable answer, and so is every failure to get one. Three answers are unreadable: one of another shape
@@ -77,6 +89,7 @@ MAX_OPEN_REQUESTS = 8
 _GRAPHQL_PATH = '/graphql'
 _OPERATION = 'FamilyFileRecords'
 _DESCRIBE_OPERATION = 'DescribeFamily'
+_LIST_OPERATION = 'ProjectFamilies'
 _COMPLETED = 'COMPLETED'
 # The key under which a file object in `outputs` holds the files registered as secondary to it.
 _SECONDARY_FILES = 'secondary_files'
@@ -119,6 +132,9 @@ _PHASE_STARTED = 'started'
 # The two states a phase ends in: with its result, or with the exception that the event's `exception` holds.
 _PHASE_ENDED = frozenset({'complete', 'failed'})
 _ERROR_TYPE = 'error.type'
+# How Metamist's error opens for a registry project that does not exist or in which the account has no
+# role. It words the two alike, so that it does not disclose which projects exist.
+_NO_SUCH_PROJECT = 'Could not find projects with names:'
 # How many of the GraphQL errors of one answer go to the log, and how much of each message.
 _LOGGED_ERRORS = 10
 _LOGGED_MESSAGE_CHARACTERS = 500
@@ -260,6 +276,38 @@ query DescribeFamily($project: String!, $familyIds: [Int!]!, $types: [String!]!)
 }
 """
 
+# The families of one registry project with their members, in one request. Nothing in it is confined to
+# some families: `participants` has no filter by family. The pedigree's flags are `DESCRIBE_QUERY`'s, and
+# so are the filters on a participant's specimens and their sequencing groups, which the answer is read
+# back for in the same way. No analysis is asked for. The selection is 5 levels deep.
+LIST_QUERY = """
+query ProjectFamilies($project: String!) {
+  project(name: $project) {
+    pedigree(
+      replaceWithParticipantExternalIds: false
+      replaceWithFamilyExternalIds: false
+      includeParticipantsNotInFamilies: false
+    )
+    families {
+      id
+      externalId
+      project { name }
+    }
+    participants {
+      id
+      externalId
+      samples(active: {eq: true}) {
+        active
+        sequencingGroups(activeOnly: {eq: true}) {
+          type
+          archived
+        }
+      }
+    }
+  }
+}
+"""
+
 # The keys of a participant's `phenotypes` that are read, as Metamist's import of individual metadata
 # writes them. Every other key stays behind.
 _TERMS_PRESENT_KEY = 'HPO Terms (present)'
@@ -387,13 +435,30 @@ class MetamistBackend(backend_mod.SampleMetadataBackend):
         self._open_requests = asyncio.Semaphore(max_open_requests)
 
     @override
+    async def list_project_families(self, project_id: str) -> list[backend_mod.ListedFamily]:
+        registry_project = self._registry_project_name(project_id)
+        answer = await self._ask(_LIST_OPERATION, LIST_QUERY, {'project': registry_project})
+        try:
+            return _listed_families(answer, self._registry_project)
+        except _MalformedAnswerError as e:
+            raise backend_mod.RegistryUnavailableError(f"the registry's answer is malformed: {e}") from e
+
+    def _registry_project_name(self, project_id: str) -> str:
+        """The name of the registry project that holds the dataset of the Project `project_id`.
+
+        Raises:
+            backend_mod.RegistryUnavailableError: The Project has no id to name one by.
+        """
+        try:
+            return self._registry_project.name_of(project_id)
+        except ValueError as e:
+            raise backend_mod.RegistryUnavailableError('a Project without an id names no registry project') from e
+
+    @override
     async def list_family_file_locations(
         self, project_id: str, family_ids: Sequence[str]
     ) -> dict[str, backend_mod.FamilyRecords]:
-        try:
-            registry_project = self._registry_project.name_of(project_id)
-        except ValueError as e:
-            raise backend_mod.RegistryUnavailableError('a Project without an id names no registry project') from e
+        registry_project = self._registry_project_name(project_id)
         asked = {family_id for family_id in family_ids if _names_a_family(family_id)}
         if not asked:
             return {}
@@ -410,10 +475,7 @@ class MetamistBackend(backend_mod.SampleMetadataBackend):
 
     @override
     async def describe_family(self, project_id: str, family_id: str) -> backend_mod.FamilyDescription | None:
-        try:
-            registry_project = self._registry_project.name_of(project_id)
-        except ValueError as e:
-            raise backend_mod.RegistryUnavailableError('a Project without an id names no registry project') from e
+        registry_project = self._registry_project_name(project_id)
         if not _names_a_family(family_id):
             return None
         variables = {'project': registry_project, 'familyIds': [int(family_id)], 'types': _record_type_names()}
@@ -600,10 +662,25 @@ def _data(response: httpx2.Response) -> object:
             min(len(entries), _LOGGED_ERRORS),
             json.dumps([_logged(entry) for entry in entries[:_LOGGED_ERRORS]]),
         )
+        if _holds_no_such_project(entries):
+            raise backend_mod.NoDatasetError(_graphql_errors(entries))
         raise backend_mod.RegistryUnavailableError(_graphql_errors(entries))
     if 'data' not in result:
         raise backend_mod.RegistryUnavailableError("the registry's answer is not a GraphQL result")
     return result['data']
+
+
+def _holds_no_such_project(entries: Sequence[object]) -> bool:
+    """Whether the errors are Metamist's answer for a registry project that it does not hold for the account.
+
+    That answer is one error at the query's `project` field whose message opens with `_NO_SUCH_PROJECT`.
+    Any other answer is not read as it, a reworded one included, and stays a registry that gave no
+    usable answer.
+    """
+    if len(entries) != 1 or not isinstance(entries[0], dict):
+        return False
+    message, path = entries[0].get('message'), entries[0].get('path')
+    return path == ['project'] and isinstance(message, str) and message.startswith(_NO_SUCH_PROJECT)
 
 
 def _logged(entry: object) -> dict[str, object]:
@@ -765,6 +842,142 @@ def _description(
         faulty_members=tuple(faulty),
         records=tuple(records.values()),
     )
+
+
+def _listed_families(
+    answer: object, registry_project: naming_template.NamingTemplate
+) -> list[backend_mod.ListedFamily]:
+    """The registry project's families, each with the members its pedigree rows name.
+
+    A family the answer places in a registry project that the template yields for no Project is left out.
+    A pedigree row about a family the answer does not hold is passed over: Metamist answers a row for each
+    of the project's participants, whichever project holds the family.
+
+    Args:
+        answer: The `data` of the registry's answer to `LIST_QUERY`.
+        registry_project: The deployment's template for a Project's name in the registry.
+
+    Raises:
+        _MalformedAnswerError: The answer is not of the query's shape, holds one family or one participant
+            twice, or holds two pedigree rows that place one participant in one family.
+    """
+    project = _field(answer, 'project', 'the answer')
+    rows = _pedigree_rows_by_family(_items(project, 'pedigree', 'project'))
+    participants: dict[int, object] = {}
+    for participant in _items(project, 'participants', 'project'):
+        participant_id = _whole(participant, 'id', 'a participant')
+        if participant_id in participants:
+            raise _MalformedAnswerError('project.participants holds one participant twice')
+        participants[participant_id] = participant
+    listed: list[backend_mod.ListedFamily] = []
+    answered: set[str] = set()
+    for family in _items(project, 'families', 'project'):
+        family_id = str(_whole(family, 'id', 'a family'))
+        if family_id in answered:
+            raise _MalformedAnswerError('project.families holds one family twice')
+        answered.add(family_id)
+        placed_in = _text(_field(family, 'project', 'a family'), 'name', "a family's project")
+        project_id = registry_project.project_of(placed_in)
+        if project_id is None:
+            continue
+        listed.append(_listed_family(family, family_id, project_id, rows.get(family_id, {}), participants))
+    return listed
+
+
+def _listed_family(
+    family: object, family_id: str, project_id: str, rows: Mapping[int, object], participants: Mapping[int, object]
+) -> backend_mod.ListedFamily:
+    """One family with the member each of its pedigree rows is about.
+
+    Raises:
+        _MalformedAnswerError: The family, a row or a participant is not of the query's shape.
+    """
+    members: list[backend_mod.ListedMember] = []
+    faulty: list[backend_mod.FaultyMember] = []
+    for participant_id, row in rows.items():
+        member = _listed_member(participant_id, row, participants.get(participant_id))
+        if isinstance(member, backend_mod.FaultyMember):
+            faulty.append(member)
+        else:
+            members.append(member)
+    return backend_mod.ListedFamily(
+        family_id=family_id,
+        project_id=project_id,
+        external_id=_text(family, 'externalId', 'a family'),
+        members=tuple(members),
+        faulty_members=tuple(faulty),
+    )
+
+
+def _listed_member(
+    participant_id: int, row: object, participant: object | None
+) -> backend_mod.ListedMember | backend_mod.FaultyMember:
+    """The participant a pedigree row is about, as a member of the row's family.
+
+    A row about a participant the project does not list, which is `participant` of `None`, is answered as
+    a faulty member: Metamist lists a participant only if it holds an external id for them. So is a row
+    that holds a whole number for sex or affected status that is no code Metamist defines.
+
+    Raises:
+        _MalformedAnswerError: The row or the participant is not of the query's shape.
+    """
+    sex = _coded(row, 'sex', _SEXES)
+    affected = _coded(row, 'affected', _AFFECTED_STATUSES)
+    father, mother = _parent(row, 'paternal_id'), _parent(row, 'maternal_id')
+    if participant is None:
+        return backend_mod.FaultyMember(str(participant_id), backend_mod.MemberFault.NOT_AMONG_THE_PARTICIPANTS)
+    if sex is None:
+        return backend_mod.FaultyMember(str(participant_id), backend_mod.MemberFault.UNDEFINED_SEX)
+    if affected is None:
+        return backend_mod.FaultyMember(str(participant_id), backend_mod.MemberFault.UNDEFINED_AFFECTED_STATUS)
+    return backend_mod.ListedMember(
+        participant_id=str(participant_id),
+        external_id=_text(participant, 'externalId', 'a participant'),
+        sex=sex,
+        affected=affected,
+        father_participant_id=father,
+        mother_participant_id=mother,
+        sequencing_types=_sequencing_types(participant),
+    )
+
+
+def _sequencing_types(participant: object) -> tuple[str, ...]:
+    """What was sequenced for each sample of a participant.
+
+    A sample is a sequencing group that is not archived, of a specimen that is active, as in a family's
+    description.
+
+    Raises:
+        _MalformedAnswerError: The participant is not of the query's shape.
+    """
+    sequencing_types: list[str] = []
+    for specimen in _items(participant, 'samples', 'a participant'):
+        if not _flag(specimen, 'active', 'a specimen'):
+            continue
+        for group in _items(specimen, 'sequencingGroups', 'a specimen'):
+            if _flag(group, 'archived', 'a sequencing group'):
+                continue
+            sequencing_types.append(_text(group, 'type', 'a sequencing group'))
+    return tuple(sequencing_types)
+
+
+def _pedigree_rows_by_family(rows: Sequence[object]) -> dict[str, dict[int, object]]:
+    """Every pedigree row, by the id of the family it places a participant in and then by that participant's id.
+
+    Raises:
+        _MalformedAnswerError: A row is not of Metamist's shape, or two rows place one participant in one
+            family.
+    """
+    by_family: dict[str, dict[int, object]] = {}
+    for row in rows:
+        # With `replaceWithFamilyExternalIds` off, Metamist writes the family's id as the text of its number.
+        family_id = str(_field(row, 'family_id', 'a pedigree row'))
+        participant_id = _whole(row, 'individual_id', 'a pedigree row')
+        of_family = by_family.setdefault(family_id, {})
+        if participant_id in of_family:
+            raise _MalformedAnswerError('the pedigree holds two rows for one participant of one family')
+        of_family[participant_id] = row
+    return by_family
 
 
 def _pedigree_rows(rows: Sequence[object], family_id: str) -> dict[int, object]:

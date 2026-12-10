@@ -30,9 +30,24 @@ export function freeForm(prompt: string): AnalysisInputs {
   });
 }
 
+/** A case analysis of a family, holding what `stated` gives beside the family's id: with the
+ *  default kickoff body unless it states one, and with no external id unless it states one. */
+export function caseAnalysis(
+  familyId: string,
+  stated: { kickoffBody?: string; familyExternalId?: string } = {},
+): AnalysisInputs {
+  return create(AnalysisInputsSchema, {
+    scenario: {
+      case: "caseAnalysis",
+      value: { familyId, ...stated },
+    },
+  });
+}
+
 /** One sample per scenario, keyed by its oneof case, so an exhaustiveness check can demand one for
  *  every case the proto declares. */
 export const SAMPLES: Record<string, AnalysisInputs | undefined> = {
   variantClassification: variant("NM_001382309.1", "c.332del"),
   freeForm: freeForm("Re-review the MYH7 VUS calls."),
+  caseAnalysis: caseAnalysis("f-7"),
 };

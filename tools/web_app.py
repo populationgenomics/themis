@@ -24,6 +24,7 @@ import requests
 from google.auth.transport import requests as google_auth_requests
 from google.protobuf import message
 
+from themis.rpc import sample_metadata_pb2
 from themis.workbench.models import workbench_pb2
 from themis.workbench.rpc import workbench_pb2 as workbench_rpc_pb2
 from tools import clu, stack
@@ -41,7 +42,7 @@ class AccessRefusedError(Exception):
 
 
 class RpcError(Exception):
-    """The app answered with a Connect error."""
+    """The app answered with a Connect error, or with a 200 that is not the reply."""
 
     def __init__(self, method: str, code: str, detail: str) -> None:
         super().__init__(f'{method}: {code}: {detail}')
@@ -49,9 +50,10 @@ class RpcError(Exception):
 
 
 class UnavailableError(RpcError):
-    """The app, or the proxies in front of it, said it cannot answer now: a call that may succeed if made again.
+    """The app, or the proxies in front of it, gave no whole answer now: a call that may succeed if made again.
 
-    Whether to make it again is the caller's: a `CreateAnalysis` that raised this may still have created.
+    Either they said that the app cannot answer, or an answer began and its body did not arrive whole. Whether
+    to make the call again is the caller's: a `CreateAnalysis` that raised this may still have created.
     """
 
 
@@ -75,6 +77,12 @@ TRANSIENT_ERRORS: tuple[type[Exception], ...] = (requests.ConnectionError, reque
 # The errors after which the app provably did not act on the request: no token could be signed, IAP or the
 # app's perimeter turned it away, or the app refused it at its boundary.
 NOT_ACTED_ON: tuple[type[Exception], ...] = (AccessRefusedError, RejectedError)
+# All that `Workbench._call` raises for an answer that did not come or is not the reply, for a caller that reads
+# and has nothing to tell apart.
+CALL_ERRORS: tuple[type[Exception], ...] = (requests.ConnectionError, requests.Timeout, AccessRefusedError, RpcError)
+# What `requests` raises for an answer whose body broke off or could not be decoded as its encoding states.
+_BODY_NOT_WHOLE = (requests.exceptions.ChunkedEncodingError, requests.exceptions.ContentDecodingError)
+_UNEXPECTED_REPLY = 'unexpected reply'
 
 
 def origin(project: str) -> str:
@@ -120,36 +128,54 @@ class Workbench:
             'Interrupt', workbench_pb2.InterruptRequest(analysis_id=analysis_id), workbench_pb2.InterruptResponse()
         )
 
+    def list_project_families(self, project_id: str) -> sample_metadata_pb2.ListProjectFamiliesResponse:
+        """The families of the Project's dataset as the sample registry holds them now, each with its external id."""
+        return self._call(
+            'ListProjectFamilies',
+            sample_metadata_pb2.ListProjectFamiliesRequest(project_id=project_id),
+            sample_metadata_pb2.ListProjectFamiliesResponse(),
+        )
+
     def _call[Reply: message.Message](self, method: str, request: message.Message, reply: Reply) -> Reply:
         """POST `request` to `method` and parse the answer into `reply`.
 
         Raises:
             AccessRefusedError: If no token could be signed, IAP refused the token, or the app refused the account.
-            UnavailableError: If the app or a proxy in front of it answered that it cannot answer now.
+            UnavailableError: If the app or a proxy in front of it answered that it cannot answer now, or the
+                body of an answer did not arrive whole.
             RejectedError: If the app refused the request at its boundary.
-            RpcError: If the app answered with any other Connect error.
+            RpcError: If the app answered with any other Connect error, or with a 200 that is not the reply:
+                another content type, or a body that does not parse as the reply's message.
             requests.ConnectionError, requests.Timeout: If no answer came.
         """
-        response = requests.post(
-            f'{self._origin}/api/rpc/{_SERVICE}/{method}',
-            data=request.SerializeToString(),
-            headers={
-                'Authorization': f'Bearer {self._bearer()}',
-                'Content-Type': _PROTO,
-                'Connect-Protocol-Version': '1',
-            },
-            timeout=_TIMEOUT_S,
-            # A sign-in redirect is a refusal; following it would read an HTML page as a reply.
-            allow_redirects=False,
-        )
+        bearer = self._bearer()
+        try:
+            response = requests.post(
+                f'{self._origin}/api/rpc/{_SERVICE}/{method}',
+                data=request.SerializeToString(),
+                headers={
+                    'Authorization': f'Bearer {bearer}',
+                    'Content-Type': _PROTO,
+                    'Connect-Protocol-Version': '1',
+                },
+                timeout=_TIMEOUT_S,
+                # A sign-in redirect is a refusal; following it would read an HTML page as a reply.
+                allow_redirects=False,
+            )
+        except _BODY_NOT_WHOLE as e:
+            # The status line arrived, so the app may have acted on the request.
+            raise UnavailableError(method, 'incomplete reply', f'{type(e).__name__}: {e}') from e
         self._raise_for_refusal(method, response)
         if response.status_code != http.HTTPStatus.OK:
             raise _rpc_error(method, response)
         content_type = response.headers.get('content-type', '')
         if not content_type.startswith(_PROTO):
-            # Any bytes parse as some message, an empty body as an empty one; only the type says it is a reply.
-            raise RpcError(method, 'unexpected reply', f'a 200 with content-type {content_type!r}')
-        reply.ParseFromString(response.content)
+            # Many bodies parse as some message, an empty one as an empty message; only the type says it is a reply.
+            raise RpcError(method, _UNEXPECTED_REPLY, f'a 200 with content-type {content_type!r}')
+        try:
+            reply.ParseFromString(response.content)
+        except message.DecodeError as e:
+            raise RpcError(method, _UNEXPECTED_REPLY, f'a 200 whose body is no {type(reply).__name__}: {e}') from e
         return reply
 
     def _bearer(self) -> str:

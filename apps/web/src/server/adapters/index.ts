@@ -4,6 +4,7 @@ import type {
   AnalysisPorts,
   ContentPort,
   LiteraturePort,
+  ProjectFamiliesPort,
 } from "../ports";
 import * as fixture from "./fixture";
 import * as live from "./live";
@@ -29,6 +30,16 @@ export function createAccess(env: EnvLike = process.env): AccessPort {
   return selectedBackend(env) === "live"
     ? live.createAccess(env)
     : fixture.createAccess();
+}
+
+/** Build a FRESH family port: a Project's families as the sample registry holds them. Raw, so
+ *  `context.ts` is the sole caller: it memoizes the port and hands it to `AuthorizedBackend`. */
+export function createProjectFamilies(
+  env: EnvLike = process.env,
+): ProjectFamiliesPort {
+  return selectedBackend(env) === "live"
+    ? live.createProjectFamilies(env)
+    : fixture.createProjectFamilies();
 }
 
 /** Build a FRESH content port — the generic GCS-object serving surface (signed-URL 302 live, seeded

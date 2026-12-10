@@ -62,6 +62,10 @@ OPERATOR_IN_SESSION: auth_fixture.Metadata = (
 
 Seed = dict[str, object]
 
+# Characters that Python's `str.strip` removes and ECMAScript's `trim` keeps. A check of "non-blank" written
+# with one accepts ids that the other refuses, which a rule on the characters themselves does not.
+SEPARATORS_PYTHON_STRIPS = ('\x1c', '\x1d', '\x1e', '\x1f', '\x85')
+
 # The contract's names for the kinds, as a seed states them.
 ALIGNED_READS = 'FILE_SET_KIND_ALIGNED_READS'
 GENOME_VCF = 'FILE_SET_KIND_GENOME_VCF'
@@ -272,6 +276,10 @@ class FilesOnlyBackend(backend_mod.SampleMetadataBackend):
     async def describe_family(self, project_id: str, family_id: str) -> backend_mod.FamilyDescription | None:
         raise AssertionError('this test describes no family')
 
+    @override
+    async def list_project_families(self, project_id: str) -> list[backend_mod.ListedFamily]:
+        raise AssertionError("this test lists no Project's families")
+
 
 def worker_in_session(session_token: str) -> auth_fixture.Metadata:
     """The worker calling as itself within the session `session_token` names."""
@@ -319,7 +327,7 @@ async def call[Response](
         rpc: Makes the call on the stub it is given.
     """
     authorizer = dataclasses.replace(auth_fixture.authorizer(), session_resolver=session_resolver)
-    servicer = servicer_mod.Servicer(backend, labels())  # pyright: ignore[reportAbstractUsage] — ListProjectFamilies and DescribeProjectFamily are declared ahead of their handlers
+    servicer = servicer_mod.Servicer(backend, labels())
     async with in_process_grpc.serving(
         lambda server: sample_metadata_pb2_grpc.add_SampleMetadataServicer_to_server(servicer, server),
         server_interceptors=(interceptor_mod.AuthInterceptor(authorizer),),
@@ -359,6 +367,49 @@ def describing(
         return await stub.DescribeFamily(request, metadata=claim_mod.pairs(metadata))
 
     return rpc
+
+
+def describe_for_the_web(
+    backend: backend_mod.SampleMetadataBackend,
+    project_id: str,
+    family_id: str,
+    metadata: auth_fixture.Metadata = WEB,
+) -> sample_metadata_pb2.DescribeProjectFamilyResponse | Refusal:
+    """Call `DescribeProjectFamily` on `backend` behind the gate, as `metadata`'s caller.
+
+    A session the caller presents resolves through the shared fixture, to a session of another Project.
+    """
+
+    async def rpc(
+        stub: sample_metadata_pb2_grpc.SampleMetadataAsyncStub,
+    ) -> sample_metadata_pb2.DescribeProjectFamilyResponse:
+        request = sample_metadata_pb2.DescribeProjectFamilyRequest(project_id=project_id, family_id=family_id)
+        return await stub.DescribeProjectFamily(request, metadata=claim_mod.pairs(metadata))
+
+    return asyncio.run(call(backend, auth_fixture.resolving_to(auth_fixture.SESSION), rpc))
+
+
+def resolve_reads_for_the_web(
+    backend: backend_mod.SampleMetadataBackend,
+    project_id: str,
+    family_id: str,
+    sample_id: str,
+    metadata: auth_fixture.Metadata = WEB,
+) -> sample_metadata_pb2.ResolveProjectSampleReadsResponse | Refusal:
+    """Call `ResolveProjectSampleReads` on `backend` behind the gate, as `metadata`'s caller.
+
+    A session the caller presents resolves through the shared fixture, to a session of another Project.
+    """
+
+    async def rpc(
+        stub: sample_metadata_pb2_grpc.SampleMetadataAsyncStub,
+    ) -> sample_metadata_pb2.ResolveProjectSampleReadsResponse:
+        request = sample_metadata_pb2.ResolveProjectSampleReadsRequest(
+            project_id=project_id, family_id=family_id, sample_id=sample_id
+        )
+        return await stub.ResolveProjectSampleReads(request, metadata=claim_mod.pairs(metadata))
+
+    return asyncio.run(call(backend, auth_fixture.resolving_to(auth_fixture.SESSION), rpc))
 
 
 def _resolving_to(session: auth_pb2.SessionContext) -> session_mod.SessionResolver:

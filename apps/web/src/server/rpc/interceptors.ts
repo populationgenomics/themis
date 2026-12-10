@@ -4,6 +4,8 @@ import { userContext } from "@/server/context";
 import {
   isClientInputError,
   isNotAdmittedError,
+  isRegistryFaultError,
+  isRegistryUnavailableError,
   isResourceNotFoundError,
   isSessionBusyError,
   isUnauthenticatedError,
@@ -100,6 +102,18 @@ function toConnectError(error: unknown): ConnectError {
   }
   if (isWorkspacePublishError(error)) {
     return publishFailure(error);
+  }
+  if (isRegistryFaultError(error)) {
+    // The sample metadata service's own message: it names the record at fault by the registry's id,
+    // which a member of the Project may read and whoever keeps the registry needs.
+    return new ConnectError(error.message, Code.FailedPrecondition);
+  }
+  if (isRegistryUnavailableError(error)) {
+    console.error("the sample registry gave no answer", error);
+    return new ConnectError(
+      "the sample registry gave no usable answer",
+      Code.Unavailable,
+    );
   }
   console.error("unhandled rpc error", error);
   return new ConnectError(INTERNAL_MESSAGE, Code.Internal);

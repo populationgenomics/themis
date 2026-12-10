@@ -1,9 +1,18 @@
 import { POLL_TIP_BUDGET_MS } from "@/lib/workspace-deadlines";
-import { createAnalysisPorts, createLiterature } from "./adapters";
+import {
+  createAnalysisPorts,
+  createLiterature,
+  createProjectFamilies,
+} from "./adapters";
 import { admit, getGate } from "./admission";
 import { AuthorizedBackend } from "./authorized-backend";
 import type { GrantedMembership } from "./membership";
-import type { AccessPort, AnalysisPorts, LiteraturePort } from "./ports";
+import type {
+  AccessPort,
+  AnalysisPorts,
+  LiteraturePort,
+  ProjectFamiliesPort,
+} from "./ports";
 
 // The authenticated + authorized per-request context — the data-seam half of the
 // request-auth chokepoint (docs/design/security.md; proxy.ts is the perimeter half).
@@ -17,6 +26,7 @@ import type { AccessPort, AnalysisPorts, LiteraturePort } from "./ports";
 interface Composition {
   analysisPorts?: AnalysisPorts;
   literature?: LiteraturePort;
+  projectFamilies?: ProjectFamiliesPort;
 }
 
 // On `globalThis` so Next's dev HMR (which re-evaluates modules) does not reset the
@@ -41,6 +51,12 @@ function literature(): LiteraturePort {
   const c = composition();
   if (!c.literature) c.literature = createLiterature();
   return c.literature;
+}
+
+function projectFamilies(): ProjectFamiliesPort {
+  const c = composition();
+  if (!c.projectFamilies) c.projectFamilies = createProjectFamilies();
+  return c.projectFamilies;
 }
 
 /** The shared-corpus literature read surface, for a call already admitted. Deliberately not wrapped
@@ -71,6 +87,7 @@ export async function userContext(headers: Headers): Promise<UserContext> {
     dataPlane,
     workspace,
     documents,
+    projectFamilies,
     membership,
     caller.email,
     POLL_TIP_BUDGET_MS,

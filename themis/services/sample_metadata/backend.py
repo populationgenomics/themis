@@ -1,6 +1,9 @@
 """The sample metadata service's port: what it reads from the site's sample registry (family-data.md).
 
-One method per rpc of the `SampleMetadata` service. The port speaks the registry's records as the
+One method per question the `SampleMetadata` service asks the registry. `DescribeFamily` and
+`DescribeProjectFamily` ask the same one, for the agent and for the web tier. `ListFamilyFileLocations` and
+`ResolveProjectSampleReads` ask the same one too, for the worker about a scope's families and for the web
+tier about one. `ListProjectFamilies` has a method of its own. The port speaks the registry's records as the
 contract names them (families, samples, and the active records a pipeline registered, each of a
 kind) and no wire message. An adapter states which Project's dataset each family it answers belongs
 to. Whether a family is the session's to read, which records are its file sets, and whether they
@@ -23,6 +26,18 @@ class RegistryUnavailableError(Exception):
     """The registry gave no usable answer: it could not be reached, it failed, or it refused the service's account.
 
     The message is logged by the service and never sent to a caller.
+    """
+
+
+class NoDatasetError(RegistryUnavailableError):
+    """The registry holds no dataset for the Project asked about.
+
+    Every port method raises it, and it is the one way the port says so. It is a
+    `RegistryUnavailableError`: an rpc that answers for a session treats it as any registry that gave no
+    usable answer, since a session's Project without a dataset is a fault of the deployment and no
+    answer about a family. An rpc that the web tier names the Project for catches it first, and answers
+    that there is no such dataset. An adapter whose registry does not tell such a Project from one it
+    refuses the service's account for raises it for both.
     """
 
 
@@ -87,7 +102,7 @@ class FileRecord:
 
 @dataclasses.dataclass(frozen=True)
 class FamilyRecords:
-    """What the registry holds for one family that decides which files a session can read.
+    """What the registry holds for one family that decides its file sets and where their files lie.
 
     Attributes:
         project_id: The Project whose dataset the registry holds the family in, in the tier the
@@ -231,6 +246,64 @@ class FamilyDescription:
         return FamilyRecords(project_id=self.project_id, sample_ids=sample_ids, records=self.records)
 
 
+@dataclasses.dataclass(frozen=True)
+class ListedMember:
+    """One member of a family in a Project's listing, as the registry records the participant.
+
+    Attributes:
+        participant_id: The registry's id for the participant.
+        external_id: What the submitting clinic or laboratory calls the participant, or `''` where the
+            registry holds no such name.
+        sex: The member's sex, `SEX_UNKNOWN` where the registry records none.
+        affected: Whether the member is affected, `AFFECTED_STATUS_UNKNOWN` where the registry records
+            no status.
+        father_participant_id: The registry's id for the member's father, whether or not he is a member of
+            this family, or `None` where the registry records no father.
+        mother_participant_id: The same for the member's mother.
+        sequencing_types: What was sequenced for each of the member's samples, such as `exome` or
+            `genome`, one entry a sample.
+
+    Raises:
+        ValueError: `sex` or `affected` is unspecified or no value of its enum.
+    """
+
+    participant_id: str
+    external_id: str
+    sex: sample_metadata_pb2.Sex
+    affected: sample_metadata_pb2.AffectedStatus
+    father_participant_id: str | None
+    mother_participant_id: str | None
+    sequencing_types: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        if self.sex not in _STATED_SEXES:
+            raise ValueError(f'{self.sex} is no sex a member is stated to have')
+        if self.affected not in _STATED_AFFECTED_STATUSES:
+            raise ValueError(f'{self.affected} is no affected status a member is stated to have')
+
+
+@dataclasses.dataclass(frozen=True)
+class ListedFamily:
+    """One family in a Project's listing: what it is called and who its members are.
+
+    Attributes:
+        family_id: The registry's id for the family.
+        project_id: The Project whose dataset the registry holds the family in, in the tier the
+            deployment reads.
+        external_id: What the submitting clinic or laboratory calls the family, or `''` where the
+            registry holds no such name.
+        members: Every participant of the family that the adapter can state, once, sequenced or not.
+        faulty_members: Every other participant the registry names for the family, once. The service
+            lists no Project whose listing has one, and answers the first as a fault in the registry.
+    """
+
+    family_id: str
+    project_id: str
+    external_id: str
+    members: tuple[ListedMember, ...]
+    faulty_members: tuple[FaultyMember, ...]
+
+
 class SampleMetadataBackend(abc.ABC):
     """The site's sample registry. Async: a live adapter offloads its blocking I/O to a thread."""
 
@@ -248,6 +321,24 @@ class SampleMetadataBackend(abc.ABC):
             the one it asked for.
 
         Raises:
+            NoDatasetError: The registry holds no dataset for the Project.
+            RegistryUnavailableError: The registry gave no usable answer.
+        """
+        ...
+
+    @abc.abstractmethod
+    async def list_project_families(self, project_id: str) -> list[ListedFamily]:
+        """Read the families of one Project's dataset, each with its members.
+
+        Args:
+            project_id: The Project whose dataset to ask, in the tier the deployment reads.
+
+        Returns:
+            Each family that the dataset holds, once, each stating the Project it belongs to. The
+            service lists a family only if its stated Project is the one it asked for.
+
+        Raises:
+            NoDatasetError: The registry holds no dataset for the Project.
             RegistryUnavailableError: The registry gave no usable answer.
         """
         ...
@@ -266,6 +357,7 @@ class SampleMetadataBackend(abc.ABC):
             a family only if its stated Project is the one it asked for.
 
         Raises:
+            NoDatasetError: The registry holds no dataset for the Project.
             RegistryUnavailableError: The registry gave no usable answer.
         """
         ...

@@ -22,6 +22,7 @@ from themis.telemetry import tracing
 from themis_infra import capture, naming_templates, sample_metadata
 
 _SERVICE = 'themis-sample-metadata'
+_WEB = 'themis-web'
 # The seed of a registry that holds no dataset (themis/services/sample_metadata/fixture.py).
 _EMPTY_REGISTRY = '{"datasets": {}}'
 _URL = 'https://registry.example'
@@ -271,6 +272,21 @@ def test_the_service_is_handed_the_stacks_backend_and_settings(program: capture.
     handed = capture.env_values(_service(program))
     stated = {sample_metadata.BACKEND_ENV: registry.backend.value, **registry.settings()}
     assert {name: handed.get(name) for name in stated} == stated
+
+
+@pytest.mark.parametrize('stack', capture.stack_names())
+def test_the_web_tier_is_handed_the_service_s_url_and_may_invoke_it(
+    stack: str, stack_programs: dict[str, capture.Capture]
+) -> None:
+    # The web tier mints its ID token for the URL it is handed, and the service refuses a token of another audience.
+    program = stack_programs[stack]
+    (web,) = [s for s in capture.of_type(program, 'gcp:cloudrunv2/service:Service') if s.state['name'] == _WEB]
+    audience = capture.env_values(_service(program))['THEMIS_ID_TOKEN_AUDIENCE']
+    assert capture.env_values(web)['THEMIS_SAMPLE_METADATA_URL'] == audience
+    workloads = {w.name: w for w in program.workloads if w.kind == 'service'}
+    account = f'serviceAccount:{workloads[_WEB].service_account}'
+    held = [(b.capability, b.role) for b in program.bindings if b.member == account and b.target == _SERVICE]
+    assert held == [('ServiceInvoker', 'roles/run.invoker')]
 
 
 def test_the_service_is_internal_only(program: capture.Capture) -> None:

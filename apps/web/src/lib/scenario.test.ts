@@ -1,37 +1,108 @@
 import { describe, expect, test } from "bun:test";
 import { create } from "@bufbuild/protobuf";
-import { AnalysisInputsSchema, AnalysisSchema } from "@/models/workbench";
+import { createValidator } from "@bufbuild/protovalidate";
 import {
+  AnalysisInputsSchema,
+  AnalysisSchema,
+  CaseAnalysisInputsSchema,
+} from "@/models/workbench";
+import {
+  caseAnalysis,
   freeForm,
   SAMPLES,
   scenarioCases,
   variant,
 } from "@/models/workbench.test-support";
 import {
+  analysisDetail,
   analysisTitle,
   cardContent,
+  isFamilyId,
   requireInputs,
   scenarioLabel,
   splitVariant,
 } from "./scenario";
 
-describe("how a scenario names its Analysis", () => {
-  test("a classification is named by the variant it is about", () => {
-    expect(analysisTitle(variant("NM_001382309.1", "c.332del"))).toBe(
-      "NM_001382309.1:c.332del",
-    );
+describe("whether a typed value is a family id", () => {
+  // Read off the descriptor in one line of pattern matching, where the boundary runs the contract's
+  // rules in full: the two have to give one answer, or a form admits what the server then refuses.
+  const validator = createValidator();
+  const accepted = (familyId: string) =>
+    validator.validate(
+      CaseAnalysisInputsSchema,
+      create(CaseAnalysisInputsSchema, { familyId }),
+    ).kind === "valid";
+
+  const ids = [
+    "7",
+    "f-7",
+    "F_7",
+    "-",
+    "_",
+    "f".repeat(64),
+    "",
+    " ",
+    "f 7",
+    "f-7 ",
+    "f-7\n",
+    "f\u00007",
+    "f/7",
+    "..",
+    "f.7",
+    "fä7",
+    "f".repeat(65),
+  ];
+
+  test.each(ids)("%p is judged as the contract's rules judge it", (id) => {
+    expect(isFamilyId(id)).toBe(accepted(id));
   });
 
-  test("a free-form Analysis is named by the opening of its instruction", () => {
-    expect(analysisTitle(freeForm("Re-review the MYH7 VUS calls."))).toBe(
-      "Re-review the MYH7 VUS calls.",
-    );
+  test("the ids tried include some the rules accept and some they refuse", () => {
+    const verdicts = new Set(ids.map(accepted));
+    expect(verdicts).toEqual(new Set([true, false]));
+  });
+});
+
+describe("how a scenario names its Analysis", () => {
+  test("a classification is named by the variant it is about, with no label and nothing beside it", () => {
+    expect(analysisTitle(variant("NM_001382309.1", "c.332del"))).toEqual({
+      primary: { label: null, text: "NM_001382309.1:c.332del" },
+      secondary: null,
+    });
+  });
+
+  test("a free-form Analysis is named by the opening of its instruction, with no label and nothing beside it", () => {
+    expect(analysisTitle(freeForm("Re-review the MYH7 VUS calls."))).toEqual({
+      primary: { label: null, text: "Re-review the MYH7 VUS calls." },
+      secondary: null,
+    });
+  });
+
+  test("a case analysis is labelled as one", () => {
+    expect(scenarioLabel(caseAnalysis("f-7"))).toBe("Case analysis");
+  });
+
+  test("a case analysis whose inputs hold the family's external id is named by it, with the registry's id beside it under its label", () => {
+    expect(
+      analysisTitle(caseAnalysis("f-7", { familyExternalId: "fam-19" })),
+    ).toEqual({
+      primary: { label: null, text: "fam-19" },
+      secondary: { label: "registry id", text: "f-7" },
+    });
+  });
+
+  test("a case analysis whose inputs hold no external id is named by the registry's id, labelled as that", () => {
+    // A bare number in the name's place would be read as the family's name.
+    expect(analysisTitle(caseAnalysis("f-7"))).toEqual({
+      primary: { label: "registry id", text: "f-7" },
+      secondary: null,
+    });
   });
 
   test("a long free-form instruction is cut at a word boundary, never mid-word", () => {
     const prompt =
       "Summarise gnomAD v4 constraint for SCN2A and flag which missense regions are depleted relative to expectation";
-    const title = analysisTitle(freeForm(prompt));
+    const title = analysisTitle(freeForm(prompt)).primary.text;
     expect(title.endsWith("…")).toBe(true);
     const kept = title.slice(0, -1);
     // Every word the title shows appears whole in the instruction: it is a prefix, and what follows
@@ -52,7 +123,7 @@ describe("how a scenario names its Analysis", () => {
     for (const name of cases) {
       const inputs = SAMPLES[name];
       if (!inputs) throw new Error(`no sample inputs for scenario ${name}`);
-      expect(analysisTitle(inputs)).not.toBe(analysisTitle(unrecognised));
+      expect(analysisTitle(inputs)).not.toEqual(analysisTitle(unrecognised));
       expect(scenarioLabel(inputs)).not.toBe(scenarioLabel(unrecognised));
       expect(cardContent(inputs).body).not.toBe(cardContent(unrecognised).body);
     }
@@ -64,7 +135,10 @@ describe("what a card shows", () => {
     expect(
       cardContent(variant("NM_1.1", "c.1A>T", "hypotonia, de novo")),
     ).toEqual({
-      identifier: "NM_1.1:c.1A>T",
+      identifier: {
+        primary: { label: null, text: "NM_1.1:c.1A>T" },
+        secondary: null,
+      },
       body: "hypotonia, de novo",
     });
   });
@@ -76,6 +150,20 @@ describe("what a card shows", () => {
       identifier: null,
       body: prompt,
     });
+  });
+
+  test("a case analysis leads with its family as its title names it, and has no prose, on the card or on hover", () => {
+    // The card shows how the family is named and nothing else of its inputs; the clinical picture
+    // is the registry's.
+    const inputs = caseAnalysis("f-7", { familyExternalId: "fam-19" });
+    expect(cardContent(inputs)).toEqual({
+      identifier: {
+        primary: { label: null, text: "fam-19" },
+        secondary: { label: "registry id", text: "f-7" },
+      },
+      body: null,
+    });
+    expect(analysisDetail(inputs)).toBe("");
   });
 });
 
@@ -90,9 +178,9 @@ describe("inputs are required to render an Analysis at all", () => {
     // an unknown field). Raising here would cost the whole Project listing, which parses every row
     // server-side, for one Analysis it cannot name.
     const unknown = create(AnalysisInputsSchema, {});
-    expect(analysisTitle(unknown)).toBe("Unrecognised scenario");
+    expect(analysisTitle(unknown).primary.text).toBe("Unrecognised scenario");
     expect(scenarioLabel(unknown)).toBe("Unrecognised scenario");
-    expect(cardContent(unknown).body.length).toBeGreaterThan(0);
+    expect(cardContent(unknown).body).toBeTruthy();
   });
 });
 

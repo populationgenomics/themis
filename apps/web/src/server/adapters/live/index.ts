@@ -1,15 +1,21 @@
 import { loadSqlConfig } from "../../pg";
-import type { AccessPort, AnalysisPorts } from "../../ports";
+import type {
+  AccessPort,
+  AnalysisPorts,
+  ProjectFamiliesPort,
+} from "../../ports";
 import { createAccess as buildAccess } from "./access";
 import { AnthropicClient } from "./client";
 import {
   loadAnthropicConfig,
   loadAuthServiceConfig,
   loadKmsConfig,
+  loadSampleMetadataConfig,
   loadSheafConfig,
 } from "./config";
 import { DataPlane } from "./data-plane";
 import { KmsSessionTokenDeriver, MemoizedBearerDeriver } from "./derive";
+import { createProjectFamilies as buildProjectFamilies } from "./sample-metadata";
 import { Sql } from "./sql";
 import { createWorkspace } from "./workspace";
 
@@ -50,6 +56,13 @@ export function createAccess(
   env: Record<string, string | undefined> = process.env,
 ): AccessPort {
   return buildAccess(loadAuthServiceConfig(env));
+}
+
+/** A Project's families, read through the sample metadata service (`THEMIS_SAMPLE_METADATA_URL`). */
+export function createProjectFamilies(
+  env: Record<string, string | undefined> = process.env,
+): ProjectFamiliesPort {
+  return buildProjectFamilies(loadSampleMetadataConfig(env));
 }
 
 export { createContent } from "./content";

@@ -448,8 +448,15 @@ include = ["tools", "tests", "schema/tests", "infra", "themis"]
 # base becomes invisible and `reportImplicitOverride` silently passes on the case it exists for.
 # The guest contract tree is the one generated tree that is excluded: nothing in the repo imports
 # it, and it is a second registration of the same descriptor names as `themis/rpc`, meant to be the
-# only one inside the guest rootfs.
-exclude = ["**/node_modules", "**/__pycache__", "**/.*", "themis/services/sandbox_worker/guest_contract"]
+# only one inside the guest rootfs. The run-review rounds are gitignored, and a round directory
+# holds clones with Python files in them.
+exclude = [
+    "**/node_modules",
+    "**/__pycache__",
+    "**/.*",
+    "themis/services/sandbox_worker/guest_contract",
+    "tools/run_review/rounds",
+]
 extraPaths = ["infra"]
 typeCheckingMode = "standard"
 # An override that does not say so is one a base-method rename or removal leaves behind silently,

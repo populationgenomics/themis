@@ -3,9 +3,7 @@
 import { useCallback, useEffect } from "react";
 import { AppBar } from "@/components/app-bar";
 import { BackLink } from "@/components/back-link";
-import { ReaderTime } from "@/components/reader-time";
 import { useGroupRef } from "@/components/ui/resizable";
-import { Tooltip } from "@/components/ui/tooltip";
 import { AnalysisIdentifiersMenu } from "@/components/workbench/analysis-identifiers-menu";
 import { useCopyClearedAnnouncements } from "@/components/workbench/clear-copy";
 import { REGISTRY } from "@/components/workbench/content-kinds";
@@ -40,26 +38,8 @@ import { isManagedSession } from "@/lib/harness";
 import { usePoll } from "@/lib/queries";
 import { projectPath } from "@/lib/routes";
 import { useTipAnnouncements } from "@/lib/tip-announcements";
-
-/** The Analysis as its page resolved it — identity fixed for the life of the page, so it arrives as
- *  props rather than through a query the browser repeats. */
-export interface AnalysisIdentity {
-  id: string;
-  /** The scenario's one-line name for this Analysis — the variant, or the opening of a free-form
-   *  instruction (lib/scenario.ts). */
-  title: string;
-  /** The scenario's prose, shown as the title's hover: the clinical picture, or the whole
-   *  instruction a free-form title was cut from. */
-  detail: string;
-  scenario: string;
-  /** When the Analysis was created, with the page's pinned render of it — what the markup carries
-   *  until `ReaderTime` reformats it on the reader's clock. */
-  created: { iso: string; pinnedLabel: string };
-  projectId: string;
-  /** The session the run's agent runs in; whether the platform holds it, and so whether the run has
-   *  a conversation here, is read off it (lib/harness.ts). */
-  sessionId: string;
-}
+import { AnalysisHeading } from "./analysis-heading";
+import type { AnalysisIdentity } from "./analysis-identity";
 
 /** What the conversation region says when it has no stream to render. */
 function ConversationNotice({ children }: { children: React.ReactNode }) {
@@ -196,25 +176,7 @@ export function Workbench({
             <BackLink href={projectPath(analysis.projectId)}>
               {analysis.projectId}
             </BackLink>
-            <span className="flex min-w-0 max-w-[560px] flex-col leading-[1.25]">
-              <span className="flex items-center gap-[7px] text-[10.5px] text-ink-faintest">
-                <span>{analysis.scenario}</span>
-                <span
-                  className="size-[3px] rounded-full bg-separator-dot"
-                  aria-hidden
-                />
-                <ReaderTime
-                  className="font-mono"
-                  iso={analysis.created.iso}
-                  pinnedLabel={analysis.created.pinnedLabel}
-                />
-              </span>
-              <Tooltip content={analysis.detail}>
-                <span className="truncate font-mono text-[13px] font-medium text-ink-primary">
-                  {analysis.title}
-                </span>
-              </Tooltip>
-            </span>
+            <AnalysisHeading analysis={analysis} />
             <AnalysisIdentifiersMenu
               analysisId={analysis.id}
               sessionId={managed ? analysis.sessionId : null}

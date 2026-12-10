@@ -256,8 +256,6 @@ outline and add no sections. What the outline does not say:
   answered without changing its code stays: act on a note only when the answers recorded under the open items do not
   already cover it. `update` prints the text of each note it clears, for example when a rebase meets a note written
   mid-turn: read it as a note found at the start of a turn. After any rebase, run `widgets.judgements` again.
-- **Reflection (f)** quotes the code a ready helper should have written, judged by whether getting it wrong would be
-  easy and silent, not by length. (b) is about the services; (f) is about the code around them.
 - **Things the curator confirms one by one**, such as the assumptions your open items proceed on, go in a checklist
   rather than a markdown list: build a `checklist_pb2.Checklist` (`from themis.widgets.models import checklist_pb2`;
   the schema is `/usr/local/share/themis/widgets/checklist.proto`), write it with

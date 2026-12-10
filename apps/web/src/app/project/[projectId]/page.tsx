@@ -1,17 +1,14 @@
-import { timestampDate } from "@bufbuild/protobuf/wkt";
 import { headers } from "next/headers";
 import Link from "next/link";
-import { notFound } from "next/navigation";
 import { AppBar } from "@/components/app-bar";
 import { BackLink } from "@/components/back-link";
 import { Eyebrow } from "@/components/eyebrow";
-import { ReaderTime } from "@/components/reader-time";
-import { timeAgo } from "@/lib/format";
-import { curationPath } from "@/lib/routes";
-import { cardContent, requireInputs } from "@/lib/scenario";
-import type { Analysis } from "@/models/workbench";
+import { curationPath, familiesPath } from "@/lib/routes";
 import { userContext } from "@/server/context";
+import { defaultCaseAnalysisKickoffBody } from "@/server/kickoff";
+import { AnalysisCard } from "./analysis-card";
 import { Composer } from "./composer";
+import { memberProject } from "./member-project";
 
 // One Project: start an Analysis, or open one already run. The scenario an Analysis was created from
 // renders its card (docs/design/analysis-scenarios.md); this page places them.
@@ -27,10 +24,7 @@ export default async function ProjectPage({
   const { userEmail, backend } = await userContext(await headers());
   // Checked against the membership up front, so a Project the caller is not on is a 404 before any
   // Analysis is listed.
-  const project = (await backend.listProjects()).find(
-    (p) => p.id === projectId,
-  );
-  if (!project) notFound();
+  const project = await memberProject(backend, projectId);
   const analyses = await backend.listAnalyses(projectId);
 
   return (
@@ -54,7 +48,10 @@ export default async function ProjectPage({
       />
       <main className="tscroll flex-1 overflow-auto px-[56px] py-[40px]">
         <div className="mx-auto flex max-w-[1100px] flex-col gap-[32px]">
-          <Composer projectId={projectId} />
+          <Composer
+            projectId={projectId}
+            caseAnalysisKickoffBody={defaultCaseAnalysisKickoffBody()}
+          />
 
           <section className="flex flex-col gap-[14px]">
             <div className="flex items-baseline gap-[8px]">
@@ -80,6 +77,23 @@ export default async function ProjectPage({
 
           <section className="flex flex-col gap-[6px] border-t border-line-soft pt-[24px]">
             <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-ink-primary">
+              Families
+            </h2>
+            <p className="text-[13px] text-ink-muted">
+              The families of this Project's dataset as the sample registry
+              holds them: their members, what was sequenced, and each family's
+              clinical record.
+            </p>
+            <Link
+              href={familiesPath(projectId)}
+              className="mt-[6px] w-fit rounded-card border border-line-primary bg-white px-[18px] py-[12px] text-[13px] text-ink-body hover:border-line-input"
+            >
+              Open families
+            </Link>
+          </section>
+
+          <section className="flex flex-col gap-[6px] border-t border-line-soft pt-[24px]">
+            <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-ink-primary">
               Curation
             </h2>
             <p className="text-[13px] text-ink-muted">
@@ -96,40 +110,5 @@ export default async function ProjectPage({
         </div>
       </main>
     </div>
-  );
-}
-
-function AnalysisCard({ analysis }: { analysis: Analysis }) {
-  // A row without a created_at is malformed, not a card to render blank: the list is ordered by it.
-  if (!analysis.createdAt) {
-    throw new Error(`analysis has no created_at: ${analysis.id}`);
-  }
-  const iso = timestampDate(analysis.createdAt).toISOString();
-  const { identifier, body } = cardContent(requireInputs(analysis));
-  return (
-    <Link
-      href={`/analysis/${analysis.id}`}
-      className="flex h-full flex-col gap-[10px] rounded-card border border-line-primary bg-white px-[18px] py-[16px] hover:border-line-input hover:shadow-[0_1px_3px_rgba(0,0,0,0.05)]"
-    >
-      {identifier !== null && (
-        <span className="truncate font-mono text-[13px] font-medium text-ink-primary">
-          {identifier}
-        </span>
-      )}
-      <span
-        className={
-          identifier === null
-            ? "line-clamp-4 text-[13px] leading-[1.55] text-ink-body"
-            : "line-clamp-3 text-[12.5px] leading-[1.55] text-ink-muted"
-        }
-      >
-        {body}
-      </span>
-      <ReaderTime
-        className="mt-auto pt-[2px] font-mono text-[10.5px] text-ink-faintest"
-        iso={iso}
-        pinnedLabel={timeAgo(iso)}
-      />
-    </Link>
   );
 }

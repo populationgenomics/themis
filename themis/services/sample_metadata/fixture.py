@@ -1,9 +1,9 @@
 """The in-memory registry for offline runs, and the parser of its seed.
 
 `THEMIS_SAMPLE_METADATA_FIXTURE` is required: one JSON object whose `datasets` section maps each Project
-id to that Project's dataset as a registry holds it. Both port methods answer from it, so a family's
-description and the files listed for it cannot disagree. A section of `{}` is a registry that holds no
-dataset::
+id to that Project's dataset as a registry holds it. Every port method answers from it, so a Project's
+listing, a family's description and the files listed for it cannot disagree. A section of `{}` is a
+registry that holds no dataset::
 
     {"datasets": {
       "ds-a": {
@@ -122,8 +122,8 @@ class FixtureBackend(backend_mod.SampleMetadataBackend):
     """A registry held in memory, reached the way a site's is: from a family to its samples to their records.
 
     A family is stated to belong to the Project its dataset is seeded under. A Project the seed names no
-    dataset for is `RegistryUnavailableError`, as a registry asked for a dataset it does not hold gives
-    no usable answer; an empty answer there would read as families without files.
+    dataset for is `NoDatasetError`, whatever is asked about it; an empty answer there would read as
+    families without files.
     """
 
     def __init__(self, datasets: Mapping[str, SeededDataset]) -> None:
@@ -132,9 +132,7 @@ class FixtureBackend(backend_mod.SampleMetadataBackend):
     def _dataset(self, project_id: str) -> SeededDataset:
         dataset = self._datasets.get(project_id)
         if dataset is None:
-            raise backend_mod.RegistryUnavailableError(
-                f'the fixture registry holds no dataset for Project {project_id!r}'
-            )
+            raise backend_mod.NoDatasetError(f'the fixture registry holds no dataset for Project {project_id!r}')
         return dataset
 
     @override
@@ -154,6 +152,20 @@ class FixtureBackend(backend_mod.SampleMetadataBackend):
         )
 
     @override
+    async def list_project_families(self, project_id: str) -> list[backend_mod.ListedFamily]:
+        dataset = self._dataset(project_id)
+        return [
+            backend_mod.ListedFamily(
+                family_id=family_id,
+                project_id=project_id,
+                external_id=family.external_id,
+                members=tuple(_listed(member) for member in family.members),
+                faulty_members=(),
+            )
+            for family_id, family in dataset.families.items()
+        ]
+
+    @override
     async def list_family_file_locations(
         self, project_id: str, family_ids: Sequence[str]
     ) -> dict[str, backend_mod.FamilyRecords]:
@@ -167,6 +179,19 @@ class FixtureBackend(backend_mod.SampleMetadataBackend):
             records = tuple(record for record in dataset.records if not sample_ids.isdisjoint(record.sample_ids))
             held[family_id] = backend_mod.FamilyRecords(project_id=project_id, sample_ids=sample_ids, records=records)
         return held
+
+
+def _listed(member: backend_mod.MemberRecord) -> backend_mod.ListedMember:
+    """`member` as a Project's listing holds them."""
+    return backend_mod.ListedMember(
+        participant_id=member.participant_id,
+        external_id=member.external_id,
+        sex=member.sex,
+        affected=member.affected,
+        father_participant_id=member.father_participant_id,
+        mother_participant_id=member.mother_participant_id,
+        sequencing_types=tuple(sample.sequencing_type for sample in member.samples),
+    )
 
 
 def backend_from_env() -> FixtureBackend:

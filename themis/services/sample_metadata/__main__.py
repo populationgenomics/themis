@@ -216,7 +216,7 @@ async def _serve(clock: startup.StartupClock) -> None:
         try:
             labels = await asyncio.to_thread(build_labels)
             clock.step('term table read')
-            server = build_server(authorizer, servicer_mod.Servicer(backend, labels))  # pyright: ignore[reportAbstractUsage] — ListProjectFamilies and DescribeProjectFamily are declared ahead of their handlers
+            server = build_server(authorizer, servicer_mod.Servicer(backend, labels))
             # grpc_health ships no py.typed; `health.aio` is a runtime re-export pyright can't see.
             health_servicer = health.aio.HealthServicer()  # pyright: ignore[reportAttributeAccessIssue]
             await health_servicer.set('', health_pb2.HealthCheckResponse.SERVING)

@@ -1,8 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { create } from "@bufbuild/protobuf";
 import { AnalysisInputsSchema, DataScopeSchema } from "@/models/workbench";
-import { SAMPLES, scenarioCases } from "@/models/workbench.test-support";
+import {
+  caseAnalysis,
+  SAMPLES,
+  scenarioCases,
+} from "@/models/workbench.test-support";
 import { dataScopeFor } from "./data-scope";
+import { isClientInputError } from "./errors";
 
 /** One sample of every scenario the proto declares. */
 function samples() {
@@ -16,6 +21,16 @@ function samples() {
 /** A data scope as a create request states it. */
 function stated(familyIds: string[]) {
   return create(DataScopeSchema, { familyIds });
+}
+
+/** What a create is refused with, or `undefined` where it is not refused. */
+function refusalOf(act: () => unknown): unknown {
+  try {
+    act();
+  } catch (error) {
+    return error;
+  }
+  return undefined;
 }
 
 describe("the data scope a new Analysis gets", () => {
@@ -47,6 +62,26 @@ describe("the data scope a new Analysis gets", () => {
       expect(dataScopeFor(inputs, stated([]))).toEqual({ familyIds: [] });
     },
   );
+
+  test("a case analysis defaults to its one family", () => {
+    expect(dataScopeFor(caseAnalysis("f-7"), undefined)).toEqual({
+      familyIds: ["f-7"],
+    });
+  });
+
+  test("a case analysis takes a stated scope that includes its family, as stated", () => {
+    expect(dataScopeFor(caseAnalysis("f-7"), stated(["f-8", "f-7"]))).toEqual({
+      familyIds: ["f-8", "f-7"],
+    });
+  });
+
+  test.each([
+    ["a scope that leaves its family out", stated(["f-8", "f-70"])],
+    ["the empty scope", stated([])],
+  ])("a case analysis is refused %s, as the caller's error", (_what, scope) => {
+    const refusal = refusalOf(() => dataScopeFor(caseAnalysis("f-7"), scope));
+    expect(isClientInputError(refusal)).toBe(true);
+  });
 
   test("inputs carrying no scenario raise rather than getting a scope", () => {
     expect(() =>

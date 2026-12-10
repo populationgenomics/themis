@@ -13,6 +13,7 @@ import { Workbench } from "@/models/workbench";
 import { FIXTURE_GRANTS } from "@/server/adapters/fixture/access";
 import { FixtureDataPlane } from "@/server/adapters/fixture/data-plane";
 import { DEV_USER_EMAIL } from "@/server/adapters/fixture/identity";
+import { FixtureProjectFamilies } from "@/server/adapters/fixture/sample-metadata";
 import { FixtureWorkspace } from "@/server/adapters/fixture/workspace";
 import {
   type EarlyAnswer,
@@ -52,6 +53,7 @@ async function relayingTo(answer: EarlyAnswer) {
     new FixtureDataPlane(new FixtureWorkspace()),
     workspace,
     null,
+    () => new FixtureProjectFamilies(),
     new GrantedMembership(FIXTURE_GRANTS),
     DEV_USER_EMAIL,
     POLL_TIP_BUDGET_MS,

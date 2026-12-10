@@ -18,7 +18,9 @@ import { requireUserContext } from "./context";
 // access is membership-scoped by construction. The paper methods (`describePaper`/`locate`) read the
 // shared corpus through the literature port instead — admission only, not Project-scoped — but still call
 // `requireUserContext` as the fail-loud backstop every method shares: it raises if the identity
-// interceptor did not run, so an unwired chokepoint can never serve them either. Browser-controlled request fields are validated
+// interceptor did not run, so an unwired chokepoint can never serve them either. The family methods
+// name a Project and reach the sample registry through the same `AuthorizedBackend`, which finds the
+// caller a member of it first. Browser-controlled request fields are validated
 // here (a blank doc_id, an unspecified representation) so a client slip surfaces as InvalidArgument
 // rather than a masked Internal. The methods do no reshaping — the backend and the port already
 // return view-model messages, and Connect serializes them.
@@ -30,9 +32,8 @@ import { requireUserContext } from "./context";
 // incidental. `Analysis.session_id` rides along on `listAnalyses`; it is not a credential, since a
 // session's bearer is a KMS MAC over it and the key material never leaves KMS.
 
-// Partial: the family methods and `listWorkspacePacks` are declared ahead of their handlers.
-// Connect's stand-in for a missing handler runs inside the interceptor chain, so until they exist a
-// call answers Internal.
+// Partial: `listWorkspacePacks` is declared ahead of its handler. Connect's stand-in for a missing
+// handler runs inside the interceptor chain, so until it exists a call answers Internal.
 export const workbenchService: Partial<ServiceImpl<typeof Workbench>> = {
   async listProjects(_request, ctx) {
     const { backend } = requireUserContext(ctx);
@@ -138,6 +139,24 @@ export const workbenchService: Partial<ServiceImpl<typeof Workbench>> = {
       request.docId,
       request.quote,
       request.representation,
+    );
+  },
+
+  // The family id of a description's request is held to the rule its message carries by the
+  // boundary interceptor: the sample metadata service refuses what breaks it, and its refusal would
+  // reach the browser masked. The Project's id needs no rule: one that names no Project of the
+  // caller's is not found.
+  async listProjectFamilies(request, ctx) {
+    const { backend } = requireUserContext(ctx);
+    return backend.listProjectFamilies(request.projectId, ctx.signal);
+  },
+
+  async describeProjectFamily(request, ctx) {
+    const { backend } = requireUserContext(ctx);
+    return backend.describeProjectFamily(
+      request.projectId,
+      request.familyId,
+      ctx.signal,
     );
   },
 };

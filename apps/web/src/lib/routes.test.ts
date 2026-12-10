@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { curationApiPath, curationPath, projectPath } from "./routes";
+import {
+  curationApiPath,
+  curationPath,
+  familiesPath,
+  projectPath,
+} from "./routes";
 
 describe("a Project's path", () => {
   test("is the id under /project", () => {
@@ -17,6 +22,13 @@ describe("a Project's path", () => {
     ]);
     expect(url.search).toBe("");
     expect(url.hash).toBe("");
+  });
+});
+
+describe("a Project's family list", () => {
+  test("sits under the Project's page, its id kept inside one segment", () => {
+    expect(familiesPath("acute-care")).toBe("/project/acute-care/families");
+    expect(familiesPath("a/b")).toBe("/project/a%2Fb/families");
   });
 });
 

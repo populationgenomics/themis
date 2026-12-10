@@ -35,6 +35,8 @@ REGISTRY_PROJECT = 'ds-a-test'
 STORAGE = 'gs://example-ds-a'
 TOKEN = 'an-identity-token-of-the-service'
 AUTHORIZATION = f'Bearer {TOKEN}'
+# The account Metamist takes the stand-in's caller for, as its errors name it.
+CALLER = 'sample-metadata@example.org'
 
 SCHEMA = graphql.build_schema(metamist_graphql.get_local_schema())
 
@@ -199,8 +201,14 @@ class Registry:
 
     Attributes:
         families: The families each registry project answers, by the project's name. A project that is
-            no key here is a GraphQL error, as one Metamist does not hold or does not let the caller read.
+            no key here is answered as Metamist answers one that does not exist or in which the caller
+            has no role: a GraphQL error that it could not find the project.
+        no_read_role: The registry projects in which the caller has a role and none that reads, each
+            answered with the GraphQL error Metamist has for that.
         pedigrees: The pedigree rows each registry project answers, by the project's name.
+        participants: The participants each registry project answers as its own, by the project's name.
+            A project that is no key here answers each participant its families hold that is held in
+            it, once.
         reply: Set to have every request answered with it.
         stall: Set to have every request wait until the stand-in stops.
         hold: Set to have every request wait until `release` is called or the stand-in stops, and be
@@ -215,7 +223,9 @@ class Registry:
     """
 
     families: dict[str, list[Node]] = dataclasses.field(default_factory=dict)
+    no_read_role: set[str] = dataclasses.field(default_factory=set)
     pedigrees: dict[str, list[Node]] = dataclasses.field(default_factory=dict)
+    participants: dict[str, list[Node]] = dataclasses.field(default_factory=dict)
     reply: Reply | None = None
     stall: bool = False
     hold: bool = False
@@ -241,12 +251,36 @@ class Registry:
             self.filters.setdefault(info.field_name, []).append(stated)
         if info.parent_type.name == 'Query':
             name = arguments.get('name')
-            if info.field_name != 'project' or not isinstance(name, str) or name not in self.families:
-                raise graphql.GraphQLError(f'no access to {name}, whose files lie under {STORAGE}')
-            return {'families': self.families[name], 'pedigree': self.pedigrees.get(name, [])}
+            if info.field_name != 'project' or not isinstance(name, str):
+                raise graphql.GraphQLError(f'the stand-in answers no {info.field_name}')
+            if name in self.no_read_role:
+                # The wording of Metamist's `NoProjectAccess`.
+                raise graphql.GraphQLError(
+                    f'{CALLER} does not have reader access to resources from the following project(s), or they '
+                    f'may not exist: {name!r}'
+                )
+            if name not in self.families:
+                # The wording of the `NotFoundError` that Metamist's check of a project's name raises.
+                raise graphql.GraphQLError(f'Could not find projects with names: "{name}"')
+            return {'name': name, 'families': self.families[name], 'pedigree': self.pedigrees.get(name, [])}
         if not isinstance(source, dict):
             raise graphql.GraphQLError(f'{info.parent_type.name}.{info.field_name} is asked of no object')
+        if info.parent_type.name == 'GraphQLProject' and info.field_name == 'participants':
+            return self._participants(source['name'])
         return source.get(info.field_name)
+
+    def _participants(self, name: str) -> list[Node]:
+        """The participants of the registry project `name`: those stated for it, or else those its families hold."""
+        if name in self.participants:
+            return self.participants[name]
+        held: dict[object, Node] = {}
+        for family in self.families[name]:
+            participants = family['participants']
+            assert isinstance(participants, list)
+            for participant in participants:
+                if participant.get('project') == {'name': name}:
+                    held.setdefault(participant['id'], participant)
+        return list(held.values())
 
     def answer(self, received: Received) -> Reply:
         """The reply to one request: the canned one, or the query executed over what the registry holds."""
@@ -381,6 +415,11 @@ class OpenedForEachCall(backend_mod.SampleMetadataBackend):
 
     def __init__(self, base_url: str) -> None:
         self._base_url = base_url
+
+    @override
+    async def list_project_families(self, project_id: str) -> list[backend_mod.ListedFamily]:
+        async with backend(self._base_url) as opened:
+            return await opened.list_project_families(project_id)
 
     @override
     async def list_family_file_locations(

@@ -88,7 +88,6 @@ def prepare(round_dir: pathlib.Path, reading: reference.Reading, project_id: str
             {
                 'inputs': json_format.MessageToDict(built.inputs, preserving_proto_field_name=True),
                 'date_to_pin': built.date_to_pin.isoformat(),
-                'date_applied': kickoff.DATE_APPLIED,
             },
         )
         runnable.append(variant_id)
@@ -96,9 +95,7 @@ def prepare(round_dir: pathlib.Path, reading: reference.Reading, project_id: str
 
 
 def _variant_dir(round_dir: pathlib.Path, variant_id: str) -> pathlib.Path:
-    if not variant_id or pathlib.PurePath(variant_id).name != variant_id or variant_id in ('.', '..'):
-        raise rounds.RoundError(f'variant id {variant_id!r} cannot name a directory')
-    return round_dir / variant_id
+    return rounds.run_parent(round_dir, variant_id, 'variant id')
 
 
 def run_request(variant_dir: pathlib.Path, project_id: str) -> runner.RunRequest | None:
@@ -123,8 +120,9 @@ def render_variant(variant_dir: pathlib.Path) -> list[pathlib.Path]:
 
     Raises:
         rounds.RoundError: If the variant has no stored reference or no collected run.
-        render.RenderError: If the run's record does not decode, or a message holds a field or enum number its
-            schema lacks.
+        widget_record.RecordError: If the run's record does not decode.
+        widget_record.RepositoryError: If the run's clone cannot be read.
+        rendering.RenderError: If a message holds a field or enum number its schema lacks.
         reference.UnusableReferenceError: If the stored reference no longer decodes.
         ValueError: If the registration's mode of inheritance is not one the framework names, its clinical context
             is blank, or a submission's time carries no time zone.

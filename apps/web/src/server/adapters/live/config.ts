@@ -58,6 +58,13 @@ export interface AuthServiceConfig {
   authUrl: string;
 }
 
+/** The sample metadata service the web tier lists a Project's families through.
+ *  `sampleMetadataUrl` is both the transport base URL and the audience the ID-token interceptor
+ *  mints for. */
+export interface SampleMetadataConfig {
+  sampleMetadataUrl: string;
+}
+
 function required(env: EnvLike, name: string): string {
   const value = env[name];
   if (value === undefined || value === "") {
@@ -92,6 +99,16 @@ export function loadAuthServiceConfig(
   env: EnvLike = process.env,
 ): AuthServiceConfig {
   return { authUrl: requiredHttpsUrl(env, "THEMIS_AUTH_URL") };
+}
+
+/** Read + validate the sample metadata service URL. Only the family methods read it, on their
+ *  first call. */
+export function loadSampleMetadataConfig(
+  env: EnvLike = process.env,
+): SampleMetadataConfig {
+  return {
+    sampleMetadataUrl: requiredHttpsUrl(env, "THEMIS_SAMPLE_METADATA_URL"),
+  };
 }
 
 /** Read + validate the Managed Agents inputs. Rejects a set `ANTHROPIC_API_KEY` /

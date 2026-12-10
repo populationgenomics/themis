@@ -164,13 +164,25 @@ class FreeFormInputs(_message.Message):
     prompt: str
     def __init__(self, prompt: _Optional[str] = ...) -> None: ...
 
+class CaseAnalysisInputs(_message.Message):
+    __slots__ = ("family_id", "kickoff_body", "family_external_id")
+    FAMILY_ID_FIELD_NUMBER: _ClassVar[int]
+    KICKOFF_BODY_FIELD_NUMBER: _ClassVar[int]
+    FAMILY_EXTERNAL_ID_FIELD_NUMBER: _ClassVar[int]
+    family_id: str
+    kickoff_body: str
+    family_external_id: str
+    def __init__(self, family_id: _Optional[str] = ..., kickoff_body: _Optional[str] = ..., family_external_id: _Optional[str] = ...) -> None: ...
+
 class AnalysisInputs(_message.Message):
-    __slots__ = ("variant_classification", "free_form")
+    __slots__ = ("variant_classification", "free_form", "case_analysis")
     VARIANT_CLASSIFICATION_FIELD_NUMBER: _ClassVar[int]
     FREE_FORM_FIELD_NUMBER: _ClassVar[int]
+    CASE_ANALYSIS_FIELD_NUMBER: _ClassVar[int]
     variant_classification: VariantClassificationInputs
     free_form: FreeFormInputs
-    def __init__(self, variant_classification: _Optional[_Union[VariantClassificationInputs, _Mapping]] = ..., free_form: _Optional[_Union[FreeFormInputs, _Mapping]] = ...) -> None: ...
+    case_analysis: CaseAnalysisInputs
+    def __init__(self, variant_classification: _Optional[_Union[VariantClassificationInputs, _Mapping]] = ..., free_form: _Optional[_Union[FreeFormInputs, _Mapping]] = ..., case_analysis: _Optional[_Union[CaseAnalysisInputs, _Mapping]] = ...) -> None: ...
 
 class Analysis(_message.Message):
     __slots__ = ("id", "session_id", "project_id", "created_at", "inputs", "model_id", "effort", "created_by")

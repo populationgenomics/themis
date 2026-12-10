@@ -914,11 +914,45 @@ def test_an_answer_that_is_no_graphql_result_is_unavailable(body: bytes) -> None
     assert _discloses_nothing(error)
 
 
-def test_a_registry_project_the_registry_does_not_let_the_account_read_is_unavailable() -> None:
-    # The stand-in answers a project it does not hold as Metamist answers one it refuses: a GraphQL error.
+def test_a_registry_project_the_registry_does_not_hold_for_the_account_is_no_dataset() -> None:
     error = _unavailable(fake.Registry(families={'ds-b-test': [fake.family(7)]}))
+    assert isinstance(error, backend_mod.NoDatasetError)
     assert str(error) == 'the registry answered 1 GraphQL error(s) at project'
     assert _discloses_nothing(error)
+
+
+def test_a_registry_project_the_account_has_no_reading_role_in_is_unavailable_and_no_missing_dataset() -> None:
+    registry = _registry(fake.family(7))
+    registry.no_read_role.add(fake.REGISTRY_PROJECT)
+    error = _unavailable(registry)
+    assert not isinstance(error, backend_mod.NoDatasetError)
+    assert str(error) == 'the registry answered 1 GraphQL error(s) at project'
+    assert fake.CALLER not in str(error)
+
+
+@pytest.mark.parametrize(
+    'errors',
+    [
+        pytest.param([{'message': 'No project is called that', 'path': ['project']}], id='another-wording'),
+        pytest.param(
+            [{'message': 'Could not find projects with names: "ds-a-test"', 'path': ['project', 'families']}],
+            id='at-another-field',
+        ),
+        pytest.param([{'message': 'Could not find projects with names: "ds-a-test"'}], id='at-no-field'),
+        pytest.param(
+            [
+                {'message': 'Could not find projects with names: "ds-a-test"', 'path': ['project']},
+                {'message': 'and something else failed', 'path': ['project']},
+            ],
+            id='beside-another-error',
+        ),
+        pytest.param('Could not find projects with names: "ds-a-test"', id='no-list-of-errors'),
+    ],
+)
+def test_only_metamist_s_own_answer_for_a_project_it_does_not_hold_is_read_as_no_dataset(errors: object) -> None:
+    registry = _registry(fake.family(7))
+    registry.reply = fake.Reply(200, json.dumps({'data': None, 'errors': errors}).encode())
+    assert not isinstance(_unavailable(registry), backend_mod.NoDatasetError)
 
 
 def test_graphql_errors_beside_data_are_unavailable() -> None:
@@ -1204,6 +1238,26 @@ def test_the_service_over_the_adapter_refuses_two_active_crams_of_one_sample_as_
     assert isinstance(refusal, harness.Refusal), refusal
     assert refusal.code == grpc.StatusCode.FAILED_PRECONDITION
     assert "sample 'SG711' of family '7' has 2 active file sets of kind FILE_SET_KIND_ALIGNED_READS" in refusal.details
+
+
+def test_the_service_over_the_adapter_resolves_a_sample_s_reads_in_one_request_about_the_one_family() -> None:
+    registry = _two_families(second_placed_in=fake.REGISTRY_PROJECT)
+    with fake.serving(registry) as url:
+        answer = harness.resolve_reads_for_the_web(fake.OpenedForEachCall(url), fake.PROJECT, '8', 'SG811')
+    assert answer == sample_metadata_pb2.ResolveProjectSampleReadsResponse(
+        reads_uri=f'{fake.STORAGE}/cram/81.cram', index_uri=f'{fake.STORAGE}/cram/81.cram.crai'
+    )
+    (request,) = registry.received
+    assert request.query == metamist.QUERY
+    assert (request.variables['project'], request.variables['familyIds']) == (fake.REGISTRY_PROJECT, [8])
+
+
+def test_the_service_over_the_adapter_finds_no_reads_of_a_family_the_registry_places_in_another_project() -> None:
+    with fake.serving(_two_families(second_placed_in='ds-b-test')) as url:
+        refusal = harness.resolve_reads_for_the_web(fake.OpenedForEachCall(url), fake.PROJECT, '8', 'SG811')
+    assert refusal == harness.Refusal(
+        grpc.StatusCode.NOT_FOUND, "the Project's dataset holds no aligned reads of such a sample of such a family"
+    )
 
 
 def test_the_service_over_the_adapter_answers_a_registry_failure_as_unavailable() -> None:

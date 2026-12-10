@@ -4,12 +4,14 @@ import type {
   AnalysisPorts,
   ContentPort,
   LiteraturePort,
+  ProjectFamiliesPort,
 } from "../../ports";
 import { FIXTURE_PROJECT, FixtureAccess } from "./access";
 import { createContent as buildContent } from "./content";
 import { FixtureDataPlane } from "./data-plane";
 import { DevUserIdentity } from "./identity";
 import { FixtureLiterature, seedContentStore } from "./literature";
+import { FixtureProjectFamilies } from "./sample-metadata";
 import { FixtureWorkspace } from "./workspace";
 
 /** A FRESH in-memory data plane, the workspace repositories its scripted runs wrote, and document
@@ -44,6 +46,11 @@ export function createLiterature(
   content: ContentPort = createContent(),
 ): LiteraturePort {
   return new FixtureLiterature(content);
+}
+
+/** The seeded offline sample registry. */
+export function createProjectFamilies(): ProjectFamiliesPort {
+  return new FixtureProjectFamilies();
 }
 
 /** The offline identity: every request is the seed dev user, no credential. */

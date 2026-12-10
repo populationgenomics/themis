@@ -148,6 +148,10 @@ class _Describing(backend_mod.SampleMetadataBackend):
         raise AssertionError('this test lists no files')
 
     @override
+    async def list_project_families(self, project_id: str) -> list[backend_mod.ListedFamily]:
+        raise AssertionError("this test lists no Project's families")
+
+    @override
     async def describe_family(self, project_id: str, family_id: str) -> backend_mod.FamilyDescription | None:
         self.asked += 1
         if isinstance(self._described, Exception):

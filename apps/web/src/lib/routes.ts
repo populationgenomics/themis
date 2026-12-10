@@ -4,6 +4,12 @@ export function projectPath(projectId: string): string {
   return `/project/${encodeURIComponent(projectId)}`;
 }
 
+/** The path of a Project's family list. It names the Project and no family: a URL reaches the
+ *  platform's request log, and a family is named in a request's body. */
+export function familiesPath(projectId: string): string {
+  return `${projectPath(projectId)}/families`;
+}
+
 /** The path of a page of a Project's curation: its home with no `segments`, else e.g. `"manage"`,
  *  a worksheet id, or `"compare", variantId`. Each segment is encoded as one path segment. */
 export function curationPath(

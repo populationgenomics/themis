@@ -1,4 +1,8 @@
 import type {
+  DescribeProjectFamilyResponse,
+  ListProjectFamiliesResponse,
+} from "@/models/sample-metadata";
+import type {
   PublishIntent,
   PublishResponse,
   RefDocSnapshot,
@@ -22,6 +26,7 @@ import type {
   CreatedAnalysis,
   DocumentFiles,
   DocumentSeeding,
+  ProjectFamiliesPort,
   ProjectMembership,
   SessionAttributes,
   WorkspaceRepository,
@@ -29,9 +34,9 @@ import type {
 import { damagedTip, readTip, unavailableTip } from "./workspace";
 
 // The authorization chokepoint (docs/design/workspace-model.md Authorization;
-// docs/design/security.md). Wraps the raw data plane and workspace repository and admits every
-// access only for the bound user: create, seed and list name a Project the user must belong to, and a
-// point access must clear the analysis's Project-membership check. `userContext` is the sole
+// docs/design/security.md). Wraps the raw data plane, workspace repository and family port and admits
+// every access only for the bound user: create, seed, list and the family reads name a Project the
+// user must belong to, and a point access must clear the analysis's Project-membership check. `userContext` is the sole
 // constructor, so a route never reaches the data plane unscoped.
 
 export class AuthorizedBackend {
@@ -39,6 +44,9 @@ export class AuthorizedBackend {
     private readonly data: AnalysisDataPlane,
     private readonly workspace: WorkspaceRepository,
     private readonly documents: DocumentSeeding | null,
+    /** Built on a family method's first call and not before, so a deployment whose configuration
+     *  cannot build it fails those methods and no other. */
+    private readonly families: () => ProjectFamiliesPort,
     private readonly membership: ProjectMembership,
     private readonly userEmail: string,
     private readonly pollTipBudgetMs: number,
@@ -217,6 +225,27 @@ export class AuthorizedBackend {
       await this.authorizedAnalysis(analysisId),
       packId,
     );
+  }
+
+  /** The families of a Project's dataset. The Project is the caller's to name only once they are
+   *  found to be a member of it: the sample metadata service trusts the Project it is given
+   *  (docs/design/project-families.md). */
+  async listProjectFamilies(
+    projectId: string,
+    signal: AbortSignal,
+  ): Promise<ListProjectFamiliesResponse> {
+    this.requireMemberOf(projectId);
+    return this.families().listProjectFamilies(projectId, signal);
+  }
+
+  /** One family's clinical record, under the membership check of `listProjectFamilies`. */
+  async describeProjectFamily(
+    projectId: string,
+    familyId: string,
+    signal: AbortSignal,
+  ): Promise<DescribeProjectFamilyResponse> {
+    this.requireMemberOf(projectId);
+    return this.families().describeProjectFamily(projectId, familyId, signal);
   }
 
   /** Authorize a point access and hand back the row it authorized against: the

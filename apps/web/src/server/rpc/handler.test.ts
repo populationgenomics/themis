@@ -16,11 +16,18 @@ import { FIXTURE_GRANTS } from "@/server/adapters/fixture/access";
 import { FixtureDataPlane } from "@/server/adapters/fixture/data-plane";
 import { DEV_USER_EMAIL } from "@/server/adapters/fixture/identity";
 import { DOC_XML, XML_QUOTE } from "@/server/adapters/fixture/literature";
+import {
+  FAULTY_FAMILY_ID,
+  FIXTURE_FAMILY_COUNT,
+  FIXTURE_ONTOLOGY_RELEASE,
+  FixtureProjectFamilies,
+} from "@/server/adapters/fixture/sample-metadata";
 import { FixtureWorkspace } from "@/server/adapters/fixture/workspace";
 import { creatingDataPlane } from "@/server/adapters/live/data-plane.test-support";
 import type { Gate } from "@/server/admission";
 import { AuthorizedBackend } from "@/server/authorized-backend";
 import {
+  RegistryUnavailableError,
   UnauthenticatedError,
   WorkspaceDamagedError,
   WorkspacePackNotListedError,
@@ -237,6 +244,7 @@ function servingOver(
     dataPlane,
     workspace,
     null,
+    () => new FixtureProjectFamilies(),
     new GrantedMembership(FIXTURE_GRANTS),
     DEV_USER_EMAIL,
     POLL_TIP_BUDGET_MS,
@@ -486,6 +494,162 @@ describe("the paper read surface", () => {
     const { status, body } = await call("DescribePaper", { docId: "" });
     expect(status).toBe(400);
     expect(body?.code).toBe("invalid_argument");
+  });
+});
+
+interface ListedFamilyJson {
+  familyId: string;
+  externalId: string;
+  members?: { participantId: string; externalId: string }[];
+}
+
+const SEPARATORS_THE_SERVICE_READS_AS_BLANK = [
+  "\u001c",
+  "\u001d",
+  "\u001e",
+  "\u001f",
+  "\u0085",
+];
+
+function codePoint(character: string): string {
+  return character.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0");
+}
+
+describe("the family surface", () => {
+  const PROJECT = "fixture-cohort";
+
+  test("a member is listed every family of their Project, each by both ids with its members", async () => {
+    const { status, body } = await call("ListProjectFamilies", {
+      projectId: PROJECT,
+    });
+    expect(status).toBe(200);
+    const families = body?.families as ListedFamilyJson[];
+    expect(families).toHaveLength(FIXTURE_FAMILY_COUNT);
+    const traced = families.find((family) => family.familyId === "f-7");
+    expect(traced?.externalId).toBe("fam-19");
+    expect(traced?.members?.map((member) => member.externalId)).toEqual([
+      "inst-0042",
+      "inst-0043",
+      "inst-0044",
+    ]);
+  });
+
+  test("a Project whose dataset holds no family is listed empty", async () => {
+    const { status, body } = await call("ListProjectFamilies", {
+      projectId: "second-fixture-cohort",
+    });
+    expect(status).toBe(200);
+    // proto3-JSON leaves an empty repeated field out.
+    expect(body).toEqual({});
+  });
+
+  test("an opened family is described with its members' terms, labelled, and the release", async () => {
+    const { status, body } = await call("DescribeProjectFamily", {
+      projectId: PROJECT,
+      familyId: "f-7",
+    });
+    expect(status).toBe(200);
+    expect(body?.externalId).toBe("fam-19");
+    expect(body?.phenotypeOntologyRelease).toBe(FIXTURE_ONTOLOGY_RELEASE);
+    const members = (body?.members ?? []) as {
+      phenotypeTermLabels: { termId: string; label: string }[];
+    }[];
+    expect(members[0].phenotypeTermLabels).toEqual([
+      { termId: "HP:0001263", label: "Global developmental delay" },
+      { termId: "HP:0001250", label: "Seizure" },
+    ]);
+  });
+
+  test.each([
+    ["ListProjectFamilies", { projectId: "someone-elses-cohort" }],
+    [
+      "DescribeProjectFamily",
+      { projectId: "someone-elses-cohort", familyId: "f-7" },
+    ],
+    ["ListProjectFamilies", { projectId: "" }],
+  ])(
+    "%s for a Project outside the caller's membership is not-found, and never says which",
+    async (method, message) => {
+      const { status, body } = await call(method, message);
+      expect(status).toBe(404);
+      expect(body).toEqual({
+        code: "not_found",
+        message: "resource not found",
+      });
+    },
+  );
+
+  test("a family the Project's dataset does not hold is not-found", async () => {
+    const { status, body } = await call("DescribeProjectFamily", {
+      projectId: PROJECT,
+      familyId: "f-no-such-family",
+    });
+    expect(status).toBe(404);
+    expect(body).toEqual({ code: "not_found", message: "resource not found" });
+  });
+
+  test("a fault in the registry's record reaches the caller as failed_precondition, naming the record", async () => {
+    const { status, body } = await call("DescribeProjectFamily", {
+      projectId: PROJECT,
+      familyId: FAULTY_FAMILY_ID,
+    });
+    expect(status).toBe(400);
+    expect(body?.code).toBe("failed_precondition");
+    expect(body?.message).toContain(`family '${FAULTY_FAMILY_ID}'`);
+  });
+
+  test("a registry that gives no answer is unavailable, and its detail stays server-side", async () => {
+    const router = raising(
+      new RegistryUnavailableError("registry.internal.example timed out"),
+    );
+    const { status, body } = await send(router, "ListProjects", {});
+    expect(status).toBe(503);
+    expect(body).toEqual({
+      code: "unavailable",
+      message: "the sample registry gave no usable answer",
+    });
+  });
+
+  test.each([
+    ["no family id", "DescribeProjectFamily", { familyId: "" }],
+    ["a blank family id", "DescribeProjectFamily", { familyId: " " }],
+    [
+      "a family id of 65 characters",
+      "DescribeProjectFamily",
+      { familyId: "f".repeat(65) },
+    ],
+    [
+      "a family id that ends in a line break",
+      "DescribeProjectFamily",
+      { familyId: "f-7\n" },
+    ],
+    // What `String.prototype.trim` keeps and the service's own language strips as blank: an id of
+    // one of these passed a check of "non-blank" here and was refused by the service.
+    ...SEPARATORS_THE_SERVICE_READS_AS_BLANK.map(
+      (separator): [string, string, object] => [
+        `a family id of U+${codePoint(separator)}`,
+        "DescribeProjectFamily",
+        { familyId: separator },
+      ],
+    ),
+  ])(
+    "%s is invalid_argument by the request's own rule, not a masked 500",
+    async (_name, method, message) => {
+      const { status, body } = await call(method, {
+        projectId: PROJECT,
+        ...message,
+      });
+      expect(status).toBe(400);
+      expect(body?.code).toBe("invalid_argument");
+    },
+  );
+
+  test("a family id of 64 path-safe characters is asked about", async () => {
+    const { status } = await call("DescribeProjectFamily", {
+      projectId: PROJECT,
+      familyId: "f".repeat(64),
+    });
+    expect(status).toBe(404);
   });
 });
 
@@ -1128,6 +1292,201 @@ describe("the request boundary", () => {
       });
       expect(status).toBe(400);
       expect(violatedRules(body)).toEqual([rule]);
+    },
+  );
+
+  test.each<[string, object, string[]]>([
+    ["states no data scope", {}, ["f-7"]],
+    [
+      "states a data scope that includes its family",
+      { dataScope: scopeOf(["f-8", "f-7"]) },
+      ["f-8", "f-7"],
+    ],
+  ])(
+    "a case analysis whose create %s is stored with its families, and the reply states them",
+    async (_what, attributes, familyIds) => {
+      const { data, router } = ownFixture();
+      const reply = await createReply(
+        {
+          projectId: "fixture-cohort",
+          inputs: { caseAnalysis: { familyId: "f-7" } },
+          ...attributes,
+        },
+        router,
+      );
+      expect(data.sessionOf(reply.id)).toEqual({
+        dataScope: { familyIds },
+        clinvarMask: EMPTY_MASK,
+      });
+      expect(repliedFamilyIds(reply)).toEqual(familyIds);
+    },
+  );
+
+  test("a case analysis starts one session whose kickoff opens with the family, with its scope in the session's row", async () => {
+    const { plane, sessions, rows } = creatingDataPlane();
+    const reply = await createReply(
+      {
+        projectId: "fixture-cohort",
+        inputs: { caseAnalysis: { familyId: "f-7" } },
+      },
+      servingOver(plane, new FixtureWorkspace()),
+    );
+    expect(sessions).toHaveLength(1);
+    expect(sessions[0]?.split("\n")[0]).toContain("f-7");
+    expect(rows.map((row) => [row.id, row.session.dataScope])).toEqual([
+      [reply.id, { familyIds: ["f-7"] }],
+    ]);
+  });
+
+  test("a case analysis with a kickoff body at its bound starts a session whose kickoff names the family and then holds that body, and is stored with it", async () => {
+    const { plane, sessions, rows } = creatingDataPlane();
+    const kickoffBody = "x".repeat(10_000);
+    const reply = await createReply(
+      {
+        projectId: "fixture-cohort",
+        inputs: { caseAnalysis: { familyId: "f-7", kickoffBody } },
+      },
+      servingOver(plane, new FixtureWorkspace()),
+    );
+    expect(sessions).toHaveLength(1);
+    const [opening, ...rest] = sessions[0]?.split("\n\n") ?? [];
+    expect(opening).toContain("f-7");
+    expect(rest).toEqual([kickoffBody]);
+    expect(rows.map((row) => [row.id, row.inputs.scenario.value])).toEqual([
+      [reply.id, expect.objectContaining({ familyId: "f-7", kickoffBody })],
+    ]);
+  });
+
+  test("a case analysis that states its family's external id, at the bound and not path-safe, is stored with it as stated", async () => {
+    const { plane, rows } = creatingDataPlane();
+    // 255 characters, none of them one a family's id may hold.
+    const familyExternalId = `Fam 19/β ${"é".repeat(246)}`;
+    expect([...familyExternalId]).toHaveLength(255);
+    const reply = await createReply(
+      {
+        projectId: "fixture-cohort",
+        inputs: {
+          caseAnalysis: { familyId: "f-7", familyExternalId },
+        },
+      },
+      servingOver(plane, new FixtureWorkspace()),
+    );
+    expect(rows.map((row) => [row.id, row.inputs.scenario.value])).toEqual([
+      [
+        reply.id,
+        expect.objectContaining({ familyId: "f-7", familyExternalId }),
+      ],
+    ]);
+  });
+
+  test("a case analysis that states its family's external id starts the session and gets the scope of one that states none", async () => {
+    // The external id is a label for people: the kickoff and the scope come from the family's id.
+    const named = creatingDataPlane();
+    await createReply(
+      {
+        projectId: "fixture-cohort",
+        inputs: {
+          caseAnalysis: { familyId: "f-7", familyExternalId: "fam-19" },
+        },
+      },
+      servingOver(named.plane, new FixtureWorkspace()),
+    );
+    const unnamed = creatingDataPlane();
+    await createReply(
+      {
+        projectId: "fixture-cohort",
+        inputs: { caseAnalysis: { familyId: "f-7" } },
+      },
+      servingOver(unnamed.plane, new FixtureWorkspace()),
+    );
+    expect(named.sessions).toHaveLength(1);
+    expect(named.sessions).toEqual(unnamed.sessions);
+    expect(named.sessions[0]).not.toContain("fam-19");
+    expect(named.rows.map((row) => row.session.dataScope)).toEqual([
+      { familyIds: ["f-7"] },
+    ]);
+  });
+
+  test.each<[string, object, string[]]>([
+    [
+      "states a data scope that leaves its family out",
+      {
+        inputs: { caseAnalysis: { familyId: "f-7" } },
+        dataScope: scopeOf(["f-8", "f-70"]),
+      },
+      [],
+    ],
+    [
+      "states the empty data scope",
+      {
+        inputs: { caseAnalysis: { familyId: "f-7" } },
+        dataScope: scopeOf([]),
+      },
+      [],
+    ],
+    [
+      "names a family by an id that is not path-safe",
+      { inputs: { caseAnalysis: { familyId: "f/7" } } },
+      ["string.pattern"],
+    ],
+    ["names no family", { inputs: { caseAnalysis: {} } }, ["string.pattern"]],
+    ...["", "  ", "\n\t"].map((blank): [string, object, string[]] => [
+      `gives the blank kickoff body ${JSON.stringify(blank)}`,
+      {
+        inputs: {
+          caseAnalysis: { familyId: "f-7", kickoffBody: blank },
+        },
+      },
+      ["kickoff_body.non_blank"],
+    ]),
+    [
+      "gives a kickoff body past its bound",
+      {
+        inputs: {
+          caseAnalysis: {
+            familyId: "f-7",
+            kickoffBody: "x".repeat(10_001),
+          },
+        },
+      },
+      ["string.max_len"],
+    ],
+    ...["", "  ", "\n\t"].map((blank): [string, object, string[]] => [
+      `gives the blank external id ${JSON.stringify(blank)}`,
+      {
+        inputs: {
+          caseAnalysis: { familyId: "f-7", familyExternalId: blank },
+        },
+      },
+      ["family_external_id.non_blank"],
+    ]),
+    [
+      "gives an external id past its bound",
+      {
+        inputs: {
+          caseAnalysis: {
+            familyId: "f-7",
+            familyExternalId: "x".repeat(256),
+          },
+        },
+      },
+      ["string.max_len"],
+    ],
+  ])(
+    "a case analysis whose create %s is refused before a session is started or a row written",
+    async (_what, message, rules) => {
+      const { plane, sessions, rows } = creatingDataPlane();
+      const { status, body } = await send(
+        servingOver(plane, new FixtureWorkspace()),
+        "CreateAnalysis",
+        { projectId: "fixture-cohort", ...message },
+      );
+      expect(status).toBe(400);
+      expect(body?.code).toBe("invalid_argument");
+      // No rule violated means it is the method that refused the request.
+      expect(violatedRules(body)).toEqual(rules);
+      expect(sessions).toEqual([]);
+      expect(rows).toEqual([]);
     },
   );
 
