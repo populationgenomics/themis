@@ -668,7 +668,7 @@ def test_a_heterozygous_variant_of_a_trio_has_every_block_filled_from_its_source
             ('gnomad-exome', 'SmallVariant', '4.1'),
             ('REVEL', 'SmallVariant', '20200205'),
             ('alphaMissense', 'SmallVariant', '20230919'),
-            ('spliceAI', 'SmallVariant', '1.3'),
+            ('spliceAI', 'SmallVariant', '2.0_filtered'),
             ('clinvar', 'SmallVariant', '20260928'),
         ],
         gnomad_joint_archive='gnomad-joint-test.zip',
@@ -775,7 +775,7 @@ def test_a_heterozygous_variant_of_a_trio_has_every_block_filled_from_its_source
             Record.PredictorScore(
                 predictor=_SPLICEAI_MAX,
                 score=0.04,
-                source=Record.Source(name='variants', versions=['spliceAI SmallVariant: 1.3']),
+                source=Record.Source(name='variants', versions=['spliceAI SmallVariant: 2.0_filtered']),
             ),
         ],
         clinvar=Record.ClinVar(
@@ -952,6 +952,23 @@ def test_a_manifest_that_pins_a_source_and_not_its_type_that_a_block_reads_is_re
     with pytest.raises(
         candidate_diagnoses.TablesError,
         match=rf'the manifest of family_FAM_d0417_tables_fs_d1 pins versions of {named}',
+    ):
+        session.fill(_record(_diagnosis(_snv())))
+
+
+def test_tables_whose_spliceai_scores_are_of_the_first_model_are_refused_with_the_stated_version(
+    session: _Session,
+) -> None:
+    session.put_set(
+        [_row('chr2-1234567-C-T', spliceai_max=0.04)], source_versions=[('spliceAI', 'SmallVariant', '1.3')]
+    )
+
+    with pytest.raises(
+        candidate_diagnoses.TablesError,
+        match=(
+            r'^the manifest of family_FAM_d0417_tables_fs_d1 states the version 1\.3 of spliceAI SmallVariant, '
+            r'which is no SpliceAI2 release$'
+        ),
     ):
         session.fill(_record(_diagnosis(_snv())))
 
@@ -3088,7 +3105,7 @@ def test_under_the_packaged_policy_a_missense_change_has_each_score_of_variants_
     """Which predictor the packaged policy selects is not this test's: it reads the scores that are not the pick."""
     session.put_set(
         [_missense_row(hgnc_id=99901, revel=0.71, spliceai_max=0.04)],
-        source_versions=[('REVEL', 'SmallVariant', '1.3'), ('spliceAI', 'SmallVariant', '1.3.1')],
+        source_versions=[('REVEL', 'SmallVariant', '1.3'), ('spliceAI', 'SmallVariant', '2.0_filtered')],
     )
 
     filled = session.fill(_record(_diagnosis(_snv(), hgnc_id='HGNC:99901')))
@@ -3099,7 +3116,7 @@ def test_under_the_packaged_policy_a_missense_change_has_each_score_of_variants_
         if not score.policy_pick
     ] == [
         (_REVEL, 0.71, 'variants', ['REVEL SmallVariant: 1.3']),
-        (_SPLICEAI_MAX, 0.04, 'variants', ['spliceAI SmallVariant: 1.3.1']),
+        (_SPLICEAI_MAX, 0.04, 'variants', ['spliceAI SmallVariant: 2.0_filtered']),
     ]
 
 

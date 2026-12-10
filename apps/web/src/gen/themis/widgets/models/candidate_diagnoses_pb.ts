@@ -671,7 +671,7 @@ export enum CandidateDiagnoses_PredictorScore_Predictor {
   ALPHAMISSENSE_MAX = 4,
 
   /**
-   * SpliceAI, as the `spliceai_max` column of `variants` states it.
+   * SpliceAI2, as the `spliceai_max` column of `variants` states it.
    *
    * @generated from enum value: PREDICTOR_SPLICEAI_MAX = 5;
    */

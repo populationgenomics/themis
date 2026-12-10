@@ -13,6 +13,8 @@ The Broad delta fields arrive as strings (`"0.83"`), so they are parsed to float
 expects the `chr` prefix on the variant (`chr8-140300616-T-G`), which is added when absent.
 """
 
+# TODO: this adapter serves the first SpliceAI model through the Broad Institute's hosted service; move it to SpliceAI2.
+
 from __future__ import annotations
 
 import dataclasses

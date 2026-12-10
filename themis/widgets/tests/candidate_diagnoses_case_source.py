@@ -80,7 +80,7 @@ _PREDICTORS = {
     'PREDICTOR_ALPHAMISSENSE': "AlphaMissense's main file",
     'PREDICTOR_ALPHAMISSENSE_ISOFORM': "AlphaMissense's file of isoforms",
     'PREDICTOR_ALPHAMISSENSE_MAX': "AlphaMissense's highest score",
-    'PREDICTOR_SPLICEAI_MAX': "SpliceAI's highest score",
+    'PREDICTOR_SPLICEAI_MAX': "SpliceAI2's highest score",
 }
 _CONFIDENCES = {
     'CONFIDENCE_GREEN': 'green',

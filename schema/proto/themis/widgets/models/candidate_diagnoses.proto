@@ -253,7 +253,7 @@ message CandidateDiagnoses {
       PREDICTOR_ALPHAMISSENSE_ISOFORM = 3;
       // AlphaMissense, as the `alphamissense_max` column of `variants` states it.
       PREDICTOR_ALPHAMISSENSE_MAX = 4;
-      // SpliceAI, as the `spliceai_max` column of `variants` states it.
+      // SpliceAI2, as the `spliceai_max` column of `variants` states it.
       PREDICTOR_SPLICEAI_MAX = 5;
     }
 

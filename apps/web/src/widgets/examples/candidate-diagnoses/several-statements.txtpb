@@ -7,7 +7,7 @@
 # are told apart by their dates, and one of GenCC with three submitters who state three
 # classifications, each dated in the form its submitter writes, the latest first. A gene with one
 # curation, whose statement states no date, and a gene for which the source holds none. A splicing
-# variant with two consequence terms, a SpliceAI score and no score of a missense predictor, whose
+# variant with two consequence terms, a SpliceAI2 score and no score of a missense predictor, whose
 # ClinVar record is about three conditions. A variant on chrX with two consequence terms, five
 # scores and the hemizygotes of both callsets. A variant with callset counts and no joint count. No
 # family, and no calls. Invented genes, diseases, transcripts, variants, submitters and panels, so
@@ -53,7 +53,7 @@ ranked {
           }
           source { name: "variants" versions: "gnomAD joint archive: file gnomad-joint-example.zip" versions: "gnomad SmallVariant: 4.1" versions: "gnomad-exome SmallVariant: 4.1" }
         }
-        scores { predictor: PREDICTOR_SPLICEAI_MAX score: 0.91 source { name: "variants" versions: "spliceAI SmallVariant: 1.3" } }
+        scores { predictor: PREDICTOR_SPLICEAI_MAX score: 0.91 source { name: "variants" versions: "spliceAI SmallVariant: 2.0_filtered" } }
         clinvar {
           variation_id: "VCV999999071"
           classification: "Pathogenic"
@@ -72,7 +72,7 @@ ranked {
     hgnc_id: "HGNC:99971"
     variant_evidence {
       level: STRENGTH_MODERATE
-      reason: "A change at the fifth base of an intron with a high SpliceAI score, and no parent to show where it came from."
+      reason: "A change at the fifth base of an intron with a high SpliceAI2 score, and no parent to show where it came from."
     }
     gene_facts {
       gene_symbol: "TST71"
@@ -147,7 +147,7 @@ ranked {
         scores { predictor: PREDICTOR_ALPHAMISSENSE_ISOFORM score: 0.9712 source { name: "transcripts" versions: "alphaMissense SmallVariant: 20230919" } }
         scores { predictor: PREDICTOR_REVEL score: 0.812 source { name: "variants" versions: "REVEL SmallVariant: 20200205" } }
         scores { predictor: PREDICTOR_ALPHAMISSENSE_MAX score: 0.9931 source { name: "variants" versions: "alphaMissense SmallVariant: 20230919" } }
-        scores { predictor: PREDICTOR_SPLICEAI_MAX score: 0.03 source { name: "variants" versions: "spliceAI SmallVariant: 1.3" } }
+        scores { predictor: PREDICTOR_SPLICEAI_MAX score: 0.03 source { name: "variants" versions: "spliceAI SmallVariant: 2.0_filtered" } }
         clinvar {
           no_record: true
           source { name: "variants" versions: "clinvar SmallVariant: 20261005" }

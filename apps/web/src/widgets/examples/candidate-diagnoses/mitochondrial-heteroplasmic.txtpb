@@ -31,7 +31,7 @@ ranked {
         }
         gaps { block: BLOCK_ANNOTATION reason: "The diagnosis names no gene, so there is no transcript to annotate on." }
         gaps { block: BLOCK_POPULATION reason: "This block holds gnomAD's counts of the nuclear genome, and this variant is on chrM." }
-        gaps { block: BLOCK_SCORES reason: "The family's tables hold no REVEL, AlphaMissense or SpliceAI score for this variant." }
+        gaps { block: BLOCK_SCORES reason: "The family's tables hold no REVEL, AlphaMissense or SpliceAI2 score for this variant." }
       }
     }
     disease: "Example mitochondrial liver disorder"

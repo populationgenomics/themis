@@ -1330,10 +1330,10 @@ describe("a variant's line", () => {
         ],
       }),
     );
-    expect(drawn(scoresCell(page))).toBe("SpliceAI (max Δ) 0.9 REVEL 0.12");
+    expect(drawn(scoresCell(page))).toBe("SpliceAI2 (max Δ) 0.9 REVEL 0.12");
   });
 
-  test("links SpliceAI's name, and not which of its scores it is, to the Broad's SpliceAI lookup for the variant, in a new tab", async () => {
+  test("writes SpliceAI2's name on the variant's line as plain text, with no link", async () => {
     const page = await mount(
       withEvidence({
         scores: [
@@ -1341,20 +1341,87 @@ describe("a variant's line", () => {
         ],
       }),
     );
-    const links = all(scoresCell(page), (element) => element.tagName === "A");
-    expect(
-      links.map((link) => [
+    const cell = scoresCell(page);
+    expect(drawn(cell)).toBe("SpliceAI2 (max Δ) 0.9");
+    expect(all(cell, (element) => element.tagName === "A")).toEqual([]);
+  });
+
+  /** The lines of the predictor scores in the first variant's opened facts. */
+  async function scoreLines(page: MiniElement): Promise<MiniElement[]> {
+    await openVariant(page);
+    const [scores] = all(
+      section(page, "variant-evidence"),
+      (element) => element.getAttribute("aria-label") === "Predictor scores",
+    );
+    if (scores === undefined) throw new Error("no list of predictor scores");
+    return all(scores, (element) => element.tagName === "LI");
+  }
+
+  /** Each link under `lines` as the line it stands on, its text, its address and its target. */
+  const lineLinks = (lines: MiniElement[]): (string | null)[][] =>
+    lines.flatMap((line) =>
+      all(line, (element) => element.tagName === "A").map((link) => [
+        drawn(line),
         drawn(link),
         link.getAttribute("href"),
         link.getAttribute("target"),
       ]),
-    ).toEqual([
+    );
+
+  test("links the Broad's SpliceAI lookup for the variant beside the SpliceAI2 score of its opened facts, in a new tab, and beside no other score", async () => {
+    const page = await mount(
+      withEvidence({
+        scores: [
+          { predictor: Predictor.REVEL, score: 0.12, source: SOURCE },
+          { predictor: Predictor.SPLICEAI_MAX, score: 0.9, source: SOURCE },
+        ],
+      }),
+    );
+    expect(lineLinks(await scoreLines(page))).toEqual([
       [
-        "SpliceAI",
+        "SpliceAI2 (max Δ) 0.9Broad SpliceAI lookup",
+        "Broad SpliceAI lookup",
         "https://spliceailookup.broadinstitute.org/#variant=chr5-50000000-G-A&hg=38&bc=basic&distance=500&mask=0&ra=0",
         "_blank",
       ],
     ]);
+  });
+
+  test("says in the help on the link to the Broad's SpliceAI lookup that the lookup runs the first SpliceAI model", async () => {
+    const page = await mount(
+      withEvidence({
+        scores: [
+          { predictor: Predictor.SPLICEAI_MAX, score: 0.9, source: SOURCE },
+        ],
+      }),
+    );
+    const [line] = await scoreLines(page);
+    const [link] = all(line, (element) => element.tagName === "A");
+    const [help] = all(
+      line,
+      (element) =>
+        element.getAttribute("id") === link.getAttribute("aria-describedby"),
+    );
+    expect(help?.textContent).toBe(
+      "The Broad Institute's lookup runs the first SpliceAI model, so its score can differ from the SpliceAI2 score in the family's tables.",
+    );
+  });
+
+  test("draws no link to the Broad's SpliceAI lookup for a variant on chrM, which the lookup cannot score", async () => {
+    const page = await mount(
+      withEvidence(
+        {
+          scores: [
+            { predictor: Predictor.SPLICEAI_MAX, score: 0.9, source: SOURCE },
+          ],
+        },
+        {},
+        { chrom: "chrM", pos: 5000 },
+      ),
+    );
+    const lines = await scoreLines(page);
+    expect(lines.map(drawn)).toEqual(["SpliceAI2 (max Δ) 0.9"]);
+    expect(lineLinks(lines)).toEqual([]);
   });
 
   test("marks the policy's score among the scores, and says in the help on it whose it is and its points", async () => {
@@ -1375,7 +1442,7 @@ describe("a variant's line", () => {
     );
     const cell = scoresCell(page);
     expect(drawn(cell)).toBe(
-      "REVEL 0.94 AlphaMissense 0.9894 SpliceAI (max Δ) 0.02",
+      "REVEL 0.94 AlphaMissense 0.9894 SpliceAI2 (max Δ) 0.02",
     );
     expect(
       all(cell, (element) => element.hasAttribute("data-policy-pick")).map(
@@ -1488,7 +1555,7 @@ describe("a variant's line", () => {
       }),
     );
     expect(drawn(scoresCell(page))).toBe(
-      "AlphaMissense 0.71 AlphaMissense (isoform prediction) 0.66 REVEL 0.52 AlphaMissense (max over transcripts) 0.83 SpliceAI (max Δ) 0.31",
+      "AlphaMissense 0.71 AlphaMissense (isoform prediction) 0.66 REVEL 0.52 AlphaMissense (max over transcripts) 0.83 SpliceAI2 (max Δ) 0.31",
     );
   });
 

@@ -179,10 +179,6 @@ export function phaseWord(value: Phase): string {
   return word(PHASE, value);
 }
 
-/** SpliceAI's name, and which of its scores the record holds: the largest of its four delta scores. */
-export const SPLICEAI = "SpliceAI";
-export const SPLICEAI_SCORE = "(max Δ)";
-
 const PREDICTOR: Vocabulary<Exclude<Predictor, Predictor.UNSPECIFIED>> = {
   name: "predictor",
   words: {
@@ -190,7 +186,8 @@ const PREDICTOR: Vocabulary<Exclude<Predictor, Predictor.UNSPECIFIED>> = {
     [Predictor.ALPHAMISSENSE]: "AlphaMissense",
     [Predictor.ALPHAMISSENSE_ISOFORM]: "AlphaMissense (isoform prediction)",
     [Predictor.ALPHAMISSENSE_MAX]: "AlphaMissense (max over transcripts)",
-    [Predictor.SPLICEAI_MAX]: `${SPLICEAI} ${SPLICEAI_SCORE}`,
+    // "max Δ" is the largest of the model's delta scores.
+    [Predictor.SPLICEAI_MAX]: "SpliceAI2 (max Δ)",
   },
 };
 

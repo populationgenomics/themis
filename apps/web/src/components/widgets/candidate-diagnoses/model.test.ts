@@ -175,7 +175,7 @@ const VOCABULARIES: Vocabulary[] = [
       [Predictor.ALPHAMISSENSE, "AlphaMissense"],
       [Predictor.ALPHAMISSENSE_ISOFORM, "AlphaMissense (isoform prediction)"],
       [Predictor.ALPHAMISSENSE_MAX, "AlphaMissense (max over transcripts)"],
-      [Predictor.SPLICEAI_MAX, "SpliceAI (max Δ)"],
+      [Predictor.SPLICEAI_MAX, "SpliceAI2 (max Δ)"],
     ],
   },
   {

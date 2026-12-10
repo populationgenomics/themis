@@ -19,7 +19,6 @@ import {
 } from "@/components/ui/tooltip";
 import {
   CandidateDiagnoses_Variant_Origin as Origin,
-  CandidateDiagnoses_PredictorScore_Predictor as Predictor,
   type CandidateDiagnoses_PredictorScore as PredictorScore,
   type CandidateDiagnoses_Rating as Rating,
   type CandidateDiagnoses_Source as Source,
@@ -46,16 +45,9 @@ import {
   isSymbolic,
   type Support,
   scoreSupport,
-  spliceaiUrl,
   structuralSpan,
 } from "./model";
-import {
-  originWord,
-  predictorWord,
-  SPLICEAI,
-  SPLICEAI_SCORE,
-  strengthWord,
-} from "./words";
+import { originWord, strengthWord } from "./words";
 
 // The small parts every level of the Candidates widget draws with: a label with help, a rating's
 // meter, a quiet tag, the dash of a fact the record lacks, a source in small print or in the help
@@ -1044,37 +1036,6 @@ function InFull({
       )}
       {tail}
     </div>
-  );
-}
-
-/** A predictor's name as the widget writes it. SpliceAI's name is a link to the Broad Institute's
- *  SpliceAI lookup for the variant, opened in a new tab, and which of its scores it is follows the
- *  link as plain text. */
-export function PredictorName({
-  score,
-  variant,
-}: {
-  score: PredictorScore;
-  variant: Variant;
-}): React.ReactElement {
-  const url =
-    score.predictor === Predictor.SPLICEAI_MAX
-      ? spliceaiUrl(variant)
-      : undefined;
-  if (url === undefined) return <>{predictorWord(score.predictor)}</>;
-  return (
-    <>
-      <a
-        href={url}
-        target="_blank"
-        rel="noreferrer"
-        className={`${LINK_OUT} ${FOCUS}`}
-      >
-        {SPLICEAI}
-        <span className="sr-only"> (opens in a new tab)</span>
-      </a>{" "}
-      {SPLICEAI_SCORE}
-    </>
   );
 }
 

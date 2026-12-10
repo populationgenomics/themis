@@ -55,7 +55,7 @@ ranked {
           source { name: "transcripts" versions: "alphaMissense SmallVariant: 20230919" }
         }
         scores { predictor: PREDICTOR_REVEL score: 0.86 source { name: "variants" versions: "REVEL SmallVariant: 20200205" } }
-        scores { predictor: PREDICTOR_SPLICEAI_MAX score: 0.01 source { name: "variants" versions: "spliceAI SmallVariant: 1.3" } }
+        scores { predictor: PREDICTOR_SPLICEAI_MAX score: 0.01 source { name: "variants" versions: "spliceAI SmallVariant: 2.0_filtered" } }
         clinvar {
           variation_id: "VCV999999011"
           classification: "Uncertain significance"
@@ -160,7 +160,7 @@ ranked {
           }
           source { name: "variants" versions: "gnomAD joint archive: file gnomad-joint-example.zip" versions: "gnomad SmallVariant: 4.1" versions: "gnomad-exome SmallVariant: 4.1" }
         }
-        scores { predictor: PREDICTOR_SPLICEAI_MAX score: 0.62 source { name: "variants" versions: "spliceAI SmallVariant: 1.3" } }
+        scores { predictor: PREDICTOR_SPLICEAI_MAX score: 0.62 source { name: "variants" versions: "spliceAI SmallVariant: 2.0_filtered" } }
         clinvar {
           no_record: true
           source { name: "variants" versions: "clinvar SmallVariant: 20261005" }

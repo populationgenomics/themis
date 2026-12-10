@@ -42,7 +42,6 @@ import {
   LINK_OUT,
   NamedTranscript,
   OriginWord,
-  PredictorName,
   scoreTone,
   VariantNameText,
   within,
@@ -54,6 +53,7 @@ import {
   callWord,
   clinvarShort,
   NO_CALL_HELD,
+  predictorWord,
   SAMPLES_CALLS_DIFFER,
   zygositySpoken,
   zygosityWord,
@@ -483,7 +483,7 @@ function VariantLine({
           }
           dash={evidence === undefined || evidence.scores.length === 0}
         >
-          <PredictorCell variant={variant} facts={evidence} />
+          <PredictorCell facts={evidence} />
         </Cell>
       </Row>
       {cutParts(variant).length > 0 && (
@@ -717,10 +717,8 @@ function Values({ said }: { said: readonly string[] }): React.ReactElement {
  *  from the cell's label and wrap as words do. A variant without a score has the dash of a block
  *  the record lacks. */
 function PredictorCell({
-  variant,
   facts,
 }: {
-  variant: Variant;
   facts: VariantFacts | undefined;
 }): React.ReactElement {
   const scores = facts?.scores ?? [];
@@ -733,7 +731,7 @@ function PredictorCell({
         // biome-ignore lint/suspicious/noArrayIndexKey: two scores may be of one predictor, and are drawn as written
         <Fragment key={index}>
           {index > 0 && " "}
-          <ScoreText score={score} variant={variant} />
+          <ScoreText score={score} />
         </Fragment>
       ))}
       <Lacks facts={facts} block={Block.SCORES} />
@@ -744,13 +742,7 @@ function PredictorCell({
 /** One score as plain text: its predictor's name, then the score. The score of the policy's
  *  predictor takes the colour of how its initial points bear on the diagnosis, and says on hover
  *  and focus what they are. A name longer than the column breaks and never runs out of it. */
-function ScoreText({
-  score,
-  variant,
-}: {
-  score: PredictorScore;
-  variant: Variant;
-}): React.ReactElement {
+function ScoreText({ score }: { score: PredictorScore }): React.ReactElement {
   const support = scoreSupport(score);
   const value = (
     <span
@@ -765,9 +757,7 @@ function ScoreText({
       {...(score.policyPick ? { "data-policy-pick": "" } : {})}
       className="mr-[8px] inline-block max-w-full wrap-anywhere"
     >
-      <span className="text-ink-label">
-        <PredictorName score={score} variant={variant} />
-      </span>{" "}
+      <span className="text-ink-label">{predictorWord(score.predictor)}</span>{" "}
       {score.policyPick ? (
         <Help plain of={LINE} help={policyPickWords(score)}>
           {value}

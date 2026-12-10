@@ -323,6 +323,10 @@ class _TranscriptScore:
     isoforms_file: Record.PredictorScore.Predictor
 
 
+# The dataset that `spliceai_max` is annotated from. The record names the column's score SpliceAI2, and the stated
+# version of every SpliceAI2 release starts with `_SPLICEAI2_VERSIONS`.
+_SPLICEAI_DATASET = _Dataset('spliceAI', _SMALL_VARIANT)
+_SPLICEAI2_VERSIONS = '2.'
 _SCORE_COLUMNS: Mapping[str, _ScoreColumn] = {
     'revel': _ScoreColumn(
         _Dataset('REVEL', _SMALL_VARIANT), predictors.Predictor.REVEL, Record.PredictorScore.PREDICTOR_REVEL
@@ -332,9 +336,7 @@ _SCORE_COLUMNS: Mapping[str, _ScoreColumn] = {
         predictors.Predictor.ALPHAMISSENSE,
         Record.PredictorScore.PREDICTOR_ALPHAMISSENSE_MAX,
     ),
-    'spliceai_max': _ScoreColumn(
-        _Dataset('spliceAI', _SMALL_VARIANT), None, Record.PredictorScore.PREDICTOR_SPLICEAI_MAX
-    ),
+    'spliceai_max': _ScoreColumn(_SPLICEAI_DATASET, None, Record.PredictorScore.PREDICTOR_SPLICEAI_MAX),
 }
 # Each predictor of the SVCv4 policy that `transcripts` scores.
 _TRANSCRIPT_SCORES: Mapping[predictors.Predictor, _TranscriptScore] = {
@@ -580,8 +582,9 @@ def fill(
         TablesError: The session has no set of annotation tables, has several and ``tables`` names none of them,
             the first two numbers of the set's ``manifest.schema_version`` are not among ``TABLES_VERSIONS``, the
             manifest lacks a key that is read, a manifest states an empty version, file name or time of crawl,
-            the manifest pins versions of an annotation source and none of the type that is read, the manifest's
-            ``joined_files`` list no file of a dataset that is read, a table lacks a column that is read,
+            the manifest pins versions of an annotation source and none of the type that is read, the manifest
+            pins a version of the SpliceAI dataset that is no SpliceAI2 release, the manifest's ``joined_files``
+            list no file of a dataset that is read, a table lacks a column that is read,
             ``variants`` holds several rows for one of the record's variants, a row of one of the record's
             variants holds no call for a sequenced member, a call of one of them states a zygosity other than
             ``het``, ``hom_alt`` and ``hom_ref``, a score that is read of one of them is outside its predictor's
@@ -978,6 +981,24 @@ def _dataset_entries(
     return entries
 
 
+def _require_spliceai2(pinned: Sequence[tuple[_Dataset, str]], where: str) -> None:
+    """Refuse a manifest whose SpliceAI scores are not those of SpliceAI2.
+
+    A manifest that pins no version of the dataset passes.
+
+    Args:
+        pinned: Each version that the manifest pins, with its dataset.
+        where: The manifest, as an error names it.
+
+    Raises:
+        TablesError: The manifest pins a version of the SpliceAI dataset that does not start with
+            ``_SPLICEAI2_VERSIONS``.
+    """
+    for dataset, version in pinned:
+        if dataset == _SPLICEAI_DATASET and not version.startswith(_SPLICEAI2_VERSIONS):
+            raise TablesError(f'{where} states the version {version} of {dataset.name}, which is no SpliceAI2 release')
+
+
 def _joined_entries(
     sources: Sequence[str], joined: Sequence[tuple[str, str]], where: str
 ) -> dict[str, tuple[str, ...]]:
@@ -1015,8 +1036,9 @@ def _table_set(tables: str | None) -> _TableSet:
         TablesError: The session has no set, has several and ``tables`` names none of them, or the set's
             manifest states a version of the tables that is not among ``TABLES_VERSIONS``, lacks a key that is
             read, states an empty version of a dataset or an empty file name of the joint archive or of a
-            joined file, pins versions of a source that is read and none of the type that is read, or lists no
-            joined file of a source that is read.
+            joined file, pins versions of a source that is read and none of the type that is read, pins a
+            version of the SpliceAI dataset that is no SpliceAI2 release, or lists no joined file of a source that
+            is read.
     """
     manifests = sql.manifests()
     if not manifests:
@@ -1051,6 +1073,7 @@ def _table_set(tables: str | None) -> _TableSet:
             annotation_type=_under(entry, ('annotation_type',), str, of_entry),
         )
         pinned.append((dataset, _stated_under(entry, ('version',), of_entry, of=f'the version of {dataset.name}')))
+    _require_spliceai2(pinned, where)
     omitted = frozenset(
         _under(column, (), str, f'omitted_columns in {where}')
         for column in _under(manifest, ('omitted_columns',), list, where)
@@ -2199,7 +2222,7 @@ def _scores(
         )
     gap = picked if isinstance(picked, str) else None
     if gap is None and not scores:
-        gap = "The family's tables hold no REVEL, AlphaMissense or SpliceAI score for this variant."
+        gap = "The family's tables hold no REVEL, AlphaMissense or SpliceAI2 score for this variant."
     return _Part(Record.Gap.BLOCK_SCORES, Record.VariantFacts(scores=scores) if scores else None, gap)
 
 

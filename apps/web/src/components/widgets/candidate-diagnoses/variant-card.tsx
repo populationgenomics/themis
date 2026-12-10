@@ -7,6 +7,7 @@ import {
   type CandidateDiagnoses_CandidateDiagnosis as CandidateDiagnosis,
   type CandidateDiagnoses_Constraint as Constraint,
   type CandidateDiagnoses_Entry as Entry,
+  CandidateDiagnoses_PredictorScore_Predictor as Predictor,
   type CandidateDiagnoses_Variant as Variant,
   type CandidateDiagnoses_VariantFacts as VariantFacts,
 } from "@/models/widgets";
@@ -24,6 +25,7 @@ import {
   MPC_HELP,
   PREDICTOR_HELP,
   REGIONAL_MISSENSE_HELP,
+  SPLICEAI_LOOKUP_HELP,
 } from "./help-text";
 import {
   type ConstraintKey,
@@ -39,16 +41,17 @@ import {
   NO_POLICY_SCORE,
   plural,
   scoreText,
+  spliceaiUrl,
   variantName,
 } from "./model";
 import {
   GapLine,
   Help,
   type HelpOf,
+  LINK_OUT,
   NamedTranscript,
   OriginWord,
   OutLink,
-  PredictorName,
   ROWS,
   SourceWords,
   STATEMENT,
@@ -59,7 +62,7 @@ import {
 } from "./parts";
 import { PopulationTable } from "./population";
 import { guardAt, readsAddress, type Scope } from "./scope";
-import { blockWords } from "./words";
+import { blockWords, predictorWord } from "./words";
 
 // One variant's evidence, opened from the chevron on its line: the origin as the run states it,
 // the transcript the run named for the variant, with the run's reason, where it named one, the
@@ -263,7 +266,8 @@ function ClinVarConditions({
 
 /** Every score the record holds of a variant, in the record's order, each with its predictor's
  *  name. The score that the record marks as the policy's says so, with its initial points, and takes
- *  their colour. Where the record marks none, a sentence after the scores says that. */
+ *  their colour. The SpliceAI2 score has the link to the Broad Institute's lookup beside it. Where
+ *  the record marks no score as the policy's, a sentence after the scores says that. */
 function PredictorLine({
   variant,
   evidence,
@@ -288,7 +292,7 @@ function PredictorLine({
             className="flex flex-wrap items-baseline gap-x-[9px]"
           >
             <span className="text-ink-primary">
-              <PredictorName score={score} variant={variant} />{" "}
+              {predictorWord(score.predictor)}{" "}
               <span className={`tabular-nums ${scoreTone(score)}`}>
                 {scoreText(score.score)}
               </span>
@@ -305,6 +309,9 @@ function PredictorLine({
                 </span>
               </>
             )}
+            {score.predictor === Predictor.SPLICEAI_MAX && (
+              <SpliceaiLookup variant={variant} />
+            )}
           </li>
         ))}
       </ul>
@@ -313,6 +320,25 @@ function PredictorLine({
       )}
       <GapLine reason={gapReason(evidence.gaps, Block.SCORES)} />
     </>
+  );
+}
+
+/** The link to the Broad Institute's SpliceAI lookup for a variant, opened in a new tab, with help
+ *  that says which model the lookup runs. Draws nothing for a variant that the lookup cannot
+ *  score. */
+function SpliceaiLookup({
+  variant,
+}: {
+  variant: Variant;
+}): React.ReactElement | null {
+  const url = spliceaiUrl(variant);
+  if (url === undefined) return null;
+  return (
+    <span className="whitespace-nowrap">
+      <Help plain href={url} className={LINK_OUT} help={SPLICEAI_LOOKUP_HELP}>
+        Broad SpliceAI lookup
+      </Help>
+    </span>
   );
 }
 
