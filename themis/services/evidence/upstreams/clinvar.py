@@ -53,8 +53,9 @@ import asyncio
 import collections
 import dataclasses
 import itertools
+import logging
 import xml.etree.ElementTree as ET
-from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
+from collections.abc import AsyncIterator, Iterable, Iterator, Mapping, Sequence
 
 import clinvar_proto
 import defusedxml.common
@@ -64,6 +65,8 @@ import httpx2
 from themis.common import trailer
 from themis.services.evidence import errors, hgvs, requests
 from themis.svcv4 import clinvar_classification, frequency
+
+_logger = logging.getLogger(__name__)
 
 _EUTILS_URL = 'https://eutils.ncbi.nlm.nih.gov/entrez/eutils'
 _SOURCE = 'NCBI ClinVar (E-utilities)'
@@ -100,6 +103,10 @@ _RESULT_SET = 'ClinVarResult-Set'
 # fragment, so the rest of the sentence can move without the refusal reading back as a bad request.
 _EFETCH_ENVELOPE = 'eFetchResult'
 _NO_RECORD_ERROR = 'id list is empty'
+
+# The accession of a chromosome of the primary assembly, which a location's coordinates are counted on.
+# An alternate scaffold has its own coordinates under the same chromosome name.
+_PRIMARY_ASSEMBLY_ACCESSION = 'NC_'
 
 # ClinVar aggregate review-status phrase -> gold-star count, enumerated including the 0-star ones
 # (verified against the live index, July 2026). Nothing falls through to 0: an expert-panel status
@@ -148,6 +155,40 @@ _VARIANT_ALLELES_ATTRIBUTE = 'VariantAlleles'
 
 # ClinVar's placeholder for "the submitter stated nothing", carried as if it were a value.
 _NOT_PROVIDED = frozenset({'not provided', 'none provided'})
+
+# The coordinates one location can state, in an esummary record and in an archive: its start and stop,
+# and for an allele whose breakpoints are uncertain the inner and outer bounds of each.
+_SUMMARY_BOUNDS = ('start', 'stop', 'inner_start', 'inner_stop', 'outer_start', 'outer_stop')
+_ARCHIVE_BOUNDS = ('start', 'stop', 'innerStart', 'innerStop', 'outerStart', 'outerStop')
+
+# Where an archive's record holds the alleles it is about: one, or the several of a haplotype or a
+# genotype. A submitter's own rendering of the allele sits under its ClinicalAssertion and is not read.
+_ARCHIVE_ALLELE_PATHS = (
+    'SimpleAllele',
+    'Haplotype/SimpleAllele',
+    'Genotype/SimpleAllele',
+    'Genotype/Haplotype/SimpleAllele',
+)
+
+
+@dataclasses.dataclass(frozen=True)
+class ClinvarPlacement:
+    """Where ClinVar places one allele of a record on GRCh38.
+
+    Attributes:
+        chromosome: ClinVar's own name for the chromosome: no prefix, ``MT`` for the mitochondrion.
+        start: The first base the location states, counted from 1: the least of its start, its stop
+            and its inner and outer bounds, read alike off an esummary record and off an archive.
+        stop: The last base the location states, included: the greatest of the same. ClinVar gives
+            an insertion the two bases it lies between as its start and stop.
+        exact_change: Whether ClinVar states the allele's exact sequence change, which it does by
+            giving the allele a canonical SPDI, in an esummary record and in an archive alike.
+    """
+
+    chromosome: str
+    start: int
+    stop: int
+    exact_change: bool
 
 
 @dataclasses.dataclass(frozen=True)
@@ -232,6 +273,8 @@ class ClinvarRecordData:
             copy-number or uncertain-boundary title). Parsed here so that placing the pool against
             an exon table is arithmetic rather than each caller's own regex over display strings,
             and returned as ``None`` rather than skipped so an unplaceable record stays countable.
+        placements: One per GRCh38 location of each allele the record is about; empty where the
+            record states none on that assembly. No part of the rpc's answer.
         submissions: The per-submitter assertions, populated only for a record fetched as the queried
             allele — the gene pool is summarised in bulk, which carries no submission detail.
     """
@@ -243,6 +286,7 @@ class ClinvarRecordData:
     review_status: str
     conditions: list[str]
     coding_span: hgvs.CodingSpan | None
+    placements: tuple[ClinvarPlacement, ...]
     submissions: list[ClinvarSubmissionData] = dataclasses.field(default_factory=list)
 
 
@@ -276,6 +320,8 @@ class ClinvarGenePool:
     Attributes:
         records: The records ClinVar classifies pathogenic in aggregate — penetrance qualifiers
             included — and at or above the star floor, out of the ``considered`` fetched.
+        filtered_out: The fetched records that the classification and star filters removed. With
+            ``records`` they are every record that was summarised.
         total: Every record the gene's term matches — both the ``clinsig`` properties and the review
             status — before the classification and star filters are re-applied to the fetched ones.
         considered: How many of ``total`` were fetched and filtered (the bound).
@@ -285,6 +331,7 @@ class ClinvarGenePool:
     """
 
     records: list[ClinvarRecordData]
+    filtered_out: list[ClinvarRecordData]
     total: int
     considered: int
     source: str
@@ -308,6 +355,8 @@ class ClinvarSpanRecords:
     Attributes:
         records: The records ClinVar annotates to the gene whose coordinates fall in the interval,
             in the order the search returned them, out of the ``considered`` fetched.
+        outside_span: The fetched records whose own span misses the interval. With ``records`` they
+            are every record that was summarised.
         total: Every record the interval's term matches.
         considered: How many of ``total`` were fetched (the bound).
         source: The upstream label.
@@ -316,6 +365,7 @@ class ClinvarSpanRecords:
     """
 
     records: list[ClinvarRecordData]
+    outside_span: list[ClinvarRecordData]
     total: int
     considered: int
     source: str
@@ -491,13 +541,20 @@ def _stated_no_record(response: httpx2.Response) -> str | None:
     return None
 
 
-def _crosswalk_disagreement(accession: str, answered: str) -> str:
-    """What the two sources each said, for an accession ClinVar answers no archive under."""
-    return (
+def no_record_error(accession: str) -> errors.InconsistentSourcesError:
+    """The failure of a lookup by an accession ClinVar holds no archive under.
+
+    One text for every way a lookup comes to it, with nothing of efetch's own wording in it: either
+    spelling efetch answers a never-issued accession with, and a caller that has to answer as ClinVar
+    would if it held no archive under an accession it does hold one under.
+
+    Args:
+        accession: The zero-padded variation accession the lookup named.
+    """
+    return errors.InconsistentSourcesError(
         f'ClinVar holds no record under accession {accession!r}, the variation the registry '
-        f'crosswalk names for the allele: efetch {answered}. The two sources disagree about the '
-        'variation, and the missing archive is about that and not about the allele being absent '
-        'from ClinVar'
+        'crosswalk names for the allele. The two sources disagree about the variation, and the '
+        'missing archive is about that and not about the allele being absent from ClinVar'
     )
 
 
@@ -519,9 +576,13 @@ async def _efetch_archive(accession: str, *, http_client: httpx2.AsyncClient) ->
     params = {'db': _DB, 'id': accession, 'rettype': 'vcv', 'retmode': 'xml'}
     response = await _spaced_get('efetch.fcgi', params, http_client=http_client)
     if (stated := _stated_no_record(response)) is not None:
-        raise errors.InconsistentSourcesError(
-            _crosswalk_disagreement(accession, f'refused it ({response.status_code}) with {trailer.clipped(stated)!r}')
+        _logger.info(
+            'efetch refused %s (%d) as an id with no record: %s',
+            accession,
+            response.status_code,
+            trailer.clipped(stated),
         )
+        raise no_record_error(accession)
     errors.raise_for_status(response, upstream=_SOURCE, subject=_subject('efetch.fcgi', params))
     try:
         root = defusedxml.ElementTree.fromstring(response.content)
@@ -531,7 +592,8 @@ async def _efetch_archive(accession: str, *, http_client: httpx2.AsyncClient) ->
         raise ValueError(f'ClinVar efetch answered {accession!r} with a {root.tag!r} envelope, not a {_RESULT_SET!r}')
     archives = root.findall('VariationArchive')
     if not archives:
-        raise errors.InconsistentSourcesError(_crosswalk_disagreement(accession, 'answered with an empty result set'))
+        _logger.info('efetch answered %s with an empty result set', accession)
+        raise no_record_error(accession)
     if len(archives) > 1:
         raise ValueError(
             f'ClinVar efetch returned {len(archives)} archives for accession {accession!r}; an accession '
@@ -769,8 +831,41 @@ def _record_from_archive(archive: ET.Element) -> ClinvarRecordData:
         review_status=_text(germline, 'ReviewStatus'),
         conditions=_conditions(germline, 'ConditionList/TraitSet/Trait'),
         coding_span=hgvs.coding_span(name),
+        placements=_archive_placements(archive),
         submissions=submissions,
     )
+
+
+def _archive_placements(archive: ET.Element) -> tuple[ClinvarPlacement, ...]:
+    """Every GRCh38 location the archive states for an allele its record is about."""
+    placements: list[ClinvarPlacement] = []
+    records = (*archive.findall('ClassifiedRecord'), *archive.findall('IncludedRecord'))
+    for record, path in itertools.product(records, _ARCHIVE_ALLELE_PATHS):
+        for allele in record.findall(path):
+            exact_change = bool(_text(allele, 'CanonicalSPDI'))
+            for location in allele.findall('Location/SequenceLocation'):
+                if location.get('Assembly') != _ASSEMBLY:
+                    continue
+                placement = _archive_placement(location, exact_change=exact_change)
+                if placement is not None:
+                    placements.append(placement)
+    return tuple(placements)
+
+
+def _archive_placement(location: ET.Element, *, exact_change: bool) -> ClinvarPlacement | None:
+    """One archive location as a placement, or ``None`` where it places nothing on a primary-assembly chromosome.
+
+    The location's VCF attributes are not read: an esummary record states none, and a record has to be
+    placed alike by both.
+    """
+    chromosome = location.get('Chr')
+    accession = location.get('Accession')
+    if not chromosome or (accession is not None and not accession.startswith(_PRIMARY_ASSEMBLY_ACCESSION)):
+        return None
+    bounds = [int(stated) for key in _ARCHIVE_BOUNDS if (stated := location.get(key, '')).isdigit()]
+    if not bounds:
+        return None
+    return ClinvarPlacement(chromosome, min(bounds), max(bounds), exact_change=exact_change)
 
 
 def _parse_summary_record(record: Mapping[str, object]) -> ClinvarRecordData:
@@ -797,7 +892,32 @@ def _parse_summary_record(record: Mapping[str, object]) -> ClinvarRecordData:
         review_status=review_status if isinstance(review_status, str) else '',
         conditions=_summary_conditions(germline),
         coding_span=hgvs.coding_span(name),
+        placements=_summary_placements(record),
     )
+
+
+def _summary_placements(record: Mapping[str, object]) -> tuple[ClinvarPlacement, ...]:
+    """Every GRCh38 location the esummary record states for one of its alleles.
+
+    A location that names no chromosome or no coordinate is left out: it places nothing. An esummary
+    location carries no sequence accession, so one on an alternate scaffold is read as its
+    chromosome's.
+    """
+    # By rule, not by omission: a location without a chromosome places nothing, and an allele
+    # without a canonical SPDI is not one whose exact change is stated.
+    placements: list[ClinvarPlacement] = []
+    for allele, location in _assembly_locations(record):
+        chromosome = location.get('chr')
+        bounds = [
+            int(stated) for key in _SUMMARY_BOUNDS if isinstance(stated := location.get(key), str) and stated.isdigit()
+        ]
+        if not isinstance(chromosome, str) or not chromosome or not bounds:
+            continue
+        spdi = allele.get('canonical_spdi')
+        placements.append(
+            ClinvarPlacement(chromosome, min(bounds), max(bounds), exact_change=isinstance(spdi, str) and bool(spdi))
+        )
+    return tuple(placements)
 
 
 def _summary_conditions(germline: Mapping[str, object]) -> list[str]:
@@ -825,40 +945,44 @@ def _assembly_span(record: Mapping[str, object]) -> tuple[int, int] | None:
     An esummary carries one ``variation_loc`` per assembly per allele; the widest is taken because a
     record covering several alleles overlaps a span if any of them does.
     """
-    alleles = record.get('variation_set')
     bounds: list[int] = []
-    for allele in alleles if isinstance(alleles, list) else []:
-        locations = allele.get('variation_loc') if isinstance(allele, Mapping) else None
-        for location in locations if isinstance(locations, list) else []:
-            if not isinstance(location, Mapping) or location.get('assembly_name') != _ASSEMBLY:
-                continue
-            start, stop = location.get('start'), location.get('stop')
-            if isinstance(start, str) and start.isdigit() and isinstance(stop, str) and stop.isdigit():
-                bounds += [int(start), int(stop)]
+    for _, location in _assembly_locations(record):
+        start, stop = location.get('start'), location.get('stop')
+        if isinstance(start, str) and start.isdigit() and isinstance(stop, str) and stop.isdigit():
+            bounds += [int(start), int(stop)]
     return (min(bounds), max(bounds)) if bounds else None
 
 
-def _overlapping_records(result: Mapping[str, object], start: int, end: int) -> list[ClinvarRecordData]:
-    """The summarised records whose own span meets ``[start, end]``.
+def _assembly_locations(record: Mapping[str, object]) -> Iterator[tuple[Mapping[str, object], Mapping[str, object]]]:
+    """Each allele of an esummary record with each location it states on `_ASSEMBLY`."""
+    alleles = record.get('variation_set')
+    for allele in alleles if isinstance(alleles, list) else []:
+        locations = allele.get('variation_loc') if isinstance(allele, Mapping) else None
+        for location in locations if isinstance(locations, list) else []:
+            if isinstance(location, Mapping) and location.get('assembly_name') == _ASSEMBLY:
+                yield allele, location
+
+
+def _records_measured_against_span(
+    result: Mapping[str, object], start: int, end: int
+) -> Iterator[tuple[ClinvarRecordData, bool]]:
+    """Each summarised record with whether its own span meets ``[start, end]``.
 
     The search term reaches every record with an ENDPOINT in the span plus the long records near it
     (see ``_span_term``), so the ones the second clause pulled in have to be measured against the
-    span rather than assumed to meet it. A record stating no span on this assembly is kept: it was
+    span rather than assumed to meet it. A record stating no span on this assembly meets it: it was
     matched at these coordinates, and dropping it would take a record out of the census on the
     strength of a field it did not fill.
     """
     uids = result.get('uids')
     if not isinstance(uids, list):
         raise ValueError('ClinVar esummary result has no uids list')
-    records = []
     for uid in uids:
         record = result.get(uid)
         if not isinstance(record, dict):
             continue
         span = _assembly_span(record)
-        if span is None or (span[0] <= end and span[1] >= start):
-            records.append(_parse_summary_record(record))
-    return records
+        yield _parse_summary_record(record), span is None or (span[0] <= end and span[1] >= start)
 
 
 def _clinsig_property(term: str) -> str:
@@ -1030,13 +1154,16 @@ async def fetch_gene_pool(
     term = _gene_term(gene, review_status_floor)
     search = await _walk_uids(term, limit, http_client=http_client)
     summarised = await _summarised(search.uids, http_client=http_client)
-    records = [
-        r
-        for r in summarised
-        if clinvar_classification.is_pathogenic(r.classification) and r.review_stars >= review_status_floor
-    ]
+    records: list[ClinvarRecordData] = []
+    filtered_out: list[ClinvarRecordData] = []
+    for record in summarised:
+        kept = (
+            clinvar_classification.is_pathogenic(record.classification) and record.review_stars >= review_status_floor
+        )
+        (records if kept else filtered_out).append(record)
     return ClinvarGenePool(
         records=records,
+        filtered_out=filtered_out,
         total=search.total,
         considered=len(search.uids),
         source=_SOURCE,
@@ -1149,10 +1276,13 @@ async def fetch_span_records(
     if not search.total:
         await _require_indexed_gene(gene, http_client=http_client)
     records: list[ClinvarRecordData] = []
+    outside_span: list[ClinvarRecordData] = []
     async for result in _summaries(search.uids, http_client=http_client):
-        records.extend(_overlapping_records(result, start, end))
+        for record, meets_span in _records_measured_against_span(result, start, end):
+            (records if meets_span else outside_span).append(record)
     return ClinvarSpanRecords(
         records=records,
+        outside_span=outside_span,
         total=search.total,
         considered=len(search.uids),
         source=_SOURCE,

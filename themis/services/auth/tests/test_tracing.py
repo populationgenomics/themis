@@ -66,7 +66,9 @@ def _resolve_through(backend: auth_backend.AuthBackend) -> None:
 
 
 def test_a_resolve_continues_the_callers_trace(recorded_spans: in_memory_span_exporter.InMemorySpanExporter) -> None:
-    stored = auth_backend.StoredSession(analysis_id='ana-1', project_id='asd')
+    stored = auth_backend.StoredSession(
+        analysis_id='ana-1', project_id='asd', scope_family_ids=(), clinvar_mask=auth_pb2.ClinVarMask()
+    )
     _resolve_through(harness.Backend({_TOKEN: stored}, harness.acl_version()))
 
     spans = recorded_spans.get_finished_spans()

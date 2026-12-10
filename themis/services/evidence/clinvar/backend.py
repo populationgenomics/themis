@@ -1,15 +1,20 @@
-"""The clinvar interface's port and its adapters."""
+"""The clinvar interface's port and its adapters.
+
+Both port methods take the call's ClinVar mask beside the request (sandbox-rpc-exposure.md, "What a
+masked answer hides"): a listed record's position is in what the adapter fetched and no part of the
+answer, so the backend is the last place where a record and its position are together.
+"""
 
 from __future__ import annotations
 
 import abc
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import cast, override
 
 import httpx2
 
 from themis.rpc import clinvar_pb2
-from themis.services.evidence import fixtures, hgvs, provenance
+from themis.services.evidence import clinvar_mask, fixtures, hgvs, provenance
 from themis.services.evidence.upstreams import clinvar, transcript_structure
 
 _VARIANT_SECTION = 'describe_variant'
@@ -22,21 +27,36 @@ _GRCH38 = 'GRCh38'
 
 
 class ClinVarBackend(abc.ABC):
-    """The ClinVar port: the seeded or fetched records, or `errors.UnknownVariantError`."""
+    """The ClinVar port: the seeded or fetched records, or `errors.UnknownVariantError`.
+
+    Each method answers as ClinVar would if it held no record that `mask` hides: a hidden record is
+    absent from the lists and from their counts, and a lookup of one by its accession fails as the
+    lookup of an accession ClinVar never issued does. A hidden record beyond a call's record bound
+    was never fetched and cannot be placed, so it stays in the count of the records the search
+    matched.
+    """
 
     @abc.abstractmethod
     async def describe_variant(
-        self, request: clinvar_pb2.DescribeVariantRequest
+        self, request: clinvar_pb2.DescribeVariantRequest, mask: clinvar_mask.Mask
     ) -> clinvar_pb2.DescribeVariantResponse: ...
 
     @abc.abstractmethod
     async def search_coding_span(
-        self, request: clinvar_pb2.SearchCodingSpanRequest
+        self, request: clinvar_pb2.SearchCodingSpanRequest, mask: clinvar_mask.Mask
     ) -> clinvar_pb2.SearchCodingSpanResponse: ...
 
 
+class UnplacedFixtureError(Exception):
+    """The fixture backend was handed a mask with an entry.
+
+    A seeded record states no position, so the backend cannot tell which records the mask hides, and
+    an unfiltered answer would pass for a masked one.
+    """
+
+
 class FixtureBackend(ClinVarBackend):
-    """In-memory backend answering from the seeded per-rpc tables."""
+    """In-memory backend answering from the seeded per-rpc tables, under the empty mask only."""
 
     def __init__(
         self,
@@ -48,16 +68,26 @@ class FixtureBackend(ClinVarBackend):
 
     @override
     async def describe_variant(
-        self, request: clinvar_pb2.DescribeVariantRequest
+        self, request: clinvar_pb2.DescribeVariantRequest, mask: clinvar_mask.Mask
     ) -> clinvar_pb2.DescribeVariantResponse:
+        _require_empty(mask)
         return fixtures.lookup(self._describe_variant, f'{request.vcv}:{request.gene}', kind='clinvar')
 
     @override
     async def search_coding_span(
-        self, request: clinvar_pb2.SearchCodingSpanRequest
+        self, request: clinvar_pb2.SearchCodingSpanRequest, mask: clinvar_mask.Mask
     ) -> clinvar_pb2.SearchCodingSpanResponse:
+        _require_empty(mask)
         key = f'{request.transcript}:{request.cds_start}:{request.cds_end}'
         return fixtures.lookup(self._search_coding_span, key, kind='clinvar_span')
+
+
+def _require_empty(mask: clinvar_mask.Mask) -> None:
+    if not mask.is_empty:
+        raise UnplacedFixtureError(
+            'the ClinVar fixture backend cannot apply a ClinVar mask with an entry: its seeded records state no '
+            'position'
+        )
 
 
 def fixture_backend_from_json(raw: str | None, *, var_name: str) -> FixtureBackend:
@@ -77,28 +107,37 @@ class LiveBackend(ClinVarBackend):
 
     @override
     async def describe_variant(
-        self, request: clinvar_pb2.DescribeVariantRequest
+        self, request: clinvar_pb2.DescribeVariantRequest, mask: clinvar_mask.Mask
     ) -> clinvar_pb2.DescribeVariantResponse:
         """Two lookups, one per concern: the named variation's archive, and the gene's pathogenic pool.
 
         Issued in turn rather than concurrently: keyless E-utilities allows 3 req/s, and the pool
-        alone walks several pages under that budget.
+        alone walks several pages under that budget. A named variation the mask hides fails between
+        the two, where the lookup of a never-issued accession fails, so neither fetches the pool.
+
+        Raises:
+            errors.InconsistentSourcesError: ClinVar holds no archive under the accession, or the
+                mask hides the one it holds.
         """
         at = provenance.utcnow()
         archive = (
             await clinvar.fetch_variant_archive(request.vcv, http_client=self._http_client) if request.vcv else None
         )
+        if archive is not None and _hidden(archive.record, mask):
+            raise clinvar.no_record_error(request.vcv)
         pool = await clinvar.fetch_gene_pool(
             request.gene,
             http_client=self._http_client,
             review_status_floor=request.review_status_floor,
             limit=request.max_pool_records,
         )
-        returned = [*pool.records, *([archive.record] if archive is not None else [])]
+        shown = [r for r in pool.records if not _hidden(r, mask)]
+        hidden = _hidden_count([*pool.records, *pool.filtered_out], mask)
+        returned = [*shown, *([archive.record] if archive is not None else [])]
         response = clinvar_pb2.DescribeVariantResponse(
-            classified_in_gene=[_record(r) for r in pool.records],
-            total_in_gene=pool.total,
-            considered_in_gene=pool.considered,
+            classified_in_gene=[_record(r) for r in shown],
+            total_in_gene=pool.total - hidden,
+            considered_in_gene=pool.considered - hidden,
             pool_truncated=pool.truncated,
             records_with_unparsed_hgvs=list(dict.fromkeys(r.clinvar_id for r in returned if r.coding_span is None)),
             esearch_term=pool.query,
@@ -114,7 +153,7 @@ class LiveBackend(ClinVarBackend):
 
     @override
     async def search_coding_span(
-        self, request: clinvar_pb2.SearchCodingSpanRequest
+        self, request: clinvar_pb2.SearchCodingSpanRequest, mask: clinvar_mask.Mask
     ) -> clinvar_pb2.SearchCodingSpanResponse:
         at = provenance.utcnow()
         structure = await transcript_structure.fetch_transcript_structure(
@@ -124,14 +163,14 @@ class LiveBackend(ClinVarBackend):
         found = await clinvar.fetch_span_records(
             structure.gene, span.start, span.end, http_client=self._http_client, limit=request.max_records
         )
+        shown = [r for r in found.records if not _hidden(r, mask)]
+        hidden = _hidden_count([*found.records, *found.outside_span], mask)
         return clinvar_pb2.SearchCodingSpanResponse(
-            records=[_record(r) for r in found.records],
-            total_in_span=found.total,
-            considered_in_span=found.considered,
+            records=[_record(r) for r in shown],
+            total_in_span=found.total - hidden,
+            considered_in_span=found.considered - hidden,
             span_truncated=found.truncated,
-            records_with_unparsed_hgvs=list(
-                dict.fromkeys(r.clinvar_id for r in found.records if r.coding_span is None)
-            ),
+            records_with_unparsed_hgvs=list(dict.fromkeys(r.clinvar_id for r in shown if r.coding_span is None)),
             transcript=structure.transcript,
             gene=structure.gene,
             chromosome_accession=structure.chromosome_accession,
@@ -140,6 +179,26 @@ class LiveBackend(ClinVarBackend):
             variantvalidator_transcript=provenance.struct(structure.raw),
             provenance=[provenance.provenance(structure, at), provenance.provenance(found, at)],
         )
+
+
+def _hidden(record: clinvar.ClinvarRecordData, mask: clinvar_mask.Mask) -> bool:
+    """Whether `mask` hides the record: an allele of it overlaps an entry of the allele's own kind.
+
+    A record that states no GRCh38 placement has nothing to compare and stays.
+    """
+    return any(_placement_hidden(placement, mask) for placement in record.placements)
+
+
+def _hidden_count(summarised: Iterable[clinvar.ClinvarRecordData], mask: clinvar_mask.Mask) -> int:
+    """How many of the records a call summarised `mask` hides, the ones its filters removed included."""
+    return sum(_hidden(record, mask) for record in summarised)
+
+
+def _placement_hidden(placement: clinvar.ClinvarPlacement, mask: clinvar_mask.Mask) -> bool:
+    at = clinvar_mask.interval(placement.chromosome, placement.start, placement.stop)
+    if placement.exact_change:
+        return mask.hides_sequence_allele(at)
+    return mask.hides_structural_record(at)
 
 
 def _zygosity_count(zygosity_count: clinvar.ClinvarZygosityCountData) -> clinvar_pb2.ClinVarZygosityCount:

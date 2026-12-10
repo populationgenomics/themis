@@ -27,7 +27,12 @@ WEB_EMAIL = rules.account_email('themis-web', PROJECT)
 CLU_EMAIL = rules.account_email('themis-clu', PROJECT)
 SANDBOX_JOB_EMAIL = rules.account_email('themis-sandbox-job', PROJECT)
 
-SESSION = auth_pb2.SessionContext(analysis_id='ana', project=auth_pb2.ProjectGrant(id='proj'))
+SESSION = auth_pb2.SessionContext(
+    analysis_id='ana',
+    project=auth_pb2.ProjectGrant(id='proj'),
+    data_scope=auth_pb2.DataScope(),
+    clinvar_mask=auth_pb2.ClinVarMask(),
+)
 
 _GOOD = 'good'
 _BAD = 'bad'
@@ -58,13 +63,20 @@ WEB_WITH_SESSION: Metadata = (*WEB, *claim(sandbox_options_pb2.CALLING_AS_SELF, 
 _CALLERS = {'web': WEB_EMAIL, 'clu': CLU_EMAIL, 'sandbox-job': SANDBOX_JOB_EMAIL}
 
 
-async def session_resolver(session_token: str) -> auth_pb2.SessionContext:
-    """Resolve the good token; fail outright on the outage token; ``UnresolvedSessionError`` for anything else."""
-    if session_token == _GOOD:
-        return SESSION
-    if session_token == _OUTAGE:
-        raise RuntimeError('auth service unreachable')
-    raise session_mod.UnresolvedSessionError
+def resolving_to(session: auth_pb2.SessionContext) -> session_mod.SessionResolver:
+    """A resolver whose good token resolves to ``session``.
+
+    It fails outright on the outage token, and raises ``UnresolvedSessionError`` for anything else.
+    """
+
+    async def session_resolver(session_token: str) -> auth_pb2.SessionContext:
+        if session_token == _GOOD:
+            return session
+        if session_token == _OUTAGE:
+            raise RuntimeError('auth service unreachable')
+        raise session_mod.UnresolvedSessionError
+
+    return session_resolver
 
 
 def caller_presumed(email: str) -> caller_mod.CallerVerifier:
@@ -82,18 +94,18 @@ def caller_presumed(email: str) -> caller_mod.CallerVerifier:
     return verify_caller
 
 
-def authorizer() -> interceptor_mod.Authorizer:
-    """An ``Authorizer`` over the fixture resolvers and project ``x``."""
+def authorizer(session: auth_pb2.SessionContext = SESSION) -> interceptor_mod.Authorizer:
+    """An ``Authorizer`` over the fixture resolvers and project ``x``, whose good token resolves to ``session``."""
     return interceptor_mod.Authorizer(
-        session_resolver=session_resolver,
+        session_resolver=resolving_to(session),
         verify_caller=caller_mod.fixture_caller_verifier_from_json(json.dumps(_CALLERS), var_name='test'),
         project=PROJECT,
     )
 
 
-def server_interceptors() -> tuple[grpc.aio.ServerInterceptor, ...]:
+def server_interceptors(session: auth_pb2.SessionContext = SESSION) -> tuple[grpc.aio.ServerInterceptor, ...]:
     """The auth interceptor over :func:`authorizer`, for an in-process server."""
-    return (interceptor_mod.AuthInterceptor(authorizer()),)
+    return (interceptor_mod.AuthInterceptor(authorizer(session)),)
 
 
 def _prepended(metadata: Metadata, client_call_details: grpc.aio.ClientCallDetails) -> grpc.aio.ClientCallDetails:

@@ -17,6 +17,8 @@ import type {
   Project,
   ThreadResponse,
 } from "@/models/workbench";
+import type { SessionClinVarMask } from "./clinvar-mask";
+import type { SessionDataScope } from "./data-scope";
 
 // The server's ports — what an adapter implements. `AnalysisDataPlane` is the raw,
 // unauthorized persistence layer; `ProjectMembership` is the caller's Projects for one request.
@@ -37,6 +39,21 @@ export interface CreateAnalysisInput {
   projectId: string;
   // The verified caller, recorded as the analysis creator.
   userEmail: string;
+  // What to store with the Analysis's session.
+  session: SessionAttributes;
+}
+
+/** What a session is stored with beside its Project and its Analysis: the data scope and the
+ *  ClinVar mask a service resolves from the session's token. */
+export interface SessionAttributes {
+  readonly dataScope: SessionDataScope;
+  readonly clinvarMask: SessionClinVarMask;
+}
+
+/** A created Analysis, and the attributes the adapter stored with its session. */
+export interface CreatedAnalysis {
+  analysis: Analysis;
+  session: SessionAttributes;
 }
 
 /** Raw analysis persistence + retrieval, with NO authorization. Only the
@@ -49,9 +66,9 @@ export interface CreateAnalysisInput {
  *  that response and the pane has no other source; `getThread`, `steerAnalysis` and
  *  `interruptAnalysis` raise `UnmanagedSessionError`. Everything else is the same for either. */
 export interface AnalysisDataPlane {
-  /** Create the analysis and kick off its agent session: mint the id + session,
-   *  seed the run, return the new row. */
-  createAnalysis(input: CreateAnalysisInput): Promise<Analysis>;
+  /** Create the analysis and kick off its agent session: mint the id + session, store the
+   *  session's attributes, seed the run, and return the new row with the attributes it stored. */
+  createAnalysis(input: CreateAnalysisInput): Promise<CreatedAnalysis>;
 
   /** Analyses in the given Projects, newest first — the session switcher's source.
    *  An empty Project set yields no rows. */

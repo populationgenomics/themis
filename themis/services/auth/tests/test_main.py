@@ -27,7 +27,8 @@ from themis.telemetry import startup, tracing
 from themis.testing import auth as auth_fixture
 from themis.testing import gate
 
-_BINDING = {'analysis_id': 'a1', 'project_id': 'asd'}
+_BINDING = {'analysis_id': 'a1', 'project_id': 'asd', 'scope_family_ids': [], 'clinvar_mask': {}}
+_ENTRY = {'chromosome': 'chr2', 'start': 5200, 'end': 5200}
 _LIVE_ENV = {
     'THEMIS_BACKEND': 'cloudsql',
     'THEMIS_SQL_CONNECTION_NAME': 'proj:region:instance',
@@ -141,7 +142,12 @@ def test_the_fixture_backend_resolves_a_seeded_token(monkeypatch: pytest.MonkeyP
                 auth_pb2.ResolveTokenRequest(session_token='tok-abc')
             )
 
-    assert asyncio.run(run()) == auth_pb2.SessionContext(analysis_id='a1', project=auth_pb2.ProjectGrant(id='asd'))
+    assert asyncio.run(run()) == auth_pb2.SessionContext(
+        analysis_id='a1',
+        project=auth_pb2.ProjectGrant(id='asd'),
+        data_scope=auth_pb2.DataScope(),
+        clinvar_mask=auth_pb2.ClinVarMask(),
+    )
 
 
 @pytest.mark.parametrize('token', ['unknown', auth_backend.hash_token('tok-abc')])
@@ -158,6 +164,24 @@ def test_the_fixture_backend_refuses_an_unknown_token_or_its_hash(monkeypatch: p
             return grpc.StatusCode.OK
 
     assert asyncio.run(run()) is grpc.StatusCode.PERMISSION_DENIED
+
+
+def test_the_fixture_backend_holds_a_seeded_data_scope_and_clinvar_mask(monkeypatch: pytest.MonkeyPatch) -> None:
+    clinvar_mask = {'small_variants': [_ENTRY], 'structural_variants': [{**_ENTRY, 'start': 90000, 'end': 94999}]}
+    _fixture_env(monkeypatch, {'tok': {**_BINDING, 'scope_family_ids': ['f-2', 'f-1'], 'clinvar_mask': clinvar_mask}})
+
+    async def run() -> auth_pb2.SessionContext:
+        async with _serving() as channel:
+            return await auth_pb2_grpc.AuthStub(channel).ResolveSession(
+                auth_pb2.ResolveTokenRequest(session_token='tok')
+            )
+
+    context = asyncio.run(run())
+    assert list(context.data_scope.family_ids) == ['f-2', 'f-1']
+    assert context.clinvar_mask == auth_pb2.ClinVarMask(
+        small_variants=[auth_pb2.ClinVarMask.Interval(chromosome='chr2', start=5200, end=5200)],
+        structural_variants=[auth_pb2.ClinVarMask.Interval(chromosome='chr2', start=90000, end=94999)],
+    )
 
 
 def test_the_fixture_backend_serves_its_seeded_acl(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -240,19 +264,73 @@ def test_the_configured_staleness_limit_governs_when_the_acl_copy_expires(
     assert asyncio.run(run()) == [grpc.StatusCode.OK, grpc.StatusCode.UNAVAILABLE]
 
 
+_EXACT_KEYS = 'must be a JSON object of exactly'
+_MALFORMED_MASK = 'has a malformed clinvar_mask'
+_NOT_AN_ID = 'not path-safe'
+
+
+def _with(**overrides: object) -> dict[str, object]:
+    return {'tok': {**_BINDING, **overrides}}
+
+
+def _without(key: str) -> dict[str, object]:
+    return {'tok': {name: value for name, value in _BINDING.items() if name != key}}
+
+
 @pytest.mark.parametrize(
-    'bindings',
+    ('bindings', 'refusal'),
     [
-        pytest.param('not json', id='not-json'),
-        pytest.param([], id='not-an-object'),
-        pytest.param({'tok': {'project_id': 'p1'}}, id='no-analysis'),
-        pytest.param({'tok': {**_BINDING, 'extra': 'x'}}, id='unknown-key'),
-        pytest.param({'tok': {**_BINDING, 'project_id': ''}}, id='empty-project'),
+        pytest.param('not json', 'is not valid JSON', id='not-json'),
+        pytest.param([], 'must be a JSON object of token', id='not-an-object'),
+        pytest.param(_without('analysis_id'), _EXACT_KEYS, id='no-analysis'),
+        pytest.param(_without('clinvar_mask'), _EXACT_KEYS, id='no-mask-key'),
+        pytest.param(_without('scope_family_ids'), _EXACT_KEYS, id='no-scope-key'),
+        pytest.param(_with(extra='x'), _EXACT_KEYS, id='unknown-key'),
+        pytest.param(_with(project_id=''), 'non-empty strings', id='empty-project'),
+        pytest.param(_with(clinvar_mask=None), 'clinvar_mask to a JSON object', id='no-mask-stated'),
+        pytest.param(_with(clinvar_mask=[_ENTRY]), 'clinvar_mask to a JSON object', id='mask-an-array'),
+        pytest.param(_with(clinvar_mask={'small': [_ENTRY]}), _MALFORMED_MASK, id='mask-with-an-unknown-list'),
+        pytest.param(
+            _with(clinvar_mask={'small_variants': [{**_ENTRY, 'strand': '+'}]}),
+            _MALFORMED_MASK,
+            id='mask-entry-with-an-unknown-key',
+        ),
+        pytest.param(
+            _with(clinvar_mask={'small_variants': [{**_ENTRY, 'start': -1}]}),
+            _MALFORMED_MASK,
+            id='mask-entry-with-a-negative-start',
+        ),
+        pytest.param(
+            _with(clinvar_mask={'small_variants': [{**_ENTRY, 'start': 5201}]}),
+            'whose start lies after its end',
+            id='mask-entry-starting-after-its-end',
+        ),
+        pytest.param(
+            _with(clinvar_mask={'structural_variants': [{**_ENTRY, 'start': 0}]}),
+            'starts before base 1',
+            id='mask-entry-starting-at-base-0',
+        ),
+        pytest.param(
+            _with(clinvar_mask={'structural_variants': [{**_ENTRY, 'chromosome': '2'}]}),
+            'chromosome that GRCh38 does not name',
+            id='mask-entry-on-an-unprefixed-chromosome',
+        ),
+        pytest.param(_with(scope_family_ids='f-1'), 'not a list of family ids', id='scope-not-an-array'),
+        pytest.param(_with(scope_family_ids={'f-1': 'f-1'}), 'not a list of family ids', id='scope-an-object'),
+        pytest.param(_with(scope_family_ids=None), 'states no data scope', id='no-scope-stated'),
+        pytest.param(_with(scope_family_ids=['f-1', '']), _NOT_AN_ID, id='empty-family-id'),
+        pytest.param(_with(scope_family_ids=['f-1', ' ']), _NOT_AN_ID, id='blank-family-id'),
+        pytest.param(_with(scope_family_ids=['f-1', 'f/2']), _NOT_AN_ID, id='family-id-with-a-slash'),
+        pytest.param(_with(scope_family_ids=['f-1', None]), _NOT_AN_ID, id='null-family-id'),
+        pytest.param(_with(scope_family_ids=[['f-1']]), _NOT_AN_ID, id='nested-scope'),
+        pytest.param(_with(scope_family_ids=['f-1', 'f-1']), 'lists a family twice', id='repeated-family-id'),
+        pytest.param(_with(scope_family_ids=['f-1', '\ud800']), 'not valid Unicode', id='lone-surrogate-family-id'),
+        pytest.param(_with(analysis_id='\ud800'), 'not valid Unicode', id='lone-surrogate-analysis-id'),
     ],
 )
-def test_malformed_bindings_refuse_to_start(monkeypatch: pytest.MonkeyPatch, bindings: object) -> None:
+def test_malformed_bindings_refuse_to_start(monkeypatch: pytest.MonkeyPatch, bindings: object, refusal: str) -> None:
     _fixture_env(monkeypatch, bindings)
-    with pytest.raises(SystemExit, match=fixture.BINDINGS_VAR):
+    with pytest.raises(SystemExit, match=rf'{fixture.BINDINGS_VAR} .*{refusal}'):
         asyncio.run(main_mod._serve(startup.StartupClock()))
 
 

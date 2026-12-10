@@ -13,6 +13,7 @@ import {
 } from "@/models/workbench";
 import { gitText, runGit, scratchDir } from "@/workspace-copy/git.test-support";
 import { ResourceNotFoundError } from "../../errors";
+import type { SessionAttributes } from "../../ports";
 import { COLLABORATIVE_BRANCH } from "../../workspace";
 import { FIXTURE_PROJECT, SECOND_FIXTURE_PROJECT } from "./access";
 import { FixtureDataPlane } from "./data-plane";
@@ -219,12 +220,16 @@ describe("the fixture agent's workspace pushes", () => {
   test("each document version the reveal releases is pushed as the branch's next tip, with its own body", async () => {
     const workspace = new FixtureWorkspace();
     const data = new FixtureDataPlane(workspace);
-    const run = await data.createAnalysis({
+    const { analysis: run } = await data.createAnalysis({
       projectId: FIXTURE_PROJECT,
       inputs: create(AnalysisInputsSchema, {
         scenario: { case: "freeForm", value: { prompt: "Summarise PS3." } },
       }),
       userEmail: "user@localhost",
+      session: {
+        dataScope: { familyIds: [] },
+        clinvarMask: { smallVariants: [], structuralVariants: [] },
+      },
     });
     const tips: string[] = [];
     for (let tick = 0; tick < SCRIPTED_STAGES + 2; tick += 1) {
@@ -240,6 +245,61 @@ describe("the fixture agent's workspace pushes", () => {
         documentMarkdown(run, i + 1).trimEnd(),
       ),
     );
+  });
+});
+
+describe("the attributes stored with a fixture session", () => {
+  const sessions: SessionAttributes[] = [
+    {
+      dataScope: { familyIds: [] },
+      clinvarMask: { smallVariants: [], structuralVariants: [] },
+    },
+    {
+      dataScope: { familyIds: ["f-2", "f-1"] },
+      clinvarMask: {
+        smallVariants: [{ chromosome: "chr2", start: 5200, end: 5200 }],
+        structuralVariants: [{ chromosome: "chr2", start: 90000, end: 94999 }],
+      },
+    },
+  ];
+
+  test("are the ones its create was given, and a later create leaves them as they are", async () => {
+    const data = new FixtureDataPlane(new FixtureWorkspace());
+    const created = [];
+    for (const session of sessions) {
+      created.push(
+        await data.createAnalysis({
+          projectId: FIXTURE_PROJECT,
+          inputs: create(AnalysisInputsSchema, {
+            scenario: { case: "freeForm", value: { prompt: "Summarise PS3." } },
+          }),
+          userEmail: "user@localhost",
+          session,
+        }),
+      );
+    }
+    expect(created.map((one) => one.session)).toEqual(sessions);
+    // Read once every create is done.
+    expect(created.map((one) => data.sessionOf(one.analysis.id))).toEqual(
+      sessions,
+    );
+  });
+
+  test("are the empty scope and the empty mask for every seeded Analysis", async () => {
+    const data = new FixtureDataPlane(new FixtureWorkspace());
+    const runs = await everyRun(data);
+    expect(runs.length).toBeGreaterThan(0);
+    for (const run of runs) {
+      expect(data.sessionOf(run.id)).toEqual({
+        dataScope: { familyIds: [] },
+        clinvarMask: { smallVariants: [], structuralVariants: [] },
+      });
+    }
+  });
+
+  test("are not-found for an Analysis the fixture does not hold", () => {
+    const data = new FixtureDataPlane(new FixtureWorkspace());
+    expect(() => data.sessionOf("an_unknown")).toThrow(ResourceNotFoundError);
   });
 });
 

@@ -21,6 +21,7 @@ from grpc_health.v1 import health, health_pb2, health_pb2_grpc
 from themis.clients.auth import claim as claim_mod
 from themis.clients.auth import context as auth_context
 from themis.clients.auth import interceptor as interceptor_mod
+from themis.common import authored_status
 from themis.rpc import auth_pb2, literature_pb2, sandbox_options_pb2, sheaf_pb2
 from themis.testing import auth as fixture
 from themis.testing import in_process_grpc
@@ -88,6 +89,30 @@ def _register(seen: _Seen) -> Callable[[grpc.aio.Server], None]:
     return register
 
 
+def _drive(
+    path: str,
+    metadata: Metadata,
+    request: bytes = b'',
+    *,
+    authorizer: interceptor_mod.Authorizer | None = None,
+) -> tuple[grpc.StatusCode, str | None, auth_context.AuthContext | None]:
+    """Drive one unary call through the gated server; its status and details, and what the handler saw."""
+    seen = _Seen()
+    gate = interceptor_mod.AuthInterceptor(fixture.authorizer() if authorizer is None else authorizer)
+
+    async def run() -> tuple[grpc.StatusCode, str | None]:
+        async with in_process_grpc.serving(_register(seen), server_interceptors=(gate,)) as channel:
+            method = channel.unary_unary(path, request_serializer=_bytes, response_deserializer=_bytes)
+            try:
+                await method(request, metadata=claim_mod.pairs(metadata))
+            except grpc.aio.AioRpcError as e:
+                return e.code(), e.details()
+            return grpc.StatusCode.OK, None
+
+    code, details = asyncio.run(run())
+    return code, details, seen.auth
+
+
 def _call(
     path: str,
     metadata: Metadata,
@@ -96,19 +121,31 @@ def _call(
     authorizer: interceptor_mod.Authorizer | None = None,
 ) -> tuple[grpc.StatusCode, auth_context.AuthContext | None]:
     """Drive one unary call through the gated server; the status it ended with, and what the handler saw."""
-    seen = _Seen()
-    gate = interceptor_mod.AuthInterceptor(fixture.authorizer() if authorizer is None else authorizer)
+    code, _, auth = _drive(path, metadata, request, authorizer=authorizer)
+    return code, auth
 
-    async def run() -> grpc.StatusCode:
-        async with in_process_grpc.serving(_register(seen), server_interceptors=(gate,)) as channel:
-            method = channel.unary_unary(path, request_serializer=_bytes, response_deserializer=_bytes)
-            try:
-                await method(request, metadata=claim_mod.pairs(metadata))
-            except grpc.aio.AioRpcError as e:
-                return e.code()
-            return grpc.StatusCode.OK
 
-    return asyncio.run(run()), seen.auth
+def _resolver_failing_as(
+    code: grpc.StatusCode, details: str | None, *, authored: bool = False
+) -> interceptor_mod.Authorizer:
+    """The fixture authorizer, with a resolve that always ends as ``code``.
+
+    Args:
+        code: The status the resolve ends with.
+        details: What the status says, or ``None`` for a status saying nothing.
+        authored: Whether the status carries the mark a servicer puts on details it wrote itself; a
+            status grpc made of a failed channel carries none.
+    """
+    trailers = grpc.aio.Metadata((authored_status.AUTHORED_METADATA, '1')) if authored else grpc.aio.Metadata()
+
+    async def failing(session_token: str) -> auth_pb2.SessionContext:
+        del session_token
+        raise grpc.aio.AioRpcError(code, grpc.aio.Metadata(), trailers, details=details)
+
+    return dataclasses.replace(fixture.authorizer(), session_resolver=failing)
+
+
+_UNRESOLVED_BY_AUTH = 'the auth service could not resolve the session'
 
 
 def test_the_agent_reaches_an_rpc_naming_it_with_its_context_hydrated_from_the_claim() -> None:
@@ -174,16 +211,49 @@ def test_a_session_resolver_outage_propagates_rather_than_denying() -> None:
     assert code is grpc.StatusCode.UNKNOWN  # the raise surfaced; it did not read as "no session"
 
 
-def test_an_unavailable_auth_service_ends_the_call_unavailable() -> None:
-    async def unavailable(session_token: str) -> auth_pb2.SessionContext:
-        del session_token
-        raise grpc.aio.AioRpcError(
-            grpc.StatusCode.UNAVAILABLE, grpc.aio.Metadata(), grpc.aio.Metadata(), details='stale ACL'
-        )
+@pytest.mark.parametrize(
+    ('said', 'details'),
+    [('stale ACL', 'the auth service is unavailable: stale ACL'), (None, 'the auth service is unavailable')],
+)
+def test_an_unavailable_auth_service_ends_the_call_unavailable(said: str | None, details: str) -> None:
+    authorizer = _resolver_failing_as(grpc.StatusCode.UNAVAILABLE, said)
+    code, ended_with, auth = _drive(f'/{_LITERATURE}/Validate', fixture.AGENT, authorizer=authorizer)
+    assert (code, ended_with) == (grpc.StatusCode.UNAVAILABLE, details)
+    assert auth is None
 
-    authorizer = dataclasses.replace(fixture.authorizer(), session_resolver=unavailable)
-    code, auth = _call(f'/{_LITERATURE}/Validate', fixture.AGENT, authorizer=authorizer)
-    assert code is grpc.StatusCode.UNAVAILABLE
+
+@pytest.mark.parametrize('metadata', [fixture.AGENT, fixture.CLU_WITH_SESSION])
+def test_a_session_record_the_auth_service_cannot_state_ends_the_call_internal(metadata: Metadata) -> None:
+    stated = 'the session record of Analysis an_1 is malformed: the record states no data scope'
+    authorizer = _resolver_failing_as(grpc.StatusCode.INTERNAL, stated, authored=True)
+    code, details, auth = _drive(f'/{_LITERATURE}/Validate', metadata, authorizer=authorizer)
+    assert (code, details) == (grpc.StatusCode.INTERNAL, f'{_UNRESOLVED_BY_AUTH}: {stated}')
+    assert auth is None
+
+
+def test_the_auth_service_s_own_internal_saying_nothing_still_ends_the_call_internal() -> None:
+    authorizer = _resolver_failing_as(grpc.StatusCode.INTERNAL, None, authored=True)
+    code, details, _ = _drive(f'/{_LITERATURE}/Validate', fixture.AGENT, authorizer=authorizer)
+    assert (code, details) == (grpc.StatusCode.INTERNAL, _UNRESOLVED_BY_AUTH)
+
+
+@pytest.mark.parametrize(
+    ('code', 'authored'),
+    [
+        # grpc's own, for a channel that broke under the call: it says nothing about the session record.
+        pytest.param(grpc.StatusCode.INTERNAL, False, id='internal-from-the-transport'),
+        pytest.param(grpc.StatusCode.UNKNOWN, False, id='unknown'),
+        pytest.param(grpc.StatusCode.UNKNOWN, True, id='unknown-the-auth-service-wrote'),
+        pytest.param(grpc.StatusCode.DEADLINE_EXCEEDED, False, id='deadline-exceeded'),
+        pytest.param(grpc.StatusCode.UNAUTHENTICATED, False, id='unauthenticated'),
+        pytest.param(grpc.StatusCode.NOT_FOUND, True, id='not-found-the-auth-service-wrote'),
+    ],
+)
+def test_a_failed_resolve_with_no_meaning_here_propagates(code: grpc.StatusCode, authored: bool) -> None:
+    authorizer = _resolver_failing_as(code, 'Received RST_STREAM with error code 2', authored=authored)
+    ended, details, auth = _drive(f'/{_LITERATURE}/Validate', fixture.AGENT, authorizer=authorizer)
+    assert ended is grpc.StatusCode.UNKNOWN  # the raise surfaced under no status of the gate's choosing
+    assert 'the auth service' not in (details or '')
     assert auth is None
 
 

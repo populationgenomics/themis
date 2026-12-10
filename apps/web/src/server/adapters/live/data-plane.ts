@@ -12,7 +12,11 @@ import {
 } from "@/models/workbench";
 import { UnmanagedSessionError } from "../../errors";
 import { kickoffText } from "../../kickoff";
-import type { AnalysisDataPlane, CreateAnalysisInput } from "../../ports";
+import type {
+  AnalysisDataPlane,
+  CreateAnalysisInput,
+  CreatedAnalysis,
+} from "../../ports";
 import type { AnthropicClient } from "./client";
 import { type BearerDeriver, hashBearer } from "./derive";
 import type { Sql } from "./sql";
@@ -41,12 +45,14 @@ export class DataPlane implements AnalysisDataPlane {
     private readonly sql: Sql,
   ) {}
 
-  async createAnalysis(input: CreateAnalysisInput): Promise<Analysis> {
+  async createAnalysis(input: CreateAnalysisInput): Promise<CreatedAnalysis> {
     const analysisId = `an_${randomUUID()}`;
     const sessionId = await this.anthropic.createSession(
       kickoffText(input.inputs),
     );
     const bearer = await this.deriver.deriveBearer(sessionId);
+    // The one value the insert binds and the caller is answered with.
+    const { session } = input;
     const createdAt = await this.sql.insertAnalysis({
       id: analysisId,
       sessionId,
@@ -54,14 +60,18 @@ export class DataPlane implements AnalysisDataPlane {
       inputs: input.inputs,
       createdBy: input.userEmail,
       tokenHash: hashBearer(bearer),
+      session,
     });
-    return create(AnalysisSchema, {
-      id: analysisId,
-      sessionId,
-      projectId: input.projectId,
-      inputs: input.inputs,
-      createdAt: timestampFromDate(createdAt),
-    });
+    return {
+      analysis: create(AnalysisSchema, {
+        id: analysisId,
+        sessionId,
+        projectId: input.projectId,
+        inputs: input.inputs,
+        createdAt: timestampFromDate(createdAt),
+      }),
+      session,
+    };
   }
 
   async listAnalysesIn(projectIds: readonly string[]): Promise<Analysis[]> {

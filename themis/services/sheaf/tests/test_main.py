@@ -46,7 +46,9 @@ def _local_env(monkeypatch: pytest.MonkeyPatch, root: pathlib.Path) -> None:
     monkeypatch.setenv('THEMIS_GCP_PROJECT', auth_fixture.PROJECT)
     monkeypatch.setenv(
         'THEMIS_SHEAF_FIXTURE_CONTEXTS',
-        json.dumps({'tok': {'analysis_id': 'ana-1', 'project': {'id': 'proj-1'}}}),
+        json.dumps(
+            {'tok': {'analysis_id': 'ana-1', 'project': {'id': 'proj-1'}, 'data_scope': {}, 'clinvar_mask': {}}}
+        ),
     )
     monkeypatch.setenv(
         'THEMIS_SHEAF_FIXTURE_CALLERS',

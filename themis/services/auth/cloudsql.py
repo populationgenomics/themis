@@ -8,6 +8,9 @@ SQLAlchemy, so it is imported only when the ``cloudsql`` backend is selected.
 Connections are pooled (``sql_pool.cloud_sql_engine``); answers are not. Every resolve runs the
 query, so a deleted row stops resolving on the next call. A resolve's query is a span, a child of the
 rpc's; a dial the checkout has to make is the pool's ``cloudsql.connect`` span, a child of the query's.
+
+The query names each column it reads and has no fallback for a table that lacks one: the table has to
+hold ``scope_family_ids`` and ``clinvar_mask`` already, and every resolve against one that does not fails.
 """
 
 from __future__ import annotations
@@ -25,7 +28,12 @@ from themis.services.auth import backend as auth_backend
 _logger = logging.getLogger(__name__)
 _TRACER = trace.get_tracer(__name__)
 
-_QUERY = 'SELECT project_id, analysis_id FROM session_context WHERE token_hash = %s'
+# The scope as jsonb, not as the array: pg8000's array decoder raises on one whose lower bound is not 1,
+# part-way through the row, and the connection then answers its next queries out of step.
+_QUERY = (
+    'SELECT project_id, analysis_id, to_jsonb(scope_family_ids), clinvar_mask'
+    ' FROM session_context WHERE token_hash = %s'
+)
 
 # Connections open per instance at most. infra/themis_infra/auth.py caps the service at 3 instances,
 # so auth holds at most 12 of db-f1-micro's 25 max_connections, which every service shares; prod's
@@ -64,13 +72,19 @@ class SessionStore:
         self._engine = pooled
 
     async def resolve(self, session_token: str) -> auth_backend.StoredSession:
-        """Return the token's binding, or raise ``backend.UnresolvedError`` if no row holds its hash."""
+        """Return the token's binding.
+
+        Raises:
+            backend.UnresolvedError: No row holds the token's hash.
+            backend.MalformedSessionError: The row holds a data scope or a ClinVar mask that no
+                ``StoredSession`` can state.
+        """
         # pg8000 is a blocking driver; offload so the query doesn't stall the event loop. `to_thread` rather
         # than `run_in_executor`: it carries the rpc's context, so the spans below are children of its span.
         row = await asyncio.to_thread(self._resolve_blocking, auth_backend.hash_token(session_token))
         if row is None:
             raise auth_backend.UnresolvedError
-        return auth_backend.StoredSession(analysis_id=row[1], project_id=row[0])
+        return _stored_session(row)
 
     def _resolve_blocking(self, token_hash: str) -> sql.Row | None:
         """Query once, and once more if the first attempt lost an open connection.
@@ -101,3 +115,15 @@ class SessionStore:
     def close(self) -> None:
         """Close the pooled connections."""
         self._engine.dispose()
+
+
+def _stored_session(row: sql.Row) -> auth_backend.StoredSession:
+    project_id, analysis_id, scope_family_ids, clinvar_mask = row
+    return auth_backend.StoredSession(
+        analysis_id=analysis_id,
+        project_id=project_id,
+        # a jsonb array arrives as a list; whatever else arrives goes to the type as it is, to be refused
+        scope_family_ids=tuple(scope_family_ids) if isinstance(scope_family_ids, list) else scope_family_ids,
+        # a bytea arrives as bytes
+        clinvar_mask=auth_backend.parse_stored_clinvar_mask(analysis_id, clinvar_mask),
+    )

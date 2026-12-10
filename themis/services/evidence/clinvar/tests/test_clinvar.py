@@ -11,7 +11,7 @@ import asyncio
 import contextlib
 import json
 import pathlib
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 
 import grpc
 import grpc.aio
@@ -19,11 +19,12 @@ import httpx2
 import pytest
 
 from themis.common import authored_status
-from themis.rpc import clinvar_pb2, clinvar_pb2_grpc
+from themis.rpc import auth_pb2, clinvar_pb2, clinvar_pb2_grpc
 from themis.services.evidence.clinvar import backend as clinvar_backend
 from themis.services.evidence.clinvar import servicer as servicer_mod
 from themis.services.evidence.tests import authz
 from themis.services.evidence.upstreams import clinvar as clinvar_upstream
+from themis.testing import auth as auth_fixture
 
 _POOL_RECORDS = 500
 _VCV = 'VCV001731988'
@@ -79,11 +80,13 @@ def _backend(
 
 
 @contextlib.asynccontextmanager
-async def _serving(backend: clinvar_backend.ClinVarBackend) -> AsyncIterator[clinvar_pb2_grpc.ClinVarAsyncStub]:
+async def _serving(
+    backend: clinvar_backend.ClinVarBackend, *, session: auth_pb2.SessionContext = auth_fixture.SESSION
+) -> AsyncIterator[clinvar_pb2_grpc.ClinVarAsyncStub]:
     def register(server: grpc.aio.Server) -> None:
         clinvar_pb2_grpc.add_ClinVarServicer_to_server(servicer_mod.Servicer(backend), server)
 
-    async with authz.gated(register) as channel:
+    async with authz.gated(register, session=session) as channel:
         yield clinvar_pb2_grpc.ClinVarStub(channel)
 
 
@@ -201,15 +204,15 @@ def test_the_named_variation_is_part_of_what_is_being_asked() -> None:
 
 
 @pytest.mark.parametrize(
-    ('status', 'body', 'stated'),
+    ('status', 'body'),
     [
-        (400, _NO_RECORD_ENVELOPE, 'ID list is empty'),
-        (200, b'<ClinVarResult-Set><set/></ClinVarResult-Set>', 'empty result set'),
+        (400, _NO_RECORD_ENVELOPE),
+        (200, b'<ClinVarResult-Set><set/></ClinVarResult-Set>'),
     ],
     ids=['a-refusal-naming-an-unresolved-id', 'an-empty-result-set'],
 )
 def test_an_accession_the_crosswalk_names_and_clinvar_lacks_is_a_disagreement(
-    monkeypatch: pytest.MonkeyPatch, status: int, body: bytes, stated: str
+    monkeypatch: pytest.MonkeyPatch, status: int, body: bytes
 ) -> None:
     """ClinVar spells one fact two ways, and no caller can act on two codes for one answer.
 
@@ -217,7 +220,7 @@ def test_an_accession_the_crosswalk_names_and_clinvar_lacks_is_a_disagreement(
     four times. Nor is it NOT_FOUND: absence is what the novelty finding is scored in, and the
     crosswalk resolved this allele to this variation, so what a caller would be told is absent is
     the very record the other source says exists. FAILED_PRECONDITION says the two disagree, and the
-    message carries the accession and which way ClinVar said it.
+    message carries the accession and none of efetch's own wording for either way.
     """
     monkeypatch.setattr(clinvar_upstream, '_RATE_LIMIT_DELAY_S', 0)
 
@@ -227,7 +230,8 @@ def test_an_accession_the_crosswalk_names_and_clinvar_lacks_is_a_disagreement(
     details = failure.details() or ''
     assert _VCV in details
     assert 'crosswalk' in details
-    assert stated in details
+    assert 'ID list is empty' not in details
+    assert 'result set' not in details
 
 
 def test_a_refusal_worded_otherwise_is_still_invalid_argument(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -373,3 +377,77 @@ def test_the_clinvar_span_fixture_refuses_an_unseeded_span() -> None:
     with pytest.raises(grpc.aio.AioRpcError) as caught:
         asyncio.run(run())
     assert caught.value.code() is grpc.StatusCode.NOT_FOUND
+
+
+_SEEDED = _backend(
+    describe_variant={
+        ':NF1': clinvar_pb2.DescribeVariantResponse(
+            classified_in_gene=[clinvar_pb2.ClinVarRecord(clinvar_id='VCV000000001')], total_in_gene=1
+        )
+    },
+    search_coding_span={
+        'NM_001040142.2:1108:1110': clinvar_pb2.SearchCodingSpanResponse(
+            records=[clinvar_pb2.ClinVarRecord(clinvar_id='VCV000000001')], total_in_span=1
+        )
+    },
+)
+
+
+async def _describe_seeded(stub: clinvar_pb2_grpc.ClinVarAsyncStub) -> int:
+    return len((await stub.DescribeVariant(_describe_request(vcv=''))).classified_in_gene)
+
+
+async def _search_seeded(stub: clinvar_pb2_grpc.ClinVarAsyncStub) -> int:
+    request = clinvar_pb2.SearchCodingSpanRequest(
+        transcript='NM_001040142.2', cds_start=1108, cds_end=1110, max_records=50
+    )
+    return len((await stub.SearchCodingSpan(request)).records)
+
+
+_SEEDED_CALLS = pytest.mark.parametrize('call', [_describe_seeded, _search_seeded], ids=['describe', 'span'])
+
+
+def _seeded_records(
+    call: Callable[[clinvar_pb2_grpc.ClinVarAsyncStub], Awaitable[int]], session: auth_pb2.SessionContext
+) -> int:
+    """How many records `call` gets from the seeded fixture backend, the agent's session being `session`."""
+
+    async def run() -> int:
+        async with _serving(_SEEDED, session=session) as stub:
+            return await call(stub)
+
+    return asyncio.run(run())
+
+
+@_SEEDED_CALLS
+def test_the_fixture_backend_answers_under_the_empty_mask(
+    call: Callable[[clinvar_pb2_grpc.ClinVarAsyncStub], Awaitable[int]],
+) -> None:
+    assert _seeded_records(call, auth_fixture.SESSION) == 1
+
+
+@_SEEDED_CALLS
+def test_the_fixture_backend_refuses_a_mask_with_an_entry(
+    call: Callable[[clinvar_pb2_grpc.ClinVarAsyncStub], Awaitable[int]],
+) -> None:
+    """A seeded record states no position, so an answer from it would pass for a masked one unfiltered.
+
+    The entry is on a chromosome no seeded record could be on: the refusal is of the mask, not of an overlap.
+    """
+    with pytest.raises(grpc.aio.AioRpcError) as caught:
+        _seeded_records(call, authz.masked_session(structural_variants=[('chrY', 1, 1)]))
+
+    # An uncharacterised fault of the service, and not the NOT_FOUND of a record that was not seeded.
+    assert caught.value.code() is grpc.StatusCode.UNKNOWN
+
+
+@_SEEDED_CALLS
+def test_clinvar_refuses_a_session_that_states_no_mask(
+    call: Callable[[clinvar_pb2_grpc.ClinVarAsyncStub], Awaitable[int]],
+) -> None:
+    """A context without the attribute comes from an auth service that predates it, and is not the empty mask."""
+    with pytest.raises(grpc.aio.AioRpcError) as caught:
+        _seeded_records(call, authz.session_stating_no_mask())
+
+    assert caught.value.code() is grpc.StatusCode.INTERNAL
+    assert 'states no ClinVar mask' in (caught.value.details() or '')

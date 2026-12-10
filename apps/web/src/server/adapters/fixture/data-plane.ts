@@ -11,12 +11,19 @@ import {
   type ThreadResponse,
   ThreadResponseSchema,
 } from "@/models/workbench";
+import { clinvarMaskFor } from "../../clinvar-mask";
+import { dataScopeFor } from "../../data-scope";
 import {
   ResourceNotFoundError,
   SessionBusyError,
   UnmanagedSessionError,
 } from "../../errors";
-import type { AnalysisDataPlane, CreateAnalysisInput } from "../../ports";
+import type {
+  AnalysisDataPlane,
+  CreateAnalysisInput,
+  CreatedAnalysis,
+  SessionAttributes,
+} from "../../ports";
 import { COLLABORATIVE_BRANCH } from "../../workspace";
 import { FIXTURE_PROJECT, SECOND_FIXTURE_PROJECT } from "./access";
 import {
@@ -41,6 +48,8 @@ import { AGENT, type SeedFiles } from "./workspace-seed";
 
 interface Entry {
   analysis: Analysis;
+  // What the live adapter writes to the session's row; `sessionOf` reads it.
+  session: SessionAttributes;
   // The reveal is server-side state: each poll releases one more timeline stage, and
   // a curator turn splices two more into the script at the frontier it arrived at.
   run: RunState;
@@ -187,6 +196,14 @@ function freeForm(prompt: string): AnalysisInputs {
   });
 }
 
+/** What a session is stored with when its create request states neither a scope nor a mask. */
+function defaultSession(inputs: AnalysisInputs): SessionAttributes {
+  return {
+    dataScope: dataScopeFor(inputs, undefined),
+    clinvarMask: clinvarMaskFor(undefined),
+  };
+}
+
 const HOUR_MS = 60 * 60 * 1000;
 
 /** In-memory, deterministic data plane — the offline/demo path. Holds the created
@@ -212,6 +229,7 @@ export class FixtureDataPlane implements AnalysisDataPlane {
         seed.projectId,
         seed.inputs,
         createdAt,
+        defaultSession(seed.inputs),
         seed.unmanaged,
       );
       if (seed.reveal === "finished") {
@@ -237,6 +255,7 @@ export class FixtureDataPlane implements AnalysisDataPlane {
     projectId: string,
     inputs: AnalysisInputs,
     createdAt: Date,
+    session: SessionAttributes,
     unmanaged = false,
   ): Entry {
     this.counter += 1;
@@ -251,6 +270,7 @@ export class FixtureDataPlane implements AnalysisDataPlane {
     });
     const entry: Entry = {
       analysis,
+      session,
       run: initialRunState(),
       revealedDocVersion: 0,
       publishedDocVersion: 0,
@@ -273,7 +293,14 @@ export class FixtureDataPlane implements AnalysisDataPlane {
    *  and go with the process. */
   seedDocument(projectId: string, prompt: string, files: SeedFiles): Analysis {
     const createdAt = new Date();
-    const entry = this.mint(projectId, freeForm(prompt), createdAt, true);
+    const inputs = freeForm(prompt);
+    const entry = this.mint(
+      projectId,
+      inputs,
+      createdAt,
+      defaultSession(inputs),
+      true,
+    );
     // The scripted run has nothing left to push over the seeded document.
     entry.revealedDocVersion = FINAL_DOC_VERSION;
     entry.publishedDocVersion = FINAL_DOC_VERSION;
@@ -285,8 +312,23 @@ export class FixtureDataPlane implements AnalysisDataPlane {
     return entry.analysis;
   }
 
-  async createAnalysis(input: CreateAnalysisInput): Promise<Analysis> {
-    return this.mint(input.projectId, input.inputs, new Date()).analysis;
+  async createAnalysis(input: CreateAnalysisInput): Promise<CreatedAnalysis> {
+    const entry = this.mint(
+      input.projectId,
+      input.inputs,
+      new Date(),
+      input.session,
+    );
+    return {
+      analysis: entry.analysis,
+      session: this.sessionOf(entry.analysis.id),
+    };
+  }
+
+  /** The attributes stored with an Analysis's session, which the live adapter writes to the row
+   *  the auth service resolves. Raises `ResourceNotFoundError` for an unknown Analysis. */
+  sessionOf(analysisId: string): SessionAttributes {
+    return this.require(analysisId).session;
   }
 
   async listAnalysesIn(projectIds: readonly string[]): Promise<Analysis[]> {

@@ -2,27 +2,32 @@ import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import type { Attributes } from "@opentelemetry/api";
 import type { Pool, PoolClient } from "pg";
+import { ClinVarMaskSchema } from "@/gen/themis/rpc/auth_pb";
 import {
   type Analysis,
   type AnalysisInputs,
   AnalysisInputsSchema,
   AnalysisSchema,
 } from "@/models/workbench";
+import type { SessionClinVarMask } from "../../clinvar-mask";
+import type { SessionDataScope } from "../../data-scope";
 import {
   isUndecodableAnalysisError,
   ResourceNotFoundError,
   UndecodableAnalysisError,
 } from "../../errors";
 import { getPool, inTransaction, type SqlConfig } from "../../pg";
+import type { SessionAttributes } from "../../ports";
 import { clientSpan } from "../../tracing/spans";
 
 // Cloud SQL (Postgres) persistence for the analysis-session lifecycle, over the shared
 // process-wide pool (`server/pg.ts`).
 //
 // The create write is one transaction over two rows: the `analyses` row and the
-// `session_context` row `(token_hash, project_id, analysis_id)` the auth service
-// resolves a session bearer against. No working-document SQL: the document is the
-// workspace repository's, which the browser reads from its own copy.
+// `session_context` row the auth service resolves a session bearer against. The web login may
+// insert a `session_context` row and may not read one, so no statement here selects from that
+// table or returns from its insert. No working-document SQL: the document is the workspace
+// repository's, which the browser reads from its own copy.
 //
 // Each read, and the create's transaction, is a span named for the method, with the connection it runs
 // on acquired in a `pg.connect` span of its own: the pool hands back an idle connection, or opens one
@@ -47,6 +52,16 @@ export interface InsertAnalysisInput {
   inputs: AnalysisInputs;
   createdBy: string;
   tokenHash: string;
+  session: SessionAttributes;
+}
+
+/** A `session_context` row as the create writes it, by column. */
+interface SessionContextRow {
+  token_hash: string;
+  project_id: string;
+  analysis_id: string;
+  scope_family_ids: string[];
+  clinvar_mask: Buffer;
 }
 
 export class Sql {
@@ -122,32 +137,9 @@ export class Sql {
   ): Promise<Date> {
     // Checked out through `connection()`, so the transaction's `pg.connect` span is its child.
     const connections = { connect: () => this.connection() };
-    return inTransaction(connections, async (client) => {
-      const inserted = await client.query<{ created_at: Date }>(
-        `INSERT INTO analyses (id, session_id, project_id, inputs, created_by)
-         VALUES ($1, $2, $3, $4, $5)
-         RETURNING created_at`,
-        [
-          input.id,
-          input.sessionId,
-          input.projectId,
-          Buffer.from(toBinary(AnalysisInputsSchema, input.inputs)),
-          input.createdBy,
-        ],
-      );
-      const createdAt = inserted.rows[0]?.created_at;
-      if (createdAt === undefined) {
-        throw new Error(
-          `analyses INSERT returned no created_at for ${input.id}`,
-        );
-      }
-      await client.query(
-        `INSERT INTO session_context (token_hash, project_id, analysis_id, scope_family_ids, clinvar_mask)
-         VALUES ($1, $2, $3, '{}', '')`,
-        [input.tokenHash, input.projectId, input.id],
-      );
-      return createdAt;
-    });
+    return inTransaction(connections, (client) =>
+      insertAnalysisRows(client, input),
+    );
   }
 
   /** The analysis row by id. Unknown id → a typed not-found (→ 404). A drifted
@@ -183,6 +175,80 @@ export class Sql {
     // by the case it already has. Opening that Analysis still raises: see `getAnalysis`.
     return rows.map(analysisForListing);
   }
+}
+
+/** The create write's two rows, on a connection that is inside a transaction. Returns the
+ *  `analyses` row's `created_at`. */
+async function insertAnalysisRows(
+  client: PoolClient,
+  input: InsertAnalysisInput,
+): Promise<Date> {
+  const analysis = await client.query<{ created_at: Date }>(
+    `INSERT INTO analyses (id, session_id, project_id, inputs, created_by)
+     VALUES ($1, $2, $3, $4, $5)
+     RETURNING created_at`,
+    [
+      input.id,
+      input.sessionId,
+      input.projectId,
+      Buffer.from(toBinary(AnalysisInputsSchema, input.inputs)),
+      input.createdBy,
+    ],
+  );
+  const createdAt = analysis.rows[0]?.created_at;
+  if (createdAt === undefined) {
+    throw new Error(`analyses INSERT returned no created_at for ${input.id}`);
+  }
+  // The statement's columns and its values are both read off the one row, in one order.
+  const row = sessionContextRow(input);
+  const columns = Object.keys(row);
+  const placeholders = columns.map((_, index) => `$${index + 1}`);
+  await client.query(
+    `INSERT INTO session_context (${columns.join(", ")})
+     VALUES (${placeholders.join(", ")})`,
+    Object.values(row),
+  );
+  return createdAt;
+}
+
+/** The `session_context` row the create writes. It states the scope and the mask as well as
+ *  the session's key, so neither is left to a column default. */
+function sessionContextRow(input: InsertAnalysisInput): SessionContextRow {
+  return {
+    token_hash: input.tokenHash,
+    project_id: input.projectId,
+    analysis_id: input.id,
+    scope_family_ids: scopeFamilyIdsColumn(input.session.dataScope),
+    clinvar_mask: clinvarMaskColumn(input.session.clinvarMask),
+  };
+}
+
+/** A data scope as `session_context.scope_family_ids` holds it: its family ids, the empty list for
+ *  the empty scope and never NULL. Raises on a value that states no list, which would otherwise be
+ *  written as the empty scope. */
+function scopeFamilyIdsColumn(scope: SessionDataScope): string[] {
+  if (!Array.isArray(scope?.familyIds)) {
+    throw new Error(`not a data scope: ${JSON.stringify(scope)}`);
+  }
+  return [...scope.familyIds];
+}
+
+/** A ClinVar mask as `session_context.clinvar_mask` holds it: the serialized `ClinVarMask` of the
+ *  auth contract, which is zero bytes for the empty mask and never NULL. Raises on a value that
+ *  states no two lists, which would otherwise be written as the empty mask. The error quotes none
+ *  of the mask. */
+function clinvarMaskColumn(mask: SessionClinVarMask): Buffer {
+  if (
+    !Array.isArray(mask?.smallVariants) ||
+    !Array.isArray(mask?.structuralVariants)
+  ) {
+    throw new Error("not a ClinVar mask");
+  }
+  const stored = create(ClinVarMaskSchema, {
+    smallVariants: mask.smallVariants.map((entry) => ({ ...entry })),
+    structuralVariants: mask.structuralVariants.map((entry) => ({ ...entry })),
+  });
+  return Buffer.from(toBinary(ClinVarMaskSchema, stored));
 }
 
 /** An Analysis whose stored inputs did not decode, shaped so a listing can render it: the oneof is

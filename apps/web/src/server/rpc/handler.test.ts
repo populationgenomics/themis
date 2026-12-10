@@ -1,16 +1,23 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
+import { fromJson, type JsonValue } from "@bufbuild/protobuf";
 import { MethodOptions_IdempotencyLevel } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError } from "@connectrpc/connect";
+import { createValidateInterceptor } from "@connectrpc/validate";
 import { GET as getPack } from "@/app/api/workspaces/[analysisId]/packs/[packId]/route";
 import { POLL_TIP_BUDGET_MS } from "@/lib/workspace-deadlines";
 import type { RefDocSnapshot } from "@/models/sheaf";
-import { Workbench } from "@/models/workbench";
+import {
+  type CreateAnalysisResponse,
+  CreateAnalysisResponseSchema,
+  Workbench,
+} from "@/models/workbench";
 import { FIXTURE_GRANTS } from "@/server/adapters/fixture/access";
 import { FixtureDataPlane } from "@/server/adapters/fixture/data-plane";
 import { DEV_USER_EMAIL } from "@/server/adapters/fixture/identity";
 import { DOC_XML, XML_QUOTE } from "@/server/adapters/fixture/literature";
 import { FixtureWorkspace } from "@/server/adapters/fixture/workspace";
+import { creatingDataPlane } from "@/server/adapters/live/data-plane.test-support";
 import type { Gate } from "@/server/admission";
 import { AuthorizedBackend } from "@/server/authorized-backend";
 import {
@@ -20,6 +27,13 @@ import {
   WorkspacePublishError,
 } from "@/server/errors";
 import { GrantedMembership } from "@/server/membership";
+import type {
+  AnalysisDataPlane,
+  CreateAnalysisInput,
+  CreatedAnalysis,
+  SessionAttributes,
+  WorkspaceRepository,
+} from "@/server/ports";
 import { setUserContext } from "./context";
 import type { FetchRouter } from "./fetch-router";
 import { createFetchRouter } from "./fetch-router";
@@ -116,6 +130,60 @@ async function analysisIds(projectId: string): Promise<string[]> {
   return analyses.map((analysis) => analysis.id);
 }
 
+/** A create's reply as a caller's generated client reads it. Parsing refuses a reply that sets two
+ *  members of one oneof, so each `case` read off the result is the one member the reply states. */
+async function createReply(
+  message: unknown,
+  router: FetchRouter = serveRpc,
+): Promise<CreateAnalysisResponse> {
+  const { status, body } = await send(router, "CreateAnalysis", message);
+  expect(status).toBe(200);
+  return fromJson(CreateAnalysisResponseSchema, body as JsonValue);
+}
+
+/** A data scope as the JSON of a create request states it. */
+function scopeOf(familyIds: string[]) {
+  return { familyIds };
+}
+
+/** The families of the data scope a create reply states; a reply that states no scope fails the
+ *  test. */
+function repliedFamilyIds(reply: CreateAnalysisResponse): string[] {
+  if (reply.dataScope === undefined) {
+    throw new Error("the reply states no data scope");
+  }
+  return reply.dataScope.familyIds;
+}
+
+/** Entries of a ClinVar mask as the JSON of a create request states them, at invented positions. */
+const SMALL_ENTRY = { chromosome: "chr2", start: 5200, end: 5200 };
+const SECOND_SMALL_ENTRY = { chromosome: "chr2", start: 5310, end: 5312 };
+const STRUCTURAL_ENTRY = { chromosome: "chr2", start: 90000, end: 94999 };
+
+const EMPTY_MASK = { smallVariants: [], structuralVariants: [] };
+const EMPTY_MASK_SIZE = { smallVariantEntries: 0, structuralVariantEntries: 0 };
+
+/** The size of the ClinVar mask a create reply states; a reply that states none fails the test. */
+function repliedMaskSize(reply: CreateAnalysisResponse): {
+  smallVariantEntries: number;
+  structuralVariantEntries: number;
+} {
+  if (reply.clinvarMaskSize === undefined) {
+    throw new Error("the reply states no ClinVar mask size");
+  }
+  return {
+    smallVariantEntries: reply.clinvarMaskSize.smallVariantEntries,
+    structuralVariantEntries: reply.clinvarMaskSize.structuralVariantEntries,
+  };
+}
+
+/** A fixture data plane the test holds, to read what a create stored, and a router serving over it. */
+function ownFixture(): { data: FixtureDataPlane; router: FetchRouter } {
+  const workspace = new FixtureWorkspace();
+  const data = new FixtureDataPlane(workspace);
+  return { data, router: servingOver(data, workspace) };
+}
+
 /** The Connect `GET` form: the message rides in the query. */
 function get(method: string, message: unknown): Promise<Response> {
   const path = `${SERVICE}/${method}`;
@@ -159,12 +227,15 @@ class UnreadableWorkspace extends FixtureWorkspace {
   }
 }
 
-/** A router serving the Workbench over the fixture backend, but with a workspace repository whose
- *  ref document never reads: the Poll's failure paths the fixture backend cannot produce. */
-function pollingPast(failure: Error): FetchRouter {
+/** A router serving the Workbench to the fixture's dev user over a data plane and a workspace
+ *  repository the test holds, behind the boundary's validation and error mapping. */
+function servingOver(
+  dataPlane: AnalysisDataPlane,
+  workspace: WorkspaceRepository,
+): FetchRouter {
   const backend = new AuthorizedBackend(
-    new FixtureDataPlane(new FixtureWorkspace()),
-    new UnreadableWorkspace(failure),
+    dataPlane,
+    workspace,
     null,
     new GrantedMembership(FIXTURE_GRANTS),
     DEV_USER_EMAIL,
@@ -174,6 +245,7 @@ function pollingPast(failure: Error): FetchRouter {
     grpc: false,
     grpcWeb: false,
     interceptors: [
+      createValidateInterceptor(),
       errors(),
       (next) => async (req) => {
         setUserContext(req.contextValues, {
@@ -185,6 +257,31 @@ function pollingPast(failure: Error): FetchRouter {
     ],
     routes: (router) => router.service(Workbench, workbenchService),
   });
+}
+
+/** A router serving the Workbench over the fixture backend, but with a workspace repository whose
+ *  ref document never reads: the Poll's failure paths the fixture backend cannot produce. */
+function pollingPast(failure: Error): FetchRouter {
+  return servingOver(
+    new FixtureDataPlane(new FixtureWorkspace()),
+    new UnreadableWorkspace(failure),
+  );
+}
+
+/** A fixture data plane whose every create stores the attributes in `stored` with the session,
+ *  whatever it was given for them. */
+class StoringSession extends FixtureDataPlane {
+  constructor(private readonly stored: Partial<SessionAttributes>) {
+    super(new FixtureWorkspace());
+  }
+  override async createAnalysis(
+    input: CreateAnalysisInput,
+  ): Promise<CreatedAnalysis> {
+    return super.createAnalysis({
+      ...input,
+      session: { ...input.session, ...this.stored },
+    });
+  }
 }
 
 describe("the served surface", () => {
@@ -621,44 +718,339 @@ describe("the request boundary", () => {
   });
 
   test.each([
-    ["states a data scope", { dataScope: { familyIds: ["f-1"] } }],
-    ["states the empty data scope", { dataScope: {} }],
     [
-      "states a ClinVar mask with a small-variant entry",
-      {
-        clinvarMask: {
-          smallVariants: [{ chromosome: "chr2", start: 5200, end: 5200 }],
-        },
-      },
+      "a small-variant entry",
+      { smallVariants: [SMALL_ENTRY] },
+      { smallVariants: [SMALL_ENTRY], structuralVariants: [] },
+      { smallVariantEntries: 1, structuralVariantEntries: 0 },
     ],
     [
-      "states a ClinVar mask with a structural-variant entry",
+      "a structural-variant entry",
+      { structuralVariants: [STRUCTURAL_ENTRY] },
+      { smallVariants: [], structuralVariants: [STRUCTURAL_ENTRY] },
+      { smallVariantEntries: 0, structuralVariantEntries: 1 },
+    ],
+    [
+      "entries in both lists, in the order stated",
       {
-        clinvarMask: {
-          structuralVariants: [
-            { chromosome: "chr2", start: 90000, end: 94999 },
-          ],
-        },
+        smallVariants: [SECOND_SMALL_ENTRY, SMALL_ENTRY],
+        structuralVariants: [STRUCTURAL_ENTRY],
       },
+      {
+        smallVariants: [SECOND_SMALL_ENTRY, SMALL_ENTRY],
+        structuralVariants: [STRUCTURAL_ENTRY],
+      },
+      { smallVariantEntries: 2, structuralVariantEntries: 1 },
+    ],
+    [
+      "one entry stated twice",
+      { smallVariants: [SMALL_ENTRY, SMALL_ENTRY] },
+      { smallVariants: [SMALL_ENTRY, SMALL_ENTRY], structuralVariants: [] },
+      { smallVariantEntries: 2, structuralVariantEntries: 0 },
     ],
   ])(
-    "a create that %s is refused and creates no Analysis",
-    async (_what, attribute) => {
-      // Accepting the request and dropping the attribute would run the Analysis without the
-      // scope or the mask it stated.
-      const before = await analysisIds("fixture-cohort");
-      const { status, body } = await call("CreateAnalysis", {
-        projectId: "fixture-cohort",
-        inputs: { freeForm: { prompt: "Summarise the cohort." } },
-        ...attribute,
-      });
-      expect(status).toBe(400);
-      expect(body?.code).toBe("invalid_argument");
-      // No rule is violated, so it is the method that refused the request.
-      expect(violatedRules(body)).toEqual([]);
-      expect(await analysisIds("fixture-cohort")).toEqual(before);
+    "a create that states a ClinVar mask with %s is stored with the mask as stated, and the reply states its size",
+    async (_what, clinvarMask, stored, size) => {
+      const { data, router } = ownFixture();
+      const reply = await createReply(
+        {
+          projectId: "fixture-cohort",
+          inputs: { freeForm: { prompt: "Summarise the cohort." } },
+          clinvarMask,
+        },
+        router,
+      );
+      expect(data.sessionOf(reply.id).clinvarMask).toEqual(stored);
+      expect(repliedMaskSize(reply)).toEqual(size);
     },
   );
+
+  test("a create that states a ClinVar mask and a data scope is stored with both", async () => {
+    const { data, router } = ownFixture();
+    const reply = await createReply(
+      {
+        projectId: "fixture-cohort",
+        inputs: { freeForm: { prompt: "Summarise the cohort." } },
+        clinvarMask: { smallVariants: [SMALL_ENTRY] },
+        dataScope: scopeOf(["f-1"]),
+      },
+      router,
+    );
+    expect(data.sessionOf(reply.id)).toEqual({
+      dataScope: { familyIds: ["f-1"] },
+      clinvarMask: { smallVariants: [SMALL_ENTRY], structuralVariants: [] },
+    });
+  });
+
+  test("the create reply states none of the mask's entries", async () => {
+    // The reply goes to whoever created the Analysis, and its size is all a tool compares.
+    const { body } = await call("CreateAnalysis", {
+      projectId: "fixture-cohort",
+      inputs: { freeForm: { prompt: "Summarise the cohort." } },
+      clinvarMask: {
+        smallVariants: [SMALL_ENTRY],
+        structuralVariants: [STRUCTURAL_ENTRY],
+      },
+    });
+    expect(Object.keys(body ?? {}).sort()).toEqual([
+      "clinvarMaskSize",
+      "dataScope",
+      "id",
+    ]);
+    expect(body?.clinvarMaskSize).toEqual({
+      smallVariantEntries: 1,
+      structuralVariantEntries: 1,
+    });
+  });
+
+  test("a ClinVar mask as large as the rules admit passes the served boundary", async () => {
+    const entries = Array.from({ length: 256 }, (_, index) => ({
+      chromosome: "chr2",
+      start: index + 1,
+      end: index + 1,
+    }));
+    const { data, router } = ownFixture();
+    const reply = await createReply(
+      {
+        projectId: "fixture-cohort",
+        inputs: { freeForm: { prompt: "Summarise the cohort." } },
+        clinvarMask: { smallVariants: entries, structuralVariants: entries },
+      },
+      router,
+    );
+    expect(data.sessionOf(reply.id).clinvarMask).toEqual({
+      smallVariants: entries,
+      structuralVariants: entries,
+    });
+    expect(repliedMaskSize(reply)).toEqual({
+      smallVariantEntries: 256,
+      structuralVariantEntries: 256,
+    });
+  });
+
+  test.each([
+    [
+      "a variant classification",
+      {
+        variantClassification: {
+          transcript: "NM_001382309.1",
+          hgvsC: "c.332del",
+          clinicalContext: "de novo, developmental delay",
+        },
+      },
+    ],
+    ["a free-form Analysis", { freeForm: { prompt: "Summarise the cohort." } }],
+  ])(
+    "%s whose create states neither a data scope nor a ClinVar mask is stored with the empty scope and the empty mask, and the reply states both",
+    async (_what, inputs) => {
+      const { data, router } = ownFixture();
+      const reply = await createReply(
+        { projectId: "fixture-cohort", inputs },
+        router,
+      );
+      expect(data.sessionOf(reply.id)).toEqual({
+        dataScope: { familyIds: [] },
+        clinvarMask: EMPTY_MASK,
+      });
+      // Stated, and empty: a reply that left its scope or its mask's size unset would fail here.
+      expect(repliedFamilyIds(reply)).toEqual([]);
+      expect(repliedMaskSize(reply)).toEqual(EMPTY_MASK_SIZE);
+    },
+  );
+
+  test("a create that states a ClinVar mask with no entry is stored with the empty mask, and the reply states its size", async () => {
+    const { data, router } = ownFixture();
+    const reply = await createReply(
+      {
+        projectId: "fixture-cohort",
+        inputs: { freeForm: { prompt: "Summarise the cohort." } },
+        clinvarMask: {},
+      },
+      router,
+    );
+    expect(data.sessionOf(reply.id).clinvarMask).toEqual(EMPTY_MASK);
+    expect(repliedMaskSize(reply)).toEqual(EMPTY_MASK_SIZE);
+  });
+
+  test("the reply states the size of the mask the create stored, where that is not the mask the request stated", async () => {
+    // A tool compares the reply with its request, so the reply has to come from the store.
+    const data = new StoringSession({
+      clinvarMask: {
+        smallVariants: [
+          SMALL_ENTRY,
+          { ...SMALL_ENTRY, start: 5310, end: 5312 },
+        ],
+        structuralVariants: [STRUCTURAL_ENTRY],
+      },
+    });
+    const reply = await createReply(
+      {
+        projectId: "fixture-cohort",
+        inputs: { freeForm: { prompt: "Summarise the cohort." } },
+      },
+      servingOver(data, new FixtureWorkspace()),
+    );
+    expect(repliedMaskSize(reply)).toEqual({
+      smallVariantEntries: 2,
+      structuralVariantEntries: 1,
+    });
+  });
+
+  test.each<[string, string[]]>([
+    ["no family", []],
+    ["one family", ["f-1"]],
+    ["several families, in the order stated", ["f-2", "f-10", "f-1"]],
+  ])(
+    "a create that states a data scope of %s is stored with those families, and the reply states them",
+    async (_what, familyIds) => {
+      const { data, router } = ownFixture();
+      const reply = await createReply(
+        {
+          projectId: "fixture-cohort",
+          inputs: { freeForm: { prompt: "Summarise the cohort." } },
+          dataScope: scopeOf(familyIds),
+        },
+        router,
+      );
+      expect(data.sessionOf(reply.id)).toEqual({
+        dataScope: { familyIds },
+        clinvarMask: EMPTY_MASK,
+      });
+      expect(repliedFamilyIds(reply)).toEqual(familyIds);
+      expect(repliedMaskSize(reply)).toEqual(EMPTY_MASK_SIZE);
+    },
+  );
+
+  test("the reply states the scope the create stored, where that is not the scope the request stated", async () => {
+    // A harness compares the reply with its request, so the reply has to come from the store.
+    const data = new StoringSession({ dataScope: { familyIds: ["f-9"] } });
+    const reply = await createReply(
+      {
+        projectId: "fixture-cohort",
+        inputs: { freeForm: { prompt: "Summarise the cohort." } },
+        dataScope: scopeOf(["f-1"]),
+      },
+      servingOver(data, new FixtureWorkspace()),
+    );
+    expect(repliedFamilyIds(reply)).toEqual(["f-9"]);
+  });
+
+  test("a data scope as large as the rules admit passes the served boundary", async () => {
+    const familyIds = Array.from({ length: 256 }, (_, index) =>
+      `${index}`.padStart(64, "f"),
+    );
+    const reply = await createReply({
+      projectId: "fixture-cohort",
+      inputs: { freeForm: { prompt: "Summarise the cohort." } },
+      dataScope: scopeOf(familyIds),
+    });
+    expect(repliedFamilyIds(reply)).toEqual(familyIds);
+    expect(await analysisIds("fixture-cohort")).toContain(reply.id);
+  });
+
+  test.each([
+    ["an id with a NUL byte", ["f\u00007"], "string.pattern"],
+    ["an id with a space", ["f 7"], "string.pattern"],
+    ["an id with a slash", ["f/7"], "string.pattern"],
+    ["an id with a non-ASCII letter", ["fä7"], "string.pattern"],
+    ["an id of 65 characters", ["f".repeat(65)], "string.pattern"],
+    ["an id listed twice", ["f-1", "f-1"], "repeated.unique"],
+  ])(
+    "a data scope with %s is refused by its rule before a session is started or a row written",
+    async (_what, familyIds, rule) => {
+      const { plane, sessions, rows } = creatingDataPlane();
+      const { status, body } = await send(
+        servingOver(plane, new FixtureWorkspace()),
+        "CreateAnalysis",
+        {
+          projectId: "fixture-cohort",
+          inputs: { freeForm: { prompt: "Summarise the cohort." } },
+          dataScope: scopeOf(familyIds),
+        },
+      );
+      expect(status).toBe(400);
+      expect(body?.code).toBe("invalid_argument");
+      expect(violatedRules(body)).toEqual([rule]);
+      expect(sessions).toEqual([]);
+      expect(rows).toEqual([]);
+    },
+  );
+
+  test("a create that passes the boundary starts one session and writes its scope in one row", async () => {
+    // What the refusals above are measured against.
+    const { plane, sessions, rows } = creatingDataPlane();
+    const reply = await createReply(
+      {
+        projectId: "fixture-cohort",
+        inputs: { freeForm: { prompt: "Summarise the cohort." } },
+        dataScope: scopeOf(["f-7"]),
+      },
+      servingOver(plane, new FixtureWorkspace()),
+    );
+    expect(sessions).toEqual(["Summarise the cohort."]);
+    expect(rows.map((row) => [row.id, row.session.dataScope])).toEqual([
+      [reply.id, { familyIds: ["f-7"] }],
+    ]);
+  });
+
+  test("a free-form create that states no data scope writes the empty scope in its session's row", async () => {
+    const { plane, rows } = creatingDataPlane();
+    const reply = await createReply(
+      {
+        projectId: "fixture-cohort",
+        inputs: { freeForm: { prompt: "Summarise the cohort." } },
+      },
+      servingOver(plane, new FixtureWorkspace()),
+    );
+    expect(rows.map((row) => [row.id, row.session.dataScope])).toEqual([
+      [reply.id, { familyIds: [] }],
+    ]);
+  });
+
+  test("a create that states a ClinVar mask writes the mask in its session's row", async () => {
+    const { plane, rows } = creatingDataPlane();
+    const reply = await createReply(
+      {
+        projectId: "fixture-cohort",
+        inputs: { freeForm: { prompt: "Summarise the cohort." } },
+        clinvarMask: {
+          smallVariants: [SMALL_ENTRY],
+          structuralVariants: [STRUCTURAL_ENTRY],
+        },
+      },
+      servingOver(plane, new FixtureWorkspace()),
+    );
+    expect(rows.map((row) => [row.id, row.session.clinvarMask])).toEqual([
+      [
+        reply.id,
+        {
+          smallVariants: [SMALL_ENTRY],
+          structuralVariants: [STRUCTURAL_ENTRY],
+        },
+      ],
+    ]);
+  });
+
+  test("a create whose ClinVar mask breaks a rule is refused before a session is started or a row written", async () => {
+    const { plane, sessions, rows } = creatingDataPlane();
+    const { status, body } = await send(
+      servingOver(plane, new FixtureWorkspace()),
+      "CreateAnalysis",
+      {
+        projectId: "fixture-cohort",
+        inputs: { freeForm: { prompt: "Summarise the cohort." } },
+        clinvarMask: {
+          smallVariants: [SMALL_ENTRY, { ...SMALL_ENTRY, start: 5201 }],
+        },
+      },
+    );
+    expect(status).toBe(400);
+    expect(violatedRules(body)).toEqual([
+      "clinvar_mask.interval.start_not_after_end",
+    ]);
+    expect(sessions).toEqual([]);
+    expect(rows).toEqual([]);
+  });
 
   test.each<[string, object]>([
     ["names a model", { modelId: "model-a" }],
@@ -668,16 +1060,20 @@ describe("the request boundary", () => {
       { modelId: "model-a", effort: "EFFORT_LOW" },
     ],
   ])(
-    "a create that %s is refused and creates no Analysis",
+    "a create that %s is refused before a session is started or a row written",
     async (_what, choice) => {
       // Accepting the request and dropping the field would run the Analysis on the default model
       // or level, and the caller stated another.
-      const before = await analysisIds("fixture-cohort");
-      const { status, body } = await call("CreateAnalysis", {
-        projectId: "fixture-cohort",
-        inputs: { freeForm: { prompt: "Summarise the cohort." } },
-        ...choice,
-      });
+      const { plane, sessions, rows } = creatingDataPlane();
+      const { status, body } = await send(
+        servingOver(plane, new FixtureWorkspace()),
+        "CreateAnalysis",
+        {
+          projectId: "fixture-cohort",
+          inputs: { freeForm: { prompt: "Summarise the cohort." } },
+          ...choice,
+        },
+      );
       expect(status).toBe(400);
       expect(body?.code).toBe("invalid_argument");
       // No rule is violated, so it is the method that refused the request.
@@ -685,7 +1081,8 @@ describe("the request boundary", () => {
       expect(body?.message).toContain(
         "cannot apply a choice of model or effort",
       );
-      expect(await analysisIds("fixture-cohort")).toEqual(before);
+      expect(sessions).toEqual([]);
+      expect(rows).toEqual([]);
     },
   );
 
@@ -733,19 +1130,6 @@ describe("the request boundary", () => {
       expect(violatedRules(body)).toEqual([rule]);
     },
   );
-
-  test.each([
-    ["states no ClinVar mask", {}],
-    ["states the empty ClinVar mask", { clinvarMask: {} }],
-  ])("a create that %s creates an Analysis", async (_what, attribute) => {
-    const { status, body } = await call("CreateAnalysis", {
-      projectId: "fixture-cohort",
-      inputs: { freeForm: { prompt: "Summarise the cohort." } },
-      ...attribute,
-    });
-    expect(status).toBe(200);
-    expect(await analysisIds("fixture-cohort")).toContain(body?.id as string);
-  });
 
   test.each(
     (["smallVariants", "structuralVariants"] as const).flatMap((list) =>
@@ -843,7 +1227,7 @@ describe("the request boundary", () => {
       const { status, body } = await call("CreateAnalysis", {
         projectId: "fixture-cohort",
         inputs: { freeForm: { prompt: "Summarise the cohort." } },
-        dataScope: { familyIds },
+        dataScope: scopeOf(familyIds),
       });
       expect(status).toBe(400);
       expect(violatedRules(body)).toEqual([rule]);

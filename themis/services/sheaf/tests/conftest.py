@@ -77,10 +77,14 @@ Moves = Mapping[str, tuple[str | None, str | None]]
 
 
 def resolver() -> session_mod.SessionResolver:
-    project = json_format.MessageToDict(fixture_session.project_grant())
+    plain = {
+        'project': json_format.MessageToDict(fixture_session.project_grant()),
+        'data_scope': {},
+        'clinvar_mask': {},
+    }
     seeds = {
-        fixture_session.GOOD_TOKEN: {'analysis_id': fixture_session.ANALYSIS_ID, 'project': project},
-        OTHER_TOKEN: {'analysis_id': OTHER_ANALYSIS_ID, 'project': project},
+        fixture_session.GOOD_TOKEN: {'analysis_id': fixture_session.ANALYSIS_ID, **plain},
+        OTHER_TOKEN: {'analysis_id': OTHER_ANALYSIS_ID, **plain},
     }
     return session_mod.fixture_session_resolver_from_json(json.dumps(seeds), var_name='test')
 

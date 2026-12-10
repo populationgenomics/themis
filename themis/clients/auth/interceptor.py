@@ -19,9 +19,10 @@ callee cannot honour — one that does not decode, one naming nothing, one namin
 no token, or a self claim (or no claim) from an account that has no self-acting member — is
 ``INTERNAL``, a caller-side fault. A session token that does not resolve is a denial whatever the claim:
 the call would be attributed wrongly or not at all, so a handler that finds no session on its context
-knows the claim named none. The auth service answering UNAVAILABLE ends the call UNAVAILABLE; any other
-session-resolver failure that is not "the token does not resolve" propagates, for any call presenting a
-token.
+knows the claim named none. A resolve that ends UNAVAILABLE ends the call UNAVAILABLE, and the auth
+service's own INTERNAL, which it marks as its answer to a session record it cannot state, ends the call
+INTERNAL. Any other session-resolver failure that is not "the token does not resolve" propagates, an
+INTERNAL without that mark included, for any call presenting a token.
 
 The gate is also the one place a call's status is sent. A handler behind it raises :class:`StatusError`
 — a gRPC status carried as an exception — and the gate aborts the context with it, so a servicer never
@@ -259,10 +260,10 @@ async def _resolve_session(token: str, resolver: session_mod.SessionResolver) ->
     except session_mod.UnresolvedSessionError as e:
         raise StatusError(grpc.StatusCode.PERMISSION_DENIED, 'the session the claim names does not resolve') from e
     except grpc.aio.AioRpcError as e:
-        # The auth service down, or refusing everyone on a stale ACL: retryable, and said so.
-        if e.code() is grpc.StatusCode.UNAVAILABLE:
-            raise StatusError(grpc.StatusCode.UNAVAILABLE, f'the auth service is unavailable: {e.details()}') from e
-        raise
+        status = session_mod.failed_resolve_status(e)
+        if status is None:
+            raise
+        raise StatusError(*status) from e
 
 
 async def _admit(

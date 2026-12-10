@@ -1,13 +1,14 @@
 """The mark a servicer puts on a failure whose details it wrote for its caller, and the check that reads it.
 
-A forwarder cannot tell a servicer's own details from the text grpc synthesises for a failed channel under the same
-code: an UNAVAILABLE saying that an upstream of the servicer is down reads, on the wire, like one naming the address
-the forwarder itself failed to reach. So the servicer marks every failure it ends with details of its own, and the
-sandbox hatch passes a failure's details to the guest only where it carries the mark. A channel-level failure carries
-no trailer from any servicer, so the mark's absence is what keeps the synthesised kind unread, whatever its code.
+A caller cannot tell a servicer's own status from one grpc or a proxy made for a failed channel under the same code:
+an UNAVAILABLE saying that an upstream of the servicer is down reads, on the wire, like one naming the address the
+caller itself failed to reach. So a servicer marks a failure it ends with details of its own, and a reader that has to
+tell a service's own answer from the transport's checks for the mark, before it passes the details on or reads the
+code as the service defines it. A channel-level failure carries no trailer from any servicer, so the mark's absence
+is what keeps the synthesised kind unread, whatever its code.
 
-The mark is a promise about the text, which the hatch then trusts without reading it. Marked details are read by the
-agent inside the sandbox and by a browser, so they must never carry:
+The mark is a promise about the text, which a reader then trusts without reading it. Marked details can reach the
+agent inside the sandbox and a browser, so they must never carry:
 
 - an internal address: a service URL, a Cloud SQL instance name, a queue path, a host or port of ours;
 - a URL with its query, which repeats the request and whatever parameters the service added to it;

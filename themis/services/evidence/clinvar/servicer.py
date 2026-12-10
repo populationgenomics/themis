@@ -1,4 +1,8 @@
-"""The clinvar gRPC servicer: implements the `ClinVar` service from the proto contract."""
+"""The clinvar gRPC servicer: implements the `ClinVar` service from the proto contract.
+
+Both rpcs apply the call's ClinVar mask (`clinvar_mask`): the servicer reads it and hands it to the
+backend, which hides the records it covers.
+"""
 
 from __future__ import annotations
 
@@ -7,7 +11,7 @@ from typing import override
 import grpc
 
 from themis.rpc import clinvar_pb2, clinvar_pb2_grpc
-from themis.services.evidence import errors, requests, serving
+from themis.services.evidence import clinvar_mask, errors, requests, serving
 from themis.services.evidence.clinvar import backend as clinvar_backend
 from themis.svcv4 import frequency
 
@@ -50,6 +54,7 @@ class Servicer(clinvar_pb2_grpc.ClinVarServicer, serving.EvidenceServicer):
         the zero-padded accession efetch resolves. An absent gene would drop the gene clause from
         the pool term, which then answers with ClinVar's whole P/LP set.
         """
+        mask = clinvar_mask.of_call()
         gene = requests.require_gene('DescribeVariant', request.gene, purpose='for the gene pool')
         if request.vcv:
             requests.require_vcv_accession('DescribeVariant', request.vcv)
@@ -67,7 +72,7 @@ class Servicer(clinvar_pb2_grpc.ClinVarServicer, serving.EvidenceServicer):
         accepted = clinvar_pb2.DescribeVariantRequest()
         accepted.CopyFrom(request)
         accepted.gene = gene
-        return await self._backend.describe_variant(accepted)
+        return await self._backend.describe_variant(accepted, mask)
 
     async def _search_coding_span(
         self, request: clinvar_pb2.SearchCodingSpanRequest
@@ -78,6 +83,7 @@ class Servicer(clinvar_pb2_grpc.ClinVarServicer, serving.EvidenceServicer):
         and an accession cannot disagree here the way `Transcript.AssessExonRelevance` has to guard
         against.
         """
+        mask = clinvar_mask.of_call()
         requests.require_transcript('SearchCodingSpan', request.transcript)
         requests.require_cds_range('SearchCodingSpan', request.cds_start, request.cds_end)
         if not 1 <= request.max_records <= _MAX_SPAN_RECORDS:
@@ -86,4 +92,4 @@ class Servicer(clinvar_pb2_grpc.ClinVarServicer, serving.EvidenceServicer):
                 f'{request.max_records}. A codon or an exon holds tens of records, so the bound is a guard: '
                 'a span that reaches it is wider than the rule being answered.'
             )
-        return await self._backend.search_coding_span(request)
+        return await self._backend.search_coding_span(request, mask)

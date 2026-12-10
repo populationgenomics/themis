@@ -65,7 +65,7 @@ def _seed_entrypoint_env(monkeypatch: pytest.MonkeyPatch, *, project: str = auth
     monkeypatch.setenv('THEMIS_AUTHORIZER_BACKEND', 'fixture')
     monkeypatch.setenv(
         'THEMIS_EVIDENCE_FIXTURE_CONTEXTS',
-        json.dumps({'good': {'analysis_id': 'ana', 'project': {'id': 'proj'}}}),
+        json.dumps({'good': {'analysis_id': 'ana', 'project': {'id': 'proj'}, 'data_scope': {}, 'clinvar_mask': {}}}),
     )
     monkeypatch.setenv(
         'THEMIS_EVIDENCE_FIXTURE_CALLERS',

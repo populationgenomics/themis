@@ -32,8 +32,10 @@ import { GrantedMembership } from "./membership";
 import type {
   AnalysisDataPlane,
   CreateAnalysisInput,
+  CreatedAnalysis,
   DocumentFiles,
   DocumentSeeding,
+  SessionAttributes,
   WorkspaceRepository,
 } from "./ports";
 import { COLLABORATIVE_BRANCH } from "./workspace";
@@ -61,13 +63,16 @@ class FakeDataPlane implements AnalysisDataPlane {
   listScope: readonly string[] = [];
   constructor(private readonly projectByAnalysis: Record<string, string>) {}
 
-  async createAnalysis(input: CreateAnalysisInput): Promise<Analysis> {
+  async createAnalysis(input: CreateAnalysisInput): Promise<CreatedAnalysis> {
     this.creates.push(input);
-    return create(AnalysisSchema, {
-      id: "an_new",
-      projectId: input.projectId,
-      inputs: input.inputs,
-    });
+    return {
+      analysis: create(AnalysisSchema, {
+        id: "an_new",
+        projectId: input.projectId,
+        inputs: input.inputs,
+      }),
+      session: input.session,
+    };
   }
   async listAnalysesIn(projectIds: readonly string[]): Promise<Analysis[]> {
     this.listScope = projectIds;
@@ -338,22 +343,41 @@ describe("AuthorizedBackend listing", () => {
 });
 
 describe("AuthorizedBackend create", () => {
-  test("creates in the named Project and records the user", async () => {
+  const SESSION: SessionAttributes = {
+    dataScope: { familyIds: ["f-1"] },
+    clinvarMask: {
+      smallVariants: [{ chromosome: "chr2", start: 5200, end: 5200 }],
+      structuralVariants: [],
+    },
+  };
+
+  test("creates in the named Project with the session attributes given, and records the user", async () => {
     const { authz, data } = backend();
-    const analysis = await authz.createAnalysis({
+    const created = await authz.createAnalysis({
       inputs: INPUTS,
       projectId: "proj_a",
+      session: SESSION,
     });
-    expect(analysis.projectId).toBe("proj_a");
+    expect(created.analysis.projectId).toBe("proj_a");
+    expect(created.session).toEqual(SESSION);
     expect(data.creates).toEqual([
-      { inputs: INPUTS, projectId: "proj_a", userEmail: USER },
+      {
+        inputs: INPUTS,
+        projectId: "proj_a",
+        userEmail: USER,
+        session: SESSION,
+      },
     ]);
   });
 
   test("creating in a non-member Project is not-found and creates nothing", async () => {
     const { authz, data } = backend();
     await expect(
-      authz.createAnalysis({ inputs: INPUTS, projectId: "proj_b" }),
+      authz.createAnalysis({
+        inputs: INPUTS,
+        projectId: "proj_b",
+        session: SESSION,
+      }),
     ).rejects.toBeInstanceOf(ResourceNotFoundError);
     expect(data.creates).toEqual([]);
   });

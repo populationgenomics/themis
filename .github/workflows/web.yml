@@ -23,8 +23,10 @@ jobs:
         working-directory: apps/web
     permissions:
       contents: read
-    # The pool's statement_timeout test needs a real server (`src/server/pg-timeouts.test.ts`); the
-    # major matches Cloud SQL's (infra/themis_infra/sql.py).
+    # Two suites need a real server: the pool's timeouts (`src/server/pg-timeouts.test.ts`), and the
+    # create write (`src/server/adapters/live/sql.test.ts`), which builds a database from the
+    # committed migrations and so needs a user that may create databases and roles. The major
+    # matches Cloud SQL's (infra/themis_infra/sql.py).
     services:
       postgres:
         image: postgres:16

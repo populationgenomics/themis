@@ -1,7 +1,14 @@
+import type { MessageInitShape } from "@bufbuild/protobuf";
 import type { ServiceImpl } from "@connectrpc/connect";
 import { Representation } from "@/models/literature";
-import { Effort, type Workbench } from "@/models/workbench";
+import {
+  type CreateAnalysisResponseSchema,
+  Effort,
+  type Workbench,
+} from "@/models/workbench";
+import { clinvarMaskFor, type SessionClinVarMask } from "@/server/clinvar-mask";
 import { literaturePort } from "@/server/context";
+import { dataScopeFor, type SessionDataScope } from "@/server/data-scope";
 import { ClientInputError } from "@/server/errors";
 import { requireUserContext } from "./context";
 
@@ -37,20 +44,6 @@ export const workbenchService: Partial<ServiceImpl<typeof Workbench>> = {
     // `inputs` is validated present by the boundary interceptor; the backend renders the agent's
     // kickoff text from it.
     if (!request.inputs) throw new Error("create request carries no inputs");
-    // The backend stores the empty data scope with every session, so an Analysis created with a
-    // stated scope would run without it.
-    if (request.dataScope !== undefined) {
-      throw new ClientInputError("this deployment cannot apply a data scope");
-    }
-    // The backend stores the empty ClinVar mask with every session and no evidence service
-    // applies one, so an Analysis created with a non-empty mask would read every record it lists.
-    const mask = request.clinvarMask;
-    if (
-      mask &&
-      mask.smallVariants.length + mask.structuralVariants.length > 0
-    ) {
-      throw new ClientInputError("this deployment cannot apply a ClinVar mask");
-    }
     // Every session runs on the deployment's default model at the level its agent declares, so an
     // Analysis created with a stated model or level could run on one it did not state.
     if (
@@ -61,11 +54,19 @@ export const workbenchService: Partial<ServiceImpl<typeof Workbench>> = {
         "this deployment cannot apply a choice of model or effort",
       );
     }
-    const analysis = await backend.createAnalysis({
+    const created = await backend.createAnalysis({
       inputs: request.inputs,
       projectId: request.projectId,
+      session: {
+        dataScope: dataScopeFor(request.inputs, request.dataScope),
+        clinvarMask: clinvarMaskFor(request.clinvarMask),
+      },
     });
-    return { id: analysis.id };
+    return {
+      id: created.analysis.id,
+      dataScope: replyDataScope(created.session.dataScope),
+      clinvarMaskSize: replyClinVarMaskSize(created.session.clinvarMask),
+    };
   },
 
   async listAnalyses(request, ctx) {
@@ -140,3 +141,22 @@ export const workbenchService: Partial<ServiceImpl<typeof Workbench>> = {
     );
   },
 };
+
+type CreateReply = MessageInitShape<typeof CreateAnalysisResponseSchema>;
+
+/** A session's data scope as the create reply states it: its families, also where it lists
+ *  none, so the reply's scope is never left unset. */
+function replyDataScope(scope: SessionDataScope): CreateReply["dataScope"] {
+  return { familyIds: [...scope.familyIds] };
+}
+
+/** A session's ClinVar mask as the create reply states it: the number of entries in each list and
+ *  none of the entries, also for the empty mask, so the reply's size is never left unset. */
+function replyClinVarMaskSize(
+  mask: SessionClinVarMask,
+): CreateReply["clinvarMaskSize"] {
+  return {
+    smallVariantEntries: mask.smallVariants.length,
+    structuralVariantEntries: mask.structuralVariants.length,
+  };
+}

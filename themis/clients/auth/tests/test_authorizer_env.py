@@ -18,7 +18,7 @@ _CALLERS_VAR = 'TEST_FIXTURE_CALLERS'
 _FIXTURE_ENV = {
     'THEMIS_AUTHORIZER_BACKEND': 'fixture',
     'THEMIS_GCP_PROJECT': 'x',
-    _CONTEXTS_VAR: '{"tok": {"analysis_id": "a", "project": {"id": "p"}}}',
+    _CONTEXTS_VAR: '{"tok": {"analysis_id": "a", "project": {"id": "p"}, "data_scope": {}, "clinvar_mask": {}}}',
     _CALLERS_VAR: '{"bearer": "themis-web@x.iam.gserviceaccount.com"}',
 }
 

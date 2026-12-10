@@ -19,9 +19,11 @@ import {
 } from "./errors";
 import type {
   AnalysisDataPlane,
+  CreatedAnalysis,
   DocumentFiles,
   DocumentSeeding,
   ProjectMembership,
+  SessionAttributes,
   WorkspaceRepository,
 } from "./ports";
 import { damagedTip, readTip, unavailableTip } from "./workspace";
@@ -49,12 +51,14 @@ export class AuthorizedBackend {
   async createAnalysis(input: {
     inputs: AnalysisInputs;
     projectId: string;
-  }): Promise<Analysis> {
+    session: SessionAttributes;
+  }): Promise<CreatedAnalysis> {
     this.requireMemberOf(input.projectId);
     return this.data.createAnalysis({
       inputs: input.inputs,
       projectId: input.projectId,
       userEmail: this.userEmail,
+      session: input.session,
     });
   }
 

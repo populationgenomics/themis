@@ -36,6 +36,7 @@ ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONPATH=/app
 COPY themis/rpc ./themis/rpc
 COPY themis/clients ./themis/clients
+COPY themis/common/__init__.py themis/common/authored_status.py themis/common/trailer.py ./themis/common/
 COPY themis/services/hello ./themis/services/hello
 # -x skips the venv's site-packages, which uv compiled at install.
 RUN python -m compileall -q -x /site-packages/ /app

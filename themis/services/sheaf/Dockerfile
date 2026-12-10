@@ -35,6 +35,7 @@ ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONPATH=/app
 COPY themis/rpc ./themis/rpc
 COPY themis/clients ./themis/clients
+COPY themis/common/__init__.py themis/common/authored_status.py themis/common/trailer.py ./themis/common/
 # The sheaf library whole: the store, the ref document's stubs under models/, and both backends.
 COPY themis/sheaf ./themis/sheaf
 COPY themis/telemetry ./themis/telemetry

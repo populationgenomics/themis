@@ -188,33 +188,32 @@ def test_an_accession_outside_the_padded_form_is_refused_before_the_fetch(access
         _run(handler, lambda c: clinvar.fetch_variant_archive(accession, http_client=c))
 
 
-@pytest.mark.parametrize(
-    ('status', 'body', 'stated'),
-    [
-        (400, _NO_RECORD_ENVELOPE, 'ID list is empty'),
-        (200, b'<ClinVarResult-Set><set/></ClinVarResult-Set>', 'empty result set'),
-    ],
-    ids=['a-refusal-naming-an-unresolved-id', 'an-empty-result-set'],
-)
-def test_the_two_ways_clinvar_says_it_holds_no_archive_are_one_disagreement(
-    status: int, body: bytes, stated: str
-) -> None:
-    """One fact — ClinVar holds nothing under this accession — spelled two ways by one endpoint.
-
-    Read apart, the refusal is a bad request and the empty set a fault, and the caller's next move
-    differs between them for no reason it can see. Read as an absence, both become the novelty
-    finding off an answer the crosswalk contradicts. So both are the two sources disagreeing, and
-    the message carries the crosswalk's accession and ClinVar's own words for what it holds.
-    """
-    with pytest.raises(errors.InconsistentSourcesError, match=stated) as caught:
+def _no_archive_said(status: int, body: bytes) -> str:
+    """What the lookup of `_VCV` fails with as the two sources disagreeing, efetch answering `status` and `body`."""
+    with pytest.raises(errors.InconsistentSourcesError) as caught:
         _run(
             lambda _r: httpx2.Response(status, content=body),
             lambda c: clinvar.fetch_variant_archive(_VCV, http_client=c),
         )
+    return str(caught.value)
 
-    said = str(caught.value)
-    assert _VCV in said
-    assert 'crosswalk' in said
+
+def test_the_two_ways_clinvar_says_it_holds_no_archive_are_one_disagreement_in_one_text() -> None:
+    """One fact — ClinVar holds nothing under this accession — spelled two ways by one endpoint.
+
+    Read apart, the refusal is a bad request and the empty set a fault, and the caller's next move
+    differs between them for no reason it can see. Read as an absence, both become the novelty
+    finding off an answer the crosswalk contradicts. So both are the two sources disagreeing, in one
+    text that carries the crosswalk's accession and none of efetch's own wording, which efetch is
+    free to change.
+    """
+    refused = _no_archive_said(400, _NO_RECORD_ENVELOPE)
+    empty = _no_archive_said(200, b'<ClinVarResult-Set><set/></ClinVarResult-Set>')
+
+    assert refused == empty
+    assert _VCV in refused
+    assert 'crosswalk' in refused
+    assert 'ID list is empty' not in refused
 
 
 def test_a_refusal_worded_otherwise_is_still_a_refusal() -> None:

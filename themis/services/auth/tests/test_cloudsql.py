@@ -1,14 +1,16 @@
-"""The Cloud SQL backend's connection reuse, against a throwaway Postgres.
+"""The Cloud SQL backend's query and connection reuse, against a throwaway Postgres.
 
 The connector's IAM dial needs a real Cloud SQL instance, so these tests hand ``sql_pool.pooled_engine``
 a plain pg8000 dial to a ``testcontainers`` Postgres instead; everything past the dial — the pool
-settings, the query, the retry — is the production path. Docker-gated.
+settings, the query, the retry — is the production path. The database carries the committed
+migrations, so the query runs against the schema a deploy leaves behind. Docker-gated.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import pathlib
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -24,6 +26,9 @@ from opentelemetry.sdk import trace as sdk_trace
 from opentelemetry.sdk.trace.export import in_memory_span_exporter
 
 from themis.common import sql, sql_pool
+from themis.migrate import cloudsql as migrate_cloudsql
+from themis.migrate import migrate
+from themis.rpc import auth_pb2
 from themis.services.auth import backend as auth_backend
 from themis.services.auth import cloudsql
 from themis.testing import postgres as postgres_db
@@ -33,10 +38,46 @@ _SETTLE_TIMEOUT_S = 10
 _SHORT_TIMEOUT_S = 0.5
 _TRACER = trace.get_tracer(__name__)
 
+_MIGRATIONS_DIR = pathlib.Path(migrate.__file__).resolve().parent / 'migrations'
+# GRANT needs its grantee to exist; in the deploy these are Cloud SQL IAM users.
+_DB_USERS = {
+    'AUTH_DB_USER': 'themis-auth@example.iam',
+    'WEB_DB_USER': 'themis-web@example.iam',
+    'INGEST_DB_USER': 'themis-ingest@example.iam',
+    'EVIDENCE_DB_USER': 'themis-evidence@example.iam',
+}
+
+_ANALYSIS = (
+    'INSERT INTO analyses (id, session_id, project_id, inputs, created_by) VALUES (%s, %s, %s, %s, %s)'
+    ' ON CONFLICT DO NOTHING'
+)
+_SESSION = (
+    'INSERT INTO session_context (token_hash, project_id, analysis_id, scope_family_ids, clinvar_mask)'
+    ' VALUES (%s, %s, %s, %s, %s)'
+)
+
+_NO_MASK = auth_pb2.ClinVarMask()
+_A_MASK = auth_pb2.ClinVarMask(
+    small_variants=[
+        auth_pb2.ClinVarMask.Interval(chromosome='chr2', start=5200, end=5200),
+        auth_pb2.ClinVarMask.Interval(chromosome='chr2', start=5310, end=5312),
+    ],
+    structural_variants=[auth_pb2.ClinVarMask.Interval(chromosome='chr2', start=90000, end=94999)],
+)
+
 
 @pytest.fixture(scope='module')
 def postgres(postgres_image: str) -> Iterator[testcontainers.postgres.PostgresContainer]:
+    """A throwaway Postgres carrying every committed migration."""
     with postgres_db.container(postgres_image) as container:
+        with contextlib.closing(_dial(container, 'auth-pool-test-migrator')) as conn:
+            with contextlib.closing(conn.cursor()) as cursor:
+                for login in _DB_USERS.values():
+                    cursor.execute(f'CREATE ROLE "{login}"')
+            conn.commit()
+            migrate.run(
+                migrate.discover(_MIGRATIONS_DIR), migrate_cloudsql.CloudSqlLedger(conn), substitutions=_DB_USERS
+            )
         yield container
 
 
@@ -72,6 +113,15 @@ class _Admin:
             cursor.execute(operation, args)
             return list(cursor.fetchall()) if cursor.description else []
 
+    def bind(self, token: str, analysis_id: str, family_ids: object, clinvar_mask: object = b'') -> None:
+        """Store a session binding ``token`` to ``analysis_id``, with the scope and mask as the columns take them.
+
+        The mask is the empty one, zero bytes, unless the test states another.
+        """
+        project_id = f'proj-of-{analysis_id}'
+        self.execute(_ANALYSIS, (analysis_id, f'sesn-{analysis_id}', project_id, b'', 'someone@example.org'))
+        self.execute(_SESSION, (auth_backend.hash_token(token), project_id, analysis_id, family_ids, clinvar_mask))
+
     def pooled(self) -> list[tuple[object, ...]]:
         """(pid, state) of each connection the pool has open, as the server sees it."""
         return self.execute('SELECT pid, state FROM pg_stat_activity WHERE application_name = %s', (_POOLED_APP,))
@@ -92,16 +142,28 @@ def admin(postgres: testcontainers.postgres.PostgresContainer) -> Iterator[_Admi
         db = _Admin(conn)
         # A lock the pool leaves held fails the arranging DDL instead of hanging it.
         db.execute(f"SET lock_timeout = '{_SETTLE_TIMEOUT_S}s'")
-        db.execute('DROP TABLE IF EXISTS session_context')
-        db.execute(
-            'CREATE TABLE session_context '
-            '(token_hash text PRIMARY KEY, project_id text NOT NULL, analysis_id text NOT NULL)'
-        )
-        db.execute(
-            'INSERT INTO session_context VALUES (%s, %s, %s)', (auth_backend.hash_token('tok-1'), 'proj-1', 'ana-1')
-        )
+        db.execute('DELETE FROM session_context')
+        db.execute('DELETE FROM analyses')
+        db.bind('tok-1', 'ana-1', [])
         yield db
         db.terminate_pooled()
+
+
+@pytest.fixture
+def unchecked(admin: _Admin) -> Iterator[_Admin]:
+    """``session_context`` swapped for a copy of its columns alone, for what the committed table refuses.
+
+    The copy has the committed columns and none of the checks, so a test can store a scope the
+    migration's CHECK refuses, or alter the table, and leave the committed one as it was.
+    """
+    admin.execute('ALTER TABLE session_context RENAME TO session_context_committed')
+    admin.execute('CREATE TABLE session_context (LIKE session_context_committed)')
+    admin.execute('INSERT INTO session_context SELECT * FROM session_context_committed')
+    try:
+        yield admin
+    finally:
+        admin.execute('DROP TABLE session_context')
+        admin.execute('ALTER TABLE session_context_committed RENAME TO session_context')
 
 
 class _CountingDial:
@@ -161,6 +223,9 @@ def backend(make_backend: _MakeBackend) -> cloudsql.SessionStore:
     return make_backend()
 
 
+_PROJECT = 'proj-of-ana-1'
+
+
 async def _resolve_project(backend: cloudsql.SessionStore) -> str:
     return (await backend.resolve('tok-1')).project_id
 
@@ -169,7 +234,7 @@ def test_resolves_reuse_a_connection(backend: cloudsql.SessionStore, dial: _Coun
     async def run() -> list[str]:
         return [await _resolve_project(backend) for _ in range(5)]
 
-    assert asyncio.run(run()) == ['proj-1'] * 5
+    assert asyncio.run(run()) == [_PROJECT] * 5
     assert dial.opened == 1
 
 
@@ -179,7 +244,7 @@ def test_concurrent_resolves_open_at_most_the_pool_size(backend: cloudsql.Sessio
     async def run() -> list[str]:
         return await asyncio.gather(*(_resolve_project(backend) for _ in range(resolves)))
 
-    assert asyncio.run(run()) == ['proj-1'] * resolves
+    assert asyncio.run(run()) == [_PROJECT] * resolves
     assert 1 <= dial.opened <= cloudsql.POOL_SIZE
 
 
@@ -192,9 +257,174 @@ def test_a_dropped_connection_is_replaced(
         # The resolve after the drop succeeds, and the replacement is pooled in turn.
         return [first, await _resolve_project(backend), await _resolve_project(backend)]
 
-    assert asyncio.run(run()) == ['proj-1'] * 3
+    assert asyncio.run(run()) == [_PROJECT] * 3
     assert dial.opened == 2
     assert 'retrying' not in caplog.text, 'the checkout ping replaced it before the query ran'
+
+
+@pytest.mark.parametrize(
+    ('family_ids', 'clinvar_mask'),
+    [
+        ((), _NO_MASK),
+        (('f-1',), _NO_MASK),
+        ((), _A_MASK),
+        (('f-2', 'f-1'), _A_MASK),
+    ],
+)
+def test_a_session_resolves_with_the_data_scope_and_the_clinvar_mask_its_row_stores(
+    backend: cloudsql.SessionStore,
+    admin: _Admin,
+    family_ids: tuple[str, ...],
+    clinvar_mask: auth_pb2.ClinVarMask,
+) -> None:
+    admin.bind('tok-2', 'ana-2', list(family_ids), clinvar_mask.SerializeToString())
+
+    assert asyncio.run(backend.resolve('tok-2')) == auth_backend.StoredSession(
+        analysis_id='ana-2', project_id='proj-of-ana-2', scope_family_ids=family_ids, clinvar_mask=clinvar_mask
+    )
+
+
+# An array literal with explicit bounds: the migration's CHECK accepts it, and its content is two families.
+_ODD_BOUNDS = '[2:3]={fam-8,fam-9}'
+
+
+def test_a_family_scope_stored_with_unusual_array_bounds_resolves_to_its_families(
+    backend: cloudsql.SessionStore, admin: _Admin
+) -> None:
+    admin.bind('tok-2', 'ana-2', _ODD_BOUNDS)
+    assert admin.execute(
+        'SELECT array_lower(scope_family_ids, 1) FROM session_context WHERE analysis_id = %s', ('ana-2',)
+    ) == [[2]]
+
+    assert asyncio.run(backend.resolve('tok-2')).scope_family_ids == ('fam-8', 'fam-9')
+
+
+def test_a_resolve_after_one_of_unusual_array_bounds_is_unaffected_on_the_same_connection(
+    backend: cloudsql.SessionStore, admin: _Admin, dial: _CountingDial
+) -> None:
+    admin.bind('tok-2', 'ana-2', _ODD_BOUNDS)
+
+    async def run() -> list[auth_backend.StoredSession]:
+        return [await backend.resolve(token) for token in ('tok-2', 'tok-1', 'tok-2', 'tok-1')]
+
+    odd, plain, odd_again, plain_again = asyncio.run(run())
+    assert odd == odd_again
+    assert plain == plain_again
+    assert (plain.analysis_id, plain.scope_family_ids) == ('ana-1', ())
+    assert dial.opened == 1
+
+
+@pytest.mark.parametrize(
+    ('stored', 'fault'),
+    [
+        (b'\xff\xff', 'does not parse'),
+        (_A_MASK.SerializeToString()[:-1], 'does not parse'),
+        # field 3, which the contract's mask does not declare
+        (b'\x18\x01', 'holds a field the contract lacks'),
+        (
+            auth_pb2.ClinVarMask(
+                small_variants=[auth_pb2.ClinVarMask.Interval(chromosome='chr2', start=5200777, end=5200776)]
+            ).SerializeToString(),
+            'whose start lies after its end',
+        ),
+        (
+            auth_pb2.ClinVarMask(
+                structural_variants=[auth_pb2.ClinVarMask.Interval(chromosome='2', start=5200777, end=5200777)]
+            ).SerializeToString(),
+            'chromosome that GRCh38 does not name',
+        ),
+    ],
+)
+def test_a_stored_mask_the_column_admits_and_no_session_may_carry_is_a_malformed_record(
+    backend: cloudsql.SessionStore, admin: _Admin, stored: bytes, fault: str
+) -> None:
+    admin.bind('tok-2', 'ana-2', [], stored)
+    # Neither an unresolved token nor the empty mask.
+    with pytest.raises(auth_backend.MalformedSessionError, match=rf'Analysis ana-2 .*{fault}') as refused:
+        asyncio.run(backend.resolve('tok-2'))
+    assert '5200777' not in str(refused.value)
+
+
+def test_a_row_without_a_clinvar_mask_is_a_malformed_record_if_stored_all_the_same(
+    backend: cloudsql.SessionStore, unchecked: _Admin
+) -> None:
+    unchecked.execute('ALTER TABLE session_context ALTER COLUMN clinvar_mask DROP NOT NULL')
+    unchecked.bind('tok-2', 'ana-2', [], None)
+    # Neither an unresolved token nor the empty mask.
+    with pytest.raises(auth_backend.MalformedSessionError, match=r'Analysis ana-2 .*states no ClinVar mask'):
+        asyncio.run(backend.resolve('tok-2'))
+
+
+def test_a_clinvar_mask_that_is_no_bytes_is_a_malformed_record(
+    backend: cloudsql.SessionStore, unchecked: _Admin
+) -> None:
+    unchecked.execute("ALTER TABLE session_context ALTER COLUMN clinvar_mask TYPE text USING 'chr2:5200777'")
+    with pytest.raises(auth_backend.MalformedSessionError, match=r'Analysis ana-1 .*not stored as bytes') as refused:
+        asyncio.run(backend.resolve('tok-1'))
+    assert '5200777' not in str(refused.value)
+
+
+@pytest.mark.parametrize(
+    ('family_ids', 'fault'),
+    [
+        (['fam-9', ''], 'not path-safe'),
+        (['fam-9', ' '], 'not path-safe'),
+        (['fam-9', '../fam-8'], 'not path-safe'),
+        (['fam-9', 'fam-9'], 'lists a family twice'),
+    ],
+)
+def test_a_data_scope_the_schema_admits_and_no_session_may_hold_is_a_malformed_record(
+    backend: cloudsql.SessionStore, admin: _Admin, family_ids: list[object], fault: str
+) -> None:
+    admin.bind('tok-2', 'ana-2', family_ids)
+    # Neither an unresolved token nor the empty scope.
+    with pytest.raises(auth_backend.MalformedSessionError, match=rf'Analysis ana-2 .*{fault}') as refused:
+        asyncio.run(backend.resolve('tok-2'))
+    assert 'fam-9' not in str(refused.value)
+
+
+@pytest.mark.parametrize(
+    ('family_ids', 'fault'),
+    [
+        (['fam-9', None], 'not path-safe'),
+        ([['fam-9'], ['fam-8']], 'not path-safe'),
+    ],
+)
+def test_a_data_scope_the_schema_refuses_is_a_malformed_record_if_stored_all_the_same(
+    backend: cloudsql.SessionStore, unchecked: _Admin, family_ids: list[object], fault: str
+) -> None:
+    unchecked.bind('tok-2', 'ana-2', family_ids)
+    with pytest.raises(auth_backend.MalformedSessionError, match=rf'Analysis ana-2 .*{fault}') as refused:
+        asyncio.run(backend.resolve('tok-2'))
+    assert 'fam-9' not in str(refused.value)
+
+
+def test_a_row_without_a_data_scope_is_a_malformed_record_if_stored_all_the_same(
+    backend: cloudsql.SessionStore, unchecked: _Admin
+) -> None:
+    unchecked.execute('ALTER TABLE session_context ALTER COLUMN scope_family_ids DROP NOT NULL')
+    unchecked.bind('tok-2', 'ana-2', None)
+    # Neither an unresolved token nor the empty scope.
+    with pytest.raises(auth_backend.MalformedSessionError, match=r'Analysis ana-2 .*states no data scope'):
+        asyncio.run(backend.resolve('tok-2'))
+
+
+def test_a_data_scope_that_is_no_array_is_a_malformed_record(backend: cloudsql.SessionStore, unchecked: _Admin) -> None:
+    unchecked.execute("ALTER TABLE session_context ALTER COLUMN scope_family_ids TYPE text USING 'fam-9'")
+    # Not a scope of one family per character.
+    with pytest.raises(auth_backend.MalformedSessionError, match=r'Analysis ana-1 .*not a list') as refused:
+        asyncio.run(backend.resolve('tok-1'))
+    assert 'fam-9' not in str(refused.value)
+
+
+@pytest.mark.parametrize('column', ['scope_family_ids', 'clinvar_mask'])
+def test_a_table_without_a_column_the_query_names_fails_the_resolve(
+    backend: cloudsql.SessionStore, unchecked: _Admin, column: str
+) -> None:
+    unchecked.execute(f'ALTER TABLE session_context DROP COLUMN {column}')
+    # 42703: undefined_column. Neither the empty scope nor the empty mask.
+    with pytest.raises(sqlalchemy.exc.DatabaseError, match='42703'):
+        asyncio.run(backend.resolve('tok-1'))
 
 
 def test_a_revoked_token_stops_resolving_through_a_warm_connection(
@@ -220,7 +450,7 @@ def test_a_query_error_leaves_the_pool_usable(
             await backend.resolve('tok-1')  # loud, not an unresolved token
         admin.execute('ALTER TABLE session_context_away RENAME TO session_context')
 
-        assert [await _resolve_project(backend) for _ in range(3)] == ['proj-1'] * 3
+        assert [await _resolve_project(backend) for _ in range(3)] == [_PROJECT] * 3
 
     asyncio.run(run())
     assert 'retrying' not in caplog.text, 'a statement error is the answer, not a lost connection'
@@ -266,7 +496,7 @@ def test_a_silent_connection_times_out_and_is_replaced(
             project = executor.submit(asyncio.run, _resolve_project(backend)).result(timeout=_SETTLE_TIMEOUT_S)
         finally:
             postgres.exec(['kill', '-CONT', str(stopped)])  # before the executor joins a hung thread
-    assert project == 'proj-1'
+    assert project == _PROJECT
     assert dial.opened == 2
 
 
@@ -288,7 +518,7 @@ def test_a_connection_that_times_out_mid_query_is_discarded(
             admin.execute('COMMIT')  # before the executor joins a hung thread
     admin.settle_on(0)  # both stalled connections were closed, not returned to the pool
 
-    assert asyncio.run(backend.resolve('tok-1')).project_id == 'proj-1'
+    assert asyncio.run(backend.resolve('tok-1')).project_id == _PROJECT
     assert dial.opened == 3
 
 
@@ -310,7 +540,7 @@ def test_a_statement_past_the_statement_timeout_is_cancelled_by_the_server(
         finally:
             admin.execute('COMMIT')  # before the executor joins a hung thread
 
-    assert asyncio.run(backend.resolve('tok-1')).project_id == 'proj-1'
+    assert asyncio.run(backend.resolve('tok-1')).project_id == _PROJECT
     assert dial.opened == 1, 'the cancelled statement left its connection usable'
     assert 'retrying' not in caplog.text
 
@@ -389,8 +619,8 @@ def test_a_resolve_is_a_query_span_and_a_dial_is_its_connect_child(
     )
     try:
         with _TRACER.start_as_current_span('rpc') as rpc:
-            assert asyncio.run(_resolve_project(backend)) == 'proj-1'
-            assert asyncio.run(_resolve_project(backend)) == 'proj-1'
+            assert asyncio.run(_resolve_project(backend)) == _PROJECT
+            assert asyncio.run(_resolve_project(backend)) == _PROJECT
     finally:
         backend.close()
 

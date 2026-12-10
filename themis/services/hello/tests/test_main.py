@@ -33,7 +33,7 @@ def test_fixture_backend_resolves_a_seeded_bearer(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setenv('THEMIS_AUTHORIZER_BACKEND', 'fixture')
     monkeypatch.setenv(
         'THEMIS_HELLO_FIXTURE_CONTEXTS',
-        '{"tok": {"analysis_id": "a", "project": {"id": "p"}}}',
+        '{"tok": {"analysis_id": "a", "project": {"id": "p"}, "data_scope": {}, "clinvar_mask": {}}}',
     )
     session_resolver = main_mod.build_session_resolver()
 

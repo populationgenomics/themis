@@ -7,7 +7,8 @@ transient failure as such, and mapping a raised `errors` type onto the status co
 for it — so that lives here, and each of the nine database-backed servicers subclasses
 `EvidenceServicer` alongside its generated base. Every status these write is marked as the
 servicer's own (`authored_status`), since the sandbox hatch passes on only marked details. The data
-they serve is public, so none reads the call's session.
+they serve is public, and the one thing any of them reads of the call's session is its ClinVar mask
+(`clinvar_mask`, which lists the rpcs that apply it).
 
 `literature` does not subclass this: it maps its own failures per rpc and holds its own deadline
 through `within_deadline` directly, and its producer reads the call's context (`context.current()`) to

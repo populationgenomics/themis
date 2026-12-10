@@ -18,7 +18,7 @@ from opentelemetry import metrics
 
 from themis.clients.auth import interceptor as interceptor_mod
 from themis.clients.auth import rules
-from themis.rpc import auth_pb2_grpc
+from themis.rpc import auth_pb2, auth_pb2_grpc
 from themis.services.auth import acl_holder
 from themis.services.auth import backend as auth_backend
 from themis.services.auth import servicer as servicer_mod
@@ -37,6 +37,10 @@ OPERATOR = rules.operator_email(auth_fixture.PROJECT)
 TOKEN = 'tok-asd'
 CLAIMED_TOKEN = 'good'
 ANALYSIS_ID = 'an_1'
+# What both tokens are bound to unless a test says otherwise: the empty data scope, and the empty ClinVar mask.
+PLAIN = auth_backend.StoredSession(
+    analysis_id=ANALYSIS_ID, project_id='asd', scope_family_ids=(), clinvar_mask=auth_pb2.ClinVarMask()
+)
 
 ACL: dict[str, object] = {
     'format': 1,
@@ -65,23 +69,31 @@ class Clock:
         self.now += seconds
 
 
+Stored = auth_backend.StoredSession | auth_backend.MalformedSessionError
+
+
 class Backend(auth_backend.AuthBackend):
     """A token store fixed at construction, and an ACL whose next read a test sets.
+
+    A token bound to a ``MalformedSessionError`` raises it, as a store does on a record it cannot state.
 
     Attributes:
         acl: What the next read returns, or the error it raises.
     """
 
-    def __init__(self, bindings: Mapping[str, auth_backend.StoredSession], acl: bytes) -> None:
+    def __init__(self, bindings: Mapping[str, Stored], acl: bytes) -> None:
         self._by_hash = {auth_backend.hash_token(token): stored for token, stored in bindings.items()}
         self.acl: bytes | Exception = acl
 
     @override
     async def resolve(self, session_token: str) -> auth_backend.StoredSession:
         try:
-            return self._by_hash[auth_backend.hash_token(session_token)]
+            stored = self._by_hash[auth_backend.hash_token(session_token)]
         except KeyError:
             raise auth_backend.UnresolvedError from None
+        if isinstance(stored, auth_backend.MalformedSessionError):
+            raise stored
+        return stored
 
     @override
     async def read_acl(self) -> bytes:
@@ -104,10 +116,13 @@ class Served:
 
 
 @contextlib.asynccontextmanager
-async def serving() -> AsyncIterator[Served]:
-    """The auth servicer behind the gate, over the token store above and an ACL that starts as ``ACL``."""
+async def serving(stored: Stored = PLAIN) -> AsyncIterator[Served]:
+    """The auth servicer behind the gate, over an ACL that starts as ``ACL``.
+
+    Args:
+        stored: What the token store binds both tokens to, or the error it raises for both.
+    """
     clock = Clock()
-    stored = auth_backend.StoredSession(analysis_id=ANALYSIS_ID, project_id='asd')
     backend = Backend({TOKEN: stored, CLAIMED_TOKEN: stored}, acl_version())
     acl = await acl_holder.AclHolder.load(
         backend.read_acl,
