@@ -161,8 +161,8 @@ once per process:
   audience URL, and the fixture seed JSON. Using image-wide variables avoids repeating identical auth settings across
   the hosted interface prefixes. When seeding fixture sessions or callers, each image reads its own seed variables and
   passes those variable names to the shared parser so validation errors cite the exact environment variable that failed.
-  The `evidence` and `sheaf` data-plane servers are constructed through a process-wide `AuthInterceptor` backed by the
-  configured authorizer ([`__main__.py`](../../themis/services/evidence/__main__.py),
+  The `evidence`, `sheaf` and `sample_metadata` data-plane servers are constructed through a process-wide
+  `AuthInterceptor` backed by the configured authorizer ([`__main__.py`](../../themis/services/evidence/__main__.py),
   [`deps.py`](../../themis/services/evidence/deps.py)), so caller verification, session resolution, and `admits_caller`
   admission are enforced across every hosted interface before any handler runs (see
   [`rpc-authorization.md`](rpc-authorization.md); the `hello` smoke-test service instead checks its session in-handler
@@ -238,13 +238,14 @@ fixture seed vocabulary. In production code, only `config.py` (or `__main__.py` 
 brought to it when next substantially edited, rather than in a sweep of its own.
 
 When an interface runs in fixture mode, its seed data must be supplied explicitly through the environment as a single
-JSON document per interface with one top-level key per port method. Neither `fixture.py` nor the container image
-provides a default empty store, and omitting a method's section in the JSON document raises an error at startup rather
-than defaulting to an empty list (`{}` or `[]` inside the section is how a caller marks a collection as intentionally
-empty). Similarly, a `Dockerfile` must never bake `THEMIS_<INTERFACE>_BACKEND=fixture` or a default fixture seed into
-the image: if a production deployment accidentally dropped its environment configuration, a baked fixture default would
-boot cleanly and return "not found" responses that look like genuine domain absences instead of failing the startup
-probe.
+JSON document per interface with one top-level key per port method, or one key for several methods that answer from the
+same records. The sample metadata service's seed has one such section, of datasets with their families and file records,
+so that a family's description and the files listed for it cannot disagree. Neither `fixture.py` nor the container image
+provides a default empty store, and omitting a section that a method needs raises an error at startup rather than
+defaulting to an empty list (`{}` or `[]` inside the section is how a caller marks a collection as intentionally empty).
+Similarly, a `Dockerfile` must never bake `THEMIS_<INTERFACE>_BACKEND=fixture` or a default fixture seed into the image:
+if a production deployment accidentally dropped its environment configuration, a baked fixture default would boot
+cleanly and return "not found" responses that look like genuine domain absences instead of failing the startup probe.
 
 ### Callers, outbound RPCs, and session resolution
 
@@ -302,8 +303,8 @@ rather than wrapping it in a custom client class.
 
 #### Authorization and session resolution via `themis.clients.auth`
 
-The `evidence` and `sheaf` data-plane servers are constructed through a process-wide `AuthInterceptor`
-([`interceptor.py`](../../themis/clients/auth/interceptor.py)) backed by the configured authorizer
+The `evidence`, `sheaf` and `sample_metadata` data-plane servers are constructed through a process-wide
+`AuthInterceptor` ([`interceptor.py`](../../themis/clients/auth/interceptor.py)) backed by the configured authorizer
 (`THEMIS_AUTHORIZER_BACKEND` in [`deps.py`](../../themis/services/evidence/deps.py)), so admission on those services is
 enforced before any handler runs (see [`rpc-authorization.md`](rpc-authorization.md); the `hello` smoke-test service
 instead checks its session in-handler via `require_session`). On every inbound RPC, `AuthInterceptor` verifies the
@@ -311,11 +312,26 @@ caller's Google OIDC ID token, decodes the caller's claim, resolves any attached
 service, checks the resulting `AuthContext` against the method's `admits_caller` protobuf option, and binds
 `AuthContext` in `contextvars` for the handler's lifetime.
 
-- **Session resolution** calls the `auth` service over an ID-token-authenticated channel. When `auth` reports that a
-  token is unknown or expired, the resolver raises an unresolved-session error that the interceptor turns into
-  `PERMISSION_DENIED`; if `auth` fails for any other reason (such as a network timeout, service outage, or IAM
-  misconfiguration), the underlying `grpc.RpcError` propagates so infrastructure faults are never mistaken for invalid
-  caller tokens.
+- **Session resolution** calls the `auth` service over an ID-token-authenticated channel. A failure of that call can
+  come from `auth` or from what lies between the interceptor and `auth`, under the same status code. `auth` answers
+  `PERMISSION_DENIED` when a session token does not resolve, and Cloud Run, the platform that `auth` runs on, answers
+  `PERMISSION_DENIED` as well when the calling account may not invoke `auth`. `auth` answers `INTERNAL` for a malformed
+  session record, and gRPC or a proxy can produce an `INTERNAL` of its own. So `auth` puts the authored-status mark on
+  its own `PERMISSION_DENIED` and on its own `INTERNAL`. The mark is a trailer that a servicer adds to a failure whose
+  details it wrote ([`authored_status.py`](../../themis/common/authored_status.py)), and a status that anything else
+  produced arrives without it. The interceptor needs the mark only for `INTERNAL`. A marked `INTERNAL` is `auth`'s
+  verdict on the session record, while an unmarked one says nothing about the record. For `PERMISSION_DENIED` the
+  interceptor does not check the mark, because it reads the platform's refusal as a token that does not resolve, the
+  same as `auth`'s own denial.
+
+  | The call to `auth` ends | The mark           | The interceptor                                                           |
+  | ----------------------- | ------------------ | ------------------------------------------------------------------------- |
+  | `PERMISSION_DENIED`     | marked or unmarked | reads a token that does not resolve and ends the call `PERMISSION_DENIED` |
+  | `UNAVAILABLE`           | not read           | ends the call `UNAVAILABLE`                                               |
+  | `INTERNAL`              | marked             | ends the call `INTERNAL`                                                  |
+  | `INTERNAL`              | unmarked           | lets the underlying `grpc.RpcError` propagate                             |
+  | any other status        | not read           | lets the underlying `grpc.RpcError` propagate                             |
+
 - **Offline and test runs** select the fixture authorizer via `THEMIS_AUTHORIZER_BACKEND=fixture` (seeded from
   environment variables in offline deployments or constructed with fixture constants in unit tests).
 

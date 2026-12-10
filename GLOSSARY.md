@@ -15,11 +15,15 @@ Shared definitions so we use terms consistently (and so tooling has one source o
 - **Report** — the validated, approved form of a working document, linked to the Project's entities; Project-private;
   one accepted per entity, versioned. Promoted by a human **accept-to-publish** step, which records the workspace
   revision it approves.
-- **Widget** — a typed block embedded in a working document — a pedigree chart, say — drawn by the client from an asset
-  rather than written out as prose.
+- **Widget** — a typed block embedded in a working document — a classification's point tally, say — drawn by the client
+  from an asset rather than written out as prose.
 - **Asset** — the typed file a widget is drawn from; its type selects the widget that draws it.
 - **Dataset** — a consented collection of samples + metadata (e.g. pedigrees); each Project is one dataset. **Cohort** —
   a collection of patients/cases, which may span several datasets (e.g. CaRDinal).
+- **Data scope** — which of its Project's data an Analysis's agent may read, fixed when the Analysis is created: a list
+  of families, which may be empty.
+- **ClinVar mask** — the genome positions at which the evidence services hide what ClinVar records from an Analysis's
+  agent, fixed when the Analysis is created: two lists that may be empty.
 
 ## Programme & organisations
 
@@ -42,6 +46,34 @@ Shared definitions so we use terms consistently (and so tooling has one source o
 
 - **ACMG (V4)** — the structured, points-based ACMG/AMP variant-classification criteria Themis adopts. **ACMG cell** — a
   single evidence criterion within it (e.g. PVS1, PM2).
+- **Family** — a group of related participants that a site's sample registry records as one unit, under an id the
+  registry assigns; each member's samples, and the files made from them, belong to it.
+- **External id** — what the submitting clinic or laboratory calls a family or a participant, as the site's sample
+  registry records it beside the id that the registry assigns. Curators know a family by it, and the agent uses it when
+  it writes about one. A site commits that it is a study code. The registry's id stays the key.
+- **Case** — everything a site's sample registry holds about one family: its members, their clinical records, their
+  samples and the files made from them. It grows as the registry does, for instance when a parent is sequenced later.
+- **Sample** — one sequencing of a participant, under an id the site's sample registry assigns. It is what a file's
+  sample column names: a CRAM's read-group sample, a VCF's sample columns. A participant sequenced as an exome and later
+  as a genome has two samples, and a relative who was never sequenced has none.
+- **File set** — the files that a pipeline registered together in a site's sample registry, offered to the agent as one
+  unit: a CRAM and its index, say, or a family's annotation tables. It has a kind, the registry's id, and the samples it
+  was made from. A family's file sets are those made only from that family's samples.
+- **Case analysis** — the scenario that analyses one family's case and ends in a ranked list of candidate diagnoses. Its
+  working document opens with two widgets, Case and Candidates. It classifies no variant: that is a variant
+  classification, a separate Analysis.
+- **Candidate diagnosis** — one claim about a family: this disease, under this mode of inheritance, caused by these
+  variants as the affected member carries them.
+- **Entry** — one answer on the list of a case analysis: one to three candidate diagnoses that are claimed together,
+  usually one. Two entries are alternatives. The list holds at most ten, best first, weak candidates included.
+- **Phenotype fit** — the rating on an entry of how well its diagnoses, taken together, explain the family's recorded
+  phenotype: strong, moderate or weak, with a reason.
+- **Variant evidence** — the rating on a candidate diagnosis of how strong the evidence is that its variants cause the
+  disease: strong, moderate or weak, with a reason. It is no classification of a variant.
+- **Outcome** — the agent's call on the list of a case analysis as a whole: a strong candidate, a possible candidate, or
+  no strong candidate.
+- **Set aside** — said of a candidate that a case analysis considered and left off its list, either because something
+  excludes it or because ten entries rank above it. The record lists each with the reason.
 - **VUS** — variant of uncertain significance. **HPO** — Human Phenotype Ontology (phenotype terms). **Proband** — the
   index patient of a case. **Segregation** — how a variant tracks with disease through a pedigree. **Matchmaking** —
   connecting patients who share a candidate variant/phenotype across datasets (with consent).
@@ -50,10 +82,11 @@ Shared definitions so we use terms consistently (and so tooling has one source o
   classification is made against. One gene can carry several, differing in disease or mode; an allelic disorder that
   arises by a different mechanism is a different disease (SM21). Its mode is one of the framework's five: autosomal
   dominant or recessive, semidominant, X-linked dominant or recessive.
-- **Clinical context** — the patient's clinical facts a classification or diagnosis starts from, drawn from the
-  referral: the presentation, the testing done, the family, other variants found. Prose, written by whoever asks the
-  question (the user starting an Analysis, or the person registering a variant for curation), and part of the question
-  rather than of any answer to it.
+- **Clinical context** — the patient's clinical facts a classification or diagnosis starts from: the presentation, the
+  testing done, the family, other variants found. For a variant classification it is prose drawn from the referral,
+  written by whoever asks the question (the user starting an Analysis, or the person registering a variant for
+  curation). For a scenario that starts from a family (a case analysis) the agent reads it from the family's records in
+  the site's sample registry. Either way it is part of the question rather than of any answer to it.
 
 ## Method & infrastructure
 
@@ -62,6 +95,8 @@ Shared definitions so we use terms consistently (and so tooling has one source o
 - **Desire paths** — recurring custom analyses the agent reaches for, which graduate into new deterministic
   tools/annotations.
 - **Lethal trifecta** — the exfiltration risk when private data × untrusted content × an external channel coincide.
+- **Reference data** — files no family or Project owns: the reference genome and a dated snapshot of PanelApp
+  Australia's gene panels. The data scope does not govern them, so every Analysis's agent reads them.
 - **Self-hosted sandbox** — the Anthropic mechanism that keeps tool execution inside our network (orchestration stays on
   Anthropic's side). **Code mode** — the agent reaches our internal services by writing code against their generated
   stubs, rather than through chains of discrete tool calls.

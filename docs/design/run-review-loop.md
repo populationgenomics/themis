@@ -5,8 +5,8 @@
 [`analysis-scenarios.md`](analysis-scenarios.md) (the scenario and kickoff a run is created from);
 [`sandbox-worker.md`](sandbox-worker.md) (the worker whose teardown push collection waits for);
 [`workbench-workspace.md`](workbench-workspace.md) (the workspace repository collection clones);
-[`sandbox-rpc-exposure.md`](sandbox-rpc-exposure.md) (the data cutoff, which no service applies yet);
-[`agent-runtime.md`](agent-runtime.md) (the coordinator and the reviewer copy it briefs);
+[`sandbox-rpc-exposure.md`](sandbox-rpc-exposure.md) (what a session carries beside its Project: the data scope and the
+ClinVar mask); [`agent-runtime.md`](agent-runtime.md) (the coordinator and the reviewer copy it briefs);
 [`../runbooks/hand-driving-a-service.md`](../runbooks/hand-driving-a-service.md) (the `themis-clu` account the loop acts
 as).
 
@@ -128,8 +128,8 @@ reference").
 
 Take `NM_000000.1:c.100A>G` in a gene called `GENE1` here, registered against disease X under autosomal dominant
 inheritance, with curators A, B, and C assigned. Curators A and B have submitted and C has not. The variant, the gene,
-the disease, and every value below are placeholders: an example naming a real variant beside a defect a run showed is a
-page the agent's web search could find (§"Round output stays untracked").
+the disease, and every value below are placeholders: an example naming a real variant beside a defect a run showed would
+be a public record pairing the two (§"Round output stays untracked").
 
 ```mermaid
 sequenceDiagram
@@ -155,7 +155,7 @@ sequenceDiagram
 The coordinating session reads the submissions from the dev database. Curators A and B have submitted, so the variant
 enters the round with their latest submissions as its reference, and the round records C as outstanding. Both
 submissions decode and both state a routing and a class, so the variant can run. Curator B submitted last, so the
-round's date is 2026-08-22. The kickoff's clinical context states the registered entity — disease X (MONDO:0000000)
+round's date is 2026-08-22. The kickoff's clinical context states the registered entity — disease X (MONDO:9999900)
 under autosomal dominant inheritance — and then the clinical context registered with the variant. The session creates
 the Analysis through the BFF as `themis-clu` in the Project the round runs in.
 
@@ -227,7 +227,11 @@ this loop, doing so would skip the kickoff, the session, and the worker, which a
 The loop has two halves with a clean line between them. The run half
 ([`tools/run_review/run/`](../../tools/run_review/run/)) takes a Project and a scenario's inputs — the exact message
 `CreateAnalysis` takes — and returns a collected run: the repository, the event log, the provenance, and how the run
-ended. Nothing in the run half mentions a variant, a code, or a curator.
+ended. A scenario half can also state the settings that a create request takes beside its inputs, among them a model and
+an effort level ([`analysis-scenarios.md`](analysis-scenarios.md) §"Choosing the model and the effort"), and the run
+half passes them on as stated. A collected run also holds what the create reply says the deployment applied to it, which
+is its data scope, the size of its ClinVar mask, and the model and effort level that its session runs on, and a scenario
+may refuse that reply. Nothing in the run half mentions a variant, a code, or a curator.
 
 The scenario half ([`tools/run_review/variant_classification/`](../../tools/run_review/variant_classification/)) owns
 everything else: where the reference comes from, how the inputs are built from it, how the reference is rendered for the
@@ -323,14 +327,24 @@ BFF's display projection drops: status changes and stop reasons, errors with the
 context was compacted, and each model request's timing and usage. A thinking event in the log marks that the model
 thought and when; the thinking text itself is omitted from the log.
 
-The provenance of a run is the agent version the session ran. The session records a snapshot of the agent taken when it
-was created, with its version and every skill pinned to a version. Because the deploy refuses a skill pinned to
-`latest`, the snapshot names exact skill content. The agent's metadata at that version names the git commit each of our
-skills was published from, so a finding can be traced to the instructions the run actually read. A round whose sessions
-ran different agent versions, because a deploy landed mid-round, is not one round, and the coordinating session reruns
-the stragglers rather than decide across both. A rerun moves the straggler's old run aside and creates a new one, since
-resuming the old run would only collect the same version again. The kickoff text needs no separate record because it is
-the first message in the event log.
+The provenance of a run is the agent version the session ran, together with the model and the effort level it ran at.
+The session records a snapshot of the agent taken when it was created, with its version, its model configuration and
+every skill pinned to a version. Because the deploy refuses a skill pinned to `latest`, the snapshot names exact skill
+content. The agent's metadata at that version names the git commit each of our skills was published from, so a finding
+can be traced to the instructions the run actually read.
+
+The model and the effort level are part of the provenance because the agent version does not fix them. A session created
+with a model or a level of its own names the same agent and the same version as every other session, and only the model
+configuration in its snapshot differs ([`agent-runtime.md`](agent-runtime.md) §"The model and effort of an Analysis").
+The harness therefore reads both from the snapshot. After collection it checks that the snapshot's model is the model
+that the create reply stated, so a run whose session and Analysis disagree is reported.
+
+A round whose sessions ran different agent versions, because a deploy landed mid-round, is not one round, and the
+coordinating session reruns the stragglers rather than decide across both. Comparing versions is enough for a
+classification round. Its runs state neither a model nor a level, so each runs on the agent's own model at the level
+that the agent declares, and either of those changes only with an agent update, which is a new version. A rerun moves
+the straggler's old run aside and creates a new one, since resuming the old run would only collect the same version
+again. The kickoff text needs no separate record because it is the first message in the event log.
 
 Collection keeps the raw artifacts and renders nothing. Rendering is a separate step so that a fix to the rendering
 never needs the runs again.
@@ -386,7 +400,7 @@ when registering the variant and every curator was shown read-only ([`curation-s
 §"Variant registration fixes the disease entity and clinical context"). For the trace above:
 
 ```
-Entity to classify against: disease X (MONDO:0000000), autosomal dominant.
+Entity to classify against: disease X (MONDO:9999900), autosomal dominant.
 
 Proband 1: an adult with the disease's typical presentation; a multi-gene panel for the disease, no other variant of
 interest found.
@@ -425,9 +439,9 @@ part of what the reader judges.
 
 A run that classifies with evidence published after the curator submitted has not out-reasoned the curator. The curated
 variants were classified over months while the literature and databases kept growing, so left alone the comparison
-drifts. The platform's answer is a data cutoff: an evaluation session carries a date, and every evidence service answers
-as of that date ([`sandbox-rpc-exposure.md`](sandbox-rpc-exposure.md) §"Masking is the first use"). That document leaves
-the choice of date to the harness. No service applies a cutoff yet, and the loop does not build one.
+drifts. Nothing in the platform holds a run to a date. A session carries none, and the one restriction of evidence that
+a session can carry, the ClinVar mask, hides ClinVar's records by where they lie in the genome and knows nothing of time
+([`sandbox-rpc-exposure.md`](sandbox-rpc-exposure.md) §"The ClinVar mask"). The date is the reader's bookkeeping.
 
 The round chooses, per variant, the date of the latest submission among the curators in the reference. Take A submitting
 on 2026-08-20 and B on 2026-08-22. Pinning the earlier date keeps every curator ahead of the run, but a paper published
@@ -437,16 +451,13 @@ run see that paper, which A could not have seen. That case is visible, though: t
 A's submission date. Because one choice produces false findings that cost work and the other produces visible
 differences that cost a sentence in a review, the round pins the later date.
 
-The round records the date with the run, together with the fact that no service applied it. Until the platform applies a
-cutoff, the reader does the accounting by hand. Cited evidence dated after a curator's submission is evidence that
-curator could not have seen, and the reader names it as such and grades it on neither side. That accounting has a limit:
-newer evidence that steered the run without being cited leaves no mark the reader can find.
+The round records the date with the run, and the reader does the accounting by hand. Cited evidence dated after a
+curator's submission is evidence that curator could not have seen, and the reader marks it as such and grades it on
+neither side. That accounting has a limit: newer evidence that steered the run without being cited leaves no mark the
+reader can find.
 
 Because the date comes from the curators' submissions, the round records it for the reader and sends it nowhere: a run
-is given the registration and nothing from a submission (§"What the kickoff carries"). How a cutoff would reach a run,
-and from where, is left to the masking design (§Open questions). Whatever it decides, the hand accounting stays for one
-source: the agent's web search runs at Anthropic, outside every service a cutoff reaches, so a fact the run took from a
-search result can still postdate the reference.
+is given the registration and nothing from a submission (§"What the kickoff carries").
 
 ### Code renders, and the reader compares
 
@@ -548,8 +559,9 @@ what is broken. Deploying an unmerged branch is acceptable because dev is the on
 Every tracked file is mirrored to a public repository. Because the reviews, event logs, and rendered worksheets quote
 curators' rationales, which must not appear in the public mirror, a round's output stays in a gitignored directory on
 the operator's machine. The fixes are tracked, and they name prompts, services, and framework clauses without ever
-naming a curator, a variant, or anything a curator wrote. Excluding the variant is necessary too because the agent
-searches the web, and a public record pairing a variant with a known defect is a page a later run could find.
+naming a curator, a variant, or anything a curator wrote. Excluding the variant is necessary too. The agent has no web
+search to find such a page with, but a public record pairing a variant with a known defect can still reach a later run
+through the training data of the model behind it.
 
 ## Alternatives considered
 
@@ -573,9 +585,9 @@ searches the web, and a public record pairing a variant with a known defect is a
   lost because an exact class match is not meaningful inside the curators' own disagreement, and because a run that
   reaches the right class from wrong facts is the failure the loop most needs to see.
 - Collect through the BFF's workspace relay instead of a derived token. The BFF already relays the repository's ref
-  document and signs download URLs for its packs for the curator's browser, checking only Project membership. A harness
-  using it would need no grant that can act as any session, which would remove one of the reasons the loop is bound to
-  dev. It lost because rebuilding a repository from those packs is a second implementation of what
+  document and serves its packs to the curator's browser, checking only Project membership. A harness using it would
+  need no grant that can act as any session, which would remove one of the reasons the loop is bound to dev. It lost
+  because rebuilding a repository from those packs is a second implementation of what
   [`tools/clone_analysis.py`](../../tools/clone_analysis.py) and the sheaf service already do, and the loop is bound to
   dev by its reference in any case. If the loop ever has to run elsewhere, this is the route to take.
 - Add a run state to the BFF's `Poll`. The harness would then need only the web app to know when a run ended. It lost
@@ -603,12 +615,3 @@ searches the web, and a public record pairing a variant with a known defect is a
   already logs the session id when it starts serving and a line when the teardown push lands; one structured final entry
   carrying the session id and the outcome would let the round wait for it and fail loudly on a failed outcome. That
   requires granting log read on the sandbox job's logs to the identity the round runs as.
-
-- Where a run's data cutoff comes from. The date the round records is the latest curator's submission date, which a run
-  must not be given because nothing from a submission reaches a run. A cutoff could instead be part of the registration
-  (the date the question was posed) or come from a masking design that covers more than this loop. That design is not
-  done yet, and until it is no date reaches a run.
-
-- Web search under a cutoff. No platform cutoff reaches a search that runs at Anthropic. Either the reader's hand
-  accounting stays for search results permanently, or an evaluation session runs without web search and loses whatever
-  the agent finds only there.

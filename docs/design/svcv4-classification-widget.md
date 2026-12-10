@@ -446,9 +446,11 @@ balance without the curator looking back up to the ruler.
 
 Each evidence item identifies where it came from. A value served by an evidence RPC names the source and release at
 which it was read. A paper passage renders as a clickable citation that opens the paper beside the document, just as in
-document prose. A passage from the clinical context is marked as the case's own words, and a web-search excerpt is
-marked unverifiable, matching the classification skill's rules. A curator's note renders in the palette that the
-workbench reserves for the curator's voice, so it is never mistaken for agent-written text.
+document prose. A passage from the clinical context is marked as the case's own words, matching the classification
+skill's rules. The record's schema also has a source for a web search result, which the widget marks unverifiable. The
+agent has no web search ([`tool-surface.md`](tool-surface.md#web-search-and-web-fetch)), so it writes no such item. A
+curator's note renders in the palette that the workbench reserves for the curator's voice, so it is never mistaken for
+agent-written text.
 
 Container width governs the layout because the document pane sits inside a resizable split. At narrow widths, a row's
 title wraps below its code identifier and the miniature bar segment gives way to the numeric points alone. The widget

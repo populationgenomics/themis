@@ -94,6 +94,12 @@ A session's `list_cost` is the sum of three distinct charges:
   of individual turns, which the list price of Claude Haiku 5.5 depends on. Subtracting the runtime and web-search
   charges from `list_cost` in PromQL (`infra/themis_infra/cost_promql.py`) isolates the residual token spend.
 
+The sessions of one agent need not run on one model. An Analysis can run on any model that its deployment offers
+([`agent-runtime.md`](agent-runtime.md) §"The model and effort of an Analysis"), and the provider prices each session's
+tokens at the list price of the model that served them. That price is already inside the session's `list_cost`. The
+session carries the agent's name whichever model it runs on, so a total by agent sums the sessions of every offered
+model.
+
 ### Cloud Monitoring's ingestion constraints
 
 All three producers write to Cloud Monitoring through Google Cloud's OTLP endpoint
@@ -126,6 +132,13 @@ Cloud Monitoring enforces two limits per time series (a unique combination of me
   summed to a session's total cost—whereas this design covers workspace-wide operational spend aggregated by agent,
   worker model, and CI workflow. Operators who need to inspect individual sessions during an incident use the CLI
   drill-down in the [Appendix](#appendix-per-session-drill-down).
+- **Session spend split by model**: The session series are labelled by agent, and every Analysis runs the one agent,
+  whichever of the deployment's models it runs on. The dashboard therefore shows one total for the agent's sessions. A
+  `model` label on those series would write the ids of the models that the agent runs into Cloud Monitoring. Those ids
+  are confidential configuration ([`deployment.md`](deployment.md) §"State, secrets and confidential configuration"),
+  and the design keeps them out of metric labels and trace attributes. An operator who needs the spend of one model
+  lists the sessions with the drill-down in the [Appendix](#appendix-per-session-drill-down), where each session's
+  record states the model it ran on.
 - **Per-session runaway alerting**: The platform-enforced session budget set at creation guards against a single looping
   session, and the morning report is the human backstop. Per-session metric series would introduce unbounded label
   cardinality, so the monitor does not carry them.
@@ -196,7 +209,8 @@ request's prompt was over 100,000 tokens. A list price depends on the model and,
 static table misprices the other two producers:
 
 - For **Managed Agents**, `Session.usage` reports only session-wide token totals. It does not record which model served
-  which turn when subagents use different models, or how long each turn's prompt was.
+  which turn when subagents use different models, or how long each turn's prompt was. The token series of an agent also
+  sums sessions that ran on different models, so no single row of a table prices it.
 - For **Claude Code**, `claude_code.token.usage` aggregates tokens by model across the process lifetime without
   recording the prompt length of individual turns, whereas `claude_code.cost.usage` computes each turn's dollar cost at
   the moment the turn finishes and sums the resulting dollars.
@@ -207,7 +221,9 @@ counter when the Pulumi program renders PromQL
 ([`infra/themis_infra/cost_promql.py`](../../infra/themis_infra/cost_promql.py)). Baking the convert worker's prices
 ([`infra/themis_infra/cost_prices.py`](../../infra/themis_infra/cost_prices.py)) into the rendered PromQL rather than
 into the worker container means a price update or new model entry in `cost_prices.py` takes effect on `pulumi up`
-without redeploying the worker, and reprices the full historical token series on the dashboard.
+without redeploying the worker, and reprices the full historical token series on the dashboard. A model that only
+sessions run on needs no row in the table, so offering a further model to Analyses changes nothing in the price table or
+in the queries.
 
 To show *why* Managed Agents sessions cost what they do—separating idle container time, web searches, and token
 spend—the session poller

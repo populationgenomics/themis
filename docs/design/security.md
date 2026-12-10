@@ -194,9 +194,14 @@ initialized with the admitted host set from
 request to an unlisted host. What keeps calls on that client, though, is the shape of the adapters — each is handed the
 shared client via dependency injection rather than building its own — and not a mechanical rule that fires when someone
 builds a standalone `httpx` client, which is the weaker form the chokepoint rule above warns about. Two components
-deliberately construct their own clients outside this set. The gene-disease refresh job carries no caller-supplied text:
-it fetches constant URLs and follows upstream redirects outside the admitted set. The `litcache` ingestion code carries
-the identifiers of the paper a caller named, and nothing else the caller wrote.
+deliberately construct their own clients outside this set. The gene-disease refresh job carries no caller-supplied text.
+Its downloads of the GenCC and ClinGen tables fetch constant URLs and follow upstream redirects outside the admitted
+set. Its crawl of PanelApp Australia cannot use constant URLs, because it asks for each panel and for each gene's
+reviews by an id that an earlier response of PanelApp supplied. The crawl therefore confines itself to PanelApp's API:
+it builds every URL under the API's base URL, puts an id into a URL only in the form of an integer or of an HGNC id,
+follows a link to a further page only under that base, and follows no redirect
+([`crawl.py`](../../themis/services/evidence/gene_disease/refresh/panelapp_australia/crawl.py)). The `litcache`
+ingestion code carries the identifiers of the paper a caller named, and nothing else the caller wrote.
 
 *Where the text lands inside that host's URL* is not held by a chokepoint at all. Each adapter percent-encodes its own
 path segments and hands its own query parameters to the client, adapter by adapter, and one unencoded interpolation is
@@ -204,9 +209,9 @@ all it takes to lose the route. Making URL construction structural is tracked in
 
 Whenever an upstream dataset is published in bulk, we prefer mirroring it into our own storage on a schedule over
 querying the upstream live during an analysis. Mirroring eliminates the outbound hop altogether: the evidence service
-reads ClinGen validity and dosage tables, GenCC, and PanelApp from our internal mirror bucket, so no caller text ever
-leaves our environment for those sources. Only sources that cannot be mirrored in bulk are queried live against the
-admitted host set.
+reads ClinGen validity and dosage tables and GenCC from our internal mirror bucket, so no caller text ever leaves our
+environment for those sources. Only sources that cannot be mirrored in bulk are queried live against the admitted host
+set.
 
 ### Ingress from the public internet
 
@@ -359,14 +364,17 @@ The public IP never accepts raw TCP connections directly:
 
 #### Scope
 
-The public ingress rule governs every route by which an internet request can reach a process that Themis runs. Two
-external surfaces fall outside this scope because no Themis process sits on the request path:
+The public ingress rule governs every route by which an internet request can reach a process that Themis runs. One
+external surface falls outside this scope because no Themis process sits on the request path. Dataflow ingestion workers
+are assigned external IP addresses by GCP to reach public data sources, but VPC firewall rules block all inbound
+connections to those workers from outside their own subnet.
 
-- **Cloud Storage signed URLs.** `themis-sheaf` and `themis-web` issue time-limited signed URLs for objects in internal
-  buckets. When a client fetches a signed URL, Google Cloud Storage verifies the cryptographic signature directly and
-  serves the object bytes without invoking any Themis code.
-- **Dataflow worker external IPs.** Dataflow ingestion workers are assigned external IP addresses by GCP to reach public
-  data sources, but VPC firewall rules block all inbound connections to those workers from outside their own subnet.
+Stored objects reach a curator's browser inside the scope. `themis-web` serves a paper's content, the reference genome,
+a family's aligned reads and the packs of a workspace repository from its own origin. It reads the first three from
+storage itself and relays the packs from `themis-sheaf`, so every such read passes its checks
+([`access-control.md`](access-control.md) §"The web tier serves a family's reads to a member of the Project",
+[`workbench-workspace.md`](workbench-workspace.md) §"Packs come through the workbench's own origin"). No component signs
+a storage URL for a browser, and none of the buckets behind those reads admits a browser's origin.
 
 #### The check
 
@@ -595,16 +603,20 @@ Each boundary in the system applies the rules above through a concrete mechanism
   `CallingAs` claim, the scoped Analysis session if present, and the approving user if present) and checks it against
   the `admits_caller` option declared on the protobuf method descriptor. Any RPC method that declares no admitted caller
   is denied at runtime (except to `CALLER_CLU`), leaving the gRPC health check as the only unauthenticated exemption.
-  The `evidence` and `sheaf` data-plane servers are constructed through `AuthInterceptor`
+  The `evidence`, `sheaf` and `sample_metadata` data-plane servers are constructed through `AuthInterceptor`
   ([`interceptor.py`](../../themis/clients/auth/interceptor.py),
   [`__main__.py`](../../themis/services/evidence/__main__.py)), so admission on those services never depends on a
   handler remembering to check (the `hello` smoke-test service is the sole exception, checking its session in-handler
   via `require_session`).
 - **Sandbox egress** ([`sandbox-worker.md`](sandbox-worker.md), [`sandbox-rpc-exposure.md`](sandbox-rpc-exposure.md)
-  §Security) runs the untrusted guest process inside an empty network namespace with no network interfaces. Its only
-  exit is the local UNIX socket hatch, whose method allowlist is generated directly from protobuf annotations. Because a
-  forwarded hatch RPC is the only way agent-supplied text can reach a third party, an RPC must satisfy the exfiltration
-  channel criterion above before it may be exposed to the agent.
+  §Security) runs the untrusted guest process inside an empty network namespace, whose only interface is its own
+  loopback. Its exits are local UNIX sockets into the trusted worker. One is the hatch, whose method allowlist is
+  generated directly from protobuf annotations. Because a forwarded hatch RPC is the only way agent-supplied text can
+  reach a third party, an RPC must satisfy the exfiltration channel criterion above before it may be exposed to the
+  agent. The others carry git to the Analysis's own repository and the guest's reads of its session's files. A file read
+  names a file that trusted code mapped for the session, so the worker's request to storage has a destination that no
+  request of the guest can change, and it deposits nothing
+  ([`family-data.md`](family-data.md#the-file-channel-is-a-read-by-name)).
 - **Service egress** relies on application-level host enforcement rather than a network control. A service's calls to
   public hosts leave by Cloud Run's own path to the internet and never enter the services VPC
   ([Calls to public hosts](#calls-to-public-hosts)), so no firewall of ours sees them. What an exposed RPC may dial is

@@ -67,7 +67,7 @@ single credential on the bucket.
   Sandbox worker (bare mirror + hook)   Web BFF
     │                                     │
     └──────────────┐       ┌──────────────┘
-                   ▼       ▼  ReadRefDoc / FetchPack / SignPackUrls / Publish
+                   ▼       ▼  ReadRefDoc / ListPacks / FetchPack / Publish
                  Sheaf service
                        │
                        ▼  GCS bucket
@@ -169,8 +169,9 @@ ref names (such as `refs/heads/a` and `refs/heads/a/b`) were written into the re
 that repository would fail until the bad entry was manually compare-and-swapped out.
 
 The storage seam ([`themis/sheaf/backend.py`](../../themis/sheaf/backend.py)) is narrow: read, conditionally write, and
-list retained generations of one mutable key, plus put, get, list, and sign URLs for immutable content-addressed
-objects. There is no delete operation. That interface is small enough to implement over a local filesystem directory
+list retained generations of one mutable key, plus put, get, and list for immutable content-addressed objects. A get
+reads an object whole or one byte range of it, so that a reader can pass a large pack on without holding all of it.
+There is no delete operation. That interface is small enough to implement over a local filesystem directory
 ([`themis/sheaf/backends/`](../../themis/sheaf/backends)), allowing the concurrency protocol to be tested without
 network calls or cloud credentials.
 
@@ -536,14 +537,15 @@ Retaining all packfiles has two operational consequences for the GCS bucket:
 While the bucket stores the repository durably, serving a request requires hydrating the repository's packs into a
 client. Two clients hydrate a repository: the curator's browser and the sandbox worker. The browser learns each pack's
 byte size before downloading any pack and refuses a repository that exceeds its memory budget
-([`workbench-workspace.md`](workbench-workspace.md)). During mirror synchronization, `bare.py` bounds how many packs are
-fetched concurrently (`DEFAULT_SYNC_CONCURRENCY = 16`), which caps peak bytes in flight during download, but it does not
-yet cap the total bytes written to disk. Every pack listed in the manifest lands in `objects/pack/` and remains there
-for the duration of the command.
+([`workbench-workspace.md`](workbench-workspace.md)). It learns the sizes from the sheaf service's `ListPacks` rpc
+([`sheaf-service.md`](sheaf-service.md#readrefdoc-listpacks-and-fetchpack)). During mirror synchronization, `bare.py`
+bounds how many packs are fetched concurrently (`DEFAULT_SYNC_CONCURRENCY = 16`), which caps peak bytes in flight during
+download, but it does not yet cap the total bytes written to disk. Every pack listed in the manifest lands in
+`objects/pack/` and remains there for the duration of the command.
 
 On a developer machine or VM, `objects/pack/` sits on a disk volume, and an unusually large repository only slows down
 hydration. In a Cloud Run Gen2 job (`themis/services/sandbox_worker/`), however, container writes land on an in-memory
-`tmpfs` backed by the job's 2 GiB memory limit (`infra/themis_infra/sandbox.py`), shared with the Python worker, `git`,
+`tmpfs` backed by the job's 4 GiB memory limit (`infra/themis_infra/sandbox.py`), shared with the Python worker, `git`,
 and the command's own processes. Compaction bounds how many packfiles a repository's history is spread across, but it
 does not bound the total byte size of that history. Without a pre-hydration size ceiling on the worker, a workspace with
 a large history can exhaust the Cloud Run job's memory limit and trigger an out-of-memory kill in the middle of the
@@ -559,6 +561,10 @@ regardless of which deployment sizing option is paired with it — a size-limite
 remaining the source of truth), a larger Cloud Run job, or a monitored ceiling on default instance memory
 ([Open questions](#open-questions)). A client's part is the usual one for any job death that may repeat: a bounded retry
 that eventually reports, rather than the unconditional replay that is safe for a lost race.
+
+A worker that reaches the store through the sheaf service will read the sizes from `ListPacks`, as the browser does.
+Until the worker's check exists, the contract admits only the web tier on that rpc, so that it lists no caller that does
+not call it.
 
 ### Testing with stock git as the oracle
 

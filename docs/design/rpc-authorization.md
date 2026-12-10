@@ -57,8 +57,8 @@ investigation bound to one Project. Authorization scopes data-plane calls at the
 behind an Analysis is shared among every member of the Project, so any finer-grained boundary would leak through the
 shared workspace.
 
-A **session** is a short-lived bearer token issued by the auth service that resolves to a Project ID and an Analysis ID
-([`security.md`](security.md); session client at
+A **session** is a short-lived bearer token that the auth service resolves to an Analysis, its Project, and the data
+scope and ClinVar mask the Analysis was created with ([`security.md`](security.md); session client at
 [`themis/clients/auth/session.py`](../../themis/clients/auth/session.py)). A resolved session identifies an Analysis
 scope rather than a specific caller: any first-party service account granted KMS signing permission on the session-token
 key can **derive** a bearer token for any session ID. The web tier derives session tokens when creating sessions, the
@@ -95,9 +95,9 @@ why browser-facing literature reads cannot use a session-only gate.
 
 ## Non-goals
 
-- **Corpus masking.** Filtering the corpus by institutional licence or publication-date cutoff is out of scope. This doc
-  defines the `LiteratureBackend.view_for` seam that receives `AuthContext` on every read; the masking logic behind that
-  seam is a separate design (see [Open questions](#open-questions)).
+- **Corpus masking.** Filtering the corpus by institutional licence is out of scope. This doc defines the
+  `LiteratureBackend.view_for` seam that receives `AuthContext` on every read; the masking logic behind that seam is a
+  separate design (see [Open questions](#open-questions)).
 - **The browser approval flow.** How the workbench prompts a user to approve a paper fetch, how that token reaches the
   backend, and the exact protobuf schema for a resolved user identity belong to the acquisition flow design. This doc
   specifies only the security properties the resulting token must satisfy: it must resolve server-side, be unforgeable
@@ -227,6 +227,7 @@ For each call, fail-closed evaluation proceeds in two stages:
    caller's `Authorization` header through unexamined ([`security.md`](security.md#ingress-from-the-public-internet)).
    Verifying signature and audience ensures that neither a forged token nor a token minted for another service produces
    a `caller` email. If verification fails, the call is rejected with `UNAUTHENTICATED`.
+
 1. **Context construction and rule evaluation.** Once the caller is verified, the interceptor decodes
    `x-themis-claim-bin` and resolves the session token if one was provided. If a call includes a session token that
    fails to resolve (even on a `CALLING_AS_SELF` call where the RPC does not require a session), the interceptor rejects
@@ -234,6 +235,17 @@ For each call, fail-closed evaluation proceeds in two stages:
    admitted principal matches `AuthContext`, the interceptor rejects the call with `PERMISSION_DENIED`. By contrast, if
    the auth service itself is unreachable during `ResolveSession`, that RPC error propagates as an availability failure
    rather than being turned into a policy denial.
+
+   A resolve can also fail on the session's record. The auth service then finds the record that the token is bound to,
+   and it cannot read the data scope or the ClinVar mask stored in that record, for example because the record holds no
+   scope (the case is defined in [`sandbox-rpc-exposure.md`](sandbox-rpc-exposure.md) §"The data scope"). A denial would
+   tell the caller that its token grants nothing. That is false here, because the token is bound to an Analysis and the
+   fault lies in what the deployment stored for it. So the auth service answers `INTERNAL`. Its message gives the
+   Analysis and the fault, and the auth service marks the status as one that it wrote itself
+   ([`authored_status.py`](../../themis/common/authored_status.py)). The interceptor ends the call with `INTERNAL` and
+   passes the auth service's message on to the caller. An `INTERNAL` that arrives without the mark was made by gRPC or
+   by a proxy, and it says nothing about the session's record. The interceptor does not read it as an answer about the
+   record, and it propagates as any other failure of the resolve does.
 
 ### Default-deny is enforced at the interceptor across the whole server
 
@@ -250,7 +262,7 @@ paths are exempt. The first is `/grpc.health.v1.Health/Check`, which Cloud Run p
 `/themis.rpc.auth.Auth/ResolveSession`, which only the auth service serves ([`access-control.md`](access-control.md)).
 The interceptor calls it to resolve a call's session before it can derive admission, so the rpc cannot itself be gated
 on an admission rule; Cloud Run's `run.invoker` decides which data-plane service accounts reach it. The production
-data-plane servers (`evidence` and `sheaf`) are constructed through the interceptor
+data-plane servers (`evidence`, `sheaf` and `sample_metadata`) are constructed through the interceptor
 ([`interceptor.py`](../../themis/clients/auth/interceptor.py),
 [`__main__.py`](../../themis/services/evidence/__main__.py)), so admission on those services never depends on a handler
 remembering to check (the `hello` smoke-test service is the sole exception, verifying its session in-handler via
@@ -273,11 +285,11 @@ the synchronous `grpcio` client until a `grpcio` release containing that fix is 
 
 ### The binding names an Analysis, not a caller identity
 
-A session token resolves to a Project ID and an Analysis ID (`SessionContext`). Any service account that can derive
-session tokens—the web tier, the dispatcher, or `themis-clu`—can present a valid token for any live session.
-Consequently, requiring a resolved session scopes a call to an Analysis; it does not prove that the caller is the
-sandbox agent. An RPC's `admits_caller` list states which caller principals may invoke the method, and the resolved
-`SessionContext` provides the Analysis scope.
+A session token resolves to a `SessionContext`: an Analysis, its Project, and the data scope and ClinVar mask the
+Analysis was created with. Any service account that can derive session tokens—the web tier, the dispatcher, or
+`themis-clu`—can present a valid token for any live session. Consequently, requiring a resolved session scopes a call to
+an Analysis; it does not prove that the caller is the sandbox agent. An RPC's `admits_caller` list states which caller
+principals may invoke the method, and the resolved `SessionContext` provides the Analysis scope.
 
 ### The person is resolved from an approval token, never asserted
 
@@ -373,8 +385,8 @@ uses the same interceptor to gate its unary and streaming repository RPCs:
   and publishes packs, whereas `CALLER_AGENT` is admitted nowhere on `SheafService` so guest calls forwarded across the
   hatch cannot reach the repository.
 - **Web tier (`CALLER_WEB`) and developer CLI (`CALLER_CLU`)**: the web tier relays browser reads and publishes curator
-  edits ([`workbench-workspace.md`](workbench-workspace.md)), and only `CALLER_WEB` signs asset download URLs;
-  `CALLER_CLU` is admitted implicitly as everywhere else without being declared in
+  edits ([`workbench-workspace.md`](workbench-workspace.md)), and only `CALLER_WEB` lists a repository's packs with
+  their sizes; `CALLER_CLU` is admitted implicitly as everywhere else without being declared in
   [`sheaf.proto`](../../schema/proto/themis/rpc/sheaf.proto). Both `CALLER_WEB` and `CALLER_CLU` attach a
   `CALLING_AS_SELF` claim carrying the target session token; although `CALLING_AS_SELF` does not require a session for
   admission, the interceptor resolves the attached session token so the Sheaf servicer
@@ -419,10 +431,11 @@ uses the same interceptor to gate its unary and streaming repository RPCs:
   web tier limits the agent to the specific papers the user approved.
 - **Have the sandbox worker assert the Analysis ID alongside the session token.** Rejected for now, and not because the
   worker is untrusted: it already chooses which session token to inject, so it is already an authority on scope. Rather,
-  the sandbox worker intentionally never learns the Analysis ID; it holds only the opaque session token, and services
-  such as Sheaf resolve the token to scope workspace access ([`sandbox-worker.md`](sandbox-worker.md)). Having the
-  worker pass an explicit Analysis ID would expose extra metadata to the sandbox host only to save a fast auth-service
-  lookup, while introducing two sources of truth for the call's scope.
+  the worker passes on only the opaque session token, and services such as Sheaf resolve the token to scope workspace
+  access ([`sandbox-worker.md`](sandbox-worker.md)). Having the worker pass an explicit Analysis ID would save a fast
+  auth-service lookup while introducing two sources of truth for the call's scope. The worker resolves its own session
+  ([`family-data.md`](family-data.md)), to learn the Project and data scope that decide which files its guest may read,
+  and it asserts none of what it learns to a callee.
 
 ## Open questions
 

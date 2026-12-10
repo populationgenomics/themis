@@ -333,7 +333,7 @@ Every layout and tab operation has a keyboard-operable path (`pane.tsx`, `tab-ar
   its active or pinned tab title. When a tab moves to another window or a split pane collapses, keyboard focus moves to
   the source pane's new active tab.
 
-### Backend seam: structured over Connect, bytes over presigned redirects
+### Backend seam: structured over Connect, bytes over the web tier's own routes
 
 Litcache manifest resolution — choosing a rendering hash for a `doc_id` and mapping a figure or supplementary filename
 to its `AssociatedFile` entry and content-addressed GCS object path — already lives in the Python evidence service
@@ -354,12 +354,12 @@ Browser                           Next.js BFF                           Python E
   │     DescribePaper(doc_id)          ├──────────── gRPC (LiteraturePort) ──────────►│ Evidence service
   │     Locate(doc_id, quote, repr)    │                                              │
   │                                    │                                              │
-  ├─ 2. HTTP GET /api/papers/[id]/... ►│ LiteraturePort.resolve* ────────────────────►│ Evidence service
-  │     (markdown, pdf, files/[name])  │   returns gs://corpus-bucket/key             │   ResolveContent
-  │                                    │ ContentPort Verify bucket pin + IAM signBlob │
-  │◄─── 302 Location: https://storage.googleapis.com/... (signed V4 URL) ─────────────┤
-  │                                    │                                              │
-  └──── GET signed URL (Range / fetch / <img>) ──────────────────────────────────────►│ GCS corpus bucket
+  ├─ 2. HTTP GET /api/papers/[id]/... ►│ admit the caller                             │
+  │     (markdown, pdf, files/[name])  ├──────────── ResolveContent ─────────────────►│ Evidence service
+  │     with or without a Range        │◄─────────── gs://corpus-bucket/key, type ────┤
+  │                                    │ check: corpus bucket, plain object name      │
+  │                                    ├──────────── read the object, or the range ──►│ GCS corpus bucket
+  │◄─── 200 or 206 with the bytes ─────┤◄─────────── the bytes, passed on as they come┤
 ```
 
 **Structured metadata and quote locations ride Connect.** `Workbench.DescribePaper` and `Workbench.Locate`
@@ -368,46 +368,85 @@ service, reusing `PaperInfo` and `LocateResponse` from `literature.proto`. Ridin
 `protovalidate` request validation, one error model, and default-on caller authentication (`proxy.ts` and `context.ts`)
 rather than bespoke validation and error handling on custom REST routes.
 
-**Paper content bytes ride HTTP GET routes that redirect to presigned GCS URLs.** Sending multi-megabyte PDFs, markdown
+**Paper content bytes ride HTTP GET routes that the BFF answers with the bytes.** Sending multi-megabyte PDFs, markdown
 bodies, and figure images through Connect RPC responses would base64-inflate and buffer them in Node/Bun memory, and
 browser consumers (`react-pdf`'s `<Document file={url}>` and `<img src={url}>`) expect a URL rather than an RPC payload.
-Instead, `GET /api/papers/[id]/{markdown,pdf}` and `GET /api/papers/[id]/files/[name]` (`apps/web/src/app/api/papers/`)
-call `LiteraturePort` to resolve the target object (`ResolveContent`) and hand the resulting `ContentObject` to
-`ContentPort` (`apps/web/src/server/content-egress.ts`). On the live adapter, `ContentPort` responds with an HTTP `302`
-redirect to a short-lived V4 presigned GCS URL; on the offline fixture adapter, where no GCS bucket exists,
-`ContentPort` streams the seeded bytes directly. Redirecting to GCS lets `react-pdf` issue HTTP `Range` requests
-directly to GCS for progressive PDF paging without buffering bytes through Cloud Run.
+So `GET /api/papers/[id]/{markdown,pdf}` and `GET /api/papers/[id]/files/[name]`
+([`apps/web/src/app/api/papers/`](../../apps/web/src/app/api/papers/)) each admit the caller, ask `LiteraturePort` for
+the object, and stream its bytes to the browser. On the live adapter the BFF asks the evidence service where the object
+lies (`ResolveContent`), reads it from the corpus bucket as its own service account, and passes the bytes on as they
+arrive, so it holds none of them. On the offline fixture adapter, where no bucket exists, the same routes serve the
+seeded corpus's bytes in the same way.
 
-`ContentPort` is the generic BFF primitive for serving a bucket object to the browser, while bucket selection stays in
-the domain adapter (`apps/web/src/server/adapters/live/literature.ts`). Unlike litcache papers, the working document is
-not served through `ContentPort`: it lives in git packfiles inside sheaf's bucket, whose signed URLs are minted by the
-sheaf service ([`workbench-workspace.md`](workbench-workspace.md)). Presigned paper delivery enforces five invariants:
+The obvious alternative keeps the bytes out of the BFF altogether: the route answers with a redirect to a short-lived
+signed URL, and the browser fetches the object from GCS. [`access-control.md`](access-control.md) §"The web tier serves
+a family's reads to a member of the Project" argues why no page of the workbench reads storage by a signed URL, for a
+paper as for a family's reads, and states what a paper's bytes cost the web tier. The working document is not served by
+these routes. It lives in git packfiles inside sheaf's bucket and reaches the browser as
+[`workbench-workspace.md`](workbench-workspace.md) describes.
 
-- **Keyless V4 signing:** the web service account signs V4 GCS URLs via IAM `signBlob` (`serviceAccountTokenCreator` on
-  itself), so the BFF holds no long-lived service account key.
-- **Corpus bucket pinning:** the live literature adapter verifies that the `gs://` bucket returned by `ResolveContent`
-  matches the configured litcache corpus bucket before passing the object to `ContentPort`. A bug or misconfiguration in
-  the evidence service cannot trick the BFF into signing a read URL for any other bucket the web service account can
-  read.
-- **Safe egress typing ([`content-egress.ts`](../../apps/web/src/server/content-egress.ts)):** because publisher files
-  are third-party content, only media types on the explicit inline allowlist in
-  [`content-egress.ts`](../../apps/web/src/server/content-egress.ts) are served inline. Everything else — including
-  `image/svg+xml` and `text/html` — is forced to `Content-Disposition: attachment` with an RFC 5987 `filename*` carrying
-  the file's declared name rather than its content-addressed object hash. On the live path, GCS sets those headers via
-  the signed URL's `response-content-disposition` and `response-content-type` query parameters. GCS does not emit
-  `X-Content-Type-Options: nosniff` on signed URL responses, which is safe because `storage.googleapis.com` is
-  cross-origin to the workbench and cannot execute script in the workbench origin; the same-origin fixture byte stream
-  still sets `nosniff`.
-- **CORS on the corpus bucket:** the litcache bucket configures CORS for the workbench origin so `pdf.js` and
-  `fetch().text()` can read redirected PDF and markdown bodies cross-origin.
-- **Redirect cache lifetime below signature lifetime:** the `302` response sets `Cache-Control: private, max-age=...`
-  strictly shorter than the V4 signature's expiration window to leave a clock-skew and network-latency margin. Because
-  the browser starts its cache age timer when it receives the `302` rather than when the BFF minted the signature, a
-  cached redirect reused near the end of its `max-age` still points to a valid GCS signature. The TTL itself is chosen
-  for the bearer-capability window, not freshness — the corpus is immutable.
+A request may name one range of bytes in a `Range` header, and the route answers with that part of the object and a
+`Content-Range` that says where it lies. No reader in the web app sends a range to these routes. The pane fetches a
+paper's markdown whole, a figure and a download are whole files, and the PDF view reads a PDF in one request, for the
+reason that the next paragraph gives. The routes answer GET alone: a HEAD is refused with 405, as the routes of the
+reads view refuse it ([`document-widgets.md`](document-widgets.md) §"Widgets over live data carry references, not
+bytes").
+
+The answers state no length. The web framework sends the answer of a route in chunks and drops a `Content-Length` that
+the route sets, so the routes set none. pdf.js, which draws the PDF view, asks for a PDF in ranges only after a first
+answer that states the PDF's length. Without one it reads the PDF as one stream and builds the document when the whole
+file has arrived, so no page of a paper is drawn before its last byte. A PDF of 17 MB, the largest of the five that
+[`evidence-fulltext.md`](evidence-fulltext.md#appendix-how-a-transcription-request-spends-its-time) measures, shows
+"Loading PDF…" until all 17 MB are in the browser. The lookup of a cited quote's place does not wait for those bytes,
+because it is a call to the evidence service (§"Highlight resolution: server-side, one matcher"). A download shows no
+total while it runs. An answer in chunks also passes the platform's limit on a response at any size: Cloud Run limits an
+HTTP/1 response to 32 MiB only where the response is not sent in chunks
+([Cloud Run quotas](https://docs.cloud.google.com/run/quotas)).
+
+The BFF does not take the object's location on trust. The live literature adapter
+([`literature.ts`](../../apps/web/src/server/adapters/live/literature.ts)) reads an object only from the configured
+corpus bucket, and it refuses an object name with an empty, `.` or `..` segment, before it asks storage for anything. A
+bug or a misconfiguration in the evidence service can therefore not turn a paper route into a read of another bucket
+that the web service account can read, such as the storage of a Project's dataset.
+
+A publisher's file is third-party content, and the routes serve it from the workbench's own origin. An HTML page or an
+SVG that the browser rendered as a document from that origin would run its script with the curator's session. So only
+the media types on an explicit allowlist ([`content-egress.ts`](../../apps/web/src/server/content-egress.ts)) are served
+inline. Every other type, `image/svg+xml` and `text/html` among them, is sent with `Content-Disposition: attachment`,
+which makes the browser save the file instead of rendering it. The header carries the file's declared name in the RFC
+5987 `filename*` form, so the download is saved under that name and no character of a publisher's file name can end the
+header. Every answer carries `X-Content-Type-Options: nosniff` as well, so the browser does not render the bytes as a
+type other than the stated one.
+
+A browser may keep a paper's bytes, and it asks the BFF before each use of them. A paper's full text is licensed, so
+every answer is marked `private`, which keeps it out of any cache that is shared between people. The address of a
+paper's markdown or PDF also does not name fixed bytes: the markdown is the rendering that the corpus prefers at the
+time, and the PDF is the current revision, and either can move to another stored object. So an answer is marked
+`no-cache` as well, and it carries a validator, an `ETag` that the BFF derives from the stored object's name and its
+generation in storage. The browser sends the validator back with its next request for the same address. Where the
+address still leads to the same object, the BFF answers 304 and reads no byte of it. Take a curator who reopens a paper
+whose PDF is 3 MB. The reload costs the admission check, the lookup at the evidence service and one read of the object's
+metadata, and the 3 MB stay where they are. A lifetime in place of `no-cache` would save those three steps as well, at
+the price of a browser that shows a superseded rendering until the lifetime ends, and of bytes that are read without the
+admission check.
+
+The answers are marked `no-transform` too. The web server compresses a body of a text type on its way out unless an
+answer forbids it, and the range and the validator of an answer both describe the bytes as storage holds them. The cost
+is that a paper's markdown travels uncompressed.
+
+Storage can fail a read, and the routes answer each failure as the reads view's routes do
+([`document-widgets.md`](document-widgets.md) §"Widgets over live data carry references, not bytes"): 404 where storage
+holds no object at the place the corpus gives, 502 where storage refuses the web service's account, and 503 where
+storage gives no usable answer. The lookup at the evidence service has a deadline of 30 seconds and ends when the
+browser's request goes; a lookup that gets no answer is answered 503 as well, with a code and a sentence of its own, so
+that the answer does not blame storage. Each answer is one fixed sentence that no cache keeps, and the web tier's log
+gets one line for the failure, with the paper, the object asked for and the status of storage's answer
+([`access-control.md`](access-control.md) §"The web tier serves a family's reads to a member of the Project" says what
+the line leaves out). A read that breaks off after the first bytes ends the response where it stands, because no status
+can report it any more.
 
 **Markdown text is never rewritten before rendering.** `Locate` computes code-point offsets against the exact markdown
-stored in litcache. Rather than rewriting relative figure references (`![](figure-1.png)`) into signed URLs inside the
+stored in litcache. Rather than rewriting relative figure references (`![](figure-1.png)`) into route URLs inside the
 markdown string — which would shift every subsequent code-point offset and misalign highlights — the markdown renderer
 resolves image URLs at render time to `/api/papers/[id]/files/[name]`. Both `Locate` and the browser DOM therefore see
 identical markdown text.
@@ -469,3 +508,8 @@ service later.
 - **Applying server-returned markdown offsets in the browser.** Switching `tab-views.tsx` and `highlight.ts` from
   client-side `indexOf(quote)` to applying the `[start, end)` code-point offsets already returned by
   `Locate(..., MARKDOWN)` will allow normalization-only server matches to highlight in the DOM.
+- **Reading a large PDF in parts.** The PDF view draws no page before the whole file has arrived, and it mounts every
+  page of the paper (§"Backend seam: structured over Connect, bytes over the web tier's own routes"). Reading in parts
+  would take two changes. The pane would give pdf.js a range transport of its own that tells it the file's size, which
+  the answers do not state as a length and which the `Content-Range` of a first range carries. And the view would draw
+  only the pages in view. Neither is built.

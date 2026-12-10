@@ -88,8 +88,10 @@ An **Analysis** is a collaborative working session bound to one Project and visi
 an Analysis focuses on depends on the curation scenario ([`analysis-scenarios.md`](analysis-scenarios.md)):
 
 - **Variant-led**: investigating a specific genetic variant against a disease and inheritance mode.
-- **Case-led (proband-led)**: investigating a clinical case comprising one or more focus samples and their relatives. An
-  Analysis is often triggered by an unsolved case, though a focus sample is not required.
+- **Case-led**: investigating a clinical case, which is everything the site's sample registry holds about one family:
+  its members, their clinical records, their samples and the files made from them
+  ([`access-control.md`](access-control.md) §"Families, participants and samples"). An Analysis is often triggered by an
+  unsolved case.
 - **Discovery (cohort query)**: querying the Project's dataset for candidate variants or cases.
 
 During an Analysis, a curator often wants to test an alternative hypothesis or revise an earlier instruction without
@@ -310,7 +312,7 @@ Part of the target shape the workspace model is designed to accommodate, not bui
 - **Cross-case variant memory** — reusing prior work on a variant when it appears in a new case, with explicit tracking
   of the assumptions under which the prior conclusion held so it can be re-evaluated or invalidated when new evidence
   arrives (within a Project directly; across Projects via the de-identified / consent-gated channels above).
-- **Lines-of-evidence separation** — cleanly distinguishing case-derived evidence (specific to one proband/family) from
+- **Lines-of-evidence separation** — cleanly distinguishing case-derived evidence (specific to one family) from
   variant/gene-attached evidence (reusable across cases) and public evidence.
 
 ## Open questions

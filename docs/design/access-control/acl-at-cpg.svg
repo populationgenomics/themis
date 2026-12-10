@@ -226,7 +226,7 @@
     <rect class="themis" x="1140" y="550" width="240" height="90" rx="8"/>
     <text class="t" x="1152" y="572">Sandbox worker</text>
     <text x="1152" y="592">Project from the auth service;</text>
-    <text x="1152" y="610">mounts ds-b's sample files</text>
+    <text x="1152" y="610">binds ds-b's family files</text>
     <text x="1152" y="628">(dev: cpg-ds-b-test) read-only</text>
 
     <!-- arrows: Themis -->

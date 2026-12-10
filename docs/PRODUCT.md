@@ -107,8 +107,8 @@ Workspace vocabulary mirrors Claude.ai's, deliberately (familiar to users and to
 - **Project** — the **data boundary**: one dataset (e.g. an ASD-specific selection of cases) and the users who work on
   it; hosts the Analyses and a Project overview.
 - **Analysis** — a Claude.ai **"Chat"** (subagents and all): a collaborative working session bound to a Project, with
-  Claude.ai-style **branching** to explore alternatives. Its **focus** is scenario-dependent (a variant; a case = focus
-  sample + relatives; a cohort query).
+  Claude.ai-style **branching** to explore alternatives. Its **focus** is scenario-dependent (a variant; a case = one
+  family; a cohort query).
 - **Working document** — the Analysis's evolving **artifact** (à la Claude.ai artifacts: written, rewritten, versioned)
   — the "opinion formed," _not a rigid schema_ but a loose document with lightweight structural contracts only where
   deep-linking demands them (citations, evidence/provenance, the claims/verdicts that comments and traces anchor to).
@@ -136,16 +136,17 @@ first-class.
 Later: hypothesis-vs-fact; flags + per-variant notes (as in seqr); cross-case variant memory (within-Project by
 default); and the case-derived / variant-attached / public lines-of-evidence split.
 
-> Mechanics — branching, access rules, cross-Project exceptions, sample scope, Report versioning — live in
-> `docs/design/workspace-model.md`; term definitions in `GLOSSARY.md`.
+> Mechanics — branching, access rules, cross-Project exceptions, Report versioning — live in
+> `docs/design/workspace-model.md`, and an Analysis's data scope in `docs/design/access-control.md`; term definitions in
+> `GLOSSARY.md`.
 
 ## 8. Trajectory
 
-Variant-led ACMG classification (the building block; §12) → **proband/case-led analysis** (full WGS + HPO + notes →
-candidates; pedigree / segregation / phenotype-from-notes) **with an eval/benchmarking harness in parallel from the
-start** → deepen interactive steering and hypothesis mode → **cohort gene-discovery** (cross-cohort, phenotype-driven,
-matchmaking; a goal, not the first follow-on) → clinical hardening. Each new scenario is cheap: swap {guiding prompt,
-working-document outline, tools}.
+Variant-led ACMG classification (the building block; §12) → **case-led analysis** (full WGS + HPO + notes → candidates;
+pedigree / segregation / phenotype-from-notes) **with an eval/benchmarking harness in parallel from the start** → deepen
+interactive steering and hypothesis mode → **cohort gene-discovery** (cross-cohort, phenotype-driven, matchmaking; a
+goal, not the first follow-on) → clinical hardening. Each new scenario is cheap: swap {guiding prompt, working-document
+outline, tools}.
 
 ## 9. Security & data governance (first-class)
 
@@ -225,9 +226,9 @@ builds and demonstrates, on synthetic cases and CPG's open datasets. **prod** is
 data** (§3), and carries it once the conditions in [`docs/design/infrastructure.md`](design/infrastructure.md) are met.
 Themis stays research-only in both (§9, §10).
 
-An Analysis starts from one of three scenarios: a single variant, a family's case referral, or an exploratory question.
-Variant-led ACMG classification against the SVCv4 calculator is the building block the team gets right first; case
-analysis builds on it (§8).
+An Analysis starts from one of three scenarios: a single variant to classify, a family's case to analyse for its
+candidate diagnoses, or an exploratory question. Variant-led ACMG classification against the SVCv4 calculator is the
+building block the team gets right first; case analysis builds on it (§8).
 
 The environments and the conditions under which prod carries real data are in
 [`docs/design/infrastructure.md`](design/infrastructure.md). What prod keeps, for how long, and how a withdrawn consent

@@ -22,10 +22,10 @@ are not yet built. See each linked document for its own state.
 
 ## Background
 
-Themis uses Anthropic Managed Agents to run the [`svcv4-classifier`](../../agents/svcv4-classifier.agent.yaml) agent
-loop while keeping genomic evidence services, curation persistence, and code execution inside our own Google Cloud
-project. Splitting the hosted model loop from our internal services introduces two boundary problems across the life of
-an Analysis:
+Themis uses Anthropic Managed Agents to run the loop of its agent
+([`analysis.agent.yaml`](../../agents/analysis.agent.yaml)) while keeping genomic evidence services, curation
+persistence, and code execution inside our own Google Cloud project. Splitting the hosted model loop from our internal
+services introduces two boundary problems across the life of an Analysis:
 
 1. **Request and event routing across trust boundaries.** Curators reach the web tier through Identity-Aware Proxy
    (IAP), whereas Anthropic's control plane runs outside our network and cannot present an IAP assertion when delivering
@@ -50,7 +50,7 @@ sequenceDiagram
 
     Browser->>BFF: 1. Auth: request with x-goog-iap-jwt-assertion
     Browser->>BFF: 2. Create: CreateAnalysis(project_id, inputs)
-    BFF->>MA: sessions.create(agent_id, environment_id) via WIF Path B
+    BFF->>MA: sessions.create(agent_id with an optional model override, environment_id) via WIF Path B
     MA->>Disp: POST /webhook (session.status_run_started, HMAC-signed)
     Disp->>Sandbox: 3. Execute: launch sandbox with per-session token
     Sandbox->>MA: execute tools in code mode, write /workspace/working_document.md
@@ -67,9 +67,13 @@ sequenceDiagram
    constructs a request context. See [`frontend-framework.md`](frontend-framework.md) (§Auth),
    [`access-control.md`](access-control.md) and [`security.md`](security.md).
 1. **Create the Analysis and session.** The BFF checks that the authenticated curator belongs to the target Project,
-   writes the `analyses` row in Cloud SQL, and creates the Managed Agents session against Anthropic's API using Workload
-   Identity Federation (WIF Path B). See [`workspace-model.md`](workspace-model.md) and
-   [`../runbooks/claude-api-wif.md`](../runbooks/claude-api-wif.md).
+   creates the Managed Agents session against Anthropic's API using Workload Identity Federation (WIF Path B), and then
+   writes the `analyses` row in Cloud SQL. Where the curator chose a model or an effort level for the Analysis, the
+   create call carries that choice as an override of the agent's model configuration for this one session. The row is
+   written after the session exists because it holds the session's id and the model and effort level that the provider
+   reports for the session. See [`workspace-model.md`](workspace-model.md),
+   [`../runbooks/claude-api-wif.md`](../runbooks/claude-api-wif.md) and [`agent-runtime.md`](agent-runtime.md) §"The
+   model and effort of an Analysis".
 1. **Execute tools in the sandbox.** When the session starts a run, Anthropic delivers an HMAC-signed
    `session.status_run_started` webhook to the dispatcher
    ([`themis/services/dispatcher/`](../../themis/services/dispatcher/); see

@@ -46,7 +46,7 @@ Two consumers call this service. First, the sandboxed analysis agent discovers p
 and cites them in a working document; because the sandbox has no network access and no cloud credentials, every outbound
 query and storage read happens inside the service on the agent's behalf. Second, the workbench backend-for-frontend
 (BFF) resolves paper metadata, storage locations, and quote highlight coordinates for the browser's document pane
-([`document-pane.md`](document-pane.md#backend-seam-structured-over-connect-bytes-over-presigned-redirects)).
+([`document-pane.md`](document-pane.md#backend-seam-structured-over-connect-bytes-over-the-web-tiers-own-routes)).
 
 Behind the discovery RPCs sit three live public indexes, each chosen for what it indexes best:
 
@@ -80,12 +80,12 @@ the store.
   lookup into a request timeout.
 - **No entitlement, for now.** Although each paper's manifest records its licence
   ([`litcache-manifest.md`](litcache-manifest.md#recorded-licence)), the RPCs here do not yet inspect it: any
-  authenticated caller that reaches the service can read any paper in the store. Agent reads carry a session token to
-  enforce the evaluation data cutoff, and `MaybeIngestPapers` requires an admitted caller because enqueuing a conversion
-  can spend model budget ([`evidence-fulltext.md`](evidence-fulltext.md)), while browser reads through the BFF carry no
-  session ([`sandbox-rpc-exposure.md`](sandbox-rpc-exposure.md)). Gating a read by the reader's institutional access is
-  a requirement this interface will have to grow, and it will need a decision about what a reader who may not open a
-  cited paper sees instead.
+  authenticated caller that reaches the service can read any paper in the store. Agent reads carry a session token
+  because every call from the sandbox does, and `MaybeIngestPapers` requires an admitted caller because enqueuing a
+  conversion can spend model budget ([`evidence-fulltext.md`](evidence-fulltext.md)), while browser reads through the
+  BFF carry no session ([`sandbox-rpc-exposure.md`](sandbox-rpc-exposure.md)). Gating a read by the reader's
+  institutional access is a requirement this interface will have to grow, and it will need a decision about what a
+  reader who may not open a cited paper sees instead.
 - **Accepting external identifiers on store read or citation RPCs.** Resolving a PMID, DOI, or PMCID to a `doc_id`
   happens exclusively in `MaybeIngestPapers`, so every downstream RPC deals only in internal store identifiers.
 - **Searching over the subset of papers held in the full-text store.** Discovery RPCs query live public indexes to
@@ -315,14 +315,14 @@ version produced a structured fact.
 
 Once `MaybeIngestPapers` has returned a `doc_id`, six read-only RPCs serve the paper to the agent and the workbench BFF:
 
-| RPC              | Caller                                                   | What it does                                                                                                                                                                |
-| ---------------- | -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `PollFullTexts`  | Agent (`CALLER_AGENT`; `CALLER_WEB` planned for uploads) | Returns current `FullTextState` for a batch of up to 100 `doc_id`s from their manifests, without minting identifiers or enqueuing conversions.                              |
-| `ReadMarkdown`   | Agent (`CALLER_AGENT`)                                   | Server-streaming RPC that yields a `RenderingHeader` (`rendering_key`, `size_bytes`, `provenance`) followed by raw UTF-8 byte chunks, or a single `FullTextUnavailable`.    |
-| `Validate`       | Agent (`CALLER_AGENT`)                                   | Checks whether a verbatim quote locates inside a paper's canonical markdown rendering, returning `ok`, `located_in` (`REPRESENTATION_MARKDOWN`), and a diagnostic `reason`. |
-| `DescribePaper`  | BFF (`CALLER_WEB`)                                       | Returns a paper's title, available representations (`has_markdown`, `markdown_from_xml`, `has_pdf`), `default_representation`, and extracted figures/supplementary files.   |
-| `ResolveContent` | BFF (`CALLER_WEB`)                                       | Resolves a representation (`MARKDOWN` or `PDF`) or associated `file_path` to its bucket/object coordinates and MIME type so the BFF can stream or presign the bytes.        |
-| `Locate`         | BFF (`CALLER_WEB`)                                       | Locates a verbatim quote inside a chosen representation (`MARKDOWN` or `PDF`) and returns highlight coordinates (`TextOffsets` or `PdfRegion`) or `not_located`.            |
+| RPC              | Caller                                                   | What it does                                                                                                                                                                  |
+| ---------------- | -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PollFullTexts`  | Agent (`CALLER_AGENT`; `CALLER_WEB` planned for uploads) | Returns current `FullTextState` for a batch of up to 100 `doc_id`s from their manifests, without minting identifiers or enqueuing conversions.                                |
+| `ReadMarkdown`   | Agent (`CALLER_AGENT`)                                   | Server-streaming RPC that yields a `RenderingHeader` (`rendering_key`, `size_bytes`, `provenance`) followed by raw UTF-8 byte chunks, or a single `FullTextUnavailable`.      |
+| `Validate`       | Agent (`CALLER_AGENT`)                                   | Checks whether a verbatim quote locates inside a paper's canonical markdown rendering, returning `ok`, `located_in` (`REPRESENTATION_MARKDOWN`), and a diagnostic `reason`.   |
+| `DescribePaper`  | BFF (`CALLER_WEB`)                                       | Returns a paper's title, available representations (`has_markdown`, `markdown_from_xml`, `has_pdf`), `default_representation`, and extracted figures/supplementary files.     |
+| `ResolveContent` | BFF (`CALLER_WEB`)                                       | Resolves a representation (`MARKDOWN` or `PDF`) or associated `file_path` to its bucket/object coordinates and MIME type so the BFF can read the object and stream its bytes. |
+| `Locate`         | BFF (`CALLER_WEB`)                                       | Locates a verbatim quote inside a chosen representation (`MARKDOWN` or `PDF`) and returns highlight coordinates (`TextOffsets` or `PdfRegion`) or `not_located`.              |
 
 Four design choices shape how these six RPCs work together:
 
@@ -345,7 +345,7 @@ Four design choices shape how these six RPCs work together:
 1. **Returning object coordinates to the BFF rather than proxying PDF bytes.** While the agent only reads markdown text,
    the browser document pane also renders publisher PDFs and supplementary files that routinely exceed gRPC message size
    limits. `ResolveContent` therefore returns the storage bucket, object key, and content type rather than raw bytes,
-   leaving the BFF (which holds the user authorisation boundary) to stream or presign the object for the browser.
+   leaving the BFF (which holds the user authorisation boundary) to read the object and stream it to the browser.
 1. **Running one server-side quote matcher over markdown.** Both `Validate` (called by the agent while drafting) and
    `Locate` (called by the BFF when a user clicks a quote) run the exact same matcher (`anchorite`) over the canonical
    markdown rendering's bytes ([`document-pane.md`](document-pane.md#highlight-resolution-server-side-one-matcher)).
@@ -416,8 +416,8 @@ Even though `ResolveContent` already returns a paper's storage coordinates, the 
 1. **No storage credentials in the sandbox.** The sandboxed guest has no network route and no cloud storage credentials,
    so a bucket/object coordinate returned by `ResolveContent` cannot be dereferenced from inside the sandbox.
 
-The BFF's access pattern is the mirror image: the BFF runs with storage credentials and serves bytes to the browser via
-presigned URLs or streams, so `DescribePaper`, `ResolveContent`, and `Locate` exist specifically for it and require no
+The BFF's access pattern is the mirror image: the BFF runs with storage credentials, reads an object itself and streams
+its bytes to the browser, so `DescribePaper`, `ResolveContent`, and `Locate` exist specifically for it and require no
 evaluation session ([`sandbox-rpc-exposure.md`](sandbox-rpc-exposure.md)).
 
 Three of the agent-exposed discovery RPCs (`SearchEuropePmc`, `SearchLitVar`, and `ListLitVarEntities`) accept

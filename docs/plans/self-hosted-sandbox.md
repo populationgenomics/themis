@@ -40,9 +40,8 @@ The design is held to four requirements:
   [Vercel Sandbox guide](https://vercel.com/kb/guide/run-claude-managed-agent-tools-with-vercel-sandbox): the sandbox
   holds no credential; an injector it cannot inspect adds the `Authorization` header, scoped to that session's paths.
 - **Sandbox-originated egress under our policy.** The sandbox's own egress is an allowlist we control, not Anthropic's —
-  a core reason we self-host. It bounds what agent code can reach *from the sandbox*, not every exfil path: the
-  Anthropic-side `web_search` server tool (§2) and a residual DNS channel (§8) do not traverse it, and are named where
-  they bite.
+  a core reason we self-host. It bounds what agent code can reach *from the sandbox*, not every exfil path: an
+  Anthropic-side server tool (§2) and a residual DNS channel (§8) do not traverse it, and are named where they bite.
 - **Scale-to-zero.** No standing compute while no session runs: no warm pool, no always-on poller, no tunnel host.
   Anthropic's work queue holds a session until a worker claims it, so waking on a webhook loses no work — a missed or
   slow spawn re-surfaces on the reclaim path (§5). There is no interactive-latency budget to trade against: a curation
@@ -86,14 +85,14 @@ What Anthropic gives us, condensed from the
   `ANTHROPIC_ENVIRONMENT_KEY` — and honoring **`ANTHROPIC_BASE_URL`**, which is the hook the credential proxy hangs on.
 - `web_search` / `web_fetch` are Anthropic **server tools**; the self-hosted worker's toolset implements only
   `bash`/`read`/`write`/`edit`/`glob`/`grep`, so on that evidence they execute **Anthropic-side**, not in our sandbox —
-  but the docs do not state the execution locus for self-hosted sandboxes, so this is inferred, not documented, and
-  wants an empirical confirmation (§12). Either way there is no MCP call and no Anthropic-reached server of ours, since
-  the working document is a file in the Analysis repository (§9), so the worker's required egress is the Anthropic API
-  (its stream) plus the internal services it calls (§8). The egress lockdown (§8) governs sandbox-originated egress
-  only, so which web tools the agent is granted is decided separately, in
-  [`tool-surface.md`](../design/tool-surface.md): `web_search` is granted, since its query goes to a provider whose logs
-  an attacker cannot read, and `web_fetch` is not. On Managed Agents `web_fetch` fetches a URL the agent printed through
-  its own `shell` tool, so a prompt-injected agent could post the working document to a crafted `attacker.com/?d=…` URL.
+  but the docs do not state the execution locus for self-hosted sandboxes, so this is inferred, not documented (§12).
+  Either way there is no MCP call and no Anthropic-reached server of ours, since the working document is a file in the
+  Analysis repository (§9), so the worker's required egress is the Anthropic API (its stream) plus the internal services
+  it calls (§8). The egress lockdown (§8) governs sandbox-originated egress only, so which web tools the agent is
+  granted is decided separately, in [`tool-surface.md`](../design/tool-surface.md): neither is granted. A `web_search`
+  runs at Anthropic, where no restriction that our services apply to an Analysis's evidence reaches it. On Managed
+  Agents `web_fetch` fetches a URL the agent printed through its own `shell` tool, so a prompt-injected agent could post
+  the working document to a crafted `attacker.com/?d=…` URL.
   [Memory](https://platform.claude.com/docs/en/managed-agents/memory) is unsupported self-hosted (not used by the wiring
   slice).
 
@@ -313,11 +312,11 @@ the only git in it"), and the workbench reads the working document from its own 
   ours now), applied by the existing control-plane apply. It is **the** environment for the slice — the wiring plan's
   cloud environment is dropped (self-hosted from the first synthetic scenarios, §1). (A cloud environment can serve as a
   throwaway dev/test harness for app iteration while the sandbox is de-risked, but it is not a shipped path.) The agent
-  YAML drops `mcp_toolset` and `mcp_servers`, enables the prebuilt file tools and the `web_search` server tool by name
-  (default `always_allow`; `web_fetch` is not granted, per [`tool-surface.md`](../design/tool-surface.md)), and replaces
-  the prebuilt `bash` with a custom `shell` tool carrying a model-stated `intent` (§2); the system prompt teaches the
-  contract path (§9). The BFF stops parking the session token in an Anthropic vault (`vault_ids` disappears from session
-  create) and records only the bearer's hash — the bearer is derived per spawn, not stored (§7).
+  YAML drops `mcp_toolset` and `mcp_servers`, enables the prebuilt file tools by name (default `always_allow`; neither
+  web server tool is granted, per [`tool-surface.md`](../design/tool-surface.md)), and replaces the prebuilt `bash` with
+  a custom `shell` tool carrying a model-stated `intent` (§2); the system prompt teaches the contract path (§9). The BFF
+  stops parking the session token in an Anthropic vault (`vault_ids` disappears from session create) and records only
+  the bearer's hash — the bearer is derived per spawn, not stored (§7).
 - **`infra/themis_infra/sandbox.py`** (new module): the dispatcher service + SA, the sandbox job + its minimal SA
   (`run.invoker` on the sandbox-reachable services only), the environment-key secret plumbing, the VPC egress wiring,
   the Cloud DNS response policy, and the egress-IP allowlist. Prerequisite: the baseline has no VPC/subnet today —
@@ -423,9 +422,9 @@ The open items that gate the build, ordered by weight (worker mechanics: §2; th
   audience. (2) Smoke-test the gRPC handshake: the LB presents the self-signed leaf and the proxy trusts that same PEM
   as its root — confirm the directly-trusted self-signed server certificate is accepted and its SAN matches the dialed
   hostname.
-- **Web-tool exfil (decided)** — `web_search` is granted and `web_fetch` is not, for the reasons in
-  [`tool-surface.md`](../design/tool-surface.md). The remaining build check is functional: confirm `web_search` executes
-  under `self_hosted` at all.
+- **Web-tool exfil (decided)** — neither `web_search` nor `web_fetch` is granted, for the reasons in
+  [`tool-surface.md`](../design/tool-surface.md), so nothing in the build depends on where a server tool executes under
+  `self_hosted` (§2).
 - **Upstream TLS verification** — confirm the proxy validates the upstream certificate against the public CA chain on
   every leg: the Anthropic leg via Google Trust Services (the SDK's default), the internal legs via the load balancer's
   self-signed root (§6).

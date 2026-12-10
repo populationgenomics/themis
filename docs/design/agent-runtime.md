@@ -3,7 +3,7 @@
 **Related:** [`managed-agents.md`](managed-agents.md) (how the web backend creates, steers, and pages a session);
 [`sandbox-worker.md`](sandbox-worker.md) (the self-hosted worker, its bubblewrap guest, and the gRPC hatch);
 [`sandbox-rpc-exposure.md`](sandbox-rpc-exposure.md) (how internal RPCs are exposed to the sandbox);
-[`analysis-scenarios.md`](analysis-scenarios.md) (how a scenario's kickoff and agent definition fit together);
+[`analysis-scenarios.md`](analysis-scenarios.md) (how a scenario's kickoff and its skill on the agent fit together);
 [`conversation-view.md`](conversation-view.md) (how the workbench reads and projects a session's threads);
 [`security.md`](security.md) (why sandbox egress is bounded by destination-fixedness); [`deployment.md`](deployment.md)
 (confidential model configuration and deploy-time agent updates); [`infrastructure.md`](infrastructure.md) (each
@@ -14,17 +14,20 @@ facts and judgement, §7 workspace, §9 security, §11 evaluation).
 
 Classifying a `(variant, condition)` case runs several distinct kinds of work over the same evidence: deterministic and
 agentic evidence gathering, aggregation into ACMG-V4 evidence codes, holistic synthesis into a working document, and
-adversarial review. All of these share a curated tool surface, emit structured claims and verdicts, record provenance
-traces, and run under a single model configuration. Choosing the agent runtime fixes where the agent loop executes, how
-multi-agent work is scheduled, how roles hand off work, and what crosses CPG's network boundary.
+adversarial review. All of these share a curated tool surface, emit structured claims and verdicts, and record
+provenance traces, and within one Analysis they all run on the same model. Choosing the agent runtime fixes where the
+agent loop executes, how multi-agent work is scheduled, how roles hand off work, and what crosses CPG's network
+boundary.
 
 Anthropic Managed Agents runs the agent loop and multi-agent scheduling, while CPG hosts the tool surface and the
 self-hosted execution sandbox. Within Managed Agents, a single `multiagent` coordinator agent orchestrates each case by
-delegating work to sub-agent threads that are copies of itself. Every thread shares the scenario's guiding prompt, tool
-surface, and model, and only the coordinator's prose brief distinguishes a literature sweep from an adversarial review.
-To emit structured output without dragging the web backend into a custom-tool handling loop, the agent writes code in
-its sandbox against generated gRPC stubs for our internal services, which validate the payloads against protobuf
-schemas, persist them, and record provenance.
+delegating work to sub-agent threads that are copies of itself. Every scenario runs that one agent. Every thread shares
+its skills, tool surface, and model, and only the coordinator's prose brief distinguishes a literature sweep from an
+adversarial review. Which model an Analysis runs on, and at what effort level, can be chosen when the Analysis is
+created, from the models that the deployment offers. The choice is applied to the Analysis's session, and the agent
+stays the same. To emit structured output without dragging the web backend into a custom-tool handling loop, the agent
+writes code in its sandbox against generated gRPC stubs for our internal services, which validate the payloads against
+protobuf schemas, persist them, and record provenance.
 
 This split avoids building and operating our own loop, session store, and sub-agent scheduler. The parts we do build —
 the internal gRPC services and the data-plane mediation — are independent of the agent runtime and carry over if we ever
@@ -95,11 +98,11 @@ before the evidence settles.
 
 Instead, Managed Agents runs a `multiagent` coordinator that decides scheduling per case. Given the scenario kickoff
 ([`analysis-scenarios.md`](analysis-scenarios.md)), the coordinator decides what to gather, when to fan out sub-agent
-threads, how to aggregate and reason over the results, and when to commission a review. We supply only the scenario
-specialisation: the guiding prompt and tool surface on the Agent resource, and the working document's outline in the
-kickoff message. This matches [`../PRODUCT.md`](../PRODUCT.md) §4 (the orchestrator decides scheduling per case while
-the framework scaffolds evidence) and §6 (model-composed workflows with just enough fixed scaffold to guarantee evidence
-coverage, traceability, and evaluation).
+threads, how to aggregate and reason over the results, and when to commission a review. We supply only what specialises
+a run: the skills and the tool surface on the Agent resource, which every scenario shares, and the working document's
+outline in the scenario's kickoff message. This matches [`../PRODUCT.md`](../PRODUCT.md) §4 (the orchestrator decides
+scheduling per case while the framework scaffolds evidence) and §6 (model-composed workflows with just enough fixed
+scaffold to guarantee evidence coverage, traceability, and evaluation).
 
 The coordinator holds the long-running session context and delegates sub-tasks to context-isolated sub-agent threads
 ([Multiagent orchestration](https://platform.claude.com/docs/en/managed-agents/multiagent-orchestration)). Each thread
@@ -122,14 +125,15 @@ model.
 
 In practice, every delegated role in a classification run has to read primary evidence. A literature sweep fetches and
 quotes papers; an adversarial reviewer re-reads the database records and papers that the draft cites to verify whether
-they support its claims. Reading evidence requires the scenario's full tool surface (the sandbox and the internal
-services reachable from it) and the guiding prompt that explains how to use those tools and interpret ACMG-V4 rules. On
-Managed Agents, a roster entry that names another Agent definition inherits nothing from the coordinator: its tools,
-attached skills, and model would have to be declared a second time on that definition and kept in lockstep with the
-coordinator across deploys. All that duplication would buy is a narrower tool surface or a cheaper model for one role.
+they support its claims. Reading evidence requires the agent's full tool surface (the sandbox and the internal services
+reachable from it) and the guiding prompt that explains how to use those tools and interpret ACMG-V4 rules. On Managed
+Agents, a roster entry that names another Agent definition inherits nothing from the coordinator: its tools, attached
+skills, and model would have to be declared a second time on that definition and kept in lockstep with the coordinator
+across deploys. All that duplication would buy is a narrower tool surface or a cheaper model for one role.
 
-A Themis scenario's roster ([`../../agents/svcv4-classifier.agent.yaml`](../../agents/svcv4-classifier.agent.yaml))
-therefore contains a single `self` entry naming the coordinator itself:
+Themis declares one agent, which every scenario runs. To avoid that duplication, its roster
+([`../../agents/analysis.agent.yaml`](../../agents/analysis.agent.yaml)) contains a single `self` entry naming the
+coordinator itself:
 
 ```yaml
 multiagent:
@@ -138,16 +142,16 @@ multiagent:
     - type: self
 ```
 
-Every delegated thread runs the coordinator's own Agent definition — the same guiding skill, the same tool surface, and
-the same model — starting from a fresh context window. The coordinator's prose **brief** is the only thing that makes
-one thread a literature sweep and another an adversarial review. Each brief states what job to do, what context the
-coordinator already holds, and what to report back. The brief's template lives in the guiding skill and versions with
-it, while the coordinator fills in its content per delegation.
+Every delegated thread runs the coordinator's own Agent definition — the same guiding skills, the same tool surface, and
+the model that the coordinator runs on in that session — starting from a fresh context window. The coordinator's prose
+**brief** is the only thing that makes one thread a literature sweep and another an adversarial review. Each brief
+states what job to do, what context the coordinator already holds, and what to report back. A brief's template lives in
+the skill that guides the run and versions with it, while the coordinator fills in its content per delegation.
 
 Using `self` for every delegate carries three consequences:
 
-- **Prose-bounded roles rather than per-role tool scoping.** Every thread runs the coordinator's model with the full
-  scenario tool surface; what a thread does is bounded by the prose brief rather than by platform configuration.
+- **Prose-bounded roles rather than per-role tool scoping.** Every thread runs the coordinator's model with the agent's
+  full tool surface; what a thread does is bounded by the prose brief rather than by platform configuration.
 - **Each delegate executes one whole job.** Because the platform allows only one level of delegation, a copy cannot fan
   out further sub-threads. A job handed to a copy — such as classifying one candidate variant during a multi-variant
   case analysis — runs end-to-end inside that single thread, including its own literature sweep.
@@ -270,32 +274,108 @@ Together, the two feeders map into the trace schema:
 | Session client + internal services | A tool invocation                              | `ToolCall`, paired with its `ToolCallIntent` |
 | Internal services                  | The agent's typed emits into internal services | `EvidenceClaim`, `InformationGap`, `Verdict` |
 
-### Confidential model selection per scenario
+### Confidential model selection
 
-Under our confidential configuration policy ([`deployment.md`](deployment.md) §"Confidential config"), our general
-family and tier of model is public, but the exact model identifier string is secret-class configuration. Storing the
-model ID in the version-controlled agent declaration would expose it in the repository.
+Under our confidential configuration policy ([`deployment.md`](deployment.md) §"State, secrets and confidential
+configuration"), our general family and tier of model is public, but the exact identifier of a model that the agent runs
+is secret-class configuration, so no tracked file names one. Storing a model id in the version-controlled agent
+declaration would expose it in the repository.
 
-The tracked agent declaration ([`../../agents/svcv4-classifier.agent.yaml`](../../agents/svcv4-classifier.agent.yaml))
-therefore specifies every model setting (such as `effort`) except `model.id`, and the loader in
-[`../../tools/agents/`](../../tools/agents) rejects any YAML file that includes `model.id`. The concrete model ID lives
-in `gcpkms`-encrypted Pulumi stack config (`themis:anthropicAgentModelId`) and is injected by `tools/agents` when the
-deploy workflow applies the declaration. Because every sub-agent thread is a `self` copy of the coordinator, every
-thread in a session runs this same model, making model selection a per-scenario choice rather than a per-role choice.
+The tracked agent declaration ([`../../agents/analysis.agent.yaml`](../../agents/analysis.agent.yaml)) therefore
+specifies every model setting (such as `effort`) except `model.id`, and the loader in
+[`../../tools/agents/`](../../tools/agents) rejects any YAML file that includes `model.id`. The model ids live in each
+stack's `gcpkms`-encrypted Pulumi config, as the list of the models that the deployment offers. The first entry is the
+agent's own model, and `tools/agents` sets it on the agent when the deploy workflow applies the declaration. The agent's
+own model is also the deployment's default, which every Analysis runs on unless its creator chose another. Every entry
+of the list, the first included, can be chosen for an Analysis (§"The model and effort of an Analysis").
+
+The encrypted list protects the exact ids. They are kept from readers of the repository and of its public mirror, and a
+deployment's users may see them. A signed-in member of a Project sees the offered ids when creating an Analysis, and
+sees on each Analysis the id of the model it ran on.
+
+### The model and effort of an Analysis
+
+A deployment can offer more than one model. A newer model can then be tried on a few cases before it becomes the
+default, and a case that needs less can run on a cheaper one. Effort is the provider's setting for how much reasoning a
+model spends on a turn, and it trades depth against time and cost in a similar way. So whoever creates an Analysis may
+choose a model from the deployment's list, an effort level, or both. A request that chooses neither runs on the default
+model at the level that the agent declares.
+
+The obvious way to offer a second model is a second agent. On Managed Agents the model is part of the Agent resource, so
+with one agent per model a session's agent would say which model the session ran on, and spend that is totalled by agent
+would split by model with no further work. It fails for the same reason as a roster of separate agents (§"Every delegate
+is a copy of the coordinator"). Each further agent repeats the declaration, the skills and the tool surface, and every
+deploy has to keep the copies in step. Updating the one agent's model for a single run is no way out either, because an
+update creates a new agent version, and every session created afterwards runs it.
+
+Managed Agents offers a third way, which Themis uses. A session can be created against an agent with an override of the
+agent's model configuration, which consists of the model id and the effort level. The override belongs to that one
+session: the agent keeps its version and its own model, and no other session is affected. The override also covers the
+roster. In a session created with an override, the `self` entry of the session's agent snapshot states the overridden
+model, so the copies run the model that the coordinator runs. One Analysis therefore runs wholly on one model at one
+effort level, and both stay fixed for the life of its session.
+
+The web tier applies the choice when it creates the session ([`managed-agents.md`](managed-agents.md)). Take a
+deployment that offers `model-a` and `model-b`, in that order, and whose agent declares the effort `high`:
+
+| The create request states | How the web tier creates the session         | What the Analysis runs on |
+| :------------------------ | :------------------------------------------- | :------------------------ |
+| neither setting           | against the agent as it is, with no override | `model-a` at `high`       |
+| the model `model-b`       | with the override `model-b` at `high`        | `model-b` at `high`       |
+| the effort `max`          | with the override `model-a` at `max`         | `model-a` at `max`        |
+| the model `model-c`       | not at all, because the request is refused   | nothing                   |
+
+The second and third rows show that an override always states both the model and the effort. The web tier fills in the
+half that the request left out, so that a session's level never falls to whatever the provider assumes for a model sent
+alone. It reads that half from the agent at the provider, at the moment of the create, and pins the session to the agent
+version that it read, so that an agent update between the read and the create cannot pair the override with another
+version's declaration. The applied agent is the one source that is right at every moment. A copy of the declared level
+in the web tier's own configuration would be out of date between a deploy's infrastructure step and its agent step, and
+after an agent was applied by hand. The cost is one read of the agent for every create that states a setting. A create
+that states neither needs no read.
+
+Effort is a setting of its own and is not confidential. The provider has five levels (`low`, `medium`, `high`, `xhigh`
+and `max`), and the tracked declaration states the agent's level in plain text. A model need not accept every level, and
+Themis keeps no table of which model takes which, because such a table would copy rules that the provider owns and
+changes with each new model. The web tier sends what the request states. When the provider refuses the model or the
+level of an override, the caller gets that refusal as invalid input, with the provider's reason.
+
+The web tier checks one thing itself, before it creates anything: a stated model id has to be on the deployment's list.
+Its refusal of any other id does not repeat the list, because an error message is copied into logs and into the records
+that tools keep, and nothing there holds it to the list's confidentiality. The opposite fault is an id on the list that
+the provider does not know. That is a mistake in the deployment's configuration, and the caller gets a server error for
+it.
+
+A session created with an override names the base agent and its version, as every other session does, and nothing marks
+it as overridden except the model that its snapshot states. The agent version therefore does not say which model an
+Analysis ran on. So the web tier stores the model id and the effort level with the Analysis
+([`analysis-scenarios.md`](analysis-scenarios.md) §Storage). It takes both from the provider's reply to the create,
+which is the provider's record of the session, and never from the request. The stored values then say what the session
+runs on, also where the request stated nothing. Where a request stated a model and the reply states another, the web
+tier fails the create.
+
+Themis tells the agent neither setting. The kickoff does not state them, and they are no part of the session context
+that a service resolves for the agent's calls ([`sandbox-rpc-exposure.md`](sandbox-rpc-exposure.md) §"A session is
+context"), because no service's answer depends on them.
+
+The provider prices a session at the list price of the model that served it, and the spend of every offered model is
+totalled under the one agent ([`cost-monitoring.md`](cost-monitoring.md) §"How a Managed Agents session is priced").
+Where the two settings sit in the create request and in the create composer is decided in
+[`analysis-scenarios.md`](analysis-scenarios.md) §"Choosing the model and the effort".
 
 ### Configuration and session lifecycle
 
 The runtime separates control-plane declarations from data-plane sessions
 ([`infrastructure.md`](infrastructure.md#the-agent-runtime-and-the-sandbox-boundary)):
 
-- **Control plane.** Each scenario's agent is declared in version-controlled YAML under [`../../agents/`](../../agents)
-  and applied as a whole by the deploy workflow through [`../../tools/agents/`](../../tools/agents). When custom skill
-  directories under `agents/skills/` change, `tools/agents` publishes a new immutable skill version, pins the Agent
-  resource to that version, and records the content digest and git commit in the Agent's metadata so unchanged deploys
-  are no-ops. A skill's id belongs to one Anthropic workspace, so each stack maps the skill directories to its own ids
-  (`themis:anthropicSkillIds`), as it holds its own agent id ([`deployment.md`](deployment.md)). The `self_hosted`
-  Environment resource ([`../../agents/selfhosted.environment.yaml`](../../agents/selfhosted.environment.yaml)) is
-  created once out of band.
+- **Control plane.** The agent that every scenario runs has one declaration, in version-controlled YAML under
+  [`../../agents/`](../../agents). The deploy workflow applies it as a whole through
+  [`../../tools/agents/`](../../tools/agents). When custom skill directories under `agents/skills/` change,
+  `tools/agents` publishes a new immutable skill version, pins the Agent resource to that version, and records the
+  content digest and git commit in the Agent's metadata so unchanged deploys are no-ops. A skill's id belongs to one
+  Anthropic workspace, so each stack maps the skill directories to its own ids (`themis:anthropicSkillIds`), as it holds
+  its own agent id ([`deployment.md`](deployment.md)). The `self_hosted` Environment resource
+  ([`../../agents/selfhosted.environment.yaml`](../../agents/selfhosted.environment.yaml)) is created once out of band.
 - **Data plane.** The web backend creates and drives a Session per Analysis through the Anthropic SDK
   ([`managed-agents.md`](managed-agents.md)), while the self-hosted sandbox worker claims and executes the session's
   sandbox work ([`sandbox-worker.md`](sandbox-worker.md)).

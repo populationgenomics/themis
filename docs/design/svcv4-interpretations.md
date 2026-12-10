@@ -332,16 +332,61 @@ strength on a gene where it is known to over-call until a gene-specific calibrat
 [`themis/svcv4/predictor_policy.py`](../../themis/svcv4/predictor_policy.py) and
 [`themis/svcv4/data/predictor_policy.json`](../../themis/svcv4/data/predictor_policy.json) enforce this by fixing the
 predictor choice in a static, curator-owned policy table keyed by stable HGNC ID (so gene symbol reassignments cannot
-silently rebind a rule to a different gene). The policy specifies a global default predictor, per-gene predictor
-overrides, and per-gene downgrade flags. While a frontier model can help survey the calibration literature when curators
-update the policy, the frozen policy governs every classification run.
+silently rebind a rule to a different gene). The policy specifies a default predictor and, for a gene that should be
+scored by another admitted predictor, an entry that selects it. While a frontier model can help survey the calibration
+literature when curators update the policy, the frozen policy governs every classification run. Because the policy binds
+one predictor per gene, requesting a second predictor's score from the annotation service is asking about a different
+SVCv4 line, never a second opinion on `MIS_PRD`.
 
-In the current policy ([`themis/svcv4/data/predictor_policy.json`](../../themis/svcv4/data/predictor_policy.json)), the
-default predictor is **BayesDel** (no-allele-frequency build), with a per-gene override to **AlphaMissense** for `PKD1`
-(`HGNC:9008`). The comparative evidence supporting both entries is detailed in
-[Appendix B](#appendix-b-the-predictor-policy-evidence). Because the policy binds one predictor per gene, requesting a
-second predictor's score from the annotation service is asking about a different SVCv4 line, never a second opinion on
-`MIS_PRD`.
+The default predictor is **AlphaMissense**, and the policy holds no per-gene entry. SM6 admits seven predictors and
+ranks none of them, so the default needs a reason from outside the standard. The obvious reason would be measured
+performance: take the predictor that classifies curated variants best. The seven are those of ClinGen's two
+calibrations, and neither calibration ranks them. The first recommends BayesDel, MutPred2, REVEL and VEST4 side by side
+([PMID 36413997](https://pubmed.ncbi.nlm.nih.gov/36413997/)), and the second finds that AlphaMissense, ESM1b and
+VARITY_R give evidence of similar strength to those four ([PMID 40084623](https://pubmed.ncbi.nlm.nih.gov/40084623/)).
+One comparison that does rank predictors is at hand, a diagnostic laboratory's over its own curated missense variants,
+and it ranks BayesDel first of the five predictors it covers ([Appendix B](#appendix-b-the-predictor-policy-evidence)).
+That ranking does not carry over to Themis as it stands. It rests on one laboratory's classifications and on score
+thresholds which that laboratory selected, whereas [`themis/svcv4`](../../themis/svcv4) scores with SM6's bins. Themis
+has no validation set of its own that would repeat the comparison under those bins.
+
+Without such a set, the choice rests first on what each score costs to obtain. A family's annotation tables hold the
+AlphaMissense score on Ensembl transcripts, so a case analysis reads it from the gene's canonical Ensembl transcript
+without a call outside the deployment. Where that transcript does not state the same protein change as the transcript
+that the analysis shows, the guest helper selects no score, and the agent has `Vep.Annotate` as a tool of its own for a
+case that needs one. A variant classification has no family tables and asks `Vep.Annotate` for the score, which Ensembl
+VEP serves as a field of its own. BayesDel is in no table. It reaches Themis only through VEP's dbNSFP plugin, at one
+call to Ensembl's public service per variant, and a table built from dbNSFP would vendor data whose licence restricts
+commercial use ([`evidence-interfaces.md`](evidence-interfaces.md#predictor-data-licensing-binds-on-one-trigger)).
+AlphaMissense's predictions carry no such restriction. They are distributed under CC BY 4.0, which allows redistribution
+and commercial use with attribution ([Zenodo record](https://zenodo.org/records/10813168)).
+
+Cost does not single out AlphaMissense, because REVEL is at hand in the same two ways: the tables hold REVEL scores, and
+VEP serves REVEL as a field of its own. No measurement separates the two for Themis either. The laboratory's comparison
+covers both, with the limits stated above, and ClinGen's calibrations rank neither above the other. Their licences do
+differ. REVEL's scores are free for non-commercial use only
+([REVEL downloads](https://sites.google.com/site/revelgenomics/downloads)), which covers Themis's academic use and would
+have to be cleared on the same trigger as dbNSFP, whereas AlphaMissense's licence needs no clearing. That difference
+binds only once the product is commercialised, so today the default between the two is a choice. It follows the
+preference of the diagnostic laboratory whose curators use the workbench, and that reason holds for as long as those
+curators are the workbench's users and their laboratory prefers AlphaMissense.
+
+A missense change for which AlphaMissense has no score on the transcript under assessment gets no `MIS_PRD`
+determination, and the library does not turn to a second predictor. Take a missense change in a gene without a per-gene
+entry, where the family's tables hold no AlphaMissense score on its transcript. Its entry in a case analysis carries no
+`MIS_PRD` points and a line saying that the score is missing. The REVEL score from the tables stands beside that line
+and earns no points. A fallback to REVEL would be the obvious repair, and ClinGen's recommendation does not provide for
+one. It asks a laboratory to choose one method before seeing any prediction and to use that one method consistently, and
+in its calibration a variant that the method does not score gets no evidence in either direction
+([PMID 36413997](https://pubmed.ncbi.nlm.nih.gov/36413997/)). A fallback would also score some variants of a gene with
+one predictor and the rest with another, where the policy binds one predictor per gene.
+
+The choice has costs. The default is not the predictor which the one available comparison ranks first. It reaches less
+far for a benign reading than REVEL would: in ClinGen's calibration REVEL's lowest scores earn `-4.0` points and
+AlphaMissense's earn `-3.0` ([PMID 40084623](https://pubmed.ncbi.nlm.nih.gov/40084623/), Table 1). And a missense change
+without an AlphaMissense score gets no predictor evidence. A validation set of Themis's own, scored with SM6's bins,
+would reopen the choice. BayesDel stays an admitted predictor with its threshold table in the library, so a per-gene
+entry can select it.
 
 ### Mechanism: a rubric an analyst scores, not a field to retrieve
 
@@ -531,9 +576,10 @@ An MDE's mode of inheritance in
 
 This five-mode vocabulary matches ClinGen's own [`svcv4-model`](https://github.com/clingen-data-model/svcv4-model)
 schema and is used everywhere in Themis: when registering an entity for curation, when routing inside
-[`themis.svcv4`](../../themis/svcv4), and when recording a classification run. External curated databases (such as
-GenCC, OMIM, and PanelApp) use their own mode strings, and the evidence services return those strings verbatim rather
-than mapping them in code, because deciding which curated disease record matches the assessed MDE belongs to the analyst
+[`themis.svcv4`](../../themis/svcv4), and when recording a classification run. External curated databases (such as GenCC
+and ClinGen's gene-disease validity curations) use their own mode strings, and the evidence services return those
+strings verbatim rather than mapping them in code, because deciding which curated disease record matches the assessed
+MDE belongs to the analyst
 ([`evidence-interfaces.md`](evidence-interfaces.md#goal-is-the-gene-disease-relationship-valid-and-by-what-mechanism)).
 
 An obvious simplification would collapse X-linked inheritance into a single `X-linked` value. ClinGen's gene-disease
@@ -784,47 +830,64 @@ decided one of the interpretations in [Design](#design).
 
 ### Appendix B: the predictor-policy evidence
 
-The evidence behind [`themis/svcv4/data/predictor_policy.json`](../../themis/svcv4/data/predictor_policy.json) comes
-from two comparative evaluations rather than from SM6's list of calibrated predictors (which is a precondition for
-eligibility, not a comparative ranking). Because one of the two evaluations is an unpublished conference poster, this
-appendix summarises only its relative ranking of predictors and omits its raw accuracy numbers, which remain the
-authors' to publish.
+SM6's list of calibrated predictors decides which predictors
+[`themis/svcv4/data/predictor_policy.json`](../../themis/svcv4/data/predictor_policy.json) may select, and it ranks none
+of them. This appendix records the comparative evidence that the policy's default was weighed against. The evidence
+comes from two evaluations. One of them is an unpublished conference poster, so this appendix gives only that poster's
+relative ranking of predictors and omits its raw accuracy numbers, which remain the authors' to publish.
 
-**Global default: BayesDel (no-allele-frequency build).** Selecting the no-allele-frequency build (`BayesDel_noAF`) is
-required by the calibration and genome build: ClinGen calibrated the no-allele-frequency flavour (labelled simply
-`"BayesDel"` in SM6's calibration figure), and no GRCh38 pre-computed score set exists for the allele-frequency build.
+#### BayesDel as the default
+
 In an unpublished VCGS/MCRI comparative poster (Ciotta, De Fazio, Lunke, and Stark; no DOI or PMID), the authors
-evaluated five calibrated predictors—BayesDel, REVEL, VARITY_R, AlphaMissense, and MutPred2—across the laboratory's own
-ClinVar-submitted missense variants against internal clinical classifications. Across the full multi-gene dataset,
+evaluated five calibrated predictors (BayesDel, REVEL, VARITY_R, AlphaMissense, and MutPred2) across the laboratory's
+own ClinVar-submitted missense variants against internal clinical classifications. Across the full multi-gene dataset,
 BayesDel ranked first overall and first on pathogenic/likely-pathogenic sensitivity, trailing only VARITY_R on
 benign/likely-benign specificity.
 
-**Per-gene override for `PKD1` (`HGNC:9008`): AlphaMissense.** On `PKD1` specifically, that same VCGS/MCRI comparison
-ranked BayesDel last among the five predictors on pathogenic prediction rate, behind AlphaMissense. Independently, a
-medRxiv preprint on `PKD1` evaluated SIFT, PolyPhen-2, CADD, REVEL, and AlphaMissense against an ACMG/AMP-reclassified
-`PKD1` truth set and found that AlphaMissense was the only tool among the five with zero truth-set misclassifications.
-Although MutPred2, REVEL, and VARITY_R scored higher than AlphaMissense on raw `PKD1` pathogenic call rate in the
-VCGS/MCRI comparison, all three were ruled out:
+That ranking is what BayesDel would bring as the default, and it is the strongest argument against AlphaMissense. Two
+bounds limit how far it carries. The ranking rests on one laboratory's classifications. It also rests on thresholds
+which that laboratory selected as most applicable to its own practice, and those thresholds are not the SM6 bins that
+the library scores with.
 
-- **MutPred2** ranked last on benign/likely-benign specificity across the full laboratory dataset, indicating that its
-  high positive call rate comes from over-calling pathogenicity.
-- **REVEL** was evaluated directly in the `PKD1` preprint alongside AlphaMissense and misclassified truth-set variants
-  where AlphaMissense made no errors.
-- **VARITY_R** had no `PKD1`-specific benign specificity measurement in either study.
+The ranking has to be weighed against what a BayesDel score costs to obtain. The one source of it that this repository
+uses is dbNSFP, through the plugin of Ensembl's public VEP service, at one call per variant. EMBL-EBI has shipped the
+final release of that service, so the dbNSFP branch behind it is frozen
+([`evidence-interfaces.md`](evidence-interfaces.md#goal-what-does-a-calibrated-predictor-say-about-the-substitution)). A
+family's annotation tables do not hold BayesDel, and a table built from dbNSFP would vendor data whose licence restricts
+commercial use. A variant classification asks the same service for AlphaMissense, also at one call per variant, but for
+a field that VEP serves itself. A case analysis reads it from the family's tables where they hold it.
 
-Neither study shows that AlphaMissense performs ideally on `PKD1`—only that its errors on `PKD1` are uninformative
-omissions rather than false calls, whereas BayesDel ranks last on `PKD1` sensitivity. Because the preprint did not
-include BayesDel, the two tools were not compared head-to-head on its truth set.
+Where a per-gene entry selects BayesDel, the score is the no-allele-frequency build (`BayesDel_noAF`). That is the build
+which ClinGen calibrated, and SM6's calibration figure labels it simply `"BayesDel"`.
 
-**Methodological limitation of threshold-applied comparisons.** Both studies evaluate predictors at a fixed score
-threshold against binary classifications, which conflates two properties that SVCv4 separates: intrinsic rank
-discrimination (how well the continuous score separates pathogenic from benign variants) and threshold calibration
-(whether the published cut-points sit at the intended likelihood ratios on a given gene). Neither study publishes
-per-variant raw scores that would allow a threshold-free ROC/AUC comparison on `PKD1`. Because every predictor in the
-VCGS/MCRI study performed worse on `PKD1` than on the full dataset, the poster authors recommend calibrating
-gene-specific thresholds for `PKD1`; until a `PKD1`-specific calibration is published, substituting AlphaMissense in
-[`themis/svcv4/data/predictor_policy.json`](../../themis/svcv4/data/predictor_policy.json) is the interim gene-level
-policy that SM6 sanctions.
+#### `PKD1`
+
+Both evaluations report on `PKD1` (`HGNC:9008`) by itself. On this gene, the VCGS/MCRI comparison ranked BayesDel last
+among the five predictors on pathogenic prediction rate, behind AlphaMissense. Independently, a
+[medRxiv preprint on `PKD1`](https://www.medrxiv.org/content/10.64898/2026.07.30.26359376v1) evaluated SIFT, PolyPhen-2,
+CADD, REVEL, and AlphaMissense against an ACMG/AMP-reclassified `PKD1` truth set and found that AlphaMissense was the
+only tool among the five with zero truth-set misclassifications. Both findings favour the default on this gene, so the
+policy holds no `PKD1` entry.
+
+MutPred2, REVEL, and VARITY_R scored higher than AlphaMissense on raw `PKD1` pathogenic call rate in the VCGS/MCRI
+comparison, and the evidence supports a `PKD1` entry for none of them. MutPred2 ranked last on benign/likely-benign
+specificity across the full laboratory dataset, which indicates that its high positive call rate comes from over-calling
+pathogenicity. REVEL was evaluated in the `PKD1` preprint alongside AlphaMissense and misclassified truth-set variants
+where AlphaMissense made no errors. VARITY_R had no `PKD1`-specific benign specificity measurement in either study.
+
+Neither study shows that AlphaMissense performs well on `PKD1`. They show that its errors on `PKD1` are uninformative
+omissions rather than false calls. Because the preprint did not include BayesDel, the two tools were not compared
+head-to-head on its truth set.
+
+#### Limits of a comparison at a fixed threshold
+
+Both studies evaluate predictors at a fixed score threshold against binary classifications, which conflates two
+properties that SVCv4 separates: intrinsic rank discrimination (how well the continuous score separates pathogenic from
+benign variants) and threshold calibration (whether the published cut-points sit at the intended likelihood ratios on a
+given gene). Neither study publishes per-variant raw scores that would allow a threshold-free ROC/AUC comparison on
+`PKD1`. Every predictor in the VCGS/MCRI study performed worse on `PKD1` than on the full dataset, and the poster's
+authors recommend calibrating gene-specific thresholds for `PKD1`. The policy selects a predictor for a gene and holds
+no thresholds of its own, so it cannot express such a calibration.
 
 ### Appendix C: two derivations, worked
 

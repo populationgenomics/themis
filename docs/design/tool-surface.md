@@ -5,17 +5,18 @@ applies), [`sandbox-rpc-exposure.md`](sandbox-rpc-exposure.md) (how one internal
 [`sandbox-worker.md`](sandbox-worker.md) (the sandbox the agent's code runs in, and its exits),
 [`agent-runtime.md`](agent-runtime.md) (the agent definition that grants the tools),
 [`workspace-model.md`](workspace-model.md) (the Project as the data boundary), [`access-control.md`](access-control.md)
-(how a Project's files are mounted into the sandbox), [`review-policy.md`](review-policy.md) (who approves which change)
+(the grants under which a Project's files are read for the sandbox), [`family-data.md`](family-data.md) (how a family's
+records and files reach the agent), [`review-policy.md`](review-policy.md) (who approves which change)
 
 ## Overview
 
-Themis's agent reads participant data, and it reads untrusted text: papers, database records, web search results. If it
-could also send data to a destination of its choosing, an instruction hidden in a paper could make it copy a
-participant's record to an attacker. That combination of private data, untrusted content and an outbound channel is the
-lethal trifecta ([`../PRODUCT.md`](../PRODUCT.md) §9). The first two legs are the product, since the agent exists to
-read participant data against the literature. So the leg Themis controls is the third one, and it controls it through
-what the agent is given the means to do. This doc sets the policy lines every such capability is measured against,
-measures the capabilities the agent has, and says how a new one is approved.
+Themis's agent reads participant data, and it reads untrusted text: papers and database records. If it could also send
+data to a destination of its choosing, an instruction hidden in a paper could make it copy a participant's record to an
+attacker. That combination of private data, untrusted content and an outbound channel is the lethal trifecta
+([`../PRODUCT.md`](../PRODUCT.md) §9). The first two legs are the product, since the agent exists to read participant
+data against the literature. So the leg Themis controls is the third one, and it controls it through what the agent is
+given the means to do. This doc sets the policy lines every such capability is measured against, measures the
+capabilities the agent has, and says how a new one is approved.
 
 Data can also leave with no attacker involved. The agent, doing its job, can copy a detail from a participant's notes
 into a literature search, and the detail lands in the search service's logs. That route is likelier than an attack, and
@@ -27,16 +28,23 @@ Analysis's Project? And who, outside Themis and the model provider, sees what th
 of text can reach them? The second question decides most cases. A request whose destination is fixed in our code, and
 which only asks a question, is seen by the operator of one named public database and by nobody the attacker controls, so
 the agent may make it. A request whose destination the agent can choose may reach the attacker, so the agent is not
-given it. That line admits every evidence lookup Themis makes, and web search, and it excludes web fetch: on Managed
-Agents, `web_fetch` opens any URL that appears in a custom tool's result, and the agent's shell is a custom tool, so the
-agent can fetch any URL it prints. For the accident route the kind of text matters as well: a parameter typed as a
-variant cannot carry a name by mistake, and a free-text search can.
+given it. That line admits every evidence lookup Themis makes, and it excludes web fetch: on Managed Agents, `web_fetch`
+opens any URL that appears in a custom tool's result, and the agent's shell is a custom tool, so the agent can fetch any
+URL it prints. For the accident route the kind of text matters as well: a parameter typed as a variant cannot carry a
+name by mistake, and a free-text search can.
+
+Web search is excluded for a different reason. Its query goes to a destination the agent cannot choose, so it is on the
+admitted side of that line. The search runs at Anthropic, though, and its results reach the agent without passing
+through any Themis service. Themis restricts what an Analysis may see by having its own services answer differently, for
+example by hiding what ClinVar records at the positions of a session's ClinVar mask, and no such restriction reaches a
+search that Anthropic runs. Every Analysis in a deployment gets the same tools, so web search cannot be granted only to
+the Analyses whose evidence is unrestricted, and it is granted to none.
 
 The same questions govern participant data. Themis cannot verify that the data it reads is de-identified, because the
 metadata store it reads from does not enforce that. So Themis enforces what it can: the agent reads participant metadata
-only through fields Themis has chosen, and never sees an institution's own identifier for a person. Free-text clinical
-notes cross on the upload convention that they carry no names, and that convention is checked against the real cohort
-before participant data goes live.
+only through fields Themis has chosen. Among them are the external ids of families and participants, the names an
+institution gave them, which a site commits are study codes. Free-text clinical notes cross on the upload convention
+that they carry no names, and that convention is checked against the real cohort before participant data goes live.
 
 Capabilities fall into a small number of classes, each measured once in this doc. A new capability joins a class, and
 the change that adds it names the class and gets a second maintainer's approval. A capability that fits no class changes
@@ -50,38 +58,41 @@ of requests can carry a few bits. Each is accepted on the terms stated below.
 
 ### Where the agent runs and what it can reach
 
-Anthropic runs the model and the agent loop through Managed Agents ([`agent-runtime.md`](agent-runtime.md)). The agent's
-tools run in two places. Anthropic executes its own server tools, `web_search` and `web_fetch`, on its side. Everything
-else runs in CPG's network. A trusted worker process receives each tool call and runs it in a sandbox with no network at
-all: the file tools, which read and write the Analysis's workspace, and every shell command the agent writes
-([`sandbox-worker.md`](sandbox-worker.md)). The sandbox has three exits. One is the hatch, which forwards a fixed list
-of calls to Themis's internal services. The other two are git fetch and push to the Analysis's own repository.
+Anthropic runs the model and the agent loop through Managed Agents ([`agent-runtime.md`](agent-runtime.md)). A tool on
+that platform runs in one of two places. Anthropic executes its own server tools, `web_search` and `web_fetch`, on its
+side, and the agent is granted neither (§Web search and web fetch). Every tool the agent does have runs in CPG's
+network. A trusted worker process receives each tool call and runs it in a sandbox whose network leads nowhere: the file
+tools, which read and write the Analysis's workspace, and every shell command the agent writes
+([`sandbox-worker.md`](sandbox-worker.md)). The sandbox has four exits, and each is a socket into trusted code beside
+it. Three lead into the worker. One is the hatch, which forwards a fixed list of calls to Themis's internal services.
+Two are git fetch and push to the Analysis's own repository. The fourth is the file channel. It leads into a second
+process, which the worker starts and which answers reads of the files that the worker has mapped for the Analysis.
 
 So the agent's reach beyond the sandbox is the sum of three things: the internal calls on the hatch's list, the Analysis
-repository, and Anthropic's server tools. The figure shows each, with an example of what the agent sends.
+repository, and the files mapped for the Analysis. The figure shows each, with an example of what the agent sends.
 
 ```mermaid
 flowchart LR
     subgraph anthropic["Anthropic"]
         model["model and agent loop"]
-        search["web_search"]
     end
     subgraph cpg["CPG network"]
         worker["worker: session loop"]
+        files["file channel's process"]
         guest["sandbox: shell and file tools, no network"]
         services["Themis services"]
         repo[("Analysis repository")]
         pdata[("participant data")]
     end
     upstreams["public databases: NCBI, EBI, gnomAD, ..."]
-    provider["search provider"]
 
     model -->|"tool calls"| worker
     worker -->|"runs each call in"| guest
-    model -->|"query: SCN1A febrile seizures"| search
-    search --> provider
     guest -->|"hatch: DescribeVariant(2-166000000-C-T)"| services
     guest -->|"git push"| repo
+    worker -->|"starts, with the map of files"| files
+    guest -->|"file channel: a mapped file's name, a byte range"| files
+    files -->|"reads the mapped files"| pdata
     services -->|"GET ?term=SCN1A..."| upstreams
     services -->|"read, Project-scoped"| pdata
 ```
@@ -176,28 +187,29 @@ added.
 | Class                    | What the agent does                                                                                        | Participant data read                             | Who sees what it sends                                                                                                                      | Verdict  |
 | ------------------------ | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
 | Participant metadata     | calls a Themis rpc for participants, families, phenotypes                                                  | the Project's participants, through chosen fields | nobody outside Themis                                                                                                                       | admitted |
-| Participant files        | reads CRAM and VCF files, and queries a family's annotation tables, all mounted into the sandbox           | the files mounted for the Analysis, read-only     | nobody: the sandbox has no network                                                                                                          | admitted |
-| Code execution           | runs shell commands and skill scripts in the sandbox                                                       | whatever the sandbox holds                        | nobody: the sandbox has no network                                                                                                          | admitted |
+| Participant files        | reads CRAM and VCF files, and queries a family's annotation tables, through the sandbox's file channel     | the files mapped for the Analysis, read-only      | nobody outside Themis and the site's own storage: a request names a mapped file and a byte range, and stops at the file channel's process   | admitted |
+| Code execution           | runs shell commands and skill scripts in the sandbox                                                       | whatever the sandbox holds                        | nobody: the sandbox has no route out                                                                                                        | admitted |
 | Workspace and repository | reads and writes workspace files; fetches and pushes its repo                                              | the Analysis's own repository                     | nobody outside Themis; the Project's members read it                                                                                        | admitted |
 | Public evidence lookups  | calls Themis rpcs that query public databases                                                              | none                                              | the named database, which sees the identifier asked about: a variant, a gene                                                                | admitted |
 | Literature               | searches literature indexes; reads papers from Themis's corpus, and asks for a paper to be brought into it | none                                              | EBI and NCBI, which see the search text; nobody, for a corpus read; the sources a paper is fetched from, which see a request for that paper | admitted |
-| Web search               | uses Anthropic's `web_search`                                                                              | none                                              | Anthropic and its search provider, which see the query                                                                                      | admitted |
+| Web search               | uses Anthropic's `web_search`                                                                              | none                                              | Anthropic and its search provider, which see the query                                                                                      | excluded |
 | Web fetch                | uses Anthropic's `web_fetch`                                                                               | none                                              | whoever runs the host the agent names                                                                                                       | excluded |
 | Anything not listed      | any other server tool, or a new kind of capability                                                         | not measured                                      | not measured                                                                                                                                | excluded |
 
 The members of each class live where they are granted. The agent definition,
-[`svcv4-classifier.agent.yaml`](../../agents/svcv4-classifier.agent.yaml), names each tool it enables. The hatch's
-allowlist, [`_generated.py`](../../themis/services/sandbox_worker/_generated.py), lists every internal rpc the agent can
-call, generated from the rpcs' own contract marks. And
+[`analysis.agent.yaml`](../../agents/analysis.agent.yaml), names each tool it enables. The hatch's allowlist,
+[`_generated.py`](../../themis/services/sandbox_worker/_generated.py), lists every internal rpc the agent can call,
+generated from the rpcs' own contract marks. And
 [`destinations.py`](../../themis/services/evidence/upstreams/destinations.py) lists every public database the evidence
 services may contact, with the reason each is admitted.
 
-The participant rows are argued in the next section, and web fetch in the one after it. Of the admitted rows, literature
-is the one where the agent's text is least constrained, since a search query is free text, and so it is where keeping
-direct identifiers out of the agent's context does the most work. It passes because the search goes to one fixed
-endpoint that answers queries and publishes nothing, so the search text reaches EBI's or NCBI's log and stops there.
-Full text comes from Themis's own corpus, which is a copy of the literature held in CPG's network, so reading a paper
-that the corpus holds is seen by nobody outside Themis.
+The participant rows are argued in the next section, and the two web rows in the one after it. Web search is excluded
+although it answers both questions the way an admitted class does, and that section gives the reason. Of the admitted
+rows, literature is the one where the agent's text is least constrained, since a search query is free text, and so it is
+where keeping direct identifiers out of the agent's context does the most work. It passes because the search goes to one
+fixed endpoint that answers queries and publishes nothing, so the search text reaches EBI's or NCBI's log and stops
+there. Full text comes from Themis's own corpus, which is a copy of the literature held in CPG's network, so reading a
+paper that the corpus holds is seen by nobody outside Themis.
 
 Bringing a paper into the corpus is seen by each source it is fetched from
 ([`evidence-fulltext.md`](evidence-fulltext.md) describes the steps and their sources). The agent names the paper by an
@@ -219,12 +231,17 @@ instance, and gives the reasons.
 The obvious policy is to trust the source: Metamist is described as de-identified, so pass through what it holds. It
 fails because the description is a convention and nothing enforces it. An institution's identifier for a person is
 stored as a free-form string, so a site that supplied medical record numbers would put them where a study code normally
-goes. Passed through, such a number would reach the agent, and from there any search the agent composes.
+goes. Passed through unexamined, such a number would reach the agent, and from there any search the agent composes.
 
 So the metadata rpc returns only fields Themis has chosen, and the choice follows from what each field is:
 
-- Identifiers are CPG-minted. A participant, family or sample appears to the agent under an identifier CPG created,
-  never under an institution's own.
+- The keys are CPG-minted. A participant, family or sample is identified to the agent by an id that CPG created, and
+  every path and link is built from that id.
+- The external ids of families and participants cross as names. A curator knows a family and its members by them alone,
+  so the agent needs them to write a document that a curator can read and to understand whom a curator means. They cross
+  on the site's commitment that they are study codes, and never a name, a record number or a date of birth
+  ([`family-data.md`](family-data.md#an-id-is-a-key-and-an-external-id-is-a-name)). An external id of a sample does not
+  cross.
 - Coded fields cross. Sex, affected status, pedigree relationships and the present and absent HPO terms carry the case,
   and none identifies a person.
 - The seqr phenotype fields cross, free text included. Individual Notes and a family's description are the richest
@@ -235,6 +252,10 @@ So the metadata rpc returns only fields Themis has chosen, and the choice follow
 - Nothing else crosses. The free-form metadata blobs, comments, audit fields, file paths and the identities of the staff
   who uploaded the data are left behind. Each would add identifying surface and none carries phenotype.
 
+How the rpc holds to that choice belongs to the design of the rpc, and this doc fixes only what the rpc must guarantee.
+The rpc is `DescribeFamily`: the service behind it builds each answer from a fixed list of fields and passes on nothing
+else that the registry stores ([`family-data.md`](family-data.md#what-crosses-to-the-agent)).
+
 This policy has a cost. A clinical detail that an uploader put in a metadata blob rather than in a phenotype field is
 invisible to the agent. That is a gap in the upload, and it is fixed there.
 
@@ -244,15 +265,21 @@ literature index's log in a search, where no attacker can read it.
 
 The participant files need no field policy. They are the CRAM and VCF files of a family's members and the family's
 annotation tables, and every sample name inside them is one the sample registry minted: in a CRAM's or a VCF's header,
-and in a table's per-member columns and its manifest. The same has to hold for the names of the files, and code in the
-sandbox can see two names for each. One is the name the file is given in the sandbox. The other is the name under which
-the dataset's storage holds it, because the sandbox's mount table lists the source of every file bound into it. Themis
-does not choose the storage names, so they are a condition on the dataset (§Residual risks).
+and in a table's per-member columns and its manifest. The same has to hold for the names of the files. Code in the
+sandbox sees one name for each file, the name under which it asks for the file. Themis builds that name from the
+registry's ids, except that a file of a family's annotation tables keeps the last part of its storage name there
+([`family-data.md`](family-data.md#a-file-of-annotation-tables-keeps-its-own-name)). Themis does not choose that last
+part, so it is a condition on the dataset (§Residual risks). The rest of the name under which the dataset's storage
+holds a file, and the name of the storage, never enter the sandbox: the worker alone turns a file's name into an object
+([`family-data.md`](family-data.md#what-the-guest-can-ask-for)).
 
-What confines the files is the choice of which ones are mounted. The trusted side makes that choice from the Analysis's
-Project, and mounts each file read-only and by name
-([`access-control.md`](access-control.md#the-agent-reads-its-projects-dataset-as-files)). The agent never names a
-storage location, and it cannot widen the set itself.
+What confines the files is the choice of which ones are mapped. The trusted side makes that choice from the Analysis's
+Project and data scope, before any code of the agent runs, and it enters each file singly and by name
+([`access-control.md`](access-control.md#the-agent-reads-its-projects-dataset-as-files)). A read asks for one of those
+names and a range of bytes. The agent never names a storage location, it cannot list what else storage holds, and it
+cannot widen the set itself. The channel that carries these reads passes [`security.md`](security.md)'s test for the
+same reason: a request chooses among files that trusted code mapped and cannot name a destination, and it only reads
+([`family-data.md`](family-data.md#the-file-channel-is-a-read-by-name)).
 
 ### Web search and web fetch
 
@@ -279,17 +306,39 @@ This has a cost. The agent can no longer read an arbitrary web page, such as a l
 table on a journal's site. Each time the agent reaches for one is a desire path ([`../PRODUCT.md`](../PRODUCT.md) §1):
 the source it wanted becomes a curated rpc with a fixed destination, or a mirror in Themis's own storage.
 
-`web_search` passes. The query goes to Anthropic's search provider, which is a destination the agent cannot change, and
-a search engine answers a query without publishing it. What remains is passive disclosure to one more party, on the same
-terms as a literature search. Without `web_fetch`, a search result is text in the agent's context and nothing more: a
-URL in it cannot be followed. Like a literature search it is a free-text channel, so the same reliance on what the agent
-holds applies.
+`web_search` passes the test that `web_fetch` fails. The query goes to Anthropic's search provider, which is a
+destination the agent cannot change, and a search engine answers a query without publishing it. Without `web_fetch`, a
+search result is text in the agent's context and nothing more, because a URL in it cannot be followed. Measured by the
+two questions alone, web search would be admitted on the terms of a literature search.
 
-Its value is what it lets the agent report. Without it, the agent reads only what the services hold, and it cannot tell
-a source that does not exist from one Themis never connected. With it, the agent can find that a guideline, a registry
-entry or a paper outside the corpus exists, and name it. A paper's identifier goes to the literature service, and a
-document no service holds goes on the working document's deposit list with the question it would answer. Each such entry
-is a desire path, which a new tool or a mirror later closes. The excerpt a search returns grounds no scored evidence.
+It is not granted, because of where it runs. Anthropic executes the search on its side, so the results reach the agent
+without passing through any Themis service. Every control that Themis has over what an Analysis may see is applied by
+one of its services. A ClinVar mask, for instance, is a list of genome positions that the session carries, and each
+evidence rpc that returns ClinVar's records hides them at those positions
+([`sandbox-rpc-exposure.md`](sandbox-rpc-exposure.md#the-clinvar-mask)). Any other restriction of the evidence a session
+is given works the same way, and none of them reaches a search that Anthropic runs. Take a session whose mask lists the
+position of the variant it is classifying. The ClinVar service answers as if it held no record of the variant. A web
+search for the variant would return ClinVar's page for it, with the classification in the excerpt. An Analysis whose
+evidence is restricted would see the unrestricted web beside it.
+
+The obvious answer is to turn web search off for those Analyses and leave it on for the rest. The tool surface cannot be
+varied that way. A deployment has one agent definition, and a session is created against it with no choice of tools of
+its own, so a restricted Analysis gets the same tools as every other. A second definition without web search would have
+to be kept in step with the first, a cost that already counted against two tiers of Analysis (§Alternatives considered).
+So web search is off for every Analysis, on every deployment.
+
+Leaving it off also removes a disclosure. A web search query is free text, like a literature query, and it would go to a
+party that the destinations list does not name and whose retention of a query Themis cannot state.
+
+This has a cost too. Web search would be the agent's one way to learn of a source that no evidence service holds, such
+as a guideline, a registry entry or a paper that the literature indexes miss. Without it the agent reads only what the
+services hold, and it cannot tell a source that does not exist from one Themis never connected. What remains of that
+signal is weaker. The literature service's own searches, over Europe PMC and LitVar, still find papers, and a paper the
+corpus does not hold goes on the working document's deposit list with the question it would answer. The outline of a
+working document also ends with a section that asks the agent what it could not do or could not find out
+([`analysis-scenarios.md`](analysis-scenarios.md#the-working-document)), and an answer there is a desire path. Neither
+replaces a search. The literature searches find only papers, and the closing section records what the agent knew to look
+for, so a source the agent has never heard of leaves no trace.
 
 ### Granting and approving a capability
 
@@ -323,12 +372,11 @@ them so that a wider form of the same risk is recognised when it appears.
   the working document. No tool policy changes that. It is governed by the agreement under which Themis uses the model.
   Anthropic keeps the session transcript for as long as Themis keeps the Analysis, and stores it in the US, so prod
   carries no CaRDinal data until CPG's data governance accepts that ([`data-retention.md`](data-retention.md)).
-- **Passive disclosure.** Every public database the agent queries through Themis, and Anthropic's search provider, keeps
-  the terms it is asked about. With no direct identifiers in the agent's context, those terms are variants, genes,
-  phenotype words and free-text searches. The disclosure is accepted for individual lookups. The direction of travel is
-  to mirror a source into Themis's own storage wherever the source publishes in bulk, because a request that is never
-  made discloses nothing; the gene–disease sources already work this way. Free-text literature search is the next
-  candidate for an in-house index.
+- **Passive disclosure.** Every public database the agent queries through Themis keeps the terms it is asked about. With
+  no direct identifiers in the agent's context, those terms are variants, genes, phenotype words and free-text searches.
+  The disclosure is accepted for individual lookups. The direction of travel is to mirror a source into Themis's own
+  storage wherever the source publishes in bulk, because a request that is never made discloses nothing; the
+  gene–disease sources already work this way. Free-text literature search is the next candidate for an in-house index.
 - **Paper fetches.** Each source that a paper is fetched from learns that this deployment requested that paper. For an
   open-access PDF that source is the host Unpaywall's record names, and any host it redirects to, which no list in the
   code names. [`security.md`](security.md#what-counts-as-an-exfiltration-channel) owns the acceptance: it says what such
@@ -338,11 +386,22 @@ them so that a wider form of the same risk is recognised when it appears.
 - **The notes convention.** Free-text notes rest on uploaders leaving names out. The scan before a dataset is first
   served checks it as it is. It cannot check what is uploaded later, so the convention remains an assumption about the
   data source, owned by the data's custodian.
-- **Storage object names.** Code in the sandbox sees the name under which a dataset's storage holds each mounted file.
-  CPG's pipeline builds those names from identifiers that CPG minted, but nothing in Themis checks them. An object named
-  after a person, or after a hospital's record number, would put a direct identifier in the agent's context, and the
-  choice of metadata fields could not filter it out. So a dataset is admitted only if its object names carry no direct
-  identifiers. Like the notes convention, that is an assumption about the data source, owned by the data's custodian.
+- **External ids.** The external ids of families and participants cross on the site's commitment that they are study
+  codes ([`family-data.md`](family-data.md#an-id-is-a-key-and-an-external-id-is-a-name)). The scan before a dataset is
+  first served checks the ids that the registry holds then. It cannot check a family or a participant that is registered
+  later, and nothing in Themis checks what an id says. A record number supplied as an external id would reach the model
+  provider, the Analysis's repository and the logs, and any search that the agent wrote it into. Supplied for a family,
+  it would also be stored in the web tier's database, because an Analysis of a family keeps the family's external id
+  with its inputs as the name that its card and title show ([`analysis-scenarios.md`](analysis-scenarios.md) §"The four
+  scenarios"). So the commitment remains an assumption about the data source, owned by the data's custodian.
+- **File names of annotation tables.** For a file of a family's annotation tables, the last part of the name under which
+  the dataset's storage holds it is also the file's name in the sandbox. So it is in every description of the family
+  that the agent is given, whether or not any code reads the file. Nothing else of a storage name reaches the sandbox.
+  CPG's pipeline chooses those file names, and nothing in Themis checks what they say. A file named after a person, or
+  after a hospital's record number, would put a direct identifier in the agent's context, and the choice of metadata
+  fields could not filter it out. So a dataset is admitted only if the file names of its annotation tables carry no
+  direct identifiers. Like the notes convention, that is an assumption about the data source, owned by the data's
+  custodian.
 - **Timing.** An attacker who can steer what the agent looks up can signal a few bits through whether and when it asks.
   Nothing in any request carries the data, so nothing about the request can block it. It is detected rather than
   prevented: every upstream call is logged with what it asked, as [`security.md`](security.md) argues.
@@ -367,9 +426,11 @@ them so that a wider form of the same risk is recognised when it appears.
 - **Free-text search in house before participant data.** Hosting the literature index would remove the literature
   class's passive disclosure entirely. It lost as a precondition because the disclosure it removes is to EBI's and
   NCBI's logs, which the policy accepts for individual lookups; it stays the next step in the direction of travel.
-- **No web search either**, so that the agent reaches no website at all. It removes the last free-text channel to a
-  party outside the destinations list, and the one whose retention we cannot name. It lost because the agent would then
-  have no way to learn what it is missing, so the sources it needs would never surface as desire paths.
+- **Web search admitted**, on the terms of a literature search. Anthropic's `web_search` passes the exfiltration test,
+  and it would give the agent a way to learn what it is missing, so that the sources it needs surface as desire paths.
+  It lost because the search runs outside every Themis service, where no restriction of an Analysis's evidence reaches
+  it, and because one agent definition cannot grant it to some Analyses only (§Web search and web fetch). Admitting it
+  would also need a fact Themis does not have: who Anthropic's search provider is, and what it keeps of a query.
 - **Two tiers of Analysis**, a wider tool surface for Analyses that touch only public evidence and a narrower one for
   participant data. It would let a public-evidence Analysis keep `web_fetch`. It lost because production holds no
   Analysis that touches only public evidence, and a second agent definition would have to be kept in step with the
@@ -383,15 +444,11 @@ them so that a wider form of the same risk is recognised when it appears.
 
 ## Open questions
 
-- Who Anthropic's search provider is, and what it keeps of a query. The passive-disclosure acceptance for web search
-  assumes it keeps a query as any search engine would and publishes none; Anthropic's terms are the source.
 - Whether `web_fetch` follows a redirect to a host that is not on the agent's allowed list. Anthropic's documentation
   says a redirect's target must pass the lists when the organization sets a domain list for web fetch
   ([web restrictions](https://platform.claude.com/docs/en/managed-agents/tools-web-restrictions)), and it does not say
   what happens when only the agent's own list is set. Admitting any host to the list waits on the answer, since an open
   redirect on a listed host would otherwise reach anywhere.
-- How the metadata rpc holds to its field choice. That belongs to the design of the rpc; this doc fixes only what it
-  must guarantee.
 
 ## Appendix: the web fetch probe
 

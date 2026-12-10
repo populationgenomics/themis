@@ -154,6 +154,11 @@ So those settings become stack config, and dev's file holds the values dev runs 
   The caps live in each stack's config beside its tier, so a larger tier and the caps it allows change together.
 - **The trace sample ratio**, which is per stack. Prod starts by tracing every request, as dev does, while its traffic
   is small.
+- **The settings of the data path.** Each stack reads one tier of the site's datasets, so each states the two naming
+  templates as they read for that tier: one for the storage of a Project's dataset and one for the Project's name in the
+  sample registry ([`family-data.md`](family-data.md) §"Two templates name a Project's storage and its registry
+  project"). Each also states the registry's address and the audience of the identity token that the sample metadata
+  service presents to the registry. All four are plain config, because none of them is a credential.
 
 Some opt-ins are also per stack, and prod keeps them off: the public PR-screenshot bucket, the operator account's
 ability to derive a live session's bearer, and the CI telemetry account. Which of these prod may hold, and the checks
@@ -179,6 +184,8 @@ flowchart TB
   operator["Maintainer laptop<br/>as themis-clu"]
   ma["Anthropic<br/>(Managed Agents, Messages API)"]
   slack["Slack"]
+  registry["The site's sample registry"]
+  datasets[("The site's dataset storage")]
   subgraph gcp["GCP project cpg-themis-dev or cpg-themis-prod"]
     lb["External HTTPS load balancer<br/>themis-dev / themis .populationgenomics.org.au"]
     web["web app<br/>(IAP on the service)"]
@@ -186,6 +193,7 @@ flowchart TB
     auth["auth service<br/>(internal only)"]
     evid["evidence service"]
     sheaf["sheaf service"]
+    smd["sample metadata service<br/>(internal only)"]
     hello["hello test service<br/>(internal only)"]
     conv["convert worker<br/>(internal only)"]
     tasks["Cloud Tasks queues"]
@@ -214,16 +222,25 @@ flowchart TB
   web --> auth
   web --> evid
   web --> sheaf
+  web --> smd
+  web -->|"reads a family's aligned reads for a member"| datasets
+  web -->|"reads the reference genome for the reads view"| resources
   sandbox --> evid
   sandbox --> sheaf
   sandbox --> hello
+  sandbox --> auth
+  sandbox --> smd
+  sandbox -->|"a family's files, read-only"| datasets
+  sandbox -->|"reference data"| resources
   evid --> auth
   sheaf --> auth
+  smd --> auth
+  smd -->|"a family's records"| registry
+  smd -->|"phenotype term table"| resources
   auth --> sql
   web --> sql
   evid --> sql
   web --> fulltext
-  web --> sheafgcs
   sheaf --> sheafgcs
   evid --> fulltext
   evid --> resources
@@ -233,7 +250,7 @@ flowchart TB
   conv --> fulltext
   conv -->|"reference stores"| resources
   refresh -->|"weekly dumps"| resources
-  refbuild -->|"stores and genomes,<br/>built from the mirror"| resources
+  refbuild -->|"stores, genomes and the phenotype term table,<br/>built from the mirror"| resources
   cost --> ma
   cost --> mon
   cost --> slack
@@ -252,7 +269,8 @@ Every public route reaches a Cloud Run service through the load balancer:
   from inside the project, so its own `run.app` URL cannot be used from the internet to bypass the policy.
 - Maintainers reach the evidence and sheaf services on operator routes, where IAP admits only the `themis-clu` operator
   account ([`../runbooks/hand-driving-a-service.md`](../runbooks/hand-driving-a-service.md)). The auth service has no
-  route on the load balancer at all; only callers inside the project reach it.
+  route on the load balancer at all; only callers inside the project reach it. The same holds for the sample metadata
+  service.
 
 The rules for what may be public at all, and the exceptions, are in
 [`security.md`](security.md#ingress-from-the-public-internet). The list of services and what each serves is in
@@ -261,11 +279,25 @@ The rules for what may be public at all, and the exceptions, are in
 The jobs run to completion and nobody calls them over HTTP. The dispatcher claims each new session's work from Anthropic
 and starts one sandbox worker execution for it, handing the worker the credentials it needs to receive the session's
 tool calls. Cloud Scheduler starts the gene-disease refresh, which writes the dumps the evidence service loads at
-startup, and the cost exporter and cost report, which read Anthropic's usage and post to Slack. The reference build job
-starts after a prod deploy that changed the reference mirror's manifest, or by hand, and builds the reference stores
-from the mirror. The convert worker is a service, but nothing calls it except the Cloud Tasks queues the evidence
-service fills. It reads the reference stores straight from the resources bucket when it validates a paper's variants.
-Literature ingestion runs as a Dataflow pipeline that an operator launches by hand.
+startup and the PanelApp Australia snapshot that the sandbox worker serves, and the cost exporter and cost report, which
+read Anthropic's usage and post to Slack. The reference build job starts after a prod deploy that changed the reference
+mirror's manifest, or by hand, and builds the reference stores, the genomes and the phenotype term table from the
+mirror. The convert worker is a service, but nothing calls it except the Cloud Tasks queues the evidence service fills.
+It reads the reference stores straight from the resources bucket when it validates a paper's variants. Literature
+ingestion runs as a Dataflow pipeline that an operator launches by hand.
+
+The family data path reaches the site's sample registry and the site's dataset storage, which both lie outside the
+project ([`family-data.md`](family-data.md)). The sample metadata service reads a family's records from the registry,
+and it loads the phenotype term table from the resources bucket when it starts. A sandbox worker asks the auth service
+for its session's Project and data scope. Where the scope lists a family, the worker asks the sample metadata service
+for the files of the scope's families. It then reads those files from the site's dataset storage. Whatever the scope
+lists, it reads the reference data from the resources bucket: the reference genome and a PanelApp Australia snapshot.
+
+A browser reaches the same two stores on one path. The web app asks the sample metadata service for a Project's families
+and for the place of a sample's aligned reads. For a member of the Project it reads the ranges that the reads view asks
+for from the site's dataset storage, and for any admitted person those of the reference genome from the resources
+bucket, and it streams the bytes to the browser, which reads neither store itself
+([`access-control.md`](access-control.md) §"The web tier serves a family's reads to a member of the Project").
 
 ### Audit logging
 
@@ -314,8 +346,13 @@ accidental overwrite. GCS's own soft delete would also guard against accidents, 
 an object that is already soft-deleted, so a deliberate delete would stay recoverable for the full window. Versioning
 lets a deliberate delete of every version take effect at once. An erasure relies on that: it deletes every version of an
 Analysis's objects, so nothing it removes lingers in the bucket ([`data-retention.md`](data-retention.md)). The
-resources bucket holds data the program can regenerate, such as the gene-disease dumps and reference mirrors, and is not
-versioned. The Storage section of [`infra/README.md`](../../infra/README.md) gives each bucket's policy.
+resources bucket is not versioned, because nearly all it holds can be regenerated, such as the gene-disease dumps and
+reference mirrors. The weekly PanelApp Australia snapshots are the exception: PanelApp serves its current state only, so
+a deleted snapshot of an earlier week cannot be crawled again, and the bucket's soft delete is all that covers its loss
+([`evidence-interfaces.md`](evidence-interfaces.md#the-refresh-job-also-writes-a-snapshot-of-panelapp-australia)). The
+worker serves every session the newest snapshot, so the earlier ones have no reader, and they are kept as the only
+record of PanelApp's earlier states ([`sandbox-worker.md`](sandbox-worker.md#reference-data)). The Storage section of
+[`infra/README.md`](../../infra/README.md) gives each bucket's policy.
 
 ### Alerting
 
@@ -434,6 +471,11 @@ release of that file takes the same two merges. In dev the job runs only when it
 mirrors the manifest of the image that dev runs. A merge to `main` does not deploy to dev, so dev needs a deploy that
 carries the new manifest before the dispatch, and the second merge waits for that run as well.
 
+The job also serves the family data path. Its build derives the phenotype term table that the sample metadata service
+loads ([`family-data.md`](family-data.md#labels-for-phenotype-terms)). That service pins its table's build and does not
+start without it, as the convert worker does with its builds, so a new build of the table takes the same two merges. The
+mirror also holds the reference genome that the sandbox worker serves to the guest of every session.
+
 ### Budget and standing cost
 
 Each project has a GCP budget, set in CPG's infrastructure repository rather than in this program, so that the budget
@@ -456,19 +498,36 @@ following holds. Each condition is owned by the doc linked from it.
 - **CPG's data governance accepts where Anthropic keeps session content.** Session transcripts are stored in the US
   ([`data-retention.md`](data-retention.md#session-transcripts-are-stored-in-the-us), which owns the decision), so a
   dataset whose consent or ethics approval does not allow that cannot be listed.
-- **The agent can reach case data only through the designed data path.** In that path, the trusted sandbox worker mounts
-  the Project's dataset storage read-only and binds only the sample files the agent asks for into its guest
-  ([`access-control.md`](access-control.md#the-agent-reads-its-projects-dataset-as-files)). That path is what confines a
-  session to its own Project's data, so a dataset is listed only once the path exists and is the agent's only way in.
+- **The agent can reach case data only through the designed data path.** In that path, the sample metadata service
+  answers the agent from its own Project's registry records, and the trusted sandbox worker serves to its guest,
+  read-only, only the files of families within the Analysis's data scope
+  ([`access-control.md`](access-control.md#the-agent-reads-its-projects-dataset-as-files),
+  [`family-data.md`](family-data.md)). That path is what confines a session to its own Project's data, so a dataset is
+  listed only once the path exists and is the agent's only way in.
 - **The agent's web tools are the ones the tool policy admits.**
   [`tool-surface.md`](tool-surface.md#web-search-and-web-fetch) decides what the agent's web tools may do, and owns the
-  reasons: web search is admitted, and web fetch is not.
+  reasons: it admits neither web search nor web fetch.
 - **The dataset's participant metadata carries no direct identifiers.** The agent may read the site's participant
   metadata in Metamist, CPG's sample registry, and relies on the convention that identifiers, free-form metadata and
   phenotype notes hold no name, date of birth, medical record number or address. Metamist does not enforce the
   convention, and the metadata changes after any one check. So the convention is the site's ongoing commitment for every
   dataset prod's ACL lists, and someone with read access to the dataset confirms it with a scan before its first
-  listing.
+  listing. Of that metadata, the agent is given a chosen list of fields
+  ([`family-data.md`](family-data.md#what-crosses-to-the-agent)), and the free text among them is where the convention
+  carries the most weight.
+- **The external ids of the dataset's families and participants are study codes.** The agent is given these ids as the
+  names of a family and its members, beside the registry's own ids, because a curator knows a family by nothing else
+  ([`family-data.md`](family-data.md#an-id-is-a-key-and-an-external-id-is-a-name)). They reach the model provider, the
+  Analysis's repository and the logs. An Analysis of a family also stores the family's external id with its inputs, in
+  the web tier's database, as the name that its card and title show. So a site that registers a dataset with Themis
+  commits that these ids are study codes, and never a name, a record number or a date of birth, and the scan before a
+  dataset's first listing covers them. CPG has made this commitment for its datasets.
+- **The file names of the dataset's annotation tables carry no direct identifiers.** Each file of a family's annotation
+  tables keeps the last part of its object's name as its name in the agent's sandbox, so that part reaches the agent and
+  the model provider in every description of the family. [`tool-surface.md`](tool-surface.md#residual-risks) owns this
+  condition and its reason. The site confirms it with the same scan before the dataset's first listing. Nothing else of
+  an object's name reaches the sandbox, and neither does the name of the storage, because the sandbox worker alone turns
+  a file's name into an object ([`family-data.md`](family-data.md#the-guest-layout)).
 
 ### The agent runtime and the sandbox boundary
 
@@ -481,7 +540,8 @@ reaches the data plane only through Unix-socket hatches that inject the session'
 At the IAM boundary, write permissions are split by who authored the data. The data-plane services are the only writers
 of agent-authored content, and they bind every write to its Analysis through the session's token. The web app writes
 only the rows it owns: Analyses, per-session grants, and the curator's own uploads. In the designed data path, the
-trusted worker, not the guest, holds the grant to read a Project's dataset ([`access-control.md`](access-control.md)).
+sample metadata service and the trusted worker, not the guest, hold the grants to read a Project's dataset
+([`access-control.md`](access-control.md)).
 
 ### Local development and tests
 

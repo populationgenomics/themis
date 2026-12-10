@@ -342,9 +342,9 @@ building that ledger is ours to do). That refusal protects two live boundaries:
 - **ClinVar records in flight across version skew.** ClinVar messages are never persisted at rest, and only travel
   inside RPC responses from the evidence service. However, the sandbox guest that decodes those responses runs with the
   `clinvar-proto` wheel pinned in its container image (the `guest` dependency group in
-  [`pyproject.toml`](../../pyproject.toml)), and a running sandbox Job can keep its image for up to four hours while the
-  evidence service redeploys beneath it. A renumbered ClinVar message sent to an in-flight guest would decode silently
-  into the wrong fields.
+  [`pyproject.toml`](../../pyproject.toml)), and a running sandbox Job can keep its image for hours, up to its task
+  timeout, while the evidence service redeploys beneath it. A renumbered ClinVar message sent to an in-flight guest
+  would decode silently into the wrong fields.
 - **PubMed records stored at rest.** Every `metadata.pb` in `litcache` stores a `PubmedArticle` or `PubmedBookArticle`
   message on disk ([`litcache-manifest.md`](litcache-manifest.md#the-bibliographic-record-metadatapb)), so renumbering
   `pubmed.proto` would corrupt existing stored records.
@@ -419,7 +419,8 @@ conventions:
   `articles`), while a mass noun (`evidence`, `provenance`) or a relation name (`located_in`) stays in its natural form.
   Giving a `repeated` field a singular name requires a specific domain reason: `rcv` matches ClinVar's key,
   `class_determinative` matches the label on the curator's worksheet, `sensitivity` names the analysis that its entries
-  form together, and `admits_caller` reads as a clause in each `option` line that sets it.
+  form together, `ranked` says that the order of its entries is their rank, and `admits_caller` reads as a clause in
+  each `option` line that sets it.
 - **Sum types as `oneof` over variant messages.** Modeling a sum type as a `oneof` makes cross-field "X if and only if
   Y" invariants structural rather than runtime-checked. Each variant message field is marked
   `[(buf.validate.field).required = true]` and the `oneof` itself carries `option (buf.validate.oneof).required = true`

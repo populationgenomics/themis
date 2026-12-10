@@ -396,9 +396,8 @@ rendering outranks the transcription and readers switch to it automatically
 ### The bytes go straight to the bucket
 
 A publisher PDF can run to tens of megabytes, which exceeds the comfortable size of a gRPC message and would grow
-further under proto3-JSON base64 encoding. The document pane already avoids proxying PDF bytes on the read path by
-redirecting the browser to a short-lived signed GCS URL ([`document-pane.md`](document-pane.md)). Uploads use the same
-pattern in reverse.
+further under proto3-JSON base64 encoding. So an upload does not travel in an RPC: the browser sends each file to a
+short-lived signed GCS URL.
 
 To start a batch, the evidence service mints one `upload_id` per file along with a signed GCS URL that permits a single
 `PUT` of a bounded-size PDF into `staging/{upload_id}/`. Starting an upload names no paper. The browser uploads each
@@ -516,8 +515,8 @@ corpus must preserve uploaded papers rather than wiping and re-seeding their dir
   including scanned PDFs. It lost because a curator dropping a large downloads folder would pay for a vision-model
   transcription on every unrelated file in the folder.
 - **Send the PDF bytes through the BFF.** Sending the files and candidate list in a single RPC through the BFF would
-  avoid minting signed GCS URLs. It lost for the same reasons the document pane rejected proxying bytes on the read
-  path: Cloud Run buffers the request body, and Connect inflates binary payloads as base64.
+  avoid minting signed GCS URLs. It lost because Cloud Run buffers the request body, and Connect inflates binary
+  payloads as base64.
 - **Let a model judge the match.** Having a model compare the staged first page against the index record would handle
   garbled author lists more gracefully than string comparison, and the matcher may yet use a model for that comparison.
   Even so, a model cannot replace the curator's decision on a conflict, because PubMed or Crossref records can be wrong

@@ -22,6 +22,12 @@ unreachable IDs return `404` immediately. Live state (the event poll and the wor
 client. Moving between Analyses remounts the workbench, persisting only the curator's layout preferences in IndexedDB
 while discarding open corpus papers and closing popped-out mirror windows from the previous Analysis.
 
+A Project accumulates Analyses, and many of them repeat: a family's case analysis is run again after each change to the
+agent, and one chronological list scatters those runs among everything else. The Project page therefore lists one
+scenario's Analyses at a time, chosen by the selector that also chooses the composer's form. Within a scenario it groups
+the Analyses by what they are about, a family or a variant, and it shows who created each one, so that a curator can
+narrow the list to their own.
+
 ## Background
 
 In the workspace hierarchy ([`workspace-model.md`](workspace-model.md)), a curator belongs to one or more **Projects**,
@@ -43,17 +49,21 @@ Previously, the entire surface lived on one route (`/`) parameterized by `?proje
 
 ## Non-goals
 
-- **Searching, filtering, renaming, archiving, deleting, or pinning Analyses.** The Project page is a read-and-create
-  list ordered newest first.
+- **Renaming, archiving, deleting, or pinning Analyses.** Nothing on the Project page changes an Analysis that exists.
+  An Analysis is the record of one run, and its name is derived from the inputs it was created from
+  ([`analysis-scenarios.md`](analysis-scenarios.md)).
 - **Cross-Project Analysis browsing.** The Project is the access boundary, and every Analysis listing a curator
   navigates is scoped to a single Project. The Projects page aggregates counts across the caller's Projects but surfaces
   no individual Analysis rows.
 - **Creating an Analysis from the Analysis page.** Starting a new Analysis belongs to the Project page; the composer on
   the Analysis page only steers or interrupts the run already on screen
   ([`conversation-view.md`](conversation-view.md)).
-- **Pagination.** `ListAnalyses` returns all of a Project's Analyses in one response.
-- **Defining what an Analysis card displays.** Each scenario formats its own card content and identifying header
-  ([`analysis-scenarios.md`](analysis-scenarios.md)); this design only places those cards into the page grid and chrome.
+- **Pagination.** `ListAnalyses` returns all of a Project's Analyses in one response. The Project's family list is not
+  paged either: it loads one compact listing under a ceiling ([`project-families.md`](project-families.md) §"One compact
+  listing, and a clinical record on demand").
+- **Defining how an Analysis is named.** Each scenario derives the identifying line of its Analyses, what they are
+  grouped by, and the text of a row ([`analysis-scenarios.md`](analysis-scenarios.md)). This design places those into
+  the page and the chrome.
 
 ## Design
 
@@ -61,12 +71,13 @@ Previously, the entire surface lived on one route (`/`) parameterized by `?proje
 
 Each level of the workspace hierarchy maps to its own route under [`apps/web/src/app/`](../../apps/web/src/app):
 
-| Route                    | Renders                                                                             |
-| ------------------------ | ----------------------------------------------------------------------------------- |
-| `/`                      | The landing page: the Projects panel.                                               |
-| `/project/[projectId]`   | One Project: a "New analysis" composer above that Project's Analyses, newest first. |
-| `/analysis/[analysisId]` | The workbench for one Analysis.                                                     |
-| `/pane`                  | A mirror window's tab area ([`document-pane.md`](document-pane.md)).                |
+| Route                           | Renders                                                                       |
+| ------------------------------- | ----------------------------------------------------------------------------- |
+| `/`                             | The landing page: the Projects panel.                                         |
+| `/project/[projectId]`          | One Project: a scenario selector, the composer, and that scenario's Analyses. |
+| `/project/[projectId]/families` | The Project's families ([`project-families.md`](project-families.md)).        |
+| `/analysis/[analysisId]`        | The workbench for one Analysis.                                               |
+| `/pane`                         | A mirror window's tab area ([`document-pane.md`](document-pane.md)).          |
 
 ```
 / (LandingPage)
@@ -76,9 +87,11 @@ Each level of the workspace hierarchy maps to its own route under [`apps/web/src
 
 /project/[projectId] (ProjectPage)
 ├── AppBar: [Logo "Themis" | ← Projects  ● Project ID] ──────────── [user@example.org]
-├── Curation ("Open curation", for a role holder) ──links to──► /project/[projectId]/curation
-├── Composer ("New analysis") ──on create──► router.refresh() + router.push("/analysis/<id>")
-└── AnalysisCard grid (newest first) ──links to──► /analysis/[analysisId]
+│     right slot: Families ──► /project/[projectId]/families, Curation ──► /project/[projectId]/curation
+├── Scenario selector (one tab per scenario, with its count) and the button that opens the composer
+├── Composer (the selected scenario's form, while it is open)
+│     ──on create──► router.refresh() + router.push("/analysis/<id>")
+└── The selected scenario's Analyses, in groups ──each row links to──► /analysis/[analysisId]
 
 /analysis/[analysisId] (AnalysisPage -> Workbench key={analysis.id})
 ├── AppBar: [Logo "Themis" | ← Project ID  Scenario · Time / Title  ⋯] ── [Dock | user@example.org]
@@ -89,7 +102,9 @@ A Project ID never appears in an Analysis URL. Because every `Analysis` record c
 `/analysis/<analysisId>` is self-contained and the cross-parameter pairing rules disappear with the flat URL.
 
 Routes under `/project/[projectId]/curation` belong to the curation surface
-([`curation-surface.md`](curation-surface.md)), and the Project page links to them. The landing page
+([`curation-surface.md`](curation-surface.md)), and the Project page links to them. The page at
+`/project/[projectId]/families` lists the Project's families, and the Project page links to it in the same way
+([`project-families.md`](project-families.md)). The landing page
 ([`apps/web/src/app/page.tsx`](../../apps/web/src/app/page.tsx)) renders the Projects panel
 ([`apps/web/src/workbench/projects-panel.tsx`](../../apps/web/src/workbench/projects-panel.tsx)), which resolves its own
 caller context and fetches its own data.
@@ -118,17 +133,159 @@ the `Analysis` rows it returns.
 
 ### Project page (`/project/[projectId]`)
 
-The Project page (under [`apps/web/src/app/project/`](../../apps/web/src/app/project)) renders the Project ID in the app
-bar, the "New analysis" composer, and the Project's Analyses as a grid of cards ordered newest first. Submitting the
-composer creates the Analysis and immediately navigates to `/analysis/<newId>`; because the new Analysis is the
-composer's only outcome, the Project page never has to display a run in progress. A Project with no Analyses yet renders
-the composer above an explicit empty state.
+The Project page (under [`apps/web/src/app/project/`](../../apps/web/src/app/project)) is where a curator starts an
+Analysis and where they find one again. It renders the Project ID in the app bar, a scenario selector, the "New
+analysis" composer, and the Project's Analyses of the selected scenario. Submitting the composer creates the Analysis
+and immediately navigates to `/analysis/<newId>`; because the new Analysis is the composer's only outcome, the Project
+page never has to display a run in progress.
 
-Each card links to `/analysis/<id>` and delegates its interior content to the scenario the Analysis was created from
-([`analysis-scenarios.md`](analysis-scenarios.md)): for example, a variant-classification card leads with the variant
-identifier (`NM_001382309.1:c.332del`) in monospace above its clinical context, whereas a free-form card renders its
-prompt instruction. Because the Project page owns only the chronological ordering and grid layout, adding a new scenario
-requires no changes to the Project page.
+```
+/project/ds-a?scenario=case_analysis
+
+ ← Projects  ● ds-a                                    Families  Curation │ john.doe@example.org
+ ──────────────────────────────────────────────────────────────────────────────────────────────
+  Variant classification 12    Case analysis 236    Free-form 3
+                               ═════════════════                        [ + New case analysis ]
+ ──────────────────────────────────────────────────────────────────────────────────────────────
+  [ Search by family id      ]   [ ] My analyses                                   41 families
+
+  fam-19   registry id f-7       2 hours ago    jane.roe@example.org
+  3 analyses                     yesterday    ■ john.doe@example.org
+                                 12 Nov       ■ john.doe@example.org
+ ──────────────────────────────────────────────────────────────────────────────────────────────
+  fam-20   registry id f-8       3 days ago   ■ john.doe@example.org
+```
+
+The list is laid out as the family list is ([`project-families.md`](project-families.md) §"The page"): what a group's
+Analyses share stands down the left edge, and the Analyses stand in rows beside it. A curator who looks for a family or
+a variant reads down one column. The signed-in person's own Analyses carry a mark, shown as `■` above.
+
+#### One scenario at a time
+
+The obvious list holds every Analysis of the Project, newest first. For a Project with a dozen Analyses that list is the
+right one, because the whole history fits on a screen and a curator chooses nothing before reading it.
+
+It stops working once one scenario is run at volume. Take a Project with 40 families on which a case analysis has been
+run six times per family, as happens when each change to the agent is checked against the same families. The Project
+then holds 240 case analyses. A curator who looks for the variant classification that they started last week scrolls
+past all of them, because a chronological list interleaves every scenario.
+
+So the page shows one scenario's Analyses at a time. A selector at the top of the page lists the scenarios, each with
+the number of Analyses that the Project holds for it. The selected scenario decides which form the composer shows and
+which Analyses are listed beneath it.
+
+One control decides both because the two choices go together. A curator who is about to start a case analysis for a
+family wants to see the case analyses that the family already has, and a curator who came to find a classification is
+looking at the form that starts the next one. Two controls could also be set against each other, with the composer on
+one scenario and the list on another, and no task needs that state.
+
+The cost is that the page has no view of everything. A curator who remembers an Analysis but not its scenario looks in
+each view in turn, and the counts on the selector tell them how much each view holds.
+
+The selection is part of the URL, as the `scenario` query parameter, so a bookmark and a link sent to a colleague open
+the same view. The back link of an Analysis page names the scenario of that Analysis, so a curator who returns from an
+Analysis lands in the list that contains it. A URL without the parameter opens on the scenario of the Project's newest
+Analysis, which is where a returning curator most likely left off. A Project with no Analyses opens on the selector's
+first scenario.
+
+During a deploy, the page can hold an Analysis whose scenario its build does not know
+([`analysis-scenarios.md`](analysis-scenarios.md) §"Identity is derived"). Such an Analysis belongs to no view, so every
+view lists these Analyses in a last group of their own, which says that a newer version of Themis created them.
+
+#### A composer that is closed until it is asked for
+
+The obvious composer shows its form at all times, above the list, and a curator who came to start an Analysis types
+straight into it. That works while the form is short. The form of a case analysis holds the family field and the
+editable instructions, and it fills most of a laptop's screen. The list of Analyses then starts below the fold, on the
+page whose other purpose is to find an Analysis again.
+
+So the composer is one button beside the scenario selector, which says what it starts ("New case analysis") and opens
+the form of the selected scenario. The form closes again from the same place, and what was entered is kept while it is
+closed. Starting an Analysis costs one more click than before.
+
+A Project that holds no Analysis has nothing to find, so its page shows the form open from the start.
+
+#### Groups
+
+Within one scenario the obvious order is again newest first. That order breaks because Analyses repeat. A family's case
+analysis is run again when the family's data changes or the agent does, and two colleagues may each classify the same
+variant. In a chronological list the six case analyses of `fam-19` are scattered among those of 39 other families, and
+each of the six shows the same name.
+
+Each scenario therefore states what its Analyses are grouped by:
+
+- **A family scenario groups by family.** The key is the registry's id of the family, which every Analysis of a family
+  stores. The external id cannot be the key, because an Analysis stores it as its creator stated it, and two Analyses of
+  one family can store different names or none ([`project-families.md`](project-families.md) §"A family is shown by its
+  external id"). The group's heading shows the family as the group's newest Analysis names it. A row whose Analysis
+  stores a different name shows that name, so the title of the Analysis that the row leads to is expected.
+- **Variant classification groups by variant**: the transcript and the coding change as the Analyses store them. Two
+  Analyses share a group only where both strings are identical, so `NM_001382309.1:c.332del` and the same change written
+  against `NM_001382309.2` are two groups. Deciding that two names mean one variant is the variant service's work, and
+  drawing this page asks no service anything.
+- **Free-form does not group.** An instruction has no key that a second Analysis could share, so the view is a list of
+  Analyses, newest first.
+
+A group shows what its Analyses share once, as a heading, and a group of several Analyses says how many it holds.
+Beneath the heading, each Analysis has one row with what differs between runs: when it was created, who created it, and
+whatever else the scenario adds. A variant classification adds its clinical context, because each run states its own. A
+free-form row shows its instruction, and a case analysis adds nothing. A row also shows the model and the effort level
+that the Analysis ran on, where the Analysis records them ([`analysis-scenarios.md`](analysis-scenarios.md) §"Choosing
+the model and the effort"). Each row links to its Analysis.
+
+Groups are ordered by their newest Analysis, and the rows of a group are ordered newest first. "Newest" means the time
+of creation, which is the only time an Analysis records. A curator who steers last week's Analysis today therefore does
+not move its group up (§"Alternatives considered" weighs ordering by last activity).
+
+A long group shows its newest five Analyses, and a control beneath them shows the rest. Showing every row works until a
+tool runs one family again and again: a family with 23 case analyses fills a screen with rows that differ in their time
+alone, and the families after it are pushed out of sight. The newest Analyses are the ones a curator most often wants,
+so those stay. The cost is that an older Analysis is one click further away, which matters most for a curator's own
+Analysis behind a tool's runs. The control therefore says how many of the hidden Analyses are the reader's own, and "My
+analyses" lists them without the tool's. A group of six is shown whole, since cutting it would hide a single row. A
+scenario that does not group is not cut, because its list is all there is to read.
+
+The page asks each scenario for its group key and its row text through
+[`scenario.ts`](../../apps/web/src/lib/scenario.ts) and knows no scenario by name, so adding a scenario requires no
+change to the page.
+
+#### Search
+
+A field above the list narrows it to the groups whose ids contain the typed text, whatever the case of either. For a
+family scenario the field reads both ids of a family: the registry's id, and every external id that an Analysis of the
+group stores. A curator who holds `fam-19` from a referral and a maintainer who holds `f-7` from a log line both find
+the family. For variant classification the field reads the variant, and for free-form it reads the instruction.
+
+The browser filters the list that the page already holds. The obvious alternative puts the query into the URL and lets
+the server filter, which would make a filtered view linkable. A URL reaches the platform's request log, however, and the
+family list keeps family ids out of URLs for that reason ([`project-families.md`](project-families.md)). What a curator
+types into the field therefore stays in the page's state, and a reload clears it.
+
+The field finds only families that have an Analysis of the selected scenario. The family list at
+`/project/[projectId]/families` is where every family of the Project is found.
+
+#### The creator of an Analysis
+
+Each row shows who created the Analysis, as the email address that the web tier verified from the sign-in when the
+Analysis was created ([`access-control.md`](access-control.md)). `Analysis.created_by` in
+[`workbench.proto`](../../schema/proto/themis/workbench/models/workbench.proto) carries it. Themis holds no other name
+for a person, so the address is what the row shows. An Analysis that a tool created shows the address of the account
+that the tool ran as.
+
+Every member of a Project therefore sees the addresses of the co-members who created Analyses in it. That is accepted,
+because the members of a Project already read each other's Analyses and work on the same data.
+
+A "My analyses" switch beside the search field narrows the list to the Analyses that the signed-in person created. The
+page narrows before it groups: with the switch on, a group's count and its place in the order come from the curator's
+own Analyses, and a family that only a colleague has run disappears from the list. The counts on the scenario selector
+follow, so they still say how much each view holds.
+
+The switch is a preference about how a curator works, so the browser keeps it across visits. The obvious place is the
+browser store that holds the workbench's layout (§"Persisting layout arrangement, not open papers"). That store can only
+be read after the page has been drawn, so a curator with the switch on would see the whole list for a moment before it
+narrowed, and they would see it on every return from an Analysis. The preference is therefore a cookie, which reaches
+the server with the request, and the server draws the list already narrowed. The cookie holds the one setting and
+nothing that identifies a person or a Project.
 
 ### Analysis page (`/analysis/[analysisId]`)
 
@@ -152,11 +309,11 @@ and the key never leaves KMS. At the bottom of the conversation region, the stee
 wordmark linking to `/` on the far left, and the verified caller's email on the far right — and exposes `left` and
 `right` slots that each page populates:
 
-| Page                     | `left` slot                                                          | `right` slot              |
-| ------------------------ | -------------------------------------------------------------------- | ------------------------- |
-| `/`                      | —                                                                    | —                         |
-| `/project/[projectId]`   | Back link to `/`; Project ID                                         | —                         |
-| `/analysis/[analysisId]` | Back link to `/project/[projectId]`; Analysis name; identifiers menu | Conversation-dock control |
+| Page                     | `left` slot                                                    | `right` slot                |
+| ------------------------ | -------------------------------------------------------------- | --------------------------- |
+| `/`                      | —                                                              | —                           |
+| `/project/[projectId]`   | Back link to `/`; Project ID                                   | Links to families, curation |
+| `/analysis/[analysisId]` | Back link to the Project page; Analysis name; identifiers menu | Conversation-dock control   |
 
 The two slots behave differently under horizontal compression:
 
@@ -169,11 +326,15 @@ The two slots behave differently under horizontal compression:
   vertical divider is omitted with it.
 
 The conversation-dock control lives only on `/analysis/[analysisId]` because the conversation region exists only there.
-The old app-bar Project selector is removed rather than relocated: `/` is the Project selector.
+The Project page's `right` slot holds the links to the Project's family list and its curation. A Project's list of
+Analyses can be hundreds of rows long, and links beneath it would be out of reach, while the app bar stays in view. The
+old app-bar Project selector is removed rather than relocated: `/` is the Project selector.
 
 Every back affordance (`BackLink`) is an `<a href="...">` to a known route, never `history.back()`. A curator opening a
 shared or bookmarked `/analysis/<id>` link arrives with no prior history entry, and the back link's destination must be
-`/project/<projectId>` regardless of how the page was reached.
+the Project page regardless of how the page was reached. The link carries the scenario of the Analysis as the Project
+page's `scenario` parameter (§"One scenario at a time"), which the Analysis's own record states, so it too depends on
+nothing that came before.
 
 ### Server-rendered page data and client freshness
 
@@ -185,11 +346,18 @@ Analysis identity and owning Project ID on `/analysis/[analysisId]`). Each route
 state directly from [`AuthorizedBackend`](../../apps/web/src/server/authorized-backend.ts) via `userContext`. Only three
 client islands mount across the three pages:
 
-1. The create composer on `/project/[projectId]`, which calls `CreateAnalysis` over Connect and navigates to the new
-   Analysis.
+1. The scenario selector, the create composer and the list of Analyses on `/project/[projectId]`, as one island. The
+   server reads the Project's Analyses and derives each one's group and row text. The island holds the selection, the
+   search text and the "My analyses" switch, and narrows and groups the list in the browser, so none of the three costs
+   a request. The composer calls `CreateAnalysis` over Connect and navigates to the new Analysis.
 1. The workbench on `/analysis/[analysisId]`.
 1. Every rendered timestamp, via [`ReaderTime`](../../apps/web/src/components/reader-time.tsx) (which is the only client
    component on `/`).
+
+The family list is the exception to this split. The page at `/project/[projectId]/families` fetches the list and draws
+it in the browser ([`project-families.md`](project-families.md)). A group or a title that shows an Analysis of a family
+stays inside the split, because the family's name is part of the Analysis's stored inputs and the server derives it with
+the rest of the Analysis's identity.
 
 #### Deterministic timestamp hydration (`ReaderTime`)
 
@@ -314,11 +482,28 @@ Putting window teardown in that effect's cleanup imposes two invariants on `useW
   switch frequently across Projects, and `listAnalysesIn` already accepts multiple Project IDs. We rejected it because
   the Project is the authorization and data-access boundary; giving Projects their own navigation level keeps that
   boundary prominent, whereas a flat cross-Project list demotes it to a badge on each card.
-- **Derive an Analysis card's title from run progress (such as the working document's first heading, run status, or last
+- **Derive an Analysis's title from run progress (such as the working document's first heading, run status, or last
   activity).** Using produced output as the identifying line makes an Analysis's name change mid-run and leaves an
   unstarted Analysis unnamed. Scenario inputs name the Analysis from what it was asked to do from the moment it is
   created ([`analysis-scenarios.md`](analysis-scenarios.md)). Surfacing run status alongside that title remains useful,
   but requires `ListAnalyses` to carry run state, which it does not today.
+- **An "All" entry on the scenario selector.** One more entry would list every Analysis of the Project, and a curator
+  who has forgotten the scenario of an Analysis would find it in one place. It lost because the selector also chooses
+  the composer's form, and "All" names no form: the composer would need a selection of its own, which is the pair of
+  controls that §"One scenario at a time" argues against. The groups of different scenarios also share no heading, so
+  the view would fall back to the chronological list that this design replaces.
+- **Order groups by last activity.** A family whose Analysis a curator steered this morning would come first, which is
+  closer to "what I worked on last" than the time of creation is. An Analysis records no such time. Recording one means
+  a write on every steer and every turn of the agent, to a row that is written once today, and the agent's turns arrive
+  at the platform and not at the web tier. The time of creation costs nothing and is right for the common case, in which
+  an Analysis is started, runs and is read.
+- **Groups that open and close.** Each group would be one line until a curator opens it, and a Project's families would
+  fit on one screen. It lost because the rows are what a curator came for, and a closed group puts every Analysis two
+  clicks away. Rows of one line each keep a group of six Analyses to seven lines, and a longer group is cut to its
+  newest five (§"Groups"), so its newest Analyses still take one click.
+- **A card per Analysis under each group's heading.** A card has room for several lines of an Analysis's prose, which
+  suits a free-form instruction. Under a family's heading every card would repeat the family's name, and a family with
+  six Analyses would fill two rows of cards where six rows of one line do.
 - **Keep a navigator sidebar on the Analysis page.** A persistent sidebar allows one-click switching between Analyses,
   but restores the global navigation chrome this design removes from the workbench and consumes horizontal space needed
   by the conversation region and two-pane tab area.

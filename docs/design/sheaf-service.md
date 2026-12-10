@@ -5,8 +5,7 @@ reflog); [`sandbox-worker.md`](sandbox-worker.md) (the worker whose bare mirror 
 [`workbench-workspace.md`](workbench-workspace.md) (how the curator's browser hydrates and publishes through the BFF);
 [`rpc-authorization.md`](rpc-authorization.md) (how the auth interceptor verifies callers and binds session scope);
 [`services.md`](services.md) (how a data-plane gRPC service is structured and tested); [`security.md`](security.md)
-(public ingress, IAP operator access, and signed URLs); [`deployment.md`](deployment.md) (infrastructure and IAM
-capability grants).
+(public ingress and IAP operator access); [`deployment.md`](deployment.md) (infrastructure and IAM capability grants).
 
 ## Overview
 
@@ -18,8 +17,8 @@ worker acting for the analysis agent's `git`, and the curator's browser acting t
 the `Sheaf` gRPC service ([`sheaf.proto`](../../schema/proto/themis/rpc/sheaf.proto), implemented in
 [`themis/services/sheaf/`](../../themis/services/sheaf/)) holds the sole credential on the workspace bucket and scopes
 every call to the single Analysis named in the caller's verified session token. Callers hold the git objects locally and
-drive the storage protocol through four RPCs: `ReadRefDoc`, `FetchPack`, `SignPackUrls`, and `Publish`. Keeping objects
-in the caller and the ref document behind the service lets the service enforce every invariant that the ref document and
+drive the storage protocol through four RPCs: `ReadRefDoc`, `ListPacks`, `FetchPack`, and `Publish`. Keeping objects in
+the caller and the ref document behind the service lets the service enforce every invariant that the ref document and
 pack stream can decide on their own, while keeping the service stateless across requests.
 
 ## Background
@@ -37,25 +36,27 @@ Two callers drive this protocol for an Analysis's workspace:
    store client in [`themis/clients/sheaf/`](../../themis/clients/sheaf/).
 1. **The curator's browser** ([`workbench-workspace.md`](workbench-workspace.md)) keeps its own copy of the repository
    in the workbench. It hydrates from the ref document and packfiles, builds a commit and reflog entry locally when the
-   curator edits a file, and publishes through the BFF.
+   curator edits a file, and publishes. Every one of its requests goes to the BFF, which relays it to this service. The
+   browser never reads the bucket.
 
 ```
-  Sandboxed guest                     Host sandbox worker
-┌─────────────────┐   stream hatch   ┌───────────────────────────┐
-│   stock `git`   │ ───────────────► │ bare mirror + pre-receive │
-└─────────────────┘                  └─────────────┬─────────────┘
-                                                   │ ReadRefDoc, FetchPack,
-                                                   │ Publish (session token)
-                                                   ▼
-┌─────────────────┐    unary RPCs    ┌───────────────────────────┐     GCS API      ┌──────────────────────┐
-│ Curator browser │ ───────────────► │          Web BFF          │                 │   Workspace bucket   │
-└────────┬────────┘                  └─────────────┬─────────────┘                 │                      │
-         │                                         │ ReadRefDoc, SignPackUrls,     │ <analysis>/refs.pb   │
-         │                                         │ Publish (derived session)     │ <analysis>/packs/... │
-         │                                         ▼                               │                      │
-         │                           ┌───────────────────────────┐                 │                      │
-         └───── GET signed URL ────► │    Sheaf gRPC service     │ ──────────────► │                      │
-               (direct to GCS)       └───────────────────────────┘                 └──────────────────────┘
+  Sandboxed guest                       Host sandbox worker
+┌─────────────────┐    stream hatch    ┌───────────────────────────┐
+│   stock `git`   │ ─────────────────► │ bare mirror + pre-receive │
+└─────────────────┘                    └─────────────┬─────────────┘
+                                                     │ ReadRefDoc, FetchPack, Publish
+                                                     │ (session token)
+                                                     ▼
+                                       ┌───────────────────────────┐   GCS API   ┌──────────────────────┐
+                                       │    Sheaf gRPC service     │ ──────────► │   Workspace bucket   │
+                                       └───────────────────────────┘             │ <analysis>/refs.pb   │
+                                                     ▲                           │ <analysis>/packs/... │
+                                                     │ ReadRefDoc, ListPacks,    └──────────────────────┘
+                                                     │ FetchPack, Publish
+                                                     │ (derived session)
+┌─────────────────┐   unary RPCs and   ┌─────────────┴─────────────┐
+│ Curator browser │ ─────────────────► │          Web BFF          │
+└─────────────────┘  GET of each pack  └───────────────────────────┘
 ```
 
 ## Design
@@ -80,7 +81,8 @@ The contract admits two workload principals:
 - **The sandbox job's service account**, calling as the worker within an active session on `ReadRefDoc`, `FetchPack`,
   and `Publish`.
 - **The web tier's service account**, calling within a session the BFF derives for the Analysis after checking that the
-  curator belongs to the Analysis's [Project](../../GLOSSARY.md), on `ReadRefDoc`, `SignPackUrls`, and `Publish`.
+  curator belongs to the Analysis's [Project](../../GLOSSARY.md), on `ReadRefDoc`, `ListPacks`, `FetchPack`, and
+  `Publish`.
 
 As on every data-plane RPC, the automation identity (`themis-clu`) is also admitted for operator debugging. Because an
 operator call can pass the interceptor without a session, it must still name a session in its claim so the servicer
@@ -133,7 +135,7 @@ worker's `pre-receive` hook validates the agent's objects and ancestry on the ho
 The protocol's wire messages live in [`sheaf.proto`](../../schema/proto/themis/rpc/sheaf.proto) (generated stubs in
 `themis.rpc.sheaf_pb2` and `themis.rpc.sheaf_pb2_grpc`).
 
-#### `ReadRefDoc` and `FetchPack`
+#### `ReadRefDoc`, `ListPacks` and `FetchPack`
 
 `ReadRefDoc` (`google.protobuf.Empty` → `RefDocSnapshot`) returns the stored `RefDoc` protobuf message and its bucket
 `generation`:
@@ -149,12 +151,41 @@ The protocol's wire messages live in [`sheaf.proto`](../../schema/proto/themis/r
 - If the bytes stored at `refs.pb` cannot be parsed as a valid `RefDoc`, the service returns `DATA_LOSS`. Callers treat
   `DATA_LOSS` as terminal repository corruption rather than a transient fault to retry.
 
-`FetchPack` (`FetchPackRequest{pack_id}` → `stream PackChunk`) streams the bytes of a single packfile in 1 MiB chunks
-(under gRPC's 4 MiB default message limit). Because `pack_id` is interpolated into the bucket object key
+`ListPacks` (`google.protobuf.Empty` → `ListPacksResponse`) answers one `PackDescriptor`, a pack's ID and its byte size,
+for every pack that the current `RefDoc` lists, and an empty list for a repository that does not exist yet. A caller
+that keeps its own copy of the repository needs the sizes before it fetches anything, so that it can refuse a repository
+over its budget, and it checks the length of each pack it then fetches against them. The request names no packs. The
+service reads every size from one listing of the repository's packs, so a size costs nothing per pack, and a request
+without IDs leaves nothing to validate and nothing to split across calls. The answer fits in one message because the
+document's size ceiling bounds how many packs a document can list. A caller that read the document earlier and finds one
+of its packs missing from the listing read a document that has since been replaced, and it reads the document again. If
+the document lists a pack that the bucket does not hold, or the stored document does not parse, the service returns
+`DATA_LOSS`. The contract admits the web tier alone on `ListPacks`, because the worker's mirror does not yet check sizes
+before it hydrates ([`sheaf.md`](sheaf.md#bounding-resident-memory-before-hydration)).
+
+`FetchPack` (`FetchPackRequest{pack_id}` → `stream PackChunk`) streams the bytes of a single packfile in chunks under
+gRPC's 4 MiB default message limit. Because `pack_id` is interpolated into the bucket object key
 `<analysis_id>/packs/<pack_id>.pack`, the servicer validates that `pack_id` is 64 lowercase hexadecimal digits before
 consulting storage, refusing anything else with `INVALID_ARGUMENT`. If the pack is absent from the bucket, the service
 returns `NOT_FOUND`. Because packfiles are never deleted from a sheaf repository, every pack named in a current `RefDoc`
 exists in storage; `NOT_FOUND` means the requested ID did not come from a document returned by this service.
+
+The obvious implementation downloads the pack from the bucket and then cuts it into chunks. That holds a whole pack in
+memory for each call. The web tier relays this rpc for any member of a Project who asks for a pack of their Analysis, so
+the memory of an instance would depend on the sizes of the packs that happen to be read at once. Instead, the servicer
+reads the stored object in byte ranges through the storage seam's ranged read
+([`themis/sheaf/backend.py`](../../themis/sheaf/backend.py)) and sends each range on before it reads the next. A call
+therefore holds one range of the pack, whatever the pack's size
+([`themis/services/sheaf/servicer.py`](../../themis/services/sheaf/servicer.py) sets the size of a range). Each range is
+a separate read of an immutable object, so the service keeps nothing open in storage when a caller goes away in the
+middle of a stream.
+
+`FetchPack` serves any pack that the session's repository holds, whether or not the current `RefDoc` lists it. The
+stricter rule would answer `NOT_FOUND` for an unlisted pack, so that a caller reads only what a reader of the current
+repository can name. That rule would protect nothing here. Every call is scoped to the repository of its session, and an
+unlisted pack in that repository belongs to the same workspace: a compaction superseded it, or a publish that lost its
+race left it behind. The rule would also add a read of the ref document to every pack, and it would fail a hydration
+that races a compaction although the pack that the caller's snapshot lists is still in the bucket.
 
 #### `Publish`
 
@@ -313,7 +344,7 @@ The hook does not update the bare mirror's refs itself when `Publish` succeeds. 
 `receive-pack` to migrate the quarantined objects and update the mirror's refs, and the next git request's pre-sync
 re-reads the canonical state from `refs.pb`.
 
-### Browser hydration and publishing via the BFF (`SignPackUrls`)
+### Browser hydration and publishing via the BFF
 
 When a curator edits or inspects the workspace in the workbench ([`workbench-workspace.md`](workbench-workspace.md)),
 the browser maintains a local copy of the repository, hydrates it from `refs.pb` and the packfiles, builds a commit and
@@ -324,30 +355,25 @@ verifies that the curator belongs to the Analysis's Project ([`workspace-model.m
 session token scoped to that Analysis ([`rpc-authorization.md`](rpc-authorization.md)), and calls the sheaf service as
 the web tier.
 
-#### Why the browser hydrates through `SignPackUrls` instead of `FetchPack`
+#### The browser hydrates through `ListPacks` and `FetchPack`
 
-On a first hydration, the browser must download every packfile in the repository. Streaming those bytes through
-`FetchPack` would pass the entire repository through the sheaf service container and then through the BFF container, two
-processes that do nothing with the pack contents. Conversely, signing GCS URLs inside the BFF would require giving the
-web tier a second identity with read access across every repository in the workspace bucket and duplicating the bucket's
-key layout outside the sheaf service.
+The browser's copy hydrates as the worker's mirror does, with one step more. It reads the document through `ReadRefDoc`
+and asks `ListPacks` for the sizes of the listed packs, so that it can refuse a repository over its ceiling before it
+downloads anything. It then downloads each pack it lacks from a route on the BFF. For each such request the BFF checks
+the curator's membership again, calls `FetchPack`, and hands the chunks on as the body of its HTTP response.
 
-Instead, the BFF calls `SignPackUrls` (`SignPackUrlsRequest{pack_ids}` → `SignPackUrlsResponse`), which is admitted to
-the web tier alone:
+Other paths would spare this service the bytes, and
+[`workbench-workspace.md`](workbench-workspace.md#packs-come-through-the-workbenchs-own-origin) argues why each lost.
+The browser could download a pack from the bucket by a URL that this service signs. But no browser of the workbench
+reads a storage bucket: a signed URL would be checked for membership once, at signing, and would then read the pack for
+anyone who held it. The BFF could read the bucket as its own account. That would make the internet-facing tier a reader
+of every repository of every Project, where this service is otherwise the only identity with a role on the bucket.
 
-- For up to 256 `pack_ids` per call, the sheaf service returns each pack's byte `size`, a short-lived V4 signed GCS URL
-  (`url`), and its `expire_time`. The browser then downloads each pack directly from GCS over HTTPS.
-- The service reads the current `RefDoc` first and refuses the call with `NOT_FOUND` if any requested `pack_id` is not
-  listed in the current manifest, even if the object exists in the bucket. A signed URL is therefore only ever issued
-  for a pack that a reader of the current repository can already name, and `NOT_FOUND` tells the caller to re-read
-  `ReadRefDoc` because its manifest is stale.
-- Returning the pack's byte `size` alongside its signed URL lets the browser reject a repository that exceeds its
-  in-memory budget before downloading any pack bytes.
-- Because a signed URL is a bearer capability for anyone holding it until `expire_time`, the browser holds it in memory
-  and fetches each URL once.
-- The service returns `INVALID_ARGUMENT` if the request lists no packs, more than 256 packs, a duplicate ID, or an ID
-  that is not 64 hex digits; `DATA_LOSS` if a pack listed in the current `RefDoc` is missing from storage or `refs.pb`
-  is corrupt; and `UNIMPLEMENTED` if the storage backend cannot sign URLs (as with the local-directory backend).
+For this service, the relay means that every pack byte a browser reads passes through the service's container. Each pack
+is one rpc and one resolution of the session at the auth service. A pack's stream also holds one of the service's
+request slots for as long as the browser takes to read it, which a slow connection can stretch
+([`infra/themis_infra/sheaf.py`](../../infra/themis_infra/sheaf.py) sets the slots of an instance). The ranged read in
+`FetchPack` keeps those bytes out of the service's memory.
 
 #### Unary browser publish through the BFF
 
@@ -367,18 +393,15 @@ uses the library's own storage seam, [`themis.sheaf.Backend`](../../themis/sheaf
 behind `Backend`, and its offline mode is `LocalBackend` (a local directory mirroring a versioned bucket) rather than a
 seeded fixture, because a git store starts empty until callers push to it.
 
-Wherever `Sheaf` is deployed, it requires four properties from its host environment:
+Wherever `Sheaf` is deployed, it requires three properties from its host environment:
 
 - **Sole bucket credential (`roles/storage.objectUser`):** The sheaf service's runtime service account is the only
   identity granted a role on the workspace bucket; the sandbox worker and BFF hold `roles/run.invoker` on the sheaf
-  service and no role on the bucket. Replacing `refs.pb` under `ifGenerationMatch` is an object overwrite, and Cloud
-  Storage requires `storage.objects.delete` permission for an overwrite, so a role limited to object creation and reads
-  cannot implement the compare-and-swap. Append-only history ("nothing deletes") is therefore enforced by the sheaf
-  protocol rather than by a narrower IAM role; enforcing it at the bucket layer as well would take object versioning or
-  a retention policy on the pack prefix.
-- **Self-signing capability and bucket CORS:** To sign V4 pack URLs via IAM `signBlob`, the service's runtime service
-  account holds `roles/iam.serviceAccountTokenCreator` on itself, and the workspace bucket carries a `GET` CORS rule
-  admitting the workbench's web origin.
+  service and no role on the bucket. No browser reads the bucket either, so the bucket admits no web origin. Replacing
+  `refs.pb` under `ifGenerationMatch` is an object overwrite, and Cloud Storage requires `storage.objects.delete`
+  permission for an overwrite, so a role limited to object creation and reads cannot implement the compare-and-swap.
+  Append-only history ("nothing deletes") is therefore enforced by the sheaf protocol rather than by a narrower IAM
+  role; enforcing it at the bucket layer as well would take object versioning or a retention policy on the pack prefix.
 - **Internal and IAP-gated ingress:** Cloud Run ingress is restricted to internal VPC traffic and the external load
   balancer (`INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER`). The BFF and sandbox worker call the service's `run.app` URL over
   the services VPC, while an operator driving the protocol by hand reaches it through the load balancer's IAP-gated

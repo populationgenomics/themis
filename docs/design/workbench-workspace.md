@@ -5,7 +5,8 @@
 [`sandbox-worker.md`](sandbox-worker.md) (the agent's side, whose mirror this design copies);
 [`document-widgets.md`](document-widgets.md) (the typed assets a widget draws); [`document-pane.md`](document-pane.md)
 (the pane that renders a revision, and its windows); [`workspace-model.md`](workspace-model.md) (the working document
-and the Project boundary); [`rpc-authorization.md`](rpc-authorization.md) (how a call names the Analysis it acts on).
+and the Project boundary); [`rpc-authorization.md`](rpc-authorization.md) (how a call names the Analysis it acts on);
+[`access-control.md`](access-control.md) (why a browser reads stored bytes from the workbench's own origin).
 
 ## Overview
 
@@ -18,9 +19,10 @@ No server holds a readable copy of the repository. The service in front of the b
 small ref document, and the only server-side git database is the bare mirror the sandbox worker builds for its session.
 The workbench therefore needs a copy of its own, and this design puts that copy in the browser
 ([`apps/web/src/workspace-copy/`](../../apps/web/src/workspace-copy/)). The browser builds its copy from the same
-packfiles the worker downloads and reads every revision from it. Keeping a copy on the server instead would have cost
-memory per open workspace and a `git` binary in a service that holds no git objects and ships none, and every read would
-have waited on it.
+packfiles the worker downloads and reads every revision from it. The packfiles reach the browser through the workbench's
+own origin, where the web tier checks the curator's membership of the Analysis's Project on every download, so no
+browser reads the bucket. Keeping a copy on the server instead would have cost memory per open workspace and a `git`
+binary in a service that holds no git objects and ships none, and every read would have waited on it.
 
 With the repository in the browser, a curator's edit follows the same protocol as the agent's. The browser builds a
 commit on the revision the curator was looking at and publishes it with the storage protocol's compare-and-swap. The web
@@ -75,10 +77,13 @@ of its own against injected script, because any script running in the page could
 regardless of the write path. Keeping script off the page is the renderer's job across the workbench, which renders
 agent-written text that may quote a hostile external source ([`agent-output-rendering.md`](agent-output-rendering.md)).
 
-Three constraints from the rest of the system shape this design:
+Four constraints from the rest of the system shape this design:
 
 - The BFF is the single place that checks Project membership, answering a non-member as if the Analysis did not exist
   ([`workspace-model.md`](workspace-model.md) §Authorization).
+- No browser of the workbench reads a storage bucket. Every stored byte reaches a browser through the workbench's own
+  origin, where the web tier checks the caller's identity and Project membership on each request
+  ([`access-control.md`](access-control.md) §"The web tier serves a family's reads to a member of the Project").
 - A browser can receive a streamed response but cannot stream a gRPC request body, so a client-streaming RPC such as
   `Publish` must reach the BFF as one unary message.
 - A widget whose asset is missing or malformed draws a placeholder while the rest of the document renders normally
@@ -214,12 +219,14 @@ Bringing a browser copy up to date, called hydrating it
 the sandbox worker's mirror:
 
 1. Read the ref document through the BFF.
-1. Request signed URLs for the packs listed in the ref document that the local copy does not yet have. The sheaf service
-   returns each pack's byte size alongside its signed URL.
-1. Download each missing pack from the bucket and verify its SHA-256 digest against the pack ID it was listed under, so
-   a truncated or altered download fails before indexing. Index the pack with `isomorphic-git`, then verify that the
-   resulting `.idx` file records as many objects as the pack's 12-byte header declares, because `isomorphic-git` skips
-   objects it cannot resolve without raising an error.
+1. Where the ref document lists packs that the local copy does not yet have, ask the BFF for the byte size of every
+   listed pack, and refuse a copy that would exceed its size ceiling before downloading anything (§"The copy is a
+   cache").
+1. Download each missing pack from the BFF's pack route (§"Packs come through the workbench's own origin"). Verify its
+   length against the listed size and its SHA-256 digest against the pack ID it was listed under, so a truncated or
+   altered download fails before indexing. Index the pack with `isomorphic-git`, then verify that the resulting `.idx`
+   file records as many objects as the pack's 12-byte header declares, because `isomorphic-git` skips objects it cannot
+   resolve without raising an error.
 1. Flush the copy's storage to IndexedDB, then set its refs to match the ref document (§"Keeping the copy consistent").
 
 ```
@@ -251,9 +258,9 @@ compaction.
 Treating the browser copy strictly as a cache establishes four rules
 ([`apps/web/src/workspace-copy/residency.ts`](../../apps/web/src/workspace-copy/residency.ts)):
 
-- **Refuse a repository that exceeds the browser's ceiling before downloading it.** Because pack byte sizes arrive with
-  the signed URLs, the `SharedWorker` rejects a repository whose total pack size exceeds the per-Analysis ceiling before
-  fetching any pack bytes, matching the pre-hydration ceiling in [`sheaf.md`](sheaf.md).
+- **Refuse a repository that exceeds the browser's ceiling before downloading it.** The `SharedWorker` learns the byte
+  size of every listed pack before it downloads one, so it rejects a repository whose total pack size exceeds the
+  per-Analysis ceiling before fetching any pack bytes, matching the pre-hydration ceiling in [`sheaf.md`](sheaf.md).
 - **Keep only the packs listed in the current ref document.** After each hydration, the `SharedWorker` deletes any local
   pack files no longer listed in the manifest and records the copy's size as the sum of the listed packs. When a
   repository is compacted on the backend, the browser's copy shrinks to the compacted size after its next hydration.
@@ -280,66 +287,191 @@ after a timeout). Indexing a new pack allocates memory proportional to the uncom
 its compressed pack size: at typical workspace sizes that peak is tens of megabytes, whereas a 116 MB compressed pack
 peaked above 680 MB while indexing (§"Appendix: measurements").
 
-### The BFF relays three calls as the web tier
+### The BFF relays the browser's calls as the web tier
 
-The browser needs three sheaf operations: reading the ref document, obtaining signed URLs for packs, and publishing a
-commit. The browser cannot call the sheaf service directly because it holds no Cloud Run invoker credential and the
-sheaf service has no knowledge of Projects. Instead, the BFF exposes three unary methods on the `Workbench` Connect
-service ([`workbench.proto`](../../schema/proto/themis/workbench/rpc/workbench.proto), implemented in
+The browser needs four sheaf operations: reading the ref document, learning the sizes of the packs it lists, downloading
+a pack, and publishing a commit. The browser cannot call the sheaf service directly because it holds no Cloud Run
+invoker credential and the sheaf service has no knowledge of Projects. Instead, the BFF serves all four. Three of them
+are unary methods on the `Workbench` Connect service
+([`workbench.proto`](../../schema/proto/themis/workbench/rpc/workbench.proto), implemented in
 [`apps/web/src/server/rpc/service.ts`](../../apps/web/src/server/rpc/service.ts) and
 [`apps/web/src/server/authorized-backend.ts`](../../apps/web/src/server/authorized-backend.ts)): `ReadWorkspaceRefDoc`,
-`SignWorkspacePackUrls`, and `PublishWorkspace`. On each call, the BFF verifies that the signed-in curator is a member
-of the Analysis's Project, mints a derived session token scoped to that Analysis
-([`rpc-authorization.md`](rpc-authorization.md)), and calls the sheaf service (`ReadRefDoc`, `SignPackUrls`, or
-`Publish`) as the web tier. The sheaf contract admits both the sandbox worker and the web tier on `ReadRefDoc` and
-`Publish`, and admits the web tier alone on `SignPackUrls`.
+`ListWorkspacePacks`, and `PublishWorkspace`. The fourth is an HTTP route that streams one pack, because the browser
+reads a pack's bytes as a download and not as one rpc message (§"Packs come through the workbench's own origin"). On
+each call, the BFF verifies that the signed-in curator is a member of the Analysis's Project, mints a derived session
+token scoped to that Analysis ([`rpc-authorization.md`](rpc-authorization.md)), and calls the sheaf service
+(`ReadRefDoc`, `ListPacks`, `FetchPack`, or `Publish`) as the web tier. The sheaf contract admits both the sandbox
+worker and the web tier on `ReadRefDoc`, `FetchPack` and `Publish`, and admits the web tier alone on `ListPacks`.
 
-The BFF masks unexpected upstream failures as `INTERNAL` errors, passing through only the status codes the browser acts
-on:
+On the three rpcs, the BFF masks unexpected upstream failures as `INTERNAL` errors, passing through only the status
+codes the browser acts on:
 
 - `Publish` rejections: `ABORTED`, `FAILED_PRECONDITION`, `RESOURCE_EXHAUSTED`, and `INVALID_ARGUMENT` (relayed because
   the browser itself constructed the publish intent and pack bytes).
-- Unlisted pack on `SignPackUrls`: when the sheaf service returns `NOT_FOUND` because a requested pack is no longer in
-  the current manifest, the BFF remaps it to `FAILED_PRECONDITION` because `NOT_FOUND` on the Workbench surface means an
-  Analysis outside the curator's Project membership.
-- `DATA_LOSS` on any of the three calls, which indicates terminal repository corruption that the browser must not retry.
+- `DATA_LOSS` on any of the three rpcs, which indicates terminal repository corruption that the browser must not retry.
+
+The pack route answers "not found" for an Analysis outside the curator's Project membership and for a pack that the
+Analysis's repository does not hold. The browser takes that answer as it takes a pack that is missing from the listing:
+its snapshot of the ref document no longer describes the repository, so it reads the document again (§"Sizes and
+checks"). An answer that refuses the caller, a 401 or a 403, ends the hydration at once, because asking again would be
+refused again. Every other answer than success is a failed download, which the browser retries.
 
 The sheaf service runs the same document and pack-stream checks on a web-tier publish as on a worker publish and adds no
 extra object checks (§"A curator's edit is a local commit, published with the store's compare-and-swap").
 
-### Packs come straight from the bucket, by URLs the sheaf service signs
+### Packs come through the workbench's own origin
 
-The obvious way to deliver pack bytes to the browser is for the BFF to relay `FetchPack`, the server-streaming RPC the
-sandbox worker uses. That requires no new RPC on the sheaf service, but it breaks on a cold open of a workspace: every
-byte of the repository's history would stream through the sheaf service container and then through the BFF container,
-even though neither process inspects the bytes.
+A cold hydration downloads the whole history of a repository, pack by pack. The obvious way to deliver those bytes lets
+the browser fetch each pack from the bucket. The sheaf service would sign a short-lived URL for each pack, and the
+browser would download the pack from Cloud Storage directly. No pack byte would then pass through a container that
+Themis runs, and neither the sheaf service nor the BFF would spend a request on a download.
 
-The paper pane already serves bucket objects to the browser via V4 signed URLs minted by the web tier
-([`document-pane.md`](document-pane.md) §"Backend seam"). Reusing that mechanism for workspace packs breaks on IAM
-scope: a signed URL carries the signer's own read permission, so the web tier would need a read grant across every
-repository in sheaf's bucket and would have to duplicate sheaf's object-key layout.
+That design breaks on the constraint in §Background that no browser reads a storage bucket. A signed URL is a bearer
+capability: whoever holds it reads the pack until the URL expires, minutes later, and Cloud Storage asks nothing
+further. The membership check would run once, when the URL is signed, and not when the bytes are read. Take a curator
+who is removed from a Project while their browser hydrates a workspace of sixty packs. With signed URLs, the browser
+goes on downloading with the URLs it already holds. A direct download would also need two standing exceptions in the
+deployment: a CORS rule on the repository bucket that admits the workbench's origin, and a storage host in the content
+security policy of the worker that fetches the packs. As it is, the policy of a page and the policy of a worker both
+admit connections to the workbench's own origin alone ([`apps/web/src/lib/csp.ts`](../../apps/web/src/lib/csp.ts)).
+[`access-control.md`](access-control.md) §"The web tier serves a family's reads to a member of the Project" makes the
+same argument for a family's aligned reads and for a paper's content.
 
-Instead, the sheaf service signs the pack URLs through `SignPackUrls` in
-[`sheaf.proto`](../../schema/proto/themis/rpc/sheaf.proto)
-([`themis/services/sheaf/servicer.py`](../../themis/services/sheaf/servicer.py)), and the BFF forwards those URLs to the
-browser. The sheaf service remains the sole identity with access to the workspace bucket and signs URLs only for packs
-listed in the repository's current ref document:
+So the browser downloads each pack from a route on the BFF, `GET /api/workspaces/[analysisId]/packs/[packId]`
+([`apps/web/src/app/api/workspaces/`](../../apps/web/src/app/api/workspaces/)). The BFF authorizes the caller for the
+Analysis on every request to the route, as it does on the three rpcs, and then streams the pack. The curator of the
+example is refused at the next pack. The browser builds the route's path itself from the Analysis ID and the pack ID. No
+message carries a URL. A URL in a response would state the route a second time, and the browser would then fetch from
+whatever address a response handed it.
 
-- One call caps how many packs it names because each pack costs the service an IAM signing request; a cold hydration of
-  a repository with many uncompacted packs requests URLs in batches.
-- Anyone holding a signed URL can read that pack until the URL expires, so the `SharedWorker` keeps signed URLs in
-  memory only, fetches each URL once, and never navigates a browser frame to one.
-- Each signed URL is returned with its expiration timestamp. When a pack download fails, the `SharedWorker` requests a
-  fresh signed URL rather than retrying the old one, because an expired GCS URL can surface to `fetch()` as an opaque
-  CORS or network failure.
-- If a requested pack is no longer listed in the current ref document (for example, because compaction replaced it), the
-  sheaf service returns `NOT_FOUND`, the BFF remaps that to `FAILED_PRECONDITION`, and the `SharedWorker` re-reads the
-  ref document.
+The route answers GET alone and refuses a HEAD with 405, as the routes for a family's reads and for a paper's content do
+([`access-control.md`](access-control.md) §"The web tier serves a family's reads to a member of the Project"). The web
+framework would otherwise answer a HEAD by opening the pack's stream and dropping its bytes, and the copy sends none.
 
-The workspace bucket configures a `GET` CORS rule admitting the workbench's web origin, and the workbench's Content
-Security Policy ([`apps/web/src/lib/csp.ts`](../../apps/web/src/lib/csp.ts)) admits `connect-src` requests to the sheaf
-bucket path, matching how it scopes the literature corpus bucket. In offline fixture mode, a route on the BFF serves the
-seeded repository's packs over HTTP so the browser runs the same download and verification path in both modes.
+That leaves the question of where the BFF gets the bytes. It could read the bucket as its own account, as it reads the
+full-text bucket for the paper pane ([`document-pane.md`](document-pane.md) §"Backend seam"). One service would then
+stand between the bucket and the browser, and a pack would cost no call to the sheaf service. But the web tier is the
+tier that answers requests from the internet, and the grant would make its account a reader of every repository of every
+Project. It would also put a second copy of sheaf's object-key layout into the BFF. The sheaf service already stands in
+front of the bucket and scopes each call to the repository of one session
+([`sheaf-service.md`](sheaf-service.md#session-scoped-calls-instead-of-repository-names-on-the-wire)), so a fault in the
+BFF reaches a repository only through an rpc that names one Analysis.
+
+The BFF therefore relays the sheaf service's `FetchPack`, the server-streaming rpc through which the sandbox worker's
+mirror hydrates ([`sheaf.proto`](../../schema/proto/themis/rpc/sheaf.proto)). It calls as the web tier, with the session
+it derives for the Analysis, as it does for `ReadRefDoc` and `Publish`. The sheaf service stays the only identity with a
+role on the repository bucket. The web tier's account holds no grant on it, which an infrastructure test asserts
+([`infra/tests/test_browser_reads.py`](../../infra/tests/test_browser_reads.py)).
+
+Here is a cold hydration of the workspace from §Background, whose ref document lists two packs:
+
+```mermaid
+sequenceDiagram
+    participant W as SharedWorker (browser's copy)
+    participant B as BFF
+    participant S as sheaf service
+    participant G as bucket
+
+    Note over B: checks on every request that the curator is a member of an_7f3c's Project
+    W->>B: ReadWorkspaceRefDoc an_7f3c
+    B->>S: ReadRefDoc
+    S-->>B: generation …2118, packs 5d2f… and a817…
+    B-->>W: the same snapshot
+    Note over W: the copy holds neither pack
+    W->>B: ListWorkspacePacks an_7f3c
+    B->>S: ListPacks
+    S->>G: read the ref document, list an_7f3c/packs/
+    S-->>B: 5d2f… 1.9 MB, a817… 14 KB
+    B-->>W: the same listing
+    Note over W: 1.9 MB and 14 KB fit under the copy's ceiling
+    loop each pack the copy lacks, one after another
+        W->>B: GET /api/workspaces/an_7f3c/packs/5d2f…
+        B->>S: FetchPack 5d2f…
+        S->>G: read an_7f3c/packs/5d2f….pack, one range at a time
+        S-->>B: the pack as a stream of chunks
+        B-->>W: the chunks as the response body
+        Note over W: 1.9 MB arrived with the SHA-256 digest 5d2f…, so index the pack
+    end
+    Note over W: flush, then set the refs to the document's
+```
+
+#### Sizes and checks
+
+`ListWorkspacePacks` relays the sheaf service's `ListPacks`, which answers the ID and the byte size of every pack that
+the current ref document lists. The request carries no pack IDs. The sheaf service reads all the sizes from one listing
+of the repository's packs, whether the browser lacks one pack or sixty, so naming packs in the request would save
+nothing. The browser looks up the packs it lacks in the answer. When one of them is missing there, the ref document has
+been replaced since the browser read it, for example by a compaction, and the browser reads the document again.
+
+The browser checks every pack it downloads. Before the first download, the copy adds the listed sizes of the packs it
+lacks to the size of the packs it holds, and it refuses a copy over its ceiling (§"The copy is a cache"). For each
+download it refuses a body that is shorter or longer than the listed size, and it then hashes the pack with SHA-256 and
+compares the digest with the pack ID. A pack's ID is the digest of its bytes
+([`sheaf.md`](sheaf.md#repository-layout-and-the-ref-document)), so a pack that was cut short or altered on the way
+fails before it is indexed, whichever services it passed through. The browser retries a failed download against the same
+route. It makes three attempts at a pack, each from the pack's first byte, and then fails the hydration
+([`apps/web/src/workspace-copy/hydrate.ts`](../../apps/web/src/workspace-copy/hydrate.ts)).
+
+`FetchPack` serves any pack that the Analysis's repository holds, whether or not the current ref document still lists it
+([`sheaf-service.md`](sheaf-service.md#readrefdoc-listpacks-and-fetchpack) gives the reason). A compaction that lands in
+the middle of a hydration therefore does not fail the downloads still to come.
+
+#### Memory in the two services
+
+Neither service holds a pack whole, because a member of a Project can ask the route for any pack of their Analysis and a
+pack can be large (§"Appendix: measurements"). `FetchPack` reads the stored object in byte ranges through the storage
+seam's ranged read ([`themis/sheaf/backend.py`](../../themis/sheaf/backend.py)) and sends each range on before it reads
+the next. The sheaf service therefore holds one range of a pack for each call, whatever the pack's size
+([`themis/services/sheaf/servicer.py`](../../themis/services/sheaf/servicer.py) sets the size of a range). The BFF hands
+the stream on one chunk at a time, and it cancels the rpc when the browser goes away. The answer states no length, as no
+answer of a route that serves stored bytes does: the web framework sends a route's answer in chunks
+([`document-pane.md`](document-pane.md) §"Backend seam"). The copy checks the length against the listing instead. A pack
+differs from the other files that these routes serve in one respect. It is served whole, and the route answers a request
+that names a range with the whole pack.
+
+A pack that the sheaf service fails before its first byte is answered 503. A failure after the first byte can no longer
+change the status of the response. The BFF then errors the stream, which cuts the response short. The browser's length
+check catches a body that ends early, the digest check catches any other damage, and the browser downloads the pack
+again. Either failure is one line in the web tier's log, with the caller, the Analysis, the pack and the status code of
+the sheaf service's answer, as a failed read of a family's reads is one line ([`access-control.md`](access-control.md)
+§"The web tier serves a family's reads to a member of the Project"). A download that the browser itself abandoned writes
+no line.
+
+#### Caching
+
+The route marks its answer as private and as not to be stored by any cache. A pack never changes under its ID, so
+storing it would be correct, and an HTTP cache entry would save the second download of a pack that the copy has lost to
+an eviction or a cleared cache. The copy in IndexedDB is already that cache, though: after a reload, a hydration finds
+every indexed pack there and asks for none. An HTTP cache entry would store every pack a second time on the curator's
+disk, outside the storage budget that the `SharedWorker` manages (§"Where things are stored"). A cache hit would also be
+a read with no membership check. And nothing has measured a browser that downloads the same pack twice.
+
+#### Cost
+
+Every pack byte passes through two services, where a direct download would pass through none. Each pack costs one
+request to the BFF, one rpc to the sheaf service, and one resolution of the session at the auth service. The browser
+downloads packs one after another, so it pays the overhead of a pack once for every pack the copy lacks. A repository
+that has never been compacted holds one pack for each publish, so a workspace with sixty publishes makes sixty pack
+requests on a cold open. How long that takes has not been measured on a deployment (§"Open questions").
+
+The download of one pack is one request of the web service, and Cloud Run ends a request of that service after 300
+seconds. The BFF gives its `FetchPack` call the same 300 seconds
+([`apps/web/src/lib/workspace-deadlines.ts`](../../apps/web/src/lib/workspace-deadlines.ts)). So a pack arrives whole
+within the 300 seconds of its request, or its download starts again from the first byte, up to the three attempts of
+§"Sizes and checks". [`access-control.md`](access-control.md) §"The web tier serves a family's reads to a member of the
+Project" works out how fast a link has to be for a pack at the copy's ceiling.
+
+For as long as it lasts, a pack's stream holds one request of the web service and one of the sheaf service. The BFF
+hands the stream on only as fast as the browser takes it, so a browser that reads slowly holds both until the timeout.
+The sheaf service has far fewer requests to give than the web service. A publish holds its packs in memory, so the stack
+lets one instance of the sheaf service serve only a few requests at once, and it caps the number of instances
+([`infra/themis_infra/sheaf.py`](../../infra/themis_infra/sheaf.py)). A few tens of stalled downloads would therefore
+hold every request that the sheaf service serves, and a publish by a curator or by an agent's session would find none
+free until the timeout ends them. Nothing limits how many streams one caller holds open
+([`access-control.md`](access-control.md) §"Open questions").
+
+In offline fixture mode, the same route serves the seeded repository's packs, so the browser runs the same download and
+verification path in both modes.
 
 ### A curator's edit is a local commit, published with the store's compare-and-swap
 
@@ -544,11 +676,12 @@ commit are lost.
 
 Because the browser hydrates the entire repository, its IndexedDB copy contains every historical revision as well as the
 agent's scripts and intermediate files alongside `working_document.md` and its widget assets. That IndexedDB copy
-persists across sign-out. If a curator is removed from a Project, the BFF blocks all subsequent RPC calls for that
-Analysis, but the curator's browser retains whatever packs it had already downloaded until the copy is evicted or the
-browser storage is cleared. That trade-off is accepted under the curator trust model (§Background) and the assumption
-that curators use personal workstations. Supporting shared workstations would require keying IndexedDB databases by the
-signed-in user's identity and deleting the previous user's databases when a different identity signs in.
+persists across sign-out. If a curator is removed from a Project, the BFF refuses every later rpc and pack download for
+that Analysis, but the curator's browser retains whatever packs it had already downloaded until the copy is evicted or
+the browser storage is cleared. That trade-off is accepted under the curator trust model (§Background) and the
+assumption that curators use personal workstations. Supporting shared workstations would require keying IndexedDB
+databases by the signed-in user's identity and deleting the previous user's databases when a different identity signs
+in.
 
 Because neither `isomorphic-git` nor `LightningFS` evicts data automatically, the `SharedWorker` manages storage
 residency itself ([`apps/web/src/workspace-copy/residency.ts`](../../apps/web/src/workspace-copy/residency.ts),
@@ -577,7 +710,7 @@ concurrently during a deploy:
 1. **Resume interrupted hydrations from already-indexed packs.** The `SharedWorker` terminates whenever every open
    workbench tab closes or reloads. Because packs and their `.idx` files are flushed to IndexedDB before any ref is
    updated, an interrupted hydration leaves the already-indexed packs intact while the refs still reflect the previous
-   snapshot; the next hydration sees those packs on disk and requests signed URLs only for the packs still missing.
+   snapshot; the next hydration sees those packs on disk and downloads only the packs still missing.
 1. **Coordinate access with a Web Lock per Analysis.** During a rolling deploy, a browser tab running the old frontend
    build and a tab running the new build spawn two separate `SharedWorker` instances that share the origin's IndexedDB
    databases. Every mutation to an Analysis's copy acquires an exclusive Web Lock named for that Analysis, and every
@@ -596,10 +729,10 @@ concurrently during a deploy:
   the sheaf service does not parse objects on `Publish` (§"A curator's edit is a local commit, published with the
   store's compare-and-swap"), and because it would add git object parsing and tree construction to a storage service
   that holds no git objects.
-- **A stored rendering archive per revision, written on push and served via signed URL.** The browser would download a
-  single archive per version and never index git packfiles. We rejected it because the archive duplicates immutable
-  trees that git already stores in packfiles, revisions not pre-rendered could not be viewed, and history or diff views
-  in the workbench would still need the git repository.
+- **A stored rendering archive per revision, written on push and served whole.** The browser would download a single
+  archive per version and never index git packfiles. We rejected it because the archive duplicates immutable trees that
+  git already stores in packfiles, revisions not pre-rendered could not be viewed, and history or diff views in the
+  workbench would still need the git repository.
 - **A separate curator branch that the agent merges.** Commits from curators would land on a dedicated branch and never
   race the agent's pushes on `main`. We rejected it because a curator's widget edit would remain invisible on the
   working document until an agent session next ran to merge it, and resolving binary widget conflicts would fall to the
@@ -614,16 +747,28 @@ concurrently during a deploy:
 - **Which branch is the collaborative line.** `main` is the default choice. Whether an Analysis's conversation branches
   ever map onto multiple git refs is an open question in [`sheaf.md`](sheaf.md) (§"Open questions"); if an Analysis uses
   multiple branches, we will need a rule for which branch the document pane renders and edits.
-- **Tuning the numeric bounds.** The exact production values for signed URL lifetime, the byte ceiling on a browser
-  publish, and the browser's total storage budget and per-Analysis size ceiling remain to be tuned against production
-  workspaces.
+- **Tuning the numeric bounds.** The exact production values for the byte ceiling on a browser publish, and the
+  browser's total storage budget and per-Analysis size ceiling remain to be tuned against production workspaces.
+- How long a cold hydration takes through the two services has not been measured on a deployment. The quantity to watch
+  is the overhead of one pack multiplied by the number of packs, because nothing compacts a repository yet
+  ([`sheaf.md`](sheaf.md) §"Open questions"). A request trace shows it
+  ([`../runbooks/reading-a-request-trace.md`](../runbooks/reading-a-request-trace.md)). The web tier records a span for
+  each request to the pack route, with its `FetchPack` call beneath it. The sheaf service records the rpc's span, with
+  the resolution of the session and one storage read for each range beneath it. The overhead of one pack is the web
+  tier's span minus those storage reads. If the overhead proves too slow across many packs, the browser can download a
+  few packs side by side and index them in order, as the worker's mirror does, at the price of a higher memory peak in
+  the `SharedWorker`. Compaction would remove the multiplier.
+- How the pack route behaves behind Cloud Run and the load balancer needs one download on a deployment to confirm. A
+  stream that the BFF errors should reach the browser as a failed read. A pack larger than Cloud Run's limit on a
+  response that is not sent in chunks should pass, because the framework sends every answer of the route in chunks
+  ([`document-pane.md`](document-pane.md) §"Backend seam").
 - **Storing a pre-built `.idx` file beside each packfile in the bucket.** Because git can build a self-contained pack's
-  `.idx` index from the `.pack` file alone, the sheaf service could generate the index when a publish lands and sign its
-  URL alongside the pack URL. That would let the browser skip local pack indexing (reducing a 116 MB pack's index step
-  from 1.8 s and a 680 MB memory peak to 6 ms and the pack's own size). A stored index is a sidecar object that no
-  reader is required to use, matching [`sheaf.md`](sheaf.md)'s rule for optional additions, though the browser would
-  trust the service for object offsets that `isomorphic-git` does not verify. At current workspace sizes, client-side
-  indexing is fast enough that stored indexes are unnecessary.
+  `.idx` index from the `.pack` file alone, the sheaf service could generate the index when a publish lands, and the
+  pack route could serve it beside the pack. That would let the browser skip local pack indexing (reducing a 116 MB
+  pack's index step from 1.8 s and a 680 MB memory peak to 6 ms and the pack's own size). A stored index is a sidecar
+  object that no reader is required to use, matching [`sheaf.md`](sheaf.md)'s rule for optional additions, though the
+  browser would trust the service for object offsets that `isomorphic-git` does not verify. At current workspace sizes,
+  client-side indexing is fast enough that stored indexes are unnecessary.
 - **Where prose comments on the working document live.** A comment anchored to a span of markdown prose could live
   inline as a marker in `working_document.md` that moves with surrounding text as the agent edits it (either carrying
   the comment body inline or referencing a thread file in the repository), in a sidecar file anchored by a quote, or in

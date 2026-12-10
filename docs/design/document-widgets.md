@@ -6,7 +6,8 @@ directives, and the reveal a citation raises); [`agent-output-rendering.md`](age
 never becomes markup, and how the client draws a value that a tab's build does not know); [`sheaf.md`](sheaf.md) (the
 pre-receive hook every agent push passes); [`proto.md`](proto.md) (the option pattern, and the compatibility gate that
 binds a schema from its first commit); [`svcv4-classification-widget.md`](svcv4-classification-widget.md) (the SVCv4
-classification, the richest payload so far).
+classification, the richest payload so far); [`analysis-scenarios.md`](analysis-scenarios.md) (the Case and Candidates
+widgets of a case analysis, two payloads designed with their scenario).
 
 ## Overview
 
@@ -152,12 +153,12 @@ on a changed one. The sections below explain each step.
 
 ### One directive, and the file names its own type
 
-The obvious syntax names the widget type in the directive, such as `::pedigree[…]`, which reads naturally in the
+The obvious syntax names the widget type in the directive, such as `::checklist[…]`, which reads naturally in the
 markdown source. That breaks because the asset file already names its own type, and two declarations of one fact can
-disagree: a `::pedigree` pointing at a file of aligned reads is a mismatch somebody would have to define behaviour for,
-and a rule the agent would have to learn. Instead, the directive names only the file, and the file's type decides what
-draws it. Adding a widget type then touches no markdown grammar; it requires only a payload schema and a component, and
-the directive set stays at `:paper`, `:quote`, and `::embed`.
+disagree: a `::checklist` pointing at a file that holds a classification is a mismatch somebody would have to define
+behaviour for, and a rule the agent would have to learn. Instead, the directive names only the file, and the file's type
+decides what draws it. Adding a widget type then touches no markdown grammar; it requires only a payload schema and a
+component, and the directive set stays at `:paper`, `:quote`, and `::embed`.
 
 `::embed[assets/review.binpb]` is a leaf directive whose label is a path relative to the document. Its two colons are
 the directive grammar's block form, whereas the single colon on `:paper` and `:quote` is the inline form. A citation
@@ -278,6 +279,14 @@ type, naming the asset's path and stating that the build does not draw it (§"Dr
 and tolerated where it is shown"). It still parses the payload and validates its rules, so an asset written against the
 new type during component development is checked the same way as under the finished component.
 
+The code that reads assets has to know the new payload file as well. In the browser, the SharedWorker that publishes a
+curator's edit reads an asset of any type through one list of payload files
+([`payloads.ts`](../../apps/web/src/widgets/payloads.ts)). In Python, the asset module imports every payload's stub, and
+the widget helper, the linter and the push hook all decode through that module. A test on each side fails a generated
+payload file that its list lacks, so the contract change adds the new file to both. The web app imports a payload's
+generated module through one index of widget models, so the change adds a re-export there as well. Without the Python
+import, the push hook would refuse an asset of the new type as a widget type that its build does not know.
+
 Engineers develop and test components against committed example payloads in
 [`apps/web/src/widgets/examples/`](../../apps/web/src/widgets/examples/), written in protobuf text format so humans can
 read and edit them. A local page on the fixture backend (`/dev/widgets`) opens each example in a working document drawn
@@ -293,9 +302,20 @@ From its first push on a deployment whose data is kept, a payload schema is pers
 deleted ([`sheaf.md`](sheaf.md)), and `buf breaking` holds the schema's fields to additive evolution
 ([`proto.md`](proto.md) §Schema evolution), while `buf_compat.py` checks the widget options (§"A guard protects
 everything beside it unless it says otherwise"). Retiring a type is therefore a data migration rather than the removal
-of a registry entry: a type referenced by any pushed revision must keep decoding, with a converter feeding its
-successor's component. For a type a tab's build does not yet know, the placeholder covers only the minutes of a
-deployment while an open tab still runs the previous build. A revision from years ago still draws in full.
+of a registry entry: a type referenced by any revision pushed on such a deployment must keep decoding, with a converter
+feeding its successor's component. For a type a tab's build does not yet know, the placeholder covers only the minutes
+of a deployment while an open tab still runs the previous build. A revision from years ago still draws in full.
+
+The duty to keep decoding comes from data that is kept, so a type that was pushed only on a deployment whose data is not
+kept can be deleted without a converter. The development deployment is one while its documents come from test runs and
+hold no curator's work. The revisions there that reference a deleted type stay in the store, and each draws the
+placeholder at that embed, as it does for any type that the build does not know (§"Drawability is checked where the file
+is, and tolerated where it is shown"). The compatibility gate needs no exception for such a deletion when the type was
+never merged: the gate compares a change with the contracts on `main`, and the development deployment can run a branch
+([`deployment.md`](deployment.md)). A type that is on `main` is held by the gate wherever it has been pushed. Deleting
+it takes the exception that [`review-policy.md`](review-policy.md) keeps for an at-rest contract, which applies only
+while no production environment exists and only after every stored artifact of the type has been deleted
+([`proto.md`](proto.md#retiring-an-rpc-or-a-message)).
 
 ### Patterns a payload follows
 
@@ -307,15 +327,23 @@ An item that rests on a source carries its own citation, consisting of a litcach
 `:quote` in prose do, and a malformed ID draws the same visibly broken mark rather than guessing at a match. The
 citation sits on the individual item rather than on the asset file because different items in one widget (such as the
 criteria of an SVCv4 classification) rest on different sources. Citation remains a field pattern rather than a shared
-message type because not every payload cites literature (an aligned-reads view cites nothing; the reads themselves are
-the evidence), and a future citation into a figure or table may need more than a document ID and a quote.
+message type because not every payload cites literature (the Case payload of a case analysis cites nothing, since the
+family's record in the registry is its source), and a future citation into a figure or table may need more than a
+document ID and a quote.
 
-A payload about a place in the genome identifies that place as an interval: the shared
-`themis.evidence.models.GenomicSpan` paired with the chromosome accession it lies on, matching the evidence service
-contracts. Normalising an allele belongs to the evidence layer, and a widget carrying a normalised variant ID would
-become a second place that decides variant identity. Carrying the locus on each genomic widget means a document that
-embeds both a pedigree and an aligned-reads view states which locus each widget describes, helping both a reader who
-arrives at a widget out of context and an analysis whose document weighs more than one candidate variant.
+A payload that claims a variant states the variant in full, and states it once. Each candidate diagnosis of a case
+analysis claims its variants. The evidence contracts have a shared type for a place in the genome,
+`themis.evidence.models.GenomicSpan`, but it is an interval, and a claim about a variant includes its alleles. The
+evidence layer has no id to give such a payload either: `Variant.Normalize` takes an HGVS expression on a transcript,
+and the payload's variants come from a family's call files, structural variants among them. The payload therefore writes
+each variant the way a VCF row states it, on GRCh38 and in the form in which the family's tables hold it, in a message
+nested in the payload. [`analysis-scenarios.md`](analysis-scenarios.md) §"The record" gives the form and the reason the
+message is not a shared value type.
+
+A view that needs a place in the genome takes it from that one statement. The reads view of the Candidates widget opens
+at the position of the variant it was opened on, so the payload holds no locus beside the variant (§"Widgets over live
+data carry references, not bytes"). A second field for the locus could disagree with the variant, and a reader could not
+tell which of the two the view shows.
 
 ### A user's judgement stands only while what it judges is unchanged
 
@@ -662,44 +690,199 @@ concrete need for SVG figures arises.
 
 ### Widgets over live data carry references, not bytes
 
-Some widgets display data far too large to store inside a git revision, such as aligned sequencing reads at a locus,
-coverage across a region, or a reference genome track. For these widgets, the asset file carries only the references
-that identify the slice of data (sample IDs, the genomic locus, and track identifiers), never the underlying data bytes.
-The browser fetches byte ranges through an authenticated app route following the same pattern as the paper pane: the
-route resolves the object and responds with a redirect to a short-lived signed GCS URL so the bytes stream directly
-between the browser and the bucket ([`document-pane.md`](document-pane.md) §"Backend seam"). That route uses its own
-resolver, scoped to the Project and pinned to the case-genomes bucket, because a storage resolver never spans multiple
-buckets. Because every range request signs a fresh URL, revoking a curator's access takes effect on their next read,
-even in a tab left open at a locus.
+Some widgets display data that does not belong in a git revision. Some of it is far too large, such as aligned
+sequencing reads at a locus or coverage across a region. Some of it is small and is a participant's record, such as a
+family's members and their phenotypes. For these widgets the asset file holds at most the references that identify the
+data, never the data. The browser fetches the data when the widget is shown, through the web tier, which checks the
+reader on each request.
 
-Keeping raw genomic slices out of git revisions is also an authorisation requirement. Every pushed git revision is kept
-indefinitely and remains readable by anyone in the Project, whereas access to patient genomic data must be checked
-against the reader at the time of each read. Embedding a slice of patient reads inside a committed widget asset would
-freeze that access check at commit time and apply it to the wrong principal.
+Keeping such data out of git revisions is an authorisation requirement before it is a matter of size. Every pushed git
+revision is kept indefinitely and remains readable by anyone in the Project, whereas access to participant data must be
+checked against the reader at the time of each read. Embedding a slice of a participant's reads, or a copy of their
+phenotype record, in a committed widget asset would freeze that access check at commit time and apply it to the wrong
+principal.
 
-The genomic data such a widget reads is part of the Analysis's inputs, drawn from its Project's one dataset. Whether
+The reads view of the Candidates widget is the first widget over live data
+([`analysis-scenarios.md`](analysis-scenarios.md) §"What stays in the web app"). A curator opens it on a variant of a
+candidate diagnosis, and it shows the aligned reads of the family's members around that variant.
+
+The obvious payload for such a view names its slice: the samples, the locus and the tracks. The Candidates payload holds
+no reference for the reads view at all, because each of the three already follows from something else. The locus follows
+from the variant, which the payload states. The tracks are the family's samples that have aligned reads, which the
+registry lists. And the family is the one that the Analysis names in its inputs. A reference in the payload would state
+each a second time, in a field that the agent types and that could name a sample of another family.
+
+Follow one read. John has opened the reads view on a variant in Analysis `a-12`, a case analysis of family `f-7` in
+Project `ds-a`, and the viewer asks for a range of the CRAM of sample `s-712`:
+
+```mermaid
+sequenceDiagram
+    participant B as Browser (John)
+    participant W as Web tier
+    participant S as Sample metadata service
+    participant G as Dataset storage of ds-a
+    B->>W: GET the reads of sample s-712 for Analysis a-12, with a Range header
+    Note over W: John is admitted and is a member of the Analysis's Project,<br/>or the answer is "not found".<br/>Project ds-a and family f-7 are read from the Analysis.
+    W->>S: ResolveProjectSampleReads(project ds-a, family f-7, sample s-712)
+    S-->>W: where the sample's CRAM and its index lie in storage
+    Note over W: the location lies in the dataset storage of ds-a,<br/>or nothing is read
+    W->>G: read that range of that one object, as the web tier's account
+    G-->>W: the bytes of the range
+    W-->>B: 206 with the bytes, streamed as they arrive
+```
+
+The request names an Analysis and a sample, and the route takes everything else from the Analysis. It loads the Analysis
+as the caller, so a person who is not a member of its Project gets "not found", as on every other route
+([`workspace-model.md`](workspace-model.md)). The Project and the family come from the Analysis's stored inputs and
+never from the URL. An Analysis whose scenario names no family has no reads, and a sample that is not one of the
+family's is answered as not found. Inside the sandbox, a sample's files are present only where the session's data scope
+admits them, so checking the session is sufficient there. A browser route can be asked for any sample id, which is why
+this one accepts a sample only as a sample of the Analysis's own family. That is narrower than access control requires,
+since a member of a Project may see every family of it. The route serves one widget, and it takes from the caller
+nothing that the Analysis already states.
+
+The web tier does not read the registry. It asks the sample metadata service where the sample's reads lie, through an
+rpc that only the web tier can call ([`project-families.md`](project-families.md) §"The web tier's rpcs"). Before it
+asks storage for anything, it checks that the location lies in the dataset storage of the Analysis's Project. A fault in
+the registry or in the service can therefore not make the web tier read from another Project's storage, or from any
+other bucket that its account can read. The paper pane pins its corpus bucket for the same reason
+([`document-pane.md`](document-pane.md) §"Backend seam"). A location whose object name has an empty, `.` or `..` segment
+is refused as well, and twice. The sample metadata service refuses it when it resolves a sample's reads and their index,
+as a fault of the registry's record, which it names by the record and never by the location. The web tier refuses it
+again, because its storage client puts the object's name into the path of a URL, and whatever resolved such a segment
+there would read an object other than the one that was checked.
+
+The bytes pass through the web tier. The route reads the range from storage as the web tier's own account and streams it
+to the browser, so the browser asks the workbench's origin and no other, and holds nothing that reads storage. The
+obvious alternative is a redirect to a short-lived signed URL, which keeps the bytes out of the web tier.
+[`access-control.md`](access-control.md) §"The web tier serves a family's reads to a member of the Project" argues why a
+participant's reads are not served that way, states what the streaming costs, and describes the log line that the web
+tier writes for each read it serves.
+
+A request has to say which bytes it wants. One range of bytes in a `Range` header is answered with 206, the range's
+bytes and a `Content-Range` that says where they lie in the file, and a range that runs past the end of the file is cut
+off there, which the viewer relies on. A request for a CRAM that names no range is refused with 400, because the whole
+file would be a genome's worth of bytes through the web tier. A range of a CRAM whose bytes number more than 32 MiB is
+refused with 400 as well, so that one range cannot name the whole file either. [`access-control.md`](access-control.md)
+§"The web tier serves a family's reads to a member of the Project" derives that limit from the largest range that the
+viewer asks for. The index is small and is served whole to a request without a range, which is how the viewer asks for
+it. The same limit holds for the index, so that a record of the registry which names a large object as an index cannot
+have that object streamed whole. A header that names several ranges, or that is malformed, is answered 400, and a range
+that starts past the end of the file 416. The route answers GET alone. The web framework answers a HEAD by running a
+route's GET and dropping the bytes, which would look the file up and log a read of bytes that were never sent, so the
+route refuses a HEAD with 405. The viewer sends none for these files. Every answer carries
+`Cache-Control: private, no-store`, so no cache keeps a participant's reads.
+
+The route tells a curator which of several things went wrong, because the remedies differ:
+
+| What went wrong                                                                 | The route answers      | The view says                                                             |
+| ------------------------------------------------------------------------------- | ---------------------- | ------------------------------------------------------------------------- |
+| The sample has no reads, or storage holds no file where the registry places one | 404                    | No file was found.                                                        |
+| The registry gave no answer                                                     | 503, as the registry's | The registry gave no answer; try again later.                             |
+| A record of the registry breaks a rule                                          | 409                    | The record is faulty and has to be corrected in the registry.             |
+| Storage refuses the web tier's account                                          | 502                    | Whoever operates the deployment has to grant the workbench read access.   |
+| Storage gave no answer                                                          | 503, as storage's      | Storage gave no answer; try again later.                                  |
+| The request to the workbench got no response                                    | nothing                | The workbench did not answer; check the connection, then reload the page. |
+
+Each answer of the route is one fixed sentence with a code that tells the two 503s apart, and no cache keeps it. The
+sample metadata service's message, which says which record breaks which rule, goes to the web tier's log and not to the
+browser. Of storage's answer the log keeps the status and a reason code, and each failed read is one line there
+([`access-control.md`](access-control.md) §"The web tier serves a family's reads to a member of the Project"). The rpcs
+behind the family page differ here: their fault is in a family's record, and they pass the service's message on to the
+page ([`project-families.md`](project-families.md) §"The web tier's rpcs"). A refusal by storage almost always means
+that the site has not yet granted the web tier's account read on the dataset, which is the state of a new environment
+until the site's second deploy, so the sentence says that. A read can also break off after the route has answered 206
+and sent the first bytes. No status can report that any more, so the web tier ends the response where it stands and
+writes the same kind of line with the bytes that the answer promised, and the viewer sees a failed request.
+
+A CRAM stores its reads as differences from the reference genome, so the viewer needs the reference as well. A second
+route serves it in the same way. The reference is one fixed pair of files, the sequence and its index, in the stack's
+own resources bucket, where the sandbox worker reads the same genome for the agent ([`family-data.md`](family-data.md)
+§"Reference data is served to every session"). It is public data and belongs to no family and no Project, so this route
+checks only that the caller is admitted to the deployment. The request names neither an Analysis nor a sample, and the
+route serves those two files and nothing else of the bucket. The sequence is served in ranges alone and under the same
+limit on a range, like a CRAM, and its index whole and under that limit too. The route's answers are not kept from a
+cache as a participant's reads are, but a browser has to ask again before it uses one that it kept. The viewer asks for
+the index and for the first byte of the sequence each time a view opens, and for the sequence around each variant. A
+browser keeps a partial answer only when it carries a validator, which these answers do not, so a lifetime would have
+saved the index alone, and whether that is worth having has not been measured.
+
+For the web tier to read these files, its account has to be able to read both places. The stack grants it read on its
+own resources bucket. The site grants it read on each Project's dataset storage, and
+[`access-control.md`](access-control.md) §"The web tier serves a family's reads to a member of the Project" states what
+that grant widens. Neither store needs a CORS policy for the view, because the browser reads from the workbench's own
+origin.
+
+The reads view changes the workbench's content security policy ([`csp.ts`](../../apps/web/src/lib/csp.ts)) in two
+places. The first is `script-src`. The viewer decodes a CRAM with codecs that it carries as WebAssembly, and a browser
+refuses to compile WebAssembly under a policy that admits scripts by nonce alone. So the policy's `script-src` carries
+`'wasm-unsafe-eval'`. The keyword admits the compiling of WebAssembly and no `eval` of script text. It is part of the
+one policy that every page of the workbench is served with, because the policy is not written per page. What it widens
+is narrow, and it is real. Script that the policy already admits can now compile and run code from bytes that it fetched
+or built, where before every piece of code on a page was a script that the nonce had admitted. Content that the agent or
+a paper brings into a page gains no way to run from it, since compiling WebAssembly takes a script that is running
+already. The fetches need no source in the policy, because every one of them goes to the workbench's own origin.
+
+The second place is `style-src`. When the viewer's module is loaded, it adds two stylesheets to the document as inline
+`style` elements, one for its colour picker and one for its circular view. The library gives the two elements no nonce.
+Under a policy that admits an inline style by the page's nonce alone, a browser refuses both and reports each as a
+violation of the policy. The picture would lose nothing by that. The colour picker opens from the library's menus, which
+the view keeps off, the view draws no circular view, and the library draws the reads inside a shadow root, which a
+stylesheet of the document does not reach. A reported violation would still be a fault of every page that opens the
+view, and it would hide a later one that matters. The library skips the circular view's element where the document
+already links a stylesheet named `circular-view.css`, and it has no such test for the colour picker's, so no option
+leaves out both. The policy's `style-src` therefore names the SHA-256 hash of each stylesheet's text. A hash admits the
+one text that it was computed from, so the two hashes admit nothing else that a script adds to a page, and
+`'unsafe-inline'` stays out of the policy that a deployment serves. The two hashes hold for the version of the library
+that the web app pins, which [`csp.test.ts`](../../apps/web/src/lib/csp.test.ts) checks against the installed package.
+The library's main stylesheet and the view's own need nothing from the policy. Both are attached to the shadow root as
+stylesheets that a script constructs, and a browser applies those under this policy.
+
+The viewer is a third-party library, igv.js, and it can do more than the view needs. Its source sends a request to a
+fixed address outside Themis in five places:
+
+- When a browser is created, the library fetches the list of genomes that its project hosts. Where its project's site
+  does not answer, it fetches the same list from the project's repository at `raw.githubusercontent.com`. Neither
+  request carries anything of the case, and one option switches both off.
+- When a search is for something that is no locus of the reference, the library sends the searched text to a lookup
+  service of its project. The view searches for the variant's locus, when it opens and when the curator goes back to the
+  variant, so a locus on a chromosome that the reference lacks would be sent. An option switches the lookup off.
+- On a click on a base that differs from the reference, the library asks NCBI whether ClinVar knows the variant, and
+  sends the position and both alleles. The view lets no click on the reads reach the library, so a click on a read shows
+  no details of it either.
+- From an entry of a menu on a read or on the reference sequence, the library sends bases to a BLAT service, which finds
+  where a sequence aligns. A read's bases are a participant's data. The view lets no menu of the library open.
+- After a load of a file has ended with no response, or with a 403, 404 or 410, the library fetches a table of moved
+  addresses from its project's site. The request carries nothing of the case, and the library has no switch for it.
+
+So the view shows the reads, pans and zooms under a header of the workbench's own, and nothing else of the library is
+on. The content security policy stands behind all five requests. For a page, its `connect-src` names the workbench's own
+origin and no other host, so the browser refuses each request whether or not the view has switched it off, and it would
+refuse one that a later version of the library adds. For the fifth request the policy is the only barrier. A test pins
+that the policy names none of those hosts ([`csp.test.ts`](../../apps/web/src/lib/csp.test.ts)). The five were found by
+reading the library's source at the version that the web app pins, so a change of that version means reading it again.
+
+The view works offline ([`widget-browser.md`](../runbooks/widget-browser.md)).
+
+The genomic data that the view reads is part of the Analysis's inputs, drawn from its Project's one dataset. Whether
 those inputs are pinned or can change beneath an Analysis is a workspace-level question
-([`workspace-model.md`](workspace-model.md) §"Open questions"), so the widget payload carries no checksum or dataset
-version of its own.
+([`workspace-model.md`](workspace-model.md) §"Open questions"), so no payload carries a checksum or a dataset version
+for it.
 
-An aligned-reads view is the prototype for this class of widget: its asset names the genomic span, the sample IDs, and
-the tracks, and the browser fetches BAM/CRAM ranges through the authorising route alongside the reference genome and
-shared annotation tracks. Building that widget depends on pieces outside this doc's scope: per-sample alignment files in
-each Project's dataset, and a Project-membership check on sample IDs in the browser route. Inside the sandbox, a sample
-ID can only reach the sample registry configured for the session, so checking the session is sufficient; a browser route
-can be asked for any sample ID and must verify that the requested sample belongs to the dataset of the curator's Project
-before signing a read URL ([`workspace-model.md`](workspace-model.md)).
+The Case widget is a second instance of the same principle, with a record of the registry in place of a file. It shows a
+family's members, their phenotype terms and their samples, and no payload holds any of those. The payloads of a case
+analysis hold keys, such as the id of a phenotype term or of a sample. The browser reads the family when the widget is
+shown, through the web tier's relay to the sample metadata service, which checks on each read that the reader is a
+member of the Project ([`project-families.md`](project-families.md) §"The web tier names the Project"). So no
+participant data is copied into a revision that is kept indefinitely. A widget that reads when it is shown draws the
+registry as it is at that moment, which can differ from what the agent read during the run, and
+[`analysis-scenarios.md`](analysis-scenarios.md) §"The family in a record and in the registry" weighs that cost.
 
-Ranged reads across a redirecting route rely on standard Fetch behaviour: when following an HTTP redirect on a `GET`,
-the browser re-issues the request with the original `Range` header and drops only `Authorization` when crossing origins
-([Fetch Standard, "HTTP-redirect fetch"](https://fetch.spec.whatwg.org/#http-redirect-fetch)). The case-genomes bucket's
-CORS policy must therefore allow the `Range` request header.
+### The SVCv4 classification and the two case widgets
 
-### The SVCv4 classification and the pedigree
-
-Beyond the checklist in the walk-through, this design was shaped by the SVCv4 classification (the most complex
-structured record in the curation workflow), the pedigree (the simplest diagram that does not fit in prose), and the
-aligned-reads view above (whose data lives outside the git revision).
+Beyond the checklist in the walk-through, this design was shaped by the SVCv4 classification, which is the most complex
+structured record in the curation workflow, and by the two widgets of a case analysis, which show a family and its reads
+although neither is in the git revision.
 
 The SVCv4 classification widget draws one run's point tally: the routing choice, a row per evidence code with its
 status, points, evidence, and reasoning, and the curator's tick and note at the item, code, and overall classification
@@ -708,10 +891,31 @@ levels. Its payload
 vocabulary of the curator's worksheet so the run-review loop can compare agent runs against human curations in the same
 terms. [`svcv4-classification-widget.md`](svcv4-classification-widget.md) covers its design in full.
 
-A pedigree widget draws the family structure around a proband as a standard clinical pedigree chart. Its payload names
-the genomic locus the chart describes using a `GenomicSpan`. Its family representation will build on grus
-([github.com/populationgenomics/grus](https://github.com/populationgenomics/grus)), CPG's open-source protobuf pedigree
-intermediate representation and renderer.
+The Case and Candidates widgets came after the framework, and between them they use more of it than any other payload.
+They open the working document of a case analysis. The Case widget shows who the family is, above the agent's summary of
+the phenotype. It draws the family as a pedigree in the standard clinical symbols, and that drawing has no payload: the
+members, their parents and who is affected come from the registry when the widget is shown, so the pedigree is a part of
+the Case widget and no asset of its own. The registry marks no index case, so the drawing marks none. The Candidates
+widget shows a ranked list of at most ten entries, where an entry holds one to three candidate diagnoses that are
+claimed together, each with its variants, its ratings and the reasoning behind it, and beneath each variant and each
+diagnosis the facts that were fetched for it. Their payloads
+([`case_overview.proto`](../../schema/proto/themis/widgets/models/case_overview.proto) and
+[`candidate_diagnoses.proto`](../../schema/proto/themis/widgets/models/candidate_diagnoses.proto)) hold a curator's
+judgements at three depths. One is on the root of the Case payload, where a curator ticks that the summary is accurate.
+One is on an entry of the candidates, which takes a verdict and a note. The last is on a variant, two keyed lists
+beneath the entry, where a curator ticks that they looked at the reads. Entries, diagnoses and variants each carry an
+element key, so the ownership check matches a variant across two revisions inside its diagnosis inside its entry.
+
+The Candidates payload also shows how far a guard reaches and where `ignores` ends. A guard judges everything beneath
+its message, and `ignores` reaches only fields of that same message. The fetched facts sit beneath the variant and the
+diagnosis that they bear on, so the verdict on the entry two levels up judges them, with no option that says otherwise:
+a fact that changes when its source is refreshed clears the verdict. The tick on a variant's reads is declared to ignore
+the variant's facts, which are a field of the tick's own message, so the same change leaves the tick standing.
+[`analysis-scenarios.md`](analysis-scenarios.md) §"A curator's judgements" gives the argument and its cost.
+
+The two widgets are also the first whose component reads data that is in no payload, from the registry, when it is shown
+(§"Widgets over live data carry references, not bytes"). [`analysis-scenarios.md`](analysis-scenarios.md) §"Case
+analysis" covers their design.
 
 ## Alternatives considered
 
@@ -721,8 +925,8 @@ intermediate representation and renderer.
   [`agent-output-rendering.md`](agent-output-rendering.md) rules out.
 - **A shared `Citation` message type embedded by every payload.** Sharing one `Citation` protobuf message across all
   widget schemas would make the citation reveal uniform at the type level. It was rejected because it locks in one
-  citation shape before any payload needs figure or table coordinates, and several widgets (such as aligned reads or a
-  pedigree) do not cite literature at all.
+  citation shape before any payload needs figure or table coordinates, and some payloads, such as the Case payload of a
+  case analysis, cite no literature at all.
 - **Rendering widgets to HTML or SVG on the server.** Server-side rendering into markup would spare the web client from
   shipping a React component per widget type. It was rejected because it puts markup back on the path from agent-written
   data to the page, and a static server-rendered image cannot support interactive curator ticks and notes.

@@ -213,7 +213,7 @@ Sharing a deployment has two operational consequences on this surface ([`service
   the methods listed on the hatch's allowlist, derived per RPC from `option (themis.rpc.admits_caller) = CALLER_AGENT`
   on its proto declaration ([`sandbox-rpc-exposure.md`](sandbox-rpc-exposure.md)).
 - **`gene_disease` is a startup dependency of the entire process.** Request failures isolate per RPC, but startup is
-  shared. `GeneDisease.DescribeGene` loads five reference objects from GCS before serving; if that bucket cannot be
+  shared. `GeneDisease.DescribeGene` loads four reference objects from GCS before serving; if that bucket cannot be
   read, the container refuses to start — which is the intended behaviour, not a defect in the startup probe. Starting
   with an unreadable reference store would answer "absent" for every gene-disease query, and an absence there is scored
   evidence.
@@ -232,7 +232,7 @@ The nine interfaces expose twelve RPCs ([`themis/services/evidence/`](../../them
 | `Gnomad.DescribeVariant`         | gnomAD GraphQL                                   | `POP_FRQ` / `POP_HMZ` inputs; exon-relevance signals                  |
 | `ClinVar.DescribeVariant`        | NCBI ClinVar                                     | the `*_INF` pathogenic arm; P/LP density; expert-panel consensus      |
 | `ClinVar.SearchCodingSpan`       | VariantValidator + NCBI ClinVar                  | the `*_INF` candidate set at a codon or exon, every classification    |
-| `GeneDisease.DescribeGene`       | ClinGen validity + dosage + GenCC + PanelApp AU  | a gene's validity curations and mechanism signals                     |
+| `GeneDisease.DescribeGene`       | ClinGen validity + dosage + GenCC                | a gene's validity curations and mechanism signals                     |
 | `Transcript.GetStructure`        | VariantValidator                                 | exon membership; splice-site distances; per-exon skip frame           |
 | `Transcript.AssessExonRelevance` | GTEx + gnomAD + ClinVar + VariantValidator       | the exon axis of the matrix                                           |
 | `Splice.PredictDeltas`           | Broad SpliceAI + Pangolin                        | the `SPL_PRD` trichotomy                                              |
@@ -422,9 +422,11 @@ Our current evaluation use is academic / non-profit research, which the grant co
 API per variant without vendoring or redistributing dbNSFP data. **The trigger that requires licensing action is
 commercialising or monetising the product**, at which point dbNSFP, REVEL, and ClinPred must be cleared or replaced
 (Ensembl documents REVEL and ClinPred as non-commercial-use only; both return from the same VEP call, and only the
-frozen per-gene policy currently keeps non-commercial predictors out of scored responses). If that trigger fires,
-BayesDel's author distributes the no-allele-frequency build directly, avoiding the dbNSFP compilation licence at the
-cost of hosting a periodic reference table two orders of magnitude larger than the gene-disease tables.
+frozen per-gene policy currently keeps non-commercial predictors out of scored responses).
+
+The policy's default predictor, AlphaMissense, is a first-class VEP field, so a request for the default names no dbNSFP
+column. The service asks VEP for dbNSFP data only when a caller requests one of the predictors that the plugin serves,
+which a per-gene policy entry selecting BayesDel would do.
 
 ### Goal: does the variant disrupt splicing, and what does the product become?
 
@@ -570,24 +572,24 @@ per gene, which shapes `GeneDisease.DescribeGene`.
 **RPCs.** `GeneDisease.DescribeGene`.
 
 **What the upstreams give, and what has to be remapped.** Unlike the variant-level goals, gene-disease validity has no
-per-variant API to wrap. Its four sources are gene-level datasets — ClinGen gene-validity, ClinGen dosage sensitivity,
-GenCC submissions, and a PanelApp Australia dump — so the interface loads all four at startup from a GCS bucket and
-answers every lookup as an in-memory join. **Every table is keyed by HGNC ID**, which remains stable across gene symbol
-retirements and reassignments; the request takes the HGNC ID alone and carries no symbol field that could drift from it.
-(ClinVar remains symbol-keyed because its upstream API searches by symbol.)
+per-variant API to wrap. Its three sources are gene-level datasets — ClinGen gene-validity, ClinGen dosage sensitivity
+and GenCC submissions — so the interface loads all three at startup from a GCS bucket and answers every lookup as an
+in-memory join. **Every table is keyed by HGNC ID**, which remains stable across gene symbol retirements and
+reassignments; the request takes the HGNC ID alone and carries no symbol field that could drift from it. (ClinVar
+remains symbol-keyed because its upstream API searches by symbol.)
 
 An HGNC ID is opaque, so a caller that sends the wrong one would read another gene's records as its own. The response
-therefore names the gene, and the interface loads a fifth object at startup to do it: the HGNC complete set, read from
+therefore names the gene, and the interface loads a fourth object at startup to do it: the HGNC complete set, read from
 the reference mirror at a pinned release. The symbol returned is the one HGNC approves for the ID, and the caller
 compares it with the symbol of the gene it meant.
 
 Comparing against the approved symbol alone would mislead for a gene that HGNC has renamed. HGNC approves `IFT54` for
-`HGNC:17861`, while ClinGen and PanelApp still record that gene as `TRAF3IP1`, and a caller's own symbol can come from
-an annotation source that lags the rename in the same way. A caller that took the mismatch for a wrong ID would discard
-records that belong to its gene. The response therefore also lists the gene's previous symbols, read from the same
-release of the set. If the caller's symbol equals `gene_symbol` or is among `previous_symbols`, the request named the
-gene the caller meant; any other symbol does not confirm that, because it names another gene today, has named more than
-one gene, or was never approved for this one.
+`HGNC:17861`, while ClinGen still records that gene as `TRAF3IP1`, and a caller's own symbol can come from an annotation
+source that lags the rename in the same way. A caller that took the mismatch for a wrong ID would discard records that
+belong to its gene. The response therefore also lists the gene's previous symbols, read from the same release of the
+set. If the caller's symbol equals `gene_symbol` or is among `previous_symbols`, the request named the gene the caller
+meant; any other symbol does not confirm that, because it names another gene today, has named more than one gene, or was
+never approved for this one.
 
 The list holds only the previous symbols that name no other gene in the set, because HGNC has moved symbols between
 genes. `HGNC:363` is `AK4` today and was `AK3` before, and `AK3` is now the approved symbol of `HGNC:17376`. A caller
@@ -599,7 +601,7 @@ source still writes `AK3` or `AK3L1` for `HGNC:363` then gets no confirmation, a
 which gene its source meant. HGNC's alias symbols are not offered either, because HGNC never approved an alias for the
 gene and many aliases belong to several genes (`ASP` is an alias of seven).
 
-The four tables are refreshed weekly and the set is pinned to one release, so each side can hold an ID that the other
+The three tables are refreshed weekly and the set is pinned to one release, so each side can hold an ID that the other
 lacks. The answer depends on which of them hold the requested ID:
 
 | Pinned HGNC release | Curation tables       | Answer                                                                   |
@@ -623,15 +625,16 @@ service that reads a release before the reference build has mirrored it fails to
 **Loading from a GCS bucket rather than downloading from upstreams at startup keeps a scale-to-zero service viable.**
 GenCC's download endpoint caps near twenty requests a day, which cold-start churn would quickly exhaust. A weekly
 refresh Cloud Run Job is therefore the only process that touches those upstream hosts, and the `evidence` service reads
-the objects it writes to GCS.
+the three tables that the job writes to GCS.
 
-Three tables are stored in GCS **verbatim**, fetched with conditional `GET` requests so unchanged files are not
-rewritten. The PanelApp Australia dump is **transformed**: the Mendeliome and Incidentalome panels (the two carrying the
-diagnostic long tail) are aggregated per HGNC ID into the maximum confidence across the two panels, the mode of
-inheritance of the highest-confidence entry, the gain-of-function veto flag, and the deduplicated per-gene evaluation
-comments. Because PanelApp publishes no entity tag, its summary object is rebuilt on each weekly run.
+The three tables are stored in GCS verbatim, fetched with conditional `GET` requests so unchanged files are not
+rewritten.
 
-A request reaches no upstream. The answer is a join over the five objects in memory, so the RPC has no network
+In the same run the job writes a snapshot of PanelApp Australia. The agent reads that snapshot as files, and
+`GeneDisease.DescribeGene` reads nothing from it
+([below](#the-refresh-job-also-writes-a-snapshot-of-panelapp-australia)).
+
+A request reaches no upstream. The answer is a join over the four objects in memory, so the RPC has no network
 dependency of its own. It refuses a malformed identifier and one that names no gene. It also fails a request for a gene
 whose rows it cannot state as records, which are a row with no mode term and a classification outside the vocabulary the
 library knows, because dropping such a row would hide a curation.
@@ -807,14 +810,13 @@ The cost of leaving mode unharmonised is that service code does not verify that 
 the MDE's mode of inheritance: a run classifying an autosomal recessive entity off the same disease's autosomal dominant
 record gets a valid gate level from the library. To keep that choice auditable, the classification record states the
 curation's verbatim mode term beside the mode the run classified under, so a reviewer can check the two against each
-other. (PanelApp asserts panel membership rather than MDE validity, so it contributes no entity record.)
+other.
 
-**Mechanism signals sit in a gene-scoped block**, separate from the per-entity records, because they are curated per
-gene: ClinGen's dosage-sensitivity haploinsufficiency score and PanelApp's flags describe the gene as a whole rather
-than a specific MDE. On a gene carrying both a loss-of-function and a gain-of-function entity (SM21), attaching a
-gene-level haploinsufficiency score to the chosen entity would falsely scale the multiplier on the gain-of-function
-path. How an analyst scores the mechanism rubric from those signals — and why `Uncertain` is a floor and never a default
-— is documented in
+**The haploinsufficiency score sits in a gene-scoped block**, separate from the per-entity records, because ClinGen
+curates dosage sensitivity per gene: the score describes the gene as a whole rather than a specific MDE. On a gene
+carrying both a loss-of-function and a gain-of-function entity (SM21), attaching a gene-level haploinsufficiency score
+to the chosen entity would falsely scale the multiplier on the gain-of-function path. How an analyst uses that score
+when scoring the mechanism rubric — and why `Uncertain` is a floor and never a default — is documented in
 [`svcv4-interpretations.md`](svcv4-interpretations.md#mechanism-a-rubric-an-analyst-scores-not-a-field-to-retrieve).
 
 **Worked example.** In the July 2026 ClinGen snapshot, 492 of 3,017 genes carry more than one curated entity (315 of
@@ -822,6 +824,83 @@ them at more than one validity classification), GenCC's submitters disagree on 5
 `(gene, disease_term)` pairs are curated under more than one inheritance mode. A gene-wide maximum would collapse every
 one of those to the strongest classification on file, whereas the answer returns each pair's records under every mode,
 with every assertion, so the analyst can judge which one bears on the MDE.
+
+#### The refresh job also writes a snapshot of PanelApp Australia
+
+The agent that analyses a family's case asks questions that run across genes: which genes the hereditary spastic
+paraplegia panel lists, at what rating and mode of inheritance, and what the curators wrote about each. A per-gene rpc
+cannot list a panel, so an agent that starts from a phenotype would have to ask about thousands of genes, one call each.
+A file of all panels answers such a question in one SQL query. The refresh job therefore writes a weekly snapshot of
+PanelApp Australia for the agent to read as files, and this section covers how the job builds one
+([`refresh/panelapp_australia/`](../../themis/services/evidence/gene_disease/refresh/panelapp_australia)).
+[`family-data.md`](family-data.md) decides why the snapshots are served as files (§"Files are served as they are, and
+masked data stays behind an rpc"), and [`sandbox-worker.md`](sandbox-worker.md#reference-data) decides which snapshot a
+session reads.
+
+A snapshot is one crawl of PanelApp Australia's API. It holds every panel in PanelApp's list that is not a super-panel,
+every gene, STR and region entry of those panels, and each gene entry's reviews with their comments. The list serves
+panels whose status is `public` or `promoted`, and the crawl keeps both. A super-panel only groups other panels, which
+the crawl reads as panels of their own. The job writes two Parquet files and a manifest: one file has a row per panel,
+and the other has a row per entry with its reviews nested in it. Values stay as PanelApp sends them, under PanelApp's
+field names and nesting, so a row is the record that a reader of PanelApp's API documentation expects. A comment keeps
+its reviewer's name, which PanelApp publishes and which lets a reader weigh who said what.
+
+The obvious format is the API's JSON. DuckDB, the agent's SQL engine, infers the columns of a JSON file from a sample of
+its first records. A field that first appears after the sample is left out of the columns without an error, and a file
+of tens of thousands of entries is longer than the sample. A Parquet file carries its schema, so
+[`tables.py`](../../themis/services/evidence/gene_disease/refresh/panelapp_australia/tables.py) declares each column's
+type and the job writes both files with those types.
+
+The declaration is also a check: a record with an undeclared field, without a declared one, or with a value of another
+type fails the run, and the error names the panel, the entry and the field. A field that the job dropped or coerced
+without failing would hide a change at PanelApp from the agent. The cost is that a field PanelApp adds, or its first
+null in a field declared as never null, fails that week's run until the declaration is changed. Until then the newest
+snapshot is an earlier week's.
+
+An agent must not report that no curator has reviewed a gene when the reviews could not be read. The snapshot therefore
+stores an empty list for a gene entry without reviews and a null for one whose reviews are unknown. Reviews are unknown
+for a gene that a panel lists more than once, because PanelApp answers a request for such a gene with a server error and
+the crawl does not send one. They are also unknown for a gene that the panel dropped after the crawl read the panel,
+which PanelApp answers with a 404. The crawl checks that this is what a 404 means: it reads the panel a second time, and
+a 404 for a gene that the panel still lists fails the run. STR and region entries always have a null, because the crawl
+requests reviews for gene entries only.
+
+The crawl refuses what it cannot account for, because a snapshot that silently lacked a panel or some reviews would read
+as the whole of PanelApp. It fails the run on a panel whose status it has no rule for, on a paged list whose pages hold
+another number of results than the list counts, and on a response that redirects or a page link that leads outside
+PanelApp's API, since the crawl follows neither. One change during a crawl is settled without a failure. A panel that
+gained child panels between the list and its own request has become a super-panel, so the snapshot leaves it out like
+any other, and the job's log carries a warning.
+
+A snapshot holds each review as it stood when the crawl read it, because PanelApp's API has been observed to serve only
+the current reviews of a gene entry. When a curator edits a review, PanelApp replaces the review's rating, phenotypes
+and mode of inheritance in place, while comments accumulate, each with its own creation time. The API gives a review's
+creation time and no time of its last change, so the rating that a review shows can be later than the date it carries.
+No reading of one snapshot can therefore recover what a review said on an earlier day, and the snapshots taken at that
+time are the only record of it.
+
+Each run writes under a prefix of its own, named by the UTC second by which the crawl's last request had finished, so
+nothing in a snapshot is later than its stamp. The manifest is written last, and a prefix without one is not a snapshot.
+The job writes an object only under a name that holds none, so it never changes a snapshot after writing it. A name that
+already holds the same bytes counts as written. That makes a retried upload safe: the storage client sends an upload
+again when its answer is lost, and storage refuses the second attempt because the first one took the name. A reader can
+therefore pick a snapshot by its stamp and rely on it being whole and unchanging. The sandbox worker is that reader, and
+it picks the newest snapshot. Nothing prunes snapshots, although no session reads an earlier one. A snapshot that is
+lost cannot be made again, because PanelApp serves its current state only, so the earlier ones are the only record of
+what a review said in an earlier week.
+
+The sandbox worker starts no session while the bucket holds no complete snapshot
+([`sandbox-worker.md`](sandbox-worker.md#reference-data)). In a fresh environment the job therefore has to finish one
+run before a worker serves sessions
+([`../runbooks/fresh-environment.md`](../runbooks/fresh-environment.md#2-first-bring-up-once-per-environment)).
+
+The crawl runs after the three tables in the same job run. A run that fails in the crawl leaves the tables refreshed and
+writes nothing of a snapshot, and a run that fails between the files and the manifest leaves a prefix without a
+manifest. A table that fails to refresh ends the run before the crawl starts, so that run writes no snapshot.
+
+The snapshot covers PanelApp Australia alone. [Its site](https://panelapp-aus.org/) states that anyone can view and
+download the panels, that they are open for research use, and that each review and comment is public under its
+reviewer's name.
 
 ### Goal: how relevant is the exon the variant lands in?
 
@@ -873,10 +952,10 @@ determines whether deposits are found.
 **RPCs.** `MaveDb.DescribeVariant`, keyed on the variant's **ClinGen allele IDs and never on HGVS text**.
 
 **What the upstream gives, and what has to be remapped.** MaveDB stamps every mapped variant with a ClinGen allele ID
-and accepts a list of IDs in a single request, making allele identity the natural lookup key. HGVS text cannot serve
-even as a fallback: MaveDB's only HGVS-bearing endpoint is a full score-set dump, and MaveDB renders each variant's
-protein change against the assay's own target sequence rather than a standard transcript, so no caller HGVS string is
-guaranteed to match the stored string.
+and answers one request for each ID with that allele's measurements, making allele identity the natural lookup key. HGVS
+text cannot serve even as a fallback: MaveDB's only HGVS-bearing endpoint is a full score-set dump, and MaveDB renders
+each variant's protein change against the assay's own target sequence rather than a standard transcript, so no caller
+HGVS string is guaranteed to match the stored string.
 
 Two remapping rules follow:
 
@@ -969,10 +1048,11 @@ Both RPCs therefore enforce two guards:
 
 #### An upstream 4xx is placed on that taxonomy, not passed through
 
-When an upstream endpoint's HTTP 4xx is a judgement *about the caller's request*, a non-429 4xx maps to
-`INVALID_ARGUMENT` — or to `NOT_FOUND` when that specific endpoint uses 4xx to spell "no record" (as NCBI Nucleotide
-`efetch` does for an accession with no sequence). **HTTP 429 and 5xx remain retryable (`UNAVAILABLE`)**; mapping every
-4xx the same way or passing statuses through unmapped would either retry deterministic 400 errors four times with
+When an upstream endpoint's HTTP 4xx is a judgement *about the caller's request*, the statuses that judge the request
+(400, 403, 404, 413, 414 and 422) map to `INVALID_ARGUMENT`, or to `NOT_FOUND` when that specific endpoint uses 4xx to
+spell "no record" (as NCBI Nucleotide `efetch` does for an accession with no sequence), and every other status is an
+upstream fault, a 410 for a removed endpoint among them. **HTTP 429 and 5xx remain retryable (`UNAVAILABLE`)**; mapping
+every 4xx the same way or passing statuses through unmapped would either retry deterministic 400 errors four times with
 backoff or fail fatally on a transient 429 rate limit.
 
 This mapping is defined per **endpoint** rather than per source, because one endpoint of a source can spell "no such
@@ -990,7 +1070,9 @@ them is never a verdict on the caller's input field:
   line exceeds the length bound checked at the boundary).
 
 (The weekly reference-table refresh job sits outside the gRPC status taxonomy altogether because it runs offline, where
-any 4xx fails the job run.)
+a 4xx fails the job run. The one exception is a 404 for the reviews of a PanelApp gene entry whose panel has dropped the
+gene, which the job's snapshot records as unknown reviews
+([above](#the-refresh-job-also-writes-a-snapshot-of-panelapp-australia)).)
 
 > **Rule of thumb.** The test for mapping an upstream 4xx to `INVALID_ARGUMENT` is not "does a caller-chosen value reach
 > this URL?" (it does at two of the three exempt transports), but "is an HTTP 4xx from this endpoint the upstream's
@@ -1423,13 +1505,9 @@ and guest stubs are generated ([`sandbox-rpc-exposure.md`](sandbox-rpc-exposure.
   request time. Until it exists the agent states the relation between two terms from its own knowledge, and nothing
   checks that statement. Deferred until a run shows that the agent lacks the relation, at the cost of one more mandatory
   startup object in GCS.
-- **Querying PanelApp Australia live on the request path.** Rejected because live calls tie `GeneDisease.DescribeGene`'s
-  availability to PanelApp's API and re-fetch large panel payloads on cold starts; pre-aggregating the Mendeliome and
-  Incidentalome panels in the weekly refresh job removes PanelApp from the hot path and keys records by stable HGNC ID.
-  The price of that choice is scope: the dump covers those two panels rather than all Australian panels.
 - **Mounting the GCS reference bucket via Cloud Run FUSE** instead of using the `google-cloud-storage` client library.
   We chose the client library because it matches repository convention, adds no deploy-time volume mount lifecycle, and
-  reads the five small reference files once into memory at startup.
+  reads the four small reference files once into memory at startup.
 
 ### Exon relevance
 

@@ -420,7 +420,8 @@ Workloads authenticate with short-lived credentials wherever a federation path e
 exchanging their GCP identity for a short-lived Anthropic token
 ([`../runbooks/claude-api-wif.md`](../runbooks/claude-api-wif.md)), so no Anthropic API key is stored. They reach Cloud
 SQL with IAM database logins, so no database password exists, and other GCP services with credentials from the Cloud Run
-metadata server.
+metadata server. The sample metadata service reaches the site's sample registry with an identity token that the metadata
+server mints for the service's own account, so no credential for the registry is stored.
 
 A value that no federation path covers, such as a literature API's key or the key that signs Anthropic's webhook calls,
 is encrypted config in the stack file. Where a workload reads it at run time, Pulumi creates a Secret Manager secret,
@@ -430,15 +431,36 @@ instead, such as the sign-in client's secret, which goes to IAP's settings. The 
 site creates its secret and writes it, and the stack only names the secret in its config
 ([`access-control.md`](access-control.md#the-site-owns-the-acls-secret)).
 
-Which model powers the agent is not a credential, but we treat it as confidential. Tracked files refer only to "frontier
-models" and never name a model. The model id is encrypted stack config, and the deploy passes it to the agent step,
-which sets it on the agent; the tracked agent declaration may not carry one.
+The exact id of a model that powers the agent is not a credential, but we treat it as confidential. Tracked files never
+name the id of a model that the agent runs. A deployment offers a list of models for its Analyses, and the list of their
+ids is encrypted stack config with two readers. The deploy passes it to the agent step, which sets the first id on the
+agent; the tracked agent declaration may not carry one. The web tier reads the list at run time from Secret Manager, as
+a workload reads a stored credential, because it offers the ids to whoever creates an Analysis and refuses an id that is
+not among them ([`agent-runtime.md`](agent-runtime.md) §"The model and effort of an Analysis"). A signed-in member of a
+Project therefore sees the ids, in the create composer and on each Analysis. The design accepts that, because a
+deployment's users are people whom its site admits, and they cannot choose a model without seeing the choices. The ids
+stay hidden from readers of the tracked files, which the mirror publishes.
 
-Publishing every stack file on the mirror is safe because a stack's config names only its own environment: its project,
-its accounts, its hostname and its Anthropic identifiers. `prod`'s config names no dataset and no location of research
-data. Which datasets `prod` serves comes from the ACL secret, and where each sample's files live comes from the site's
-metadata service at run time ([`access-control.md`](access-control.md#the-agent-reads-its-projects-dataset-as-files)),
-so the tracked config discloses nothing about the data estate.
+The site's rule for naming a dataset's storage and its registry project needs no such treatment. It is two templates in
+plain stack config, like the other site values that a stack file holds, because neither is a credential and neither
+names a dataset. The deploy passes each as an environment variable to the workloads that read it
+([`family-data.md`](family-data.md) §"Two templates name a Project's storage and its registry project"). The sample
+metadata service reads the registry's template. The storage template has two readers: the sandbox worker, which reads a
+family's files by it, and the web app, which checks by it that a sample's aligned reads lie in the Project's storage
+before it reads them from there ([`access-control.md`](access-control.md) §"The web tier serves a family's reads to a
+member of the Project"). At a site that runs Metamist, the sample metadata service reads two more settings: the address
+of the registry, and the audience that its identity tokens are minted for. Neither is a credential, and both are plain
+stack config like the templates. The deploy passes each to the service as an environment variable.
+
+Publishing every stack file on the mirror is safe because a stack's config holds no credential in plain text and no
+object path of any dataset. It names the stack's own environment: its project, its accounts, its hostname and its
+Anthropic identifiers. It also holds values of the site in plain text: the address of the site's sample registry, the
+audience of the token that the sample metadata service presents to the registry, and the two naming templates. None of
+these is a credential. `prod`'s config names no dataset. Which datasets `prod` serves comes from the ACL secret, and
+where a family's files live comes from the site's sample registry at run time
+([`access-control.md`](access-control.md#the-agent-reads-its-projects-dataset-as-files)). The naming templates name no
+dataset either. A tracked file holds them in plain text, so the mirror shows the site's rule for naming a dataset's
+storage and its registry project, which is accepted, and it shows no name that the rule yields.
 
 | Artifact                                       | Where it lives                                                                        |
 | :--------------------------------------------- | :------------------------------------------------------------------------------------ |
@@ -446,7 +468,9 @@ so the tracked config discloses nothing about the data estate.
 | State                                          | A private bucket in each environment's own project                                    |
 | Credentials with no federation path            | Secret Manager at run time, sourced from encrypted stack config                       |
 | Anthropic, Cloud SQL and GCP access            | Short-lived WIF and IAM credentials; nothing stored                                   |
-| The agent's model                              | Encrypted stack config, set on the agent at deploy; never plaintext in a tracked file |
+| The ids of the models that the agent may run   | Encrypted stack config; Secret Manager at run time; never plaintext in a tracked file |
+| The site's two naming templates                | Plain stack config, passed at deploy to the workloads that read them                  |
+| The registry's address and token audience      | Plain stack config, passed at deploy to the sample metadata service                   |
 | The ACL                                        | Secret Manager in each environment's project, written by the site                     |
 | The secrets encryption key                     | Cloud KMS in each environment's project, gated by IAM and logged                      |
 
@@ -462,7 +486,8 @@ fails on an empty project. The program uses each service's currently running ima
 no running service to look up. Giving every service the placeholder does not rescue it either: the gRPC services probe
 the gRPC health service at startup, the placeholder serves plain HTTP, and they never become ready. The evidence service
 adds an ordering constraint, because it loads the gene–disease dumps at startup and fails its startup probe if they are
-missing, and the job that writes them runs weekly.
+missing, and the job that writes them runs weekly. The same job writes the PanelApp Australia snapshots, and the sandbox
+worker starts no session while the bucket holds none ([`sandbox-worker.md`](sandbox-worker.md#reference-data)).
 
 So the first bring-up is a script, run once per environment, that builds the environment from the registry outwards:
 
@@ -488,10 +513,13 @@ read on it to the auth service's account and read on the datasets to the sandbox
 sample registry to the account the sample metadata service will run as. Google Cloud refuses a grant to an account that
 does not exist, so the first targeted `up` creates all three accounts, and the bring-up waits for the site's first
 version, because the auth service refuses to start without a valid ACL
-([`access-control.md`](access-control.md#the-site-owns-the-acls-secret)). Anthropic's webhook, on the other hand, does
-not wait for the stack. Its URL is the environment's hostname followed by a fixed path, known from config before any
-`up`, so it can be registered as soon as the hostname is chosen. Deliveries start once DNS and the certificate are in
-place.
+([`access-control.md`](access-control.md#the-site-owns-the-acls-secret)). The site makes a fourth grant, read on the
+datasets to the web app's account, which reads a family's aligned reads for the reads view. That account is not among
+the three. The full `up` creates it with the web service, so the site cannot grant it anything while the bring-up waits.
+The site makes that grant in a second deploy of its own, after the bring-up, and the reads view of a new environment
+works from then on. Nothing else waits for it. Anthropic's webhook, on the other hand, does not wait for the stack. Its
+URL is the environment's hostname followed by a fixed path, known from config before any `up`, so it can be registered
+as soon as the hostname is chosen. Deliveries start once DNS and the certificate are in place.
 
 Some config values name things only the first `up` creates. Anthropic federation rules pin GCP service accounts, and the
 web app's, the cost exporter's and the convert worker's accounts are created by the program. Only an Anthropic org admin
@@ -527,10 +555,10 @@ as `themis-clu` in both projects, so a silent default is the likeliest way to ru
   exposure entirely. It lost because it also removes `prod`'s plan from review: with no second approver either, a `prod`
   infrastructure change would be seen only in the deploy log, after it had applied.
 - A separate secrets stack per environment, holding the secret versions, the Slack notification channel (whose token
-  Cloud Monitoring needs when the channel is created) and the model id, with its own KMS key, applied only by the deploy
-  and never previewed. The main stack would then hold nothing secret, which a test would enforce, and the preview
-  account's decrypt would expose nothing. It is the remedy if the trusted-membership condition stops holding. It is
-  deferred because it is a second stack to operate and bring up in every environment, changes to it get no preview on
+  Cloud Monitoring needs when the channel is created) and the list of model ids, with its own KMS key, applied only by
+  the deploy and never previewed. The main stack would then hold nothing secret, which a test would enforce, and the
+  preview account's decrypt would expose nothing. It is the remedy if the trusted-membership condition stops holding. It
+  is deferred because it is a second stack to operate and bring up in every environment, changes to it get no preview on
   their pull request, and while the condition holds, the exposure it removes is accepted.
 
 ## Open questions

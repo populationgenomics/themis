@@ -108,11 +108,13 @@ The site reports a withdrawal to Themis's operators, with the participant's samp
 records them. An operator then finds every Analysis that holds that participant's content and erases each one whole.
 
 Finding them is a text search, because the participant appears only in text. The operator searches the Analyses' inputs
-(their clinical context and prompts) and their working documents for those identifiers. Session transcripts are not
+and their working documents for those identifiers. The inputs hold what the creator stated: a clinical context, a
+prompt, or for an Analysis of one family the registry's id of that family and, where the creator stated it, the family's
+external id, which is the name that the submitting clinic or laboratory gave the family. Session transcripts are not
 searched: the transcript of an Analysis the search finds is deleted along with it. The consequence is that content which
-reached only a transcript goes unfound. If the agent read a sample's files and nothing it printed from them was quoted
-into the working document, the Analysis's inputs and document never name the participant, the search does not find it,
-and its transcript stays at Anthropic.
+reached only a transcript goes unfound. Take an Analysis whose inputs state no family, such as a free-form one. If its
+agent read a family's files and nothing it printed from them was quoted into the working document, the Analysis's inputs
+and document never name the participant, the search does not find it, and its transcript stays at Anthropic.
 
 Erasing one Analysis removes it from all three of its stores: its rows in Cloud SQL, every object and every version
 under its repository's key prefix in GCS, and its Anthropic session. Repositories share no objects
@@ -201,11 +203,11 @@ deleted with it.
   Australia and shortens Anthropic's tail, while the working document stays as the record. It lost because the
   conversation a curator reads is the session's event stream, so deleting the session deletes the conversation from the
   record.
-- **Record which samples each Analysis read.** When the agent mounts a sample's files, Themis would record the sample on
-  the Analysis, and erasure would find a participant's Analyses by a query rather than a search. That link fits a
-  single-case Analysis, which reads a few known samples. It fails for anything wider, such as a cohort analysis, where
-  an Analysis reads many samples without being about any one participant, and it misses content a curator typed in.
-  Search is needed either way, so a link would add a second mechanism without removing the first.
+- **Record which samples each Analysis read.** When the worker admits a family's files for an Analysis, Themis would
+  record their samples on the Analysis, and erasure would find a participant's Analyses by a query rather than a search.
+  That link fits a single-case Analysis, which reads a few known samples. It fails for anything wider, such as a cohort
+  analysis, where an Analysis reads many samples without being about any one participant, and it misses content a
+  curator typed in. Search is needed either way, so a link would add a second mechanism without removing the first.
 - **Give logs that can carry case content their own bucket, kept for 30 days.** That would bound the log tail of an
   erasure at 30 days, matching the backups. It lost to the reason the window is 400 days, given above.
 - **Reconcile browser copies when the app loads**, deleting the copies of Analyses the user may no longer read or that
