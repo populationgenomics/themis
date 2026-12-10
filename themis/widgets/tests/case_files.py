@@ -1,11 +1,14 @@
 """The generator of the widget case files both languages' tests read.
 
 Writes apps/web/src/widgets/ownership-cases.test-support.json (the ownership rule's cases, the test schema they use, and
-the schemas both schema checks are held to) and apps/web/src/widgets/asset-cases.test-support.json (the wrapper cases
-both readers of a file's bytes are held to). `test_case_files.py` fails when a committed file differs from what this
-writes, so a case is changed here and the files regenerated:
+the schemas both schema checks are held to), apps/web/src/widgets/asset-cases.test-support.json (the wrapper cases
+both readers of a file's bytes are held to), apps/web/src/widgets/candidate-diagnoses-cases.test-support.json (the
+candidate diagnoses' records and the rules each breaks, from `candidate_diagnoses_case_source`) and
+apps/web/src/widgets/case-overview-cases.test-support.json (the same for the case overview, from
+`case_overview_case_source`). `test_case_files.py` fails when a committed file differs from what this writes, so a
+case is changed here and the files regenerated:
 
-    uv run python -m themis.widgets.tests.case_files
+    uv run --group test python -m themis.widgets.tests.case_files
 """
 
 from __future__ import annotations
@@ -20,10 +23,13 @@ from google.protobuf import any_pb2, timestamp_pb2
 
 from themis.widgets import asset
 from themis.widgets.models import checklist_pb2
+from themis.widgets.tests import candidate_diagnoses_case_source, case_overview_case_source
 
 _WEB = pathlib.Path(__file__).resolve().parents[3] / 'apps' / 'web'
 OWNERSHIP_CASES = _WEB / 'src' / 'widgets' / 'ownership-cases.test-support.json'
 ASSET_CASES = _WEB / 'src' / 'widgets' / 'asset-cases.test-support.json'
+CANDIDATE_DIAGNOSES_CASES = _WEB / 'src' / 'widgets' / 'candidate-diagnoses-cases.test-support.json'
+CASE_OVERVIEW_CASES = _WEB / 'src' / 'widgets' / 'case-overview-cases.test-support.json'
 
 _WIDGET_PROTO = 'themis/widgets/models/widget.proto'
 _GUARD = '[themis.widgets.models.guard]'
@@ -1059,14 +1065,20 @@ def asset_cases() -> Json:
 
 
 def main() -> None:
-    """Rewrite both case files, formatted as the web app's formatter writes JSON."""
-    for path, content in ((OWNERSHIP_CASES, ownership_cases()), (ASSET_CASES, asset_cases())):
+    """Rewrite the case files, formatted as the web app's formatter writes JSON."""
+    files = {
+        OWNERSHIP_CASES: ownership_cases(),
+        ASSET_CASES: asset_cases(),
+        CANDIDATE_DIAGNOSES_CASES: candidate_diagnoses_case_source.cases(),
+        CASE_OVERVIEW_CASES: case_overview_case_source.cases(),
+    }
+    for path, content in files.items():
         path.write_text(json.dumps(content, indent=2, ensure_ascii=False) + '\n', 'utf-8')
     # The web app's locked biome, never one fetched on the fly: its layout is the one its lint checks.
     biome = _WEB / 'node_modules' / '.bin' / 'biome'
     if not biome.exists():
         raise FileNotFoundError(f'{biome} is missing; run `bun install` in {_WEB}')
-    subprocess.run([str(biome), 'format', '--write', str(OWNERSHIP_CASES), str(ASSET_CASES)], cwd=_WEB, check=True)  # noqa: S603
+    subprocess.run([str(biome), 'format', '--write', *map(str, files)], cwd=_WEB, check=True)  # noqa: S603
 
 
 if __name__ == '__main__':

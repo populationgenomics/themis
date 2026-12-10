@@ -1,0 +1,849 @@
+// The candidate diagnoses of one family's case, as the working document draws them: at most ten
+// entries, best first. An entry is one answer: one to three candidate diagnoses that it claims
+// together, where two entries are alternatives. Each candidate diagnosis is one claim: this
+// disease, under this mode of inheritance, caused by these variants as the affected member carries
+// them.
+//
+// The list holds weak candidates beside strong ones. An entry need not explain all that the
+// registry records of the family, and a diagnosis's variants need not be shown to cause its
+// disease: an entry rates the first as its phenotype fit, and a diagnosis the second as its variant
+// evidence.
+//
+// A variant holds the facts about it, and a diagnosis the facts about its gene.
+// `themis.agent.candidate_diagnoses` writes both from their sources. Every other field is the
+// writer's statement, apart from the fields that only a user sets.
+//
+// The record names no family, because the Analysis it was written in does.
+//
+// Nothing here is presentation: the client draws every list the same way, and a label is shown as
+// plain text, never as markup.
+syntax = "proto3";
+
+package themis.widgets.models;
+
+import "buf/validate/validate.proto";
+import "themis/widgets/models/widget.proto";
+
+message CandidateDiagnoses {
+  option (themis.widgets.models.widget) = true;
+  option (buf.validate.message).cel = {
+    id: "candidate_diagnoses.empty_list_outcome"
+    message: "a list that holds no entry states the outcome that there is no strong candidate"
+    expression: "this.ranked.size() > 0 || this.outcome == 3"
+  };
+
+  // The call on the list as a whole.
+  enum Outcome {
+    // No call made yet.
+    OUTCOME_UNSPECIFIED = 0;
+    // The first entry is likely the explanation of the family's presentation.
+    OUTCOME_STRONG_CANDIDATE = 1;
+    // The first entry may be the explanation, and the evidence for it is incomplete.
+    OUTCOME_POSSIBLE_CANDIDATE = 2;
+    // No entry is a convincing explanation. The value of an empty list.
+    OUTCOME_NO_STRONG_CANDIDATE = 3;
+  }
+
+  enum Strength {
+    STRENGTH_UNSPECIFIED = 0;
+    STRENGTH_STRONG = 1;
+    STRENGTH_MODERATE = 2;
+    STRENGTH_WEAK = 3;
+  }
+
+  enum Verdict {
+    VERDICT_UNSPECIFIED = 0;
+    VERDICT_VIABLE = 1;
+    VERDICT_FOLLOW_UP = 2;
+    VERDICT_NOT_VIABLE = 3;
+  }
+
+  // A rating and its reason. An entry or a diagnosis that holds no rating makes no statement, which
+  // is no claim that the fit is good or the evidence strong.
+  message Rating {
+    Strength level = 1 [(buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }];
+    // Why, in one line.
+    string reason = 2 [(buf.validate.field).string.max_len = 300];
+  }
+
+  // A passage or paper an entry rests on, as `:quote[doc_id, quote]` or `:paper[doc_id]` carries it
+  // in prose: a click on it reveals the paper, and the quote within it, in the document pane.
+  message Citation {
+    // The litcache canonical doc_id.
+    string doc_id = 1 [(buf.validate.field).string.uuid = true];
+    // A verbatim passage of the paper, as `Validate` passed it. Empty cites the paper as a whole.
+    string quote = 2 [(buf.validate.field).string.max_len = 2000];
+  }
+
+  message Source {
+    // The rpc or the table that answered, such as `GeneDisease.DescribeGene` or `variants`.
+    string name = 1 [(buf.validate.field).string = {
+      min_len: 1
+      max_len: 200
+    }];
+    // The datasets behind the answer. An entry is a dataset's name, a colon, and what its source
+    // states of it: a version, `file` with a file's name, `crawled` with a time, or
+    // `no version stated`.
+    repeated string versions = 2;
+  }
+
+  message Gap {
+    enum Block {
+      BLOCK_UNSPECIFIED = 0;
+      BLOCK_CALLS = 1;
+      BLOCK_ANNOTATION = 2;
+      BLOCK_POPULATION = 3;
+      BLOCK_SCORES = 4;
+      BLOCK_CLINVAR = 5;
+      BLOCK_VALIDITY = 6;
+      BLOCK_PANELS = 7;
+    }
+
+    Block block = 1 [(buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }];
+    // Why, in one line, such as "the family's tables hold no row for this variant".
+    string reason = 2 [(buf.validate.field).string.min_len = 1];
+  }
+
+  // One sequenced member's call at the variant, in what the family's tables state of it: `gt`,
+  // `carries` and `zygosity`, each copied, and no word that the tables do not state.
+  //
+  // The tables hold one row for each alternate allele of a site, and a call is about the allele of
+  // its row. In the `variants` table, `carries` and `zygosity` follow from the alleles of the
+  // genotype alone, whatever the member's sex, the chromosome and the place on it: the tables have
+  // no word for a hemizygous call. An allele of the genotype is the row's allele (`1`), any other
+  // allele (`0`: the reference allele, or another alternate allele of the site, which the tables
+  // write as `0` in this row), or missing (`.`). The `sv` table states the same three values by
+  // rules of its own, in which the copy number decides: a gain of copies carries the variant and
+  // states no zygosity.
+  message MemberCall {
+    // The tables' `zygosity` of a call. The comments give what each value says in `variants`.
+    enum Zygosity {
+      // The tables state no zygosity: in `variants`, an allele of the genotype is missing.
+      ZYGOSITY_UNSPECIFIED = 0;
+      // `hom_ref`: no allele of the genotype is missing and none is the row's allele. That is so of
+      // a member with the reference allele alone, and of a member whose alleles at the site are
+      // other alternate alleles.
+      ZYGOSITY_HOM_REF = 1;
+      // `het`: no allele of the genotype is missing, and some are the row's allele and others not.
+      ZYGOSITY_HET = 2;
+      // `hom_alt`: every allele of the genotype is the row's allele. That is so of a genotype of
+      // two alleles and of a genotype of one, as a caller writes most calls of a male on chrX and
+      // chrY outside the pseudoautosomal regions, and not all of them.
+      ZYGOSITY_HOM_ALT = 3;
+    }
+
+    // The registry's id for the sample.
+    string sample_id = 1 [(buf.validate.field).string.min_len = 1];
+    // The genotype as the tables write it, such as `0/1`, `1|0`, `1` or `./.`: the caller's text,
+    // with `|` between phased alleles. Empty where the tables state none.
+    string genotype = 2;
+    optional uint32 depth = 3;
+    optional uint32 alt_reads = 4;
+    optional uint32 genotype_quality = 5;
+    // Whether the member carries the row's allele, as the tables state it. In `variants`: true
+    // where an allele of the genotype is the row's allele, and otherwise false where no allele is
+    // missing. Unset where the tables state neither, which is a call that shows nothing about the
+    // allele in the member.
+    optional bool carries = 6;
+    Zygosity zygosity = 7 [(buf.validate.field).enum.defined_only = true];
+  }
+
+  // Each HGVS expression is written as the source states it, with the accession of its reference
+  // sequence, such as `NM_000000.0:c.100A>G`.
+  message Annotation {
+    string transcript = 1;
+    // Set where `transcript` is the accession that the source states as the gene's MANE Select
+    // transcript. Unset says nothing of the transcript: it can be the other accession of the same
+    // MANE Select pair, a transcript that is not MANE Select, or a transcript of a gene whose MANE
+    // Select transcript the source does not state.
+    bool mane_select = 2;
+    string hgvs_c = 3;
+    string hgvs_p = 4;
+    string hgvs_g = 5;
+    // Every consequence term that the family's `transcripts` table states for the variant on
+    // `transcript`, each as the table writes it, such as `missense_variant`, in the table's order.
+    // That is the annotator's whole list for the transcript, in the order of severity that the
+    // annotation pipeline gives the terms, the most severe first: the first term is what the
+    // tables call the `worst_consequence`. Empty where the table holds no row of the variant on the
+    // transcript.
+    repeated string consequences = 6 [(buf.validate.field).repeated.items.string.min_len = 1];
+    string gene_symbol = 7;
+    Source source = 8 [(buf.validate.field).required = true];
+  }
+
+  // What one gnomAD callset counts of the allele in one ancestry group. A count that is unset is one
+  // the source does not state.
+  message AncestryCount {
+    // The source's own label for the ancestry group.
+    string group = 1 [(buf.validate.field).string = {
+      min_len: 1
+      max_len: 64
+    }];
+    uint64 allele_count = 2;
+    optional uint64 allele_number = 3;
+    optional uint64 homozygotes = 4;
+  }
+
+  // The allele's counts over gnomAD's exome and genome callsets together, as the source states
+  // them. The source states no joint allele number and no joint count of an ancestry group or of
+  // hemizygotes, so the message has none. A count that is unset is one the source does not state.
+  message JointCounts {
+    uint64 allele_count = 1;
+    optional uint64 homozygotes = 2;
+    // The allele frequency as the source states it. It is not `allele_count` over an allele number
+    // of this record.
+    optional double frequency = 3 [(buf.validate.field).double = {
+      finite: true
+      gte: 0
+      lte: 1
+    }];
+  }
+
+  // What one gnomAD callset states of the allele. Every count is of this callset alone, so
+  // `allele_count` and `allele_number` are counts of the same samples. A count that is unset is one
+  // the source does not state.
+  message CallsetCounts {
+    uint64 allele_count = 1;
+    optional uint64 allele_number = 2;
+    optional uint64 homozygotes = 3;
+    // The callset's count of the allele in males. Stated only for a variant on chrX outside the
+    // pseudoautosomal regions, where a male has one copy.
+    optional uint64 hemizygotes = 4;
+    // The callset's ancestry groups, each with its own counts. `themis.agent.candidate_diagnoses`
+    // writes a group once. The two callsets do not count the same groups.
+    repeated AncestryCount by_ancestry = 5 [(buf.validate.field).repeated.max_items = 32];
+  }
+
+  // gnomAD's counts of the allele in the nuclear genome: the joint counts, and beside them what
+  // each callset states. Every number is one that the source states, and none is added up from
+  // others. With no `joint`, no `exomes` and no `genomes`, the source holds no entry for the
+  // variant, which says nothing of whether gnomAD covered the position.
+  message Population {
+    // Unset where the source states no joint count of the allele.
+    JointCounts joint = 1;
+    // Unset where the exome callset does not hold the allele.
+    CallsetCounts exomes = 2;
+    // Unset where the genome callset does not hold the allele.
+    CallsetCounts genomes = 3;
+    Source source = 4 [(buf.validate.field).required = true];
+  }
+
+  message PredictorScore {
+    // What a score is a score of: a predictor, and what of the variant it scored.
+    enum Predictor {
+      PREDICTOR_UNSPECIFIED = 0;
+      // REVEL, as the `revel` column of the family's `variants` table states it.
+      PREDICTOR_REVEL = 1;
+      // AlphaMissense's main file, for the transcript of the facts' annotation. For an Ensembl
+      // transcript it is the score on that transcript. For a MANE Select transcript under its RefSeq
+      // accession it is the score on the gene's one canonical Ensembl transcript that states the same
+      // protein change.
+      PREDICTOR_ALPHAMISSENSE = 2;
+      // AlphaMissense's file of isoform predictions, read for the same transcript in the same way.
+      // `themis.agent.candidate_diagnoses` never writes it as the policy's pick.
+      PREDICTOR_ALPHAMISSENSE_ISOFORM = 3;
+      // AlphaMissense, as the `alphamissense_max` column of `variants` states it.
+      PREDICTOR_ALPHAMISSENSE_MAX = 4;
+      // SpliceAI, as the `spliceai_max` column of `variants` states it.
+      PREDICTOR_SPLICEAI_MAX = 5;
+    }
+
+    Predictor predictor = 1 [(buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }];
+    double score = 2 [(buf.validate.field).double.finite = true];
+    // The predictor that the SVCv4 predictor policy selects for the gene the facts are on.
+    bool policy_pick = 3;
+    // The initial points that the SVCv4 threshold table of the policy's predictor gives at this
+    // score, as decimal text with a minus sign before a negative number and no plus sign, such as
+    // `2.0` or `-1.0`. They are the table's points before the framework's own factor for the gene's
+    // mechanism and the exon's relevance, which the record does not hold and which can lower
+    // positive points to nothing. Empty where the table does not cover the score.
+    string points = 4 [(buf.validate.field).string.pattern = "^(-?[0-9]+(\\.[0-9]+)?)?$"];
+    Source source = 5 [(buf.validate.field).required = true];
+  }
+
+  // What the source holds of ClinVar's record of the variant.
+  message ClinVar {
+    option (buf.validate.message).cel = {
+      id: "clinvar.no_record_holds_nothing"
+      message: "a variant the source holds no record of has no accession, classification, stars or condition"
+      expression: "!this.no_record || (this.variation_id == '' && this.classification == '' && this.review_stars == 0u && this.conditions.size() == 0)"
+    };
+
+    // The source holds no record of the variant: every other field but `source` is empty.
+    bool no_record = 1;
+    // The record's accession as the source states it, such as `VCV000000001`.
+    string variation_id = 2;
+    // The aggregate classification as ClinVar words it.
+    string classification = 3;
+    uint32 review_stars = 4 [(buf.validate.field).uint32.lte = 4];
+    // The conditions the record is about, as ClinVar names them, which includes ClinVar's own words
+    // for a submission that names none, such as `not provided`.
+    repeated string conditions = 5;
+    Source source = 6 [(buf.validate.field).required = true];
+  }
+
+  // Facts about the variant that holds them, as the variant's `chrom`, `pos`, `ref`, `alt` and
+  // `end` state it. The annotation and the policy's predictor are on one transcript of the
+  // diagnosis's gene: the transcript that the variant names, or the gene's MANE Select transcript.
+  message VariantFacts {
+    // `themis.agent.candidate_diagnoses` writes one call for each member of the family that the source
+    // lists as sequenced.
+    repeated MemberCall calls = 1;
+    // Set where the source holds the variant: with no entry in `calls`, it lists no member of the
+    // family as sequenced.
+    Source calls_source = 2;
+    Annotation annotation = 3;
+    Population population = 4;
+    // `themis.agent.candidate_diagnoses` writes at most one score of each `Predictor`.
+    repeated PredictorScore scores = 5 [(buf.validate.field).repeated.max_items = 5];
+    ClinVar clinvar = 6;
+    // What a block lacks, or why it is absent. `themis.agent.candidate_diagnoses` writes at most one
+    // line for each of the blocks CALLS, ANNOTATION, POPULATION, SCORES and CLINVAR.
+    repeated Gap gaps = 7 [(buf.validate.field).repeated.max_items = 5];
+  }
+
+  // One curation of the gene's link to a disease, as `GeneDisease.DescribeGene` states it: what one
+  // source holds of the gene for one disease under one mode of inheritance, with every statement
+  // that the source makes of it.
+  message Validity {
+    // One statement of a curation: a classification, who states it, and the date that the source
+    // gives it.
+    message Statement {
+      // Who states the classification, as the source names them. GenCC names the submitter of each
+      // of its statements. Empty where the source names none, as for a curation of ClinGen's own.
+      string submitter = 1;
+      // The classification in the statement's own word. The word is one of a closed vocabulary, the
+      // classifications of ClinGen and GenCC in `themis.svcv4.gene_disease_validity`:
+      // `GeneDisease.DescribeGene` fails on a row of a source that states any other word.
+      string classification = 2 [(buf.validate.field).string = {
+        min_len: 1
+        max_len: 100
+      }];
+      // The date that the source states for the statement, as the source writes it. ClinGen states
+      // the date of a classification, such as `2024-04-26T18:00:00.000Z`. GenCC states the date
+      // that a submitter gives its submission, and its submitters write it in several forms, such
+      // as `2018-03-30 13:31:56` and `2021-09-14`. Empty where the source states none.
+      string date = 3;
+    }
+
+    // The curating source, such as `ClinGen Gene Validity` or `GenCC`.
+    string source = 1 [(buf.validate.field).string = {
+      min_len: 1
+      max_len: 100
+    }];
+    // The source's label for the disease that it curates the gene for.
+    string disease = 2;
+    // The id of the disease term that the source curates under, as the source's table writes it.
+    // Nothing holds it to a release of MONDO: it can be a term that MONDO has retired since, or an
+    // id of another ontology.
+    string ontology_id = 3;
+    // Every statement that the source makes of the gene, this disease and this mode, each as
+    // `GeneDisease.DescribeGene` returns it and in the order of the rpc's answer. That is the
+    // order of the source's table, which is no order in time. GenCC holds a statement for each
+    // submitter. ClinGen holds a statement for each curation, so a curation of ClinGen has more
+    // than one where ClinGen's table holds the disease and the mode more than once. Two statements
+    // of one curation can state different classifications, and the record states no one
+    // classification for the curation.
+    repeated Statement statements = 4 [(buf.validate.field).repeated.min_items = 1];
+    // The source's own term for the mode of inheritance, which the sources do not write alike.
+    string inheritance = 5;
+  }
+
+  // One gene entry of PanelApp Australia for the gene: a panel that lists the gene as a gene.
+  // PanelApp also lists a gene on a panel through an STR entry or inside a region entry, which is
+  // no gene entry and has no `PanelEntry`.
+  message PanelEntry {
+    // PanelApp's confidence level for the gene on the panel, by the colour PanelApp gives the
+    // level. The members stand in PanelApp's order, from its highest level to its lowest.
+    enum Confidence {
+      CONFIDENCE_UNSPECIFIED = 0;
+      // PanelApp's level 3.
+      CONFIDENCE_GREEN = 1;
+      // PanelApp's level 2.
+      CONFIDENCE_AMBER = 2;
+      // PanelApp's level 1.
+      CONFIDENCE_RED = 3;
+      // PanelApp's level 0, which PanelApp words "No list".
+      CONFIDENCE_NO_LIST = 4;
+    }
+
+    string panel = 1 [(buf.validate.field).string.min_len = 1];
+    Confidence confidence = 2 [(buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }];
+    // The mode of inheritance as PanelApp words it.
+    string inheritance = 3;
+  }
+
+  // Facts about the gene of the diagnosis that holds them.
+  message GeneFacts {
+    // The gene's symbol as the service states it for the diagnosis's `hgnc_id`.
+    string gene_symbol = 1;
+    // Every curation of the gene, for whatever disease, each as its source states it. The record
+    // does not state which of them is about the diagnosis's disease.
+    repeated Validity validity = 2;
+    // Set where the source answered: with no entry in `validity`, it holds no curation of the gene.
+    Source validity_source = 3;
+    repeated PanelEntry panels = 5;
+    // Set where the source answered: with no entry in `panels`, it holds no gene entry for the gene.
+    Source panels_source = 6;
+    // What a block lacks, or why it is absent. `themis.agent.candidate_diagnoses` writes at most one
+    // line for each of the blocks VALIDITY and PANELS.
+    repeated Gap gaps = 7 [(buf.validate.field).repeated.max_items = 2];
+  }
+
+  // A transcript that the run names for a variant, and why.
+  message TranscriptChoice {
+    // The transcript's accession with its version, such as `NM_000000.0`. Only a RefSeq `NM_` or
+    // `NR_` accession and an Ensembl `ENST` accession are admitted.
+    string accession = 1 [(buf.validate.field).string.pattern = "^(N[MR]_[0-9]+|ENST[0-9]+)\\.[0-9]+$"];
+    // Why the variant is read on this transcript, in one line.
+    string reason = 2 [
+      (buf.validate.field).cel = {
+        id: "transcript_choice.reason.non_blank"
+        message: "the reason holds a character that is not whitespace"
+        expression: "this.matches('\\\\S')"
+      },
+      (buf.validate.field).string.max_len = 300
+    ];
+  }
+
+  // One variant as the affected member that the diagnosis explains carries it: the variant, its
+  // zygosity in that member, and where the member's copies of it came from. The variant is written
+  // as a row of a call file on GRCh38 states it, with one alternate allele: a sequence variant in
+  // bases, or a structural variant as a symbolic allele with its end.
+  //
+  // A uniparental disomy is written in the same fields, with the symbolic allele `<UPD>`, although
+  // no call file holds a row for one. It states the parent of origin where another variant states
+  // its zygosity and its origin.
+  //
+  // A writer writes a sequence variant in the form in which the family's tables hold it: one row
+  // for each alternate allele, left-aligned and trimmed as `bcftools norm` writes it, an insertion
+  // or a deletion with one base before it. Where the tables hold one change as several rows, each
+  // row is a variant of the diagnosis. Where the tables hold no row of a change, the writer writes
+  // it as one row in the same form. The message does not check that form, and a reader compares the
+  // fields as written.
+  message Variant {
+    option (buf.validate.message).cel = {
+      id: "variant.end_with_symbolic_alt"
+      message: "a symbolic alternate allele comes with an end, and an allele in bases with none"
+      expression: "this.alt.startsWith('<') == (this.end != 0)"
+    };
+    option (buf.validate.message).cel = {
+      id: "variant.end_not_before_pos"
+      message: "the end does not lie before the position"
+      expression: "this.end == 0 || this.end >= this.pos"
+    };
+    option (buf.validate.message).cel = {
+      id: "variant.last_base_within_chromosome"
+      message: "the last base the variant covers does not lie beyond the last base of the chromosome on GRCh38"
+      expression: "[{'chr1': 248956422, 'chr2': 242193529, 'chr3': 198295559, 'chr4': 190214555, 'chr5': 181538259, 'chr6': 170805979, 'chr7': 159345973, 'chr8': 145138636, 'chr9': 138394717, 'chr10': 133797422, 'chr11': 135086622, 'chr12': 133275309, 'chr13': 114364328, 'chr14': 107043718, 'chr15': 101991189, 'chr16': 90338345, 'chr17': 83257441, 'chr18': 80373285, 'chr19': 58617616, 'chr20': 64444167, 'chr21': 46709983, 'chr22': 50818468, 'chrX': 156040895, 'chrY': 57227415, 'chrM': 16569}].all(lengths, !(this.chrom in lengths) || (this.end == 0 ? this.pos + this.ref.size() - 1 : this.end) <= lengths[this.chrom])"
+    };
+    option (buf.validate.message).cel = {
+      id: "variant.symbolic_ref_one_base"
+      message: "beside a symbolic alternate allele the reference allele is one base"
+      expression: "!this.alt.startsWith('<') || this.ref.size() == 1"
+    };
+    option (buf.validate.message).cel = {
+      id: "variant.alt_differs_from_ref"
+      message: "the alternate allele differs from the reference allele"
+      expression: "this.alt != this.ref"
+    };
+    option (buf.validate.message).cel = {
+      id: "variant.zygosity_unless_upd"
+      message: "a variant states a zygosity, and a <UPD> states none"
+      expression: "(this.alt == '<UPD>') == (this.zygosity == 0)"
+    };
+    option (buf.validate.message).cel = {
+      id: "variant.origin_unless_upd"
+      message: "a variant states its origin, and a <UPD> states none: it states its parent of origin"
+      expression: "(this.alt == '<UPD>') == (this.origin == 0)"
+    };
+    option (buf.validate.message).cel = {
+      id: "variant.parent_of_origin_with_upd"
+      message: "a <UPD> states the parent of origin, and no other variant states one"
+      expression: "(this.alt == '<UPD>') == (this.parent_of_origin != 0)"
+    };
+    option (buf.validate.message).cel = {
+      id: "variant.disomy_only_on_upd"
+      message: "only a <UPD> states a kind of disomy"
+      expression: "this.alt == '<UPD>' || this.disomy == 0"
+    };
+    option (buf.validate.message).cel = {
+      id: "variant.annotation_on_named_transcript"
+      message: "the annotation of the variant's facts is on the transcript the variant names"
+      expression: "!has(this.transcript) || this.facts.annotation.transcript == '' || this.facts.annotation.transcript == this.transcript.accession"
+    };
+
+    // How the member carries the variant: on how many of the copies at a nuclear place, or in what
+    // share of the copies of the mitochondrial genome. The share itself has no field. No rule ties a
+    // value to the chromosome: the record takes a value that cannot apply to the variant's
+    // chromosome as it is written.
+    enum Zygosity {
+      // No zygosity stated: what a `<UPD>` holds, and refused on every other variant.
+      ZYGOSITY_UNSPECIFIED = 0;
+      // On one of the member's two copies.
+      ZYGOSITY_HETEROZYGOUS = 1;
+      // On both copies.
+      ZYGOSITY_HOMOZYGOUS = 2;
+      // On the member's only copy at that place. A male's X or Y outside the pseudoautosomal regions
+      // is the common case, and a variant opposite a deletion of its place on the other copy is
+      // another. Not the word for `chrM`.
+      ZYGOSITY_HEMIZYGOUS = 3;
+      // The data do not show it, on any chromosome: a statement, where UNSPECIFIED is the absence of
+      // one.
+      ZYGOSITY_UNKNOWN = 4;
+      // On `chrM`: every sampled copy of the mitochondrial genome carries the variant.
+      ZYGOSITY_HOMOPLASMIC = 5;
+      // On `chrM`: only a share of the copies of the mitochondrial genome carries the variant.
+      ZYGOSITY_HETEROPLASMIC = 6;
+    }
+
+    // Where the member's copies of the variant came from.
+    enum Origin {
+      // No origin stated: what a `<UPD>` holds, which states its parent of origin, and refused on
+      // every other variant.
+      ORIGIN_UNSPECIFIED = 0;
+      // The variant arose new in the member: neither parent carries it.
+      ORIGIN_DE_NOVO = 1;
+      // Every copy that the member carries is from the mother.
+      ORIGIN_MATERNAL = 2;
+      // Every copy that the member carries is from the father.
+      ORIGIN_PATERNAL = 3;
+      // The member has one copy from each parent.
+      ORIGIN_BIPARENTAL = 4;
+      // The member has the variant from a parent, and the data do not show from which, as where the
+      // member and both parents are heterozygous.
+      ORIGIN_INHERITED = 5;
+      // The data do not show where the variant came from, as where a parent has no sample: a
+      // statement, where UNSPECIFIED is the absence of one.
+      ORIGIN_UNKNOWN = 6;
+    }
+
+    // The parent from whom the member has both copies of the stretch that a `<UPD>` covers.
+    enum ParentOfOrigin {
+      // No parent stated: what every variant other than a `<UPD>` holds, and refused on a `<UPD>`.
+      PARENT_OF_ORIGIN_UNSPECIFIED = 0;
+      // Both copies are from the father.
+      PARENT_OF_ORIGIN_PATERNAL = 1;
+      // Both copies are from the mother.
+      PARENT_OF_ORIGIN_MATERNAL = 2;
+    }
+
+    // What the member's two copies of the stretch that a `<UPD>` covers are to each other.
+    enum Disomy {
+      // No kind stated: what every variant other than a `<UPD>` holds, and a `<UPD>` whose kind the
+      // data do not show.
+      DISOMY_UNSPECIFIED = 0;
+      // Both are copies of one of the parent's two copies, so the stretch is homozygous throughout.
+      DISOMY_ISODISOMY = 1;
+      // They are the parent's two different copies.
+      DISOMY_HETERODISOMY = 2;
+      // Isodisomy over a part of the stretch and heterodisomy over the rest.
+      DISOMY_MIXED = 3;
+    }
+
+    // A user's tick that they looked at the reads at this variant.
+    bool reads_checked = 1 [(themis.widgets.models.guard) = {
+      ignores: [
+        "transcript",
+        "facts"
+      ]
+    }];
+    // A key that tells this variant from the others of its diagnosis.
+    string id = 2 [
+      (themis.widgets.models.element_key) = true,
+      (buf.validate.field).string.pattern = "^[A-Za-z0-9._:|+<>-]{1,128}$"
+    ];
+    // The chromosome, in the one spelling GRCh38 call files use: `chr1` to `chr22`, `chrX`, `chrY`
+    // or `chrM`.
+    string chrom = 3 [(buf.validate.field).string.pattern = "^chr([1-9]|1[0-9]|2[0-2]|X|Y|M)$"];
+    // The 1-based position of the first base of `ref`.
+    int32 pos = 4 [(buf.validate.field).int32.gte = 1];
+    // The reference allele, in the upper-case letters `A`, `C`, `G`, `T` and `N`: what the assembly
+    // holds from `pos` on. One base beside a symbolic `alt`.
+    string ref = 5 [(buf.validate.field).string.pattern = "^[ACGTN]+$"];
+    // The alternate allele: bases in the same letters, or `<DEL>`, `<DUP>` or `<INV>` for a
+    // deletion, a duplication or an inversion, or `<UPD>` for a uniparental disomy: the member has
+    // both copies of `pos` to `end` from one parent, and a whole chromosome is `pos` 1 to its length.
+    // A `<UPD>` is a diagnosis's only variant, or stands beside its other variants. Beside them it
+    // says that the disomy is how the member came to carry the variants as stated, as where an
+    // isodisomy made a variant homozygous. No rule ties it to them: the record takes a `<UPD>`
+    // beside variants that it does not account for as it is written.
+    string alt = 6 [(buf.validate.field).string.pattern = "^([ACGTN]+|<DEL>|<DUP>|<INV>|<UPD>)$"];
+    // The 1-based position of the last base a structural variant covers, as the END key of its row
+    // states it, or of the last base a `<UPD>` covers. Set exactly when `alt` is symbolic, and then
+    // at most the length of `chrom` on GRCh38; 0 means unset. The end of a `<UPD>` of a whole
+    // chromosome is that length, which `themis.agent.candidate_diagnoses.GRCH38_CHROMOSOME_LENGTHS`
+    // holds for each chromosome.
+    int32 end = 7;
+    // How the member carries this one variant, whatever the other variants of the diagnosis are.
+    // Unset exactly when `alt` is `<UPD>`.
+    Zygosity zygosity = 8 [(buf.validate.field).enum.defined_only = true];
+    // The parent of origin of a `<UPD>`. Stated exactly when `alt` is `<UPD>`.
+    ParentOfOrigin parent_of_origin = 9 [(buf.validate.field).enum.defined_only = true];
+    // The kind of disomy of a `<UPD>`. Stated only where `alt` is `<UPD>`, and unset there where the
+    // data do not show the kind.
+    Disomy disomy = 10 [(buf.validate.field).enum.defined_only = true];
+    // The transcript on which the variant's consequences, its HGVS names and the policy's predictor
+    // are read, where the run names one; stated only in a diagnosis that names a gene. Unset, they
+    // are read on the MANE Select transcript that the family's tables state for the diagnosis's
+    // gene. Where the tables state no MANE Select transcript for the gene, the facts of a variant
+    // that names no transcript hold no consequence term, no HGVS name but the genomic one and no
+    // score that is the policy's pick.
+    TranscriptChoice transcript = 11;
+    // Where the member's copies of the variant came from. Unset exactly when `alt` is `<UPD>`. The
+    // calls of `facts` hold what the family's tables state of each sequenced member at the variant.
+    Origin origin = 12 [(buf.validate.field).enum.defined_only = true];
+    // The facts about the variant, which `themis.agent.candidate_diagnoses` writes anew from their
+    // sources each time it fills the record. They are about the variant as it was stated when they
+    // were written. A user's tick on the reads stands when they change, and a user's verdict and
+    // note on the entry do not.
+    VariantFacts facts = 13;
+  }
+
+  // One candidate diagnosis: a disease, the mode it is inherited in, and the variants held to cause
+  // it. Zygosity and origin are stated on each variant but a `<UPD>`, and one phase on a diagnosis
+  // of two or more variants, as a diagnostic report states them.
+  //
+  // No rule holds these statements to each other. The record takes a phase that the zygosities or
+  // the origins rule out as it is written, and `themis.agent.candidate_diagnoses` reports the
+  // contradictions that it checks.
+  message CandidateDiagnosis {
+    option (buf.validate.message).cel = {
+      id: "candidate_diagnosis.phase_with_variants"
+      message: "two or more variants state a phase, and a diagnosis of one variant has none: a <UPD> is not counted"
+      expression: "this.variants.size() == 0 || (this.phase != 0) == (this.variants.filter(v, v.alt != '<UPD>').size() >= 2)"
+    };
+    option (buf.validate.message).cel = {
+      id: "candidate_diagnosis.lone_upd_imprinted"
+      message: "a diagnosis whose only variant is a <UPD> is imprinted"
+      expression: "this.variants.size() != 1 || this.variants[0].alt != '<UPD>' || this.inheritance == 6"
+    };
+    option (buf.validate.message).cel = {
+      id: "candidate_diagnosis.transcript_with_gene"
+      message: "a variant names a transcript only in a diagnosis that names a gene"
+      expression: "this.hgnc_id != '' || !this.variants.exists(v, has(v.transcript))"
+    };
+    option (buf.validate.message).cel = {
+      id: "candidate_diagnosis.gene_facts_with_gene"
+      message: "a diagnosis holds facts about a gene only where it names a gene"
+      expression: "this.hgnc_id != '' || !has(this.gene_facts)"
+    };
+
+    // Two or more variants of a diagnosis state one phase: `trans` when the variants, between them,
+    // lie on both of the member's copies of the chromosome, and `cis` when all lie on one and the
+    // same copy and on no other. One variant states no phase.
+    //
+    // The member is the affected member that the diagnosis explains: the record has no field that
+    // names the member, and no proband. A `<UPD>` is not counted among the variants.
+    enum Phase {
+      // No phase stated: what a diagnosis of one variant holds, with or without a `<UPD>` beside it,
+      // and refused on two or more.
+      PHASE_UNSPECIFIED = 0;
+      // Between them the variants are on both of the member's copies. Of variants that all lie on
+      // one pair of chromosomes, heterozygous ones of which two are on different copies are in
+      // trans, wherever the others lie, and so are variants of which one is homozygous.
+      PHASE_TRANS = 1;
+      // All the variants are on one and the same copy and on no other. Of variants that all lie on
+      // one pair of chromosomes, heterozygous ones that share one copy are in cis, and so are
+      // variants on a member's only copy of one chromosome (hemizygous).
+      PHASE_CIS = 2;
+      // The data do not show whether the variants lie on both copies or all on one, as for two
+      // heterozygous variants with no parent to phase them by and no read that spans both: a
+      // statement, where UNSPECIFIED is the absence of one. It is not the word for variants of which
+      // some share a copy and others do not: between them those lie on both copies, so they are in
+      // trans. Also the value for variants that do not all lie on one pair of chromosomes, and for
+      // variants on `chrM`: a phase states how variants lie on the two copies of one chromosome, and
+      // from which parent the member has a variant is what the variant's `origin` states.
+      PHASE_UNKNOWN = 3;
+    }
+
+    // The mode of inheritance a diagnosis claims. It has no member for an unknown mode, because the
+    // mode is part of the claim.
+    enum Inheritance {
+      // No mode stated; refused.
+      INHERITANCE_UNSPECIFIED = 0;
+      INHERITANCE_AUTOSOMAL_DOMINANT = 1;
+      INHERITANCE_AUTOSOMAL_RECESSIVE = 2;
+      INHERITANCE_X_LINKED_DOMINANT = 3;
+      INHERITANCE_X_LINKED_RECESSIVE = 4;
+      INHERITANCE_MITOCHONDRIAL = 5;
+      // The disease depends on which parent a copy of an imprinted region is from. The mode of every
+      // diagnosis whose only variant is a `<UPD>`.
+      INHERITANCE_IMPRINTED = 6;
+    }
+
+    // One or more different variants that cause the disease between them, at most one of them a
+    // `<UPD>`. Two variants are the same variant when their `chrom`, `pos`, `ref`, `alt` and `end`
+    // are equal, whatever else they state.
+    repeated Variant variants = 1 [
+      (buf.validate.field).repeated.min_items = 1,
+      (buf.validate.field).cel = {
+        id: "candidate_diagnosis.variants.distinct"
+        message: "the variants of a diagnosis are different variants"
+        expression: "this.map(v, v.chrom + ':' + string(v.pos) + ':' + v.ref + ':' + v.alt + ':' + string(v.end)).unique()"
+      },
+      (buf.validate.field).cel = {
+        id: "candidate_diagnosis.variants.one_upd"
+        message: "a diagnosis holds at most one <UPD>"
+        expression: "this.filter(v, v.alt == '<UPD>').size() <= 1"
+      }
+    ];
+    // Stated exactly when the diagnosis has two or more variants other than a `<UPD>`, whatever
+    // their zygosities.
+    Phase phase = 2 [(buf.validate.field).enum.defined_only = true];
+    // The label of one disease, as plain text.
+    string disease = 3 [
+      (buf.validate.field).cel = {
+        id: "candidate_diagnosis.disease.non_blank"
+        message: "the disease holds a character that is not whitespace"
+        expression: "this.matches('\\\\S')"
+      },
+      (buf.validate.field).string.max_len = 200
+    ];
+    // The disease's id in MONDO, OMIM or Orphanet: the prefix `MONDO:`, `OMIM:` or `ORPHA:`, then the
+    // number as the ontology writes it, leading zeros included, e.g. `MONDO:0000000` or `ORPHA:000000`.
+    // A MONDO id has seven digits. Empty where the disease has no id in any of the three.
+    string ontology_id = 4 [(buf.validate.field).string.pattern = "^(MONDO:[0-9]{7}|(OMIM|ORPHA):[0-9]+)?$"];
+    // The mode the disease is inherited in under this claim.
+    Inheritance inheritance = 5 [(buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }];
+    // A key that tells this diagnosis from the others of its entry.
+    string id = 6 [
+      (themis.widgets.models.element_key) = true,
+      (buf.validate.field).string.pattern = "^[A-Za-z0-9._:|+<>-]{1,128}$"
+    ];
+    // The gene the diagnosis rests on, by its HGNC id, such as `HGNC:99990`: the number as HGNC
+    // writes it, of at most seven digits. Empty where it rests on no single gene, as for a
+    // uniparental disomy or a deletion of several genes.
+    string hgnc_id = 7 [(buf.validate.field).string.pattern = "^(HGNC:[1-9][0-9]{0,6})?$"];
+    // How strong the evidence is that these variants cause the disease. It is no classification of
+    // a variant.
+    //   STRONG: The evidence that these variants cause the disease is established.
+    //   MODERATE: The evidence points to these variants, and a part of what would establish it is
+    //   missing.
+    //   WEAK: The evidence is thin, as where a variant's effect is uncertain or a recessive disease
+    //   has one variant found and no second.
+    Rating variant_evidence = 8;
+    // The recorded phenotype terms that this diagnosis explains, by the ids the registry gives
+    // them.
+    repeated string explained_term_ids = 9 [(buf.validate.field).repeated = {
+      max_items: 128
+      unique: true
+      items: {
+        string: {
+          max_len: 32
+          pattern: "^[A-Za-z][A-Za-z0-9_]*:[A-Za-z0-9_]+$"
+        }
+      }
+    }];
+    // The facts about the gene that `hgnc_id` names, which `themis.agent.candidate_diagnoses`
+    // writes anew from their sources each time it fills the record; set only where the diagnosis
+    // names a gene. A user's verdict and note on the entry do not stand when they change.
+    GeneFacts gene_facts = 10;
+  }
+
+  // One answer: its diagnoses are claimed together, as all present in the family at once. Two
+  // entries are alternatives. An entry is not held to explain all that the registry records of the
+  // family.
+  message Entry {
+    // A user's verdict on the entry.
+    Verdict verdict = 1 [
+      (themis.widgets.models.guard) = {},
+      (buf.validate.field).enum.defined_only = true
+    ];
+    // A user's note on the entry.
+    string note = 2 [
+      (themis.widgets.models.guard) = {},
+      (buf.validate.field).string.max_len = 4000
+    ];
+    // A key that tells this entry from the others of the list.
+    string id = 3 [
+      (themis.widgets.models.element_key) = true,
+      (buf.validate.field).string.pattern = "^[A-Za-z0-9._:|+<>-]{1,128}$"
+    ];
+    // One to three candidate diagnoses, no two of them with the same variants. Two diagnoses have
+    // the same variants where they hold the same set of them, each variant by its `chrom`, `pos`,
+    // `ref`, `alt` and `end`, in any order and whatever zygosities, origins and phase they state.
+    // One deletion that removes two disease genes is one diagnosis on that variant with one
+    // disease, as for a contiguous gene deletion, and cannot be two diagnoses of one entry.
+    repeated CandidateDiagnosis diagnoses = 4 [
+      (buf.validate.field).repeated = {
+        min_items: 1
+        max_items: 3
+      },
+      (buf.validate.field).cel = {
+        id: "entry.diagnoses.distinct_variants"
+        message: "no two diagnoses of an entry have the same variants"
+        expression: "[this.filter(d, d.variants.size() > 0).map(d, d.variants.map(v, '|' + v.chrom + ':' + string(v.pos) + ':' + v.ref + ':' + v.alt + ':' + string(v.end) + '|'))].all(keys, keys.all(a, keys.filter(b, a == b || (a.size() == b.size() && [b.join('')].all(within, a.all(k, within.contains(k))) && [a.join('')].all(within, b.all(k, within.contains(k))))).size() == 1))"
+      }
+    ];
+    // How well the entry's diagnoses, taken together, explain what the registry records of the
+    // family.
+    //   STRONG: They explain the recorded phenotype of every affected member.
+    //   MODERATE: They explain its main features and leave some of it open.
+    //   WEAK: They fit poorly or explain only a part of it.
+    Rating phenotype_fit = 5;
+    // The phenotype terms recorded as present in an affected member that the entry leaves
+    // unexplained, by the ids the registry gives them.
+    repeated string unexplained_term_ids = 6 [(buf.validate.field).repeated = {
+      max_items: 128
+      unique: true
+      items: {
+        string: {
+          max_len: 32
+          pattern: "^[A-Za-z][A-Za-z0-9_]*:[A-Za-z0-9_]+$"
+        }
+      }
+    }];
+    // Why the entry ranks where it does, as plain text.
+    string rationale = 7 [(buf.validate.field).string.max_len = 2000];
+    // What speaks against the entry.
+    string against = 8 [(buf.validate.field).string.max_len = 1000];
+    repeated Citation citations = 9 [(buf.validate.field).repeated.max_items = 10];
+  }
+
+  message SetAside {
+    // What was set aside: a gene, a variant or a region, as plain text.
+    string candidate = 1 [
+      (buf.validate.field).cel = {
+        id: "set_aside.candidate.non_blank"
+        message: "the candidate holds a character that is not whitespace"
+        expression: "this.matches('\\\\S')"
+      },
+      (buf.validate.field).string.max_len = 200
+    ];
+    // Why: what excludes it, or that ten entries rank above it. A statement that something is absent
+    // names the search it rests on.
+    string reason = 2 [
+      (buf.validate.field).cel = {
+        id: "set_aside.reason.non_blank"
+        message: "the reason holds a character that is not whitespace"
+        expression: "this.matches('\\\\S')"
+      },
+      (buf.validate.field).string.max_len = 500
+    ];
+  }
+
+  // The entries, best first: an entry's rank is its place in the list. Empty where the run searched
+  // and found no candidate, a weak one included.
+  repeated Entry ranked = 1 [(buf.validate.field).repeated.max_items = 10];
+  Outcome outcome = 2 [(buf.validate.field).enum.defined_only = true];
+  // The result in one sentence.
+  string summary = 3 [(buf.validate.field).string.max_len = 400];
+  // Every candidate that was considered and left off the list.
+  repeated SetAside set_aside = 4 [(buf.validate.field).repeated.max_items = 50];
+}

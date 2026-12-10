@@ -1,7 +1,12 @@
 import type { DescMessage, MessageShape } from "@bufbuild/protobuf";
 import type { Any } from "@bufbuild/protobuf/wkt";
 import type { ComponentType, ReactNode } from "react";
-import { ChecklistSchema, Svcv4ClassificationSchema } from "@/models/widgets";
+import {
+  CandidateDiagnosesSchema,
+  CaseOverviewSchema,
+  ChecklistSchema,
+  Svcv4ClassificationSchema,
+} from "@/models/widgets";
 import { readPayload } from "@/widgets/asset";
 import type { FileAtCommit } from "@/workspace-copy/copy";
 import { ChecklistWidget } from "./checklist";
@@ -68,6 +73,8 @@ export function placeholder(schema: DescMessage): RegisteredWidget {
 /** Every widget type this build draws, by payload type name. */
 export const WIDGETS: ReadonlyMap<string, RegisteredWidget> = new Map(
   [
+    placeholder(CandidateDiagnosesSchema),
+    placeholder(CaseOverviewSchema),
     widget(ChecklistSchema, ChecklistWidget),
     widget(Svcv4ClassificationSchema, Svcv4ClassificationWidget),
   ].map((entry) => [entry.schema.typeName, entry]),

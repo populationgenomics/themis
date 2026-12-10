@@ -11,6 +11,7 @@ import pathlib
 import subprocess
 
 import pytest
+from google.protobuf import any_pb2
 
 from themis.widgets import asset, commits, tracking
 from themis.widgets.models import checklist_pb2
@@ -81,6 +82,17 @@ def test_a_tick_the_agent_sets_on_a_new_asset_is_refused(repo: pathlib.Path) -> 
     commit = _commit(repo, {'a.binpb': _blob(repo, _checklist(checked=True))})
     [reason] = _check(repo, commit)
     assert reason.startswith("a.binpb: items[a].checked is a user's judgement, and the agent sets it")
+
+
+def test_an_asset_whose_list_holds_two_elements_under_one_key_is_refused(repo: pathlib.Path) -> None:
+    """The check reads a version without its payload's rules, so the refusal is the ownership rule's own."""
+    shared = any_pb2.Any()
+    shared.Pack(_Checklist(items=[_Checklist.Item(id='a', label='x'), _Checklist.Item(id='a', label='y')]))
+    commit = _commit(repo, {'a.binpb': _blob(repo, shared.SerializeToString())})
+
+    assert _check(repo, commit) == [
+        'a.binpb: items[a#2] shares its key with another element; give each element a key of its own'
+    ]
 
 
 def test_a_tree_naming_a_path_twice_is_a_fault(repo: pathlib.Path) -> None:

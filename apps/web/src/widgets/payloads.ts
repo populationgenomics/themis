@@ -1,6 +1,8 @@
 import { type DescFile, type DescMessage, getOption } from "@bufbuild/protobuf";
 import { nestedTypes } from "@bufbuild/protobuf/reflect";
 import {
+  file_themis_widgets_models_candidate_diagnoses,
+  file_themis_widgets_models_case_overview,
   file_themis_widgets_models_checklist,
   file_themis_widgets_models_svcv4_classification,
   widget,
@@ -11,6 +13,8 @@ import {
 // generated under themis/widgets/models that is not listed here.
 
 export const PAYLOAD_FILES: readonly DescFile[] = [
+  file_themis_widgets_models_candidate_diagnoses,
+  file_themis_widgets_models_case_overview,
   file_themis_widgets_models_checklist,
   file_themis_widgets_models_svcv4_classification,
 ];

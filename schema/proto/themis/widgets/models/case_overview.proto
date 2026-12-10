@@ -1,0 +1,44 @@
+// The agent's reading of a family's phenotype record, as the working document draws it above the
+// family's members, phenotype terms and data, which the workbench reads from the sample registry
+// when the widget is shown. The record names no family, because the Analysis it was written in
+// does.
+syntax = "proto3";
+
+package themis.widgets.models;
+
+import "buf/validate/validate.proto";
+import "themis/widgets/models/widget.proto";
+
+message CaseOverview {
+  option (themis.widgets.models.widget) = true;
+
+  // A user's tick that the summary and the highlighted terms are accurate.
+  bool summary_accurate = 1 [(themis.widgets.models.guard) = {}];
+  // A user's note on the summary.
+  string note = 2 [
+    (themis.widgets.models.guard) = {},
+    (buf.validate.field).string.max_len = 4000
+  ];
+  // The phenotype of the family's affected members in one or two sentences, as the registry
+  // records it.
+  string phenotype_summary = 3 [
+    (buf.validate.field).cel = {
+      id: "case_overview.phenotype_summary.non_blank"
+      message: "the summary holds a character that is not whitespace"
+      expression: "this.matches('\\\\S')"
+    },
+    (buf.validate.field).string.max_len = 600
+  ];
+  // The recorded phenotype terms most useful for a differential diagnosis, by the ids the registry
+  // gives them: at most eight, each once.
+  repeated string highlighted_term_ids = 4 [(buf.validate.field).repeated = {
+    max_items: 8
+    unique: true
+    items: {
+      string: {
+        max_len: 32
+        pattern: "^[A-Za-z][A-Za-z0-9_]*:[A-Za-z0-9_]+$"
+      }
+    }
+  }];
+}

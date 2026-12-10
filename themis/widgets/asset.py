@@ -15,12 +15,15 @@ from __future__ import annotations
 
 import re
 import typing
+from collections.abc import Set as AbstractSet
 
 import protovalidate
 from google.protobuf import any_pb2, descriptor, descriptor_pool, message, message_factory, unknown_fields
 
 from themis.widgets.models import (
-    checklist_pb2,  # noqa: F401  (registers the payload in the descriptor pool `decode` reads)
+    candidate_diagnoses_pb2,  # noqa: F401  (registers the payload in the descriptor pool `decode` reads)
+    case_overview_pb2,  # noqa: F401  (likewise)
+    checklist_pb2,  # noqa: F401  (likewise)
     svcv4_classification_pb2,  # noqa: F401  (likewise)
     widget_pb2,
 )
@@ -243,14 +246,31 @@ def _payload_type(name: str) -> descriptor.Descriptor:
     return desc
 
 
+def rules_fault(payload: message.Message, *, apart_from: AbstractSet[str] = frozenset()) -> str | None:
+    """What the protovalidate rules of ``payload`` say against it, each broken rule at its place; None for no rule.
+
+    These are the words `encode` and `decode` raise for a payload that fails its rules, and both ask every rule.
+
+    Args:
+        payload: The message to hold to the rules of its type.
+        apart_from: The ids of rules that are not asked, for a reader that holds a part of a payload to the rules
+            of the whole and so cannot keep a rule about the part it left out. An id leaves out every rule that
+            has it, at whatever place. Left empty, every rule is asked.
+    """
+    violations = [
+        violation.proto
+        for violation in protovalidate.collect_violations(payload)
+        if violation.proto.rule_id not in apart_from
+    ]
+    if not violations:
+        return None
+    broken = '; '.join(f'{_field_path(violation.field)}: {violation.message}' for violation in violations)
+    return f'the {payload.DESCRIPTOR.full_name} payload fails its rules: {broken}'
+
+
 def _validate(payload: message.Message) -> None:
-    try:
-        protovalidate.validate(payload)
-    except protovalidate.ValidationError as error:
-        violations = '; '.join(
-            f'{_field_path(violation.proto.field)}: {violation.proto.message}' for violation in error.violations
-        )
-        raise AssetError(f'the {payload.DESCRIPTOR.full_name} payload fails its rules: {violations}') from error
+    if (fault := rules_fault(payload)) is not None:
+        raise AssetError(fault)
 
 
 def _field_path(path: protovalidate.FieldPathPb | None) -> str:
