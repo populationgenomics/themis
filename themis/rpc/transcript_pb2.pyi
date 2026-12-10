@@ -173,7 +173,7 @@ class GetStructureRequest(_message.Message):
     def __init__(self, transcript: _Optional[str] = ..., genome_build: _Optional[str] = ..., cds_position: _Optional[int] = ..., genomic_position: _Optional[int] = ...) -> None: ...
 
 class Exon(_message.Message):
-    __slots__ = ("number", "genomic_start", "genomic_end", "transcript_start", "transcript_end", "cds_start", "cds_end", "length", "coding_length", "frame_shift_if_skipped")
+    __slots__ = ("number", "genomic_start", "genomic_end", "transcript_start", "transcript_end", "cds_start", "cds_end", "length", "coding_length", "frame_shift_if_skipped", "blocks")
     NUMBER_FIELD_NUMBER: _ClassVar[int]
     GENOMIC_START_FIELD_NUMBER: _ClassVar[int]
     GENOMIC_END_FIELD_NUMBER: _ClassVar[int]
@@ -184,6 +184,7 @@ class Exon(_message.Message):
     LENGTH_FIELD_NUMBER: _ClassVar[int]
     CODING_LENGTH_FIELD_NUMBER: _ClassVar[int]
     FRAME_SHIFT_IF_SKIPPED_FIELD_NUMBER: _ClassVar[int]
+    BLOCKS_FIELD_NUMBER: _ClassVar[int]
     number: int
     genomic_start: int
     genomic_end: int
@@ -194,7 +195,18 @@ class Exon(_message.Message):
     length: int
     coding_length: int
     frame_shift_if_skipped: int
-    def __init__(self, number: _Optional[int] = ..., genomic_start: _Optional[int] = ..., genomic_end: _Optional[int] = ..., transcript_start: _Optional[int] = ..., transcript_end: _Optional[int] = ..., cds_start: _Optional[int] = ..., cds_end: _Optional[int] = ..., length: _Optional[int] = ..., coding_length: _Optional[int] = ..., frame_shift_if_skipped: _Optional[int] = ...) -> None: ...
+    blocks: _containers.RepeatedCompositeFieldContainer[AlignedBlock]
+    def __init__(self, number: _Optional[int] = ..., genomic_start: _Optional[int] = ..., genomic_end: _Optional[int] = ..., transcript_start: _Optional[int] = ..., transcript_end: _Optional[int] = ..., cds_start: _Optional[int] = ..., cds_end: _Optional[int] = ..., length: _Optional[int] = ..., coding_length: _Optional[int] = ..., frame_shift_if_skipped: _Optional[int] = ..., blocks: _Optional[_Iterable[_Union[AlignedBlock, _Mapping]]] = ...) -> None: ...
+
+class AlignedBlock(_message.Message):
+    __slots__ = ("transcript_start", "genomic_start", "length")
+    TRANSCRIPT_START_FIELD_NUMBER: _ClassVar[int]
+    GENOMIC_START_FIELD_NUMBER: _ClassVar[int]
+    LENGTH_FIELD_NUMBER: _ClassVar[int]
+    transcript_start: int
+    genomic_start: int
+    length: int
+    def __init__(self, transcript_start: _Optional[int] = ..., genomic_start: _Optional[int] = ..., length: _Optional[int] = ...) -> None: ...
 
 class TranscriptPosition(_message.Message):
     __slots__ = ("exon", "nt_from_exon_start", "nt_to_exon_end", "intron", "nt_from_intron_start", "nt_to_intron_end", "cds_position")
@@ -215,7 +227,7 @@ class TranscriptPosition(_message.Message):
     def __init__(self, exon: _Optional[int] = ..., nt_from_exon_start: _Optional[int] = ..., nt_to_exon_end: _Optional[int] = ..., intron: _Optional[int] = ..., nt_from_intron_start: _Optional[int] = ..., nt_to_intron_end: _Optional[int] = ..., cds_position: _Optional[int] = ...) -> None: ...
 
 class GetStructureResponse(_message.Message):
-    __slots__ = ("transcript", "gene", "genome_build", "chromosome_accession", "strand", "mane_select", "mane_plus_clinical", "transcript_length", "cds_transcript_start", "cds_transcript_end", "coding_length", "exons", "position", "raw", "provenance")
+    __slots__ = ("transcript", "gene", "genome_build", "chromosome_accession", "strand", "mane_select", "mane_plus_clinical", "transcript_length", "cds_transcript_start", "cds_transcript_end", "coding_length", "exons", "position", "protein", "raw", "provenance")
     TRANSCRIPT_FIELD_NUMBER: _ClassVar[int]
     GENE_FIELD_NUMBER: _ClassVar[int]
     GENOME_BUILD_FIELD_NUMBER: _ClassVar[int]
@@ -229,6 +241,7 @@ class GetStructureResponse(_message.Message):
     CODING_LENGTH_FIELD_NUMBER: _ClassVar[int]
     EXONS_FIELD_NUMBER: _ClassVar[int]
     POSITION_FIELD_NUMBER: _ClassVar[int]
+    PROTEIN_FIELD_NUMBER: _ClassVar[int]
     RAW_FIELD_NUMBER: _ClassVar[int]
     PROVENANCE_FIELD_NUMBER: _ClassVar[int]
     transcript: str
@@ -244,6 +257,7 @@ class GetStructureResponse(_message.Message):
     coding_length: int
     exons: _containers.RepeatedCompositeFieldContainer[Exon]
     position: TranscriptPosition
+    protein: str
     raw: _struct_pb2.Struct
     provenance: _containers.RepeatedCompositeFieldContainer[_evidence_pb2.Provenance]
-    def __init__(self, transcript: _Optional[str] = ..., gene: _Optional[str] = ..., genome_build: _Optional[str] = ..., chromosome_accession: _Optional[str] = ..., strand: _Optional[int] = ..., mane_select: _Optional[bool] = ..., mane_plus_clinical: _Optional[bool] = ..., transcript_length: _Optional[int] = ..., cds_transcript_start: _Optional[int] = ..., cds_transcript_end: _Optional[int] = ..., coding_length: _Optional[int] = ..., exons: _Optional[_Iterable[_Union[Exon, _Mapping]]] = ..., position: _Optional[_Union[TranscriptPosition, _Mapping]] = ..., raw: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., provenance: _Optional[_Iterable[_Union[_evidence_pb2.Provenance, _Mapping]]] = ...) -> None: ...
+    def __init__(self, transcript: _Optional[str] = ..., gene: _Optional[str] = ..., genome_build: _Optional[str] = ..., chromosome_accession: _Optional[str] = ..., strand: _Optional[int] = ..., mane_select: _Optional[bool] = ..., mane_plus_clinical: _Optional[bool] = ..., transcript_length: _Optional[int] = ..., cds_transcript_start: _Optional[int] = ..., cds_transcript_end: _Optional[int] = ..., coding_length: _Optional[int] = ..., exons: _Optional[_Iterable[_Union[Exon, _Mapping]]] = ..., position: _Optional[_Union[TranscriptPosition, _Mapping]] = ..., protein: _Optional[str] = ..., raw: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., provenance: _Optional[_Iterable[_Union[_evidence_pb2.Provenance, _Mapping]]] = ...) -> None: ...

@@ -192,7 +192,7 @@ def test_the_facts_about_a_variant_read_as_one_line_under_the_variant_that_names
     with_facts.ranked[0].diagnoses[0].variants[0].facts.CopyFrom(candidate_records.FACTS_FOUND)
     clones.commit(clone, candidates_record.PATH, asset.encode(with_facts))
     with_them, without = yaml.safe_load(render.record(clone))['record']['ranked'][0]['diagnoses'][0]['variants']
-    assert with_them['facts'] == 'calls, annotation, population, scores, clinvar'
+    assert with_them['facts'] == 'calls, annotation, population, scores, clinvar, constraint'
     assert 'facts' not in without
 
 
@@ -349,6 +349,7 @@ def test_a_record_with_entries_is_rendered_under_a_line_on_how_to_read_each_of_i
         'ontology_id',
         'phenotype_fit',
         'variant_evidence',
+        'segregation',
         'explained_term_ids, unexplained_term_ids',
         'verdict, note, reads_checked',
     } <= _explained(render.record(clone))

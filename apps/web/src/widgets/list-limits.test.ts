@@ -1,12 +1,15 @@
 import { expect, test } from "bun:test";
 import { create, isMessage } from "@bufbuild/protobuf";
+import { MolecularConsequence } from "@/gen/themis/evidence/models/evidence_pb";
 import {
   CandidateDiagnoses_CandidateDiagnosisSchema,
   CandidateDiagnosesSchema,
   CaseOverviewSchema,
   ChecklistSchema,
   Svcv4ClassificationSchema,
+  TranscriptMapSchema,
 } from "@/models/widgets";
+import { writePayload } from "./asset";
 import { atListLimits } from "./list-limits.test-support";
 
 test("a list holding an element is filled to its limit", () => {
@@ -98,4 +101,79 @@ test("an empty list stays empty", () => {
   expect(
     atListLimits(Svcv4ClassificationSchema, noCells).codes[0].cells.length,
   ).toBe(0);
+});
+
+test("a list named as written keeps its length, and the lists beneath it are filled", () => {
+  const oneCell = create(Svcv4ClassificationSchema, {
+    codes: [
+      { code: "CLN_DNV", cells: [{ cellId: "CLN_DNV.specific.confirmed" }] },
+    ],
+  });
+  const filled = atListLimits(
+    Svcv4ClassificationSchema,
+    oneCell,
+    {},
+    new Set(["themis.widgets.models.Svcv4Classification.codes"]),
+  );
+  expect([filled.codes.length, filled.codes[0].cells.length]).toEqual([1, 64]);
+});
+
+test("the browser's validator evaluates the rule on a map's residues with the map's tracks at their limit", () => {
+  const oneVariant = create(TranscriptMapSchema, {
+    transcript: {
+      accession: "NM_999901.1",
+      geneSymbol: "TST1",
+      protein: "NP_999901.1",
+      genomeBuild: "GRCh38",
+      chromosomeAccession: "NC_000099.1",
+      strand: 1,
+      codingLength: 300,
+      cdsStart: 1,
+      exons: [
+        {
+          start: 1,
+          end: 300,
+          genomic: { start: BigInt(1001), end: BigInt(1300) },
+          runs: [{ start: 1, genomicStart: BigInt(1001), length: 300 }],
+        },
+      ],
+    },
+    tracks: [
+      {
+        label: "Invented variants",
+        content: {
+          case: "variants",
+          value: {
+            spec: { method: "An invented account of the track." },
+            items: [
+              {
+                label: "c.100C>T",
+                position: {
+                  case: "genomic",
+                  value: { start: BigInt(1100), end: BigInt(1100) },
+                },
+                consequence: MolecularConsequence.MISSENSE_VARIANT,
+              },
+            ],
+          },
+        },
+      },
+    ],
+    provenance: [{ source: "An invented release" }],
+  });
+  const atEveryLimit = atListLimits(
+    TranscriptMapSchema,
+    oneVariant,
+    {},
+    new Set(["themis.widgets.models.TranscriptMap.Transcript.exons"]),
+  );
+  const last = atEveryLimit.tracks[19].content;
+  expect([
+    atEveryLimit.tracks.length,
+    last.case === "variants" ? last.value.items.length : 0,
+  ]).toEqual([20, 2000]);
+  // `writePayload` raises on a payload failing a rule, and on a rule it cannot evaluate.
+  expect(
+    writePayload(TranscriptMapSchema, atEveryLimit).length,
+  ).toBeGreaterThan(0);
 });

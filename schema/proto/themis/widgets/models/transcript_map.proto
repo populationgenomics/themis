@@ -1,0 +1,296 @@
+// One transcript drawn as a map, with the tracks of variants and regions the agent chose to show on
+// it (docs/design/transcript-map-widget.md).
+//
+// The transcript-map builder in the agent's library fills it from Transcript.GetStructureFromRelease
+// and Variant.Locate, so the coordinates and consequences it writes are those the pinned reference
+// release and VEP stated. The agent supplies the transcript, the tracks, their labels, what each
+// holds, and the citations. Nothing in a payload records which way it was made.
+//
+// Each kind of track states what it holds, and every track carries a `CustomSpec`, which says in
+// prose how its data was made. No code compares that account with the track's data. The client draws
+// the payload as it stands, with each track's account and the sources and versions of `provenance`.
+//
+// No field is a user's judgement, and nothing here is presentation: the client chooses colour, shape
+// and layout, colours a variant by its consequence, and shows a track's label as its legend text.
+// Text is shown as plain text, never as markup. Every coordinate is a number, so the client reads no
+// position out of HGVS.
+syntax = "proto3";
+
+package themis.widgets.models;
+
+import "buf/validate/validate.proto";
+import "themis/evidence/models/evidence.proto";
+import "themis/widgets/models/widget.proto";
+
+message TranscriptMap {
+  option (themis.widgets.models.widget) = true;
+
+  // A passage or paper an item rests on, as `:quote[doc_id, quote]` or `:paper[doc_id]` carries it in
+  // prose: a click on it reveals the paper, and the quote within it, in the document pane.
+  message Citation {
+    // The litcache canonical doc_id.
+    string doc_id = 1 [(buf.validate.field).string.uuid = true];
+    // A verbatim passage of the paper, as `Validate` passed it. Empty cites the paper as a whole.
+    string quote = 2 [(buf.validate.field).string.max_len = 2000];
+  }
+
+  // An ungapped run of an exon's alignment: `length` bases of the transcript from n. `start`, each on
+  // one chromosome base of the run. Between two runs of an exon, transcript bases neither covers lie on
+  // the transcript alone, and chromosome bases neither covers lie on the chromosome alone.
+  message Run {
+    // The run's first base on the transcript, numbered as n. numbers it, from the transcript's 5' end.
+    int32 start = 1 [(buf.validate.field).int32.gte = 1];
+    // The run's lowest coordinate on the chromosome, on both strands.
+    int64 genomic_start = 2 [(buf.validate.field).int64.gte = 1];
+    // The run's length, the same on the transcript and the chromosome.
+    int32 length = 3 [(buf.validate.field).int32.gte = 1];
+  }
+
+  // One exon, as the release aligns it. Its number is its position in `Transcript.exons`, from 1.
+  message Exon {
+    option (buf.validate.message).cel = {
+      id: "transcript_map.exon.ordered"
+      message: "an exon's n. span starts at or before its end"
+      expression: "this.start <= this.end"
+    };
+    option (buf.validate.message).cel = {
+      id: "transcript_map.exon.runs_within_exon"
+      message: "an exon's runs lie within its n. span and its genomic span"
+      expression: "this.runs.all(r, r.start >= this.start && r.start + r.length - 1 <= this.end && r.genomic_start >= this.genomic.start && r.genomic_start + r.length - 1 <= this.genomic.end)"
+    };
+    // The exon's first base on the transcript, numbered as n. numbers it.
+    int32 start = 1 [(buf.validate.field).int32.gte = 1];
+    // The exon's last base on the transcript, numbered as n. numbers it.
+    int32 end = 2 [(buf.validate.field).int32.gte = 1];
+    // The chromosome bases the exon's alignment spans, those on the chromosome alone included.
+    themis.evidence.models.GenomicSpan genomic = 3 [
+      (buf.validate.field).required = true,
+      (buf.validate.field).cel = {
+        id: "transcript_map.exon.genomic_ordered"
+        message: "an exon's genomic span starts at or before its end"
+        expression: "this.start >= 1 && this.start <= this.end"
+      }
+    ];
+    // The exon's alignment, in transcript order: n. ascends from one run to the next, and the genomic
+    // coordinate ascends on the plus strand and descends on the minus. Validation does not check that
+    // order; the builder writes it, and the client refuses a map that breaks it.
+    repeated Run runs = 4 [(buf.validate.field).repeated.min_items = 1];
+  }
+
+  // The transcript the map draws, as the release states it.
+  message Transcript {
+    // A versioned RefSeq `NM_` accession.
+    string accession = 1 [(buf.validate.field).string = {
+      min_len: 1
+      max_len: 64
+    }];
+    // HGNC symbol.
+    string gene_symbol = 2 [(buf.validate.field).string = {
+      min_len: 1
+      max_len: 64
+    }];
+    // The RefSeq `NP_` it encodes, which every residue span is on.
+    string protein = 3 [(buf.validate.field).string = {
+      min_len: 1
+      max_len: 64
+    }];
+    // "GRCh38" or "GRCh37": the build every genomic span is on.
+    string genome_build = 4 [(buf.validate.field).string = {
+      in: [
+        "GRCh38",
+        "GRCh37"
+      ]
+    }];
+    // What every genomic span is on, e.g. "NC_000017.11".
+    string chromosome_accession = 5 [(buf.validate.field).string = {
+      min_len: 1
+      max_len: 64
+    }];
+    // +1 or -1.
+    int32 strand = 6 [(buf.validate.field).int32 = {
+      in: [
+        1,
+        -1
+      ]
+    }];
+    // Whether the transcript is its gene's MANE Select.
+    bool mane_select = 7;
+    // Whether the transcript is one of its gene's MANE Plus Clinical transcripts.
+    bool mane_plus_clinical = 8;
+    // CDS nt, termination codon included.
+    int32 coding_length = 9 [(buf.validate.field).int32.gte = 3];
+    // In transcript order, 5' to 3' on the transcript whichever the strand, and so along the chromosome
+    // in the strand's direction. Validation checks the order on the transcript: the exons' n. spans tile
+    // it as they are listed. The order along the chromosome it does not check; the builder writes it, and
+    // the client refuses a map out of it.
+    repeated Exon exons = 10 [(buf.validate.field).repeated = {
+      min_items: 1
+      max_items: 500
+    }];
+    // The CDS's first base, c.1, numbered as n. numbers it. The CDS runs `coding_length` bases from it;
+    // the bases before it are the 5' UTR and those after it the 3' UTR.
+    int32 cds_start = 11 [(buf.validate.field).int32.gte = 1];
+
+    // Two lists of one more number than there are exons: every start, then the base after the last end;
+    // and n.1, then the base after every end. cel-cpp stops one evaluation of a rule at its 10,000th
+    // comprehension step, which a search of the exons for each exon's neighbour reaches at 139 exons.
+    option (buf.validate.message).cel = {
+      id: "transcript_map.transcript.exons_tile"
+      message: "the exons' n. spans tile the transcript as listed: the first starts at n.1, and each later one where the one before it ends"
+      expression: "size(this.exons) > 0 && this.exons.map(e, e.start) + [this.exons[size(this.exons) - 1].end + 1] == [1] + this.exons.map(e, e.end + 1)"
+    };
+    option (buf.validate.message).cel = {
+      id: "transcript_map.transcript.cds_within_exons"
+      message: "the CDS's first and last bases each lie in an exon"
+      expression: "this.exons.exists(e, e.start <= this.cds_start && this.cds_start <= e.end) && this.exons.exists(e, e.start <= this.cds_start + this.coding_length - 1 && this.cds_start + this.coding_length - 1 <= e.end)"
+    };
+  }
+
+  // One variant, at the genomic extent it touches or, for a protein-level variant with no single
+  // genomic allele, at the residues it changes. The client draws it as a point at the span's end
+  // nearest the transcript's 5' end: a genomic span's start on the plus strand and its end on the
+  // minus strand, a residue span's start.
+  message Variant {
+    // The variant's name as the reader sees it, e.g. "p.Arg175His".
+    string label = 1 [(buf.validate.field).string = {
+      min_len: 1
+      max_len: 200
+      pattern: "\\S"
+    }];
+    // Where the variant is drawn.
+    oneof position {
+      option (buf.validate.oneof).required = true;
+      // The chromosome bases the variant touches.
+      themis.evidence.models.GenomicSpan genomic = 2 [(buf.validate.field).cel = {
+        id: "transcript_map.variant.genomic_ordered"
+        message: "a variant's genomic span starts at or before its end"
+        expression: "this.start >= 1 && this.start <= this.end"
+      }];
+      // The residues of `Transcript.protein` it changes, for a variant with no single genomic allele.
+      themis.evidence.models.ResidueSpan residues = 3 [(buf.validate.field).cel = {
+        id: "transcript_map.variant.residues_ordered"
+        message: "a residue span starts at residue 1 or later, and at or before its end"
+        expression: "this.start >= 1 && this.start <= this.end"
+      }];
+    }
+    // VEP's consequence on the transcript; colours the point.
+    themis.evidence.models.MolecularConsequence consequence = 4 [(buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }];
+    // Absent when the variant rests on no single source.
+    Citation citation = 5;
+  }
+
+  // A stretch of the genome the agent marks, such as a deleted run of exons or a region of interest.
+  message GenomicRegion {
+    // The region's name as the reader sees it, e.g. "Deleted in family 2".
+    string label = 1 [(buf.validate.field).string = {
+      min_len: 1
+      max_len: 200
+      pattern: "\\S"
+    }];
+    // The chromosome bases the region covers.
+    themis.evidence.models.GenomicSpan span = 2 [
+      (buf.validate.field).required = true,
+      (buf.validate.field).cel = {
+        id: "transcript_map.genomic_region.ordered"
+        message: "a region's genomic span starts at or before its end"
+        expression: "this.start >= 1 && this.start <= this.end"
+      }
+    ];
+    // Absent when the region rests on no single source.
+    Citation citation = 3;
+  }
+
+  // A stretch of the protein the agent marks, such as a mutational hotspot or a domain.
+  message ProteinRegion {
+    // The region's name as the reader sees it, e.g. "DNA-binding domain".
+    string label = 1 [(buf.validate.field).string = {
+      min_len: 1
+      max_len: 200
+      pattern: "\\S"
+    }];
+    // The residues of `Transcript.protein` the region covers.
+    themis.evidence.models.ResidueSpan span = 2 [
+      (buf.validate.field).required = true,
+      (buf.validate.field).cel = {
+        id: "transcript_map.protein_region.ordered"
+        message: "a residue span starts at residue 1 or later, and at or before its end"
+        expression: "this.start >= 1 && this.start <= this.end"
+      }
+    ];
+    // Absent when the region rests on no single source.
+    Citation citation = 3;
+  }
+
+  // How the agent made a track's data, for the reader to judge, e.g. "read depth from the four
+  // family members' CRAMs, in 1 kb bins". It says how, not why: the why belongs in the prose.
+  message CustomSpec {
+    // The account itself, which the figure's key lists beside the track's label.
+    string method = 1 [(buf.validate.field).string = {
+      min_len: 1
+      max_len: 1000
+      pattern: "\\S"
+    }];
+  }
+
+  // A track of variants.
+  message Variants {
+    // The variants, in no particular order.
+    repeated Variant items = 1 [(buf.validate.field).repeated.max_items = 2000];
+    // How the agent made them.
+    CustomSpec spec = 2 [(buf.validate.field).required = true];
+  }
+  // A track of stretches of the genome.
+  message GenomicRegions {
+    // The regions, in no particular order.
+    repeated GenomicRegion items = 1 [(buf.validate.field).repeated.max_items = 500];
+    // How the agent made them.
+    CustomSpec spec = 2 [(buf.validate.field).required = true];
+  }
+  // A track of stretches of the protein.
+  message ProteinRegions {
+    // The regions, in no particular order.
+    repeated ProteinRegion items = 1 [(buf.validate.field).repeated.max_items = 500];
+    // How the agent made them.
+    CustomSpec spec = 2 [(buf.validate.field).required = true];
+  }
+
+  // One lane of the map. An empty track is drawn as an empty lane: it states that its label names
+  // nothing on this transcript. Its kind decides what it holds.
+  message Track {
+    // The legend's text for the lane, e.g. "Reported in the literature".
+    string label = 1 [(buf.validate.field).string = {
+      min_len: 1
+      max_len: 200
+      pattern: "\\S"
+    }];
+    // What the lane holds.
+    oneof content {
+      option (buf.validate.oneof).required = true;
+      // Variants, each drawn as a point coloured by its consequence.
+      Variants variants = 2;
+      // Stretches of the genome, each drawn as a band.
+      GenomicRegions genomic_regions = 3;
+      // Stretches of the protein, each drawn as a band.
+      ProteinRegions protein_regions = 4;
+    }
+  }
+
+  option (buf.validate.message).cel = {
+    id: "transcript_map.residues_within_protein"
+    message: "every residue span lies within the protein the CDS encodes"
+    expression: "this.tracks.all(t, (!has(t.variants) || t.variants.items.all(v, !has(v.residues) || v.residues.end <= this.transcript.coding_length / 3)) && (!has(t.protein_regions) || t.protein_regions.items.all(r, r.span.end <= this.transcript.coding_length / 3)))"
+  };
+
+  // The transcript every track is drawn on.
+  Transcript transcript = 1 [(buf.validate.field).required = true];
+  // In the order the lanes are drawn.
+  repeated Track tracks = 2 [(buf.validate.field).repeated = {
+    min_items: 1
+    max_items: 20
+  }];
+  // The reference release and the VEP version the coordinates and consequences rest on.
+  repeated themis.evidence.models.Provenance provenance = 3 [(buf.validate.field).repeated.min_items = 1];
+}

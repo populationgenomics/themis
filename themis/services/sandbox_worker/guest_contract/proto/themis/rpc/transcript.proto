@@ -3,8 +3,9 @@
 // mechanism x exon-relevance matrix built over it. Design: docs/design/evidence-interfaces.md.
 //
 // Modelled from:
-//   VariantValidator (transcript record): `GetStructureResponse.raw`; `Exon` and `TranscriptPosition`
-//     re-express its alignment in genomic / n. / c. coordinates.
+//   VariantValidator (transcript record) and an hgvs-weaver-data store's transcript bundle (the pinned
+//     RefSeq release, docs/design/reference-data.md): `GetStructureResponse.raw`; `Exon` and
+//     `TranscriptPosition` re-express either's alignment in genomic / n. / c. coordinates.
 //   gnomAD (gene constraint, published pext regions, MANE pair): `ExonPext`, `PextTissueValue`,
 //     `ManeSelectPair`, `loeuf`.
 //   GTEx (isoform expression by tissue): `TranscriptExpression`.
@@ -365,7 +366,9 @@ message GetStructureRequest {
     // no integer encoding — a 3'UTR position (c.*n) and an intronic one (c.3496+1, c.3497-2) must be
     // given as `genomic_position`, which is what reports the intron and its +1/+2, -1/-2 distances.
     int32 cds_position = 3;
-    // 1-based coordinate on `genome_build`; may be intronic, and the response says which intron.
+    // 1-based coordinate on `genome_build`; may be intronic, and the response says which intron. A
+    // base inside an exon that the transcript lacks, a gap in the exon's alignment, has no position
+    // to report: FAILED_PRECONDITION.
     int64 genomic_position = 4;
   }
 }
@@ -384,6 +387,22 @@ message Exon {
   // the frame arithmetic alone; whether the skip yields a PTC and whether NMD follows is
   // Splice.PredictSkipOutcome.
   int32 frame_shift_if_skipped = 10;
+  // The exon's alignment as its ungapped runs, in transcript order: one run for an exon aligned
+  // without indels, more where the transcript holds bases the genome lacks or the genome bases the
+  // transcript lacks. Filled by GetStructureFromRelease from the release's alignment; GetStructure
+  // leaves it empty, since VariantValidator's cigar is passed on in `raw` unread.
+  repeated AlignedBlock blocks = 11;
+}
+// An ungapped run of an exon's alignment: `length` transcript bases from n. `transcript_start`, each
+// on one genomic base of the run. The run's genomic span starts at `genomic_start`, its lowest
+// coordinate on both strands; on the minus strand n. ascends as the genomic coordinate descends.
+message AlignedBlock {
+  // The run's first base on the transcript, as an n. coordinate.
+  int32 transcript_start = 1;
+  // The run's lowest genomic coordinate, on both strands.
+  int64 genomic_start = 2;
+  // The run's length, the same on the transcript and the genome.
+  int32 length = 3;
 }
 // Where a queried position sits in the table. Exactly one of `exon` / `intron` is non-zero.
 message TranscriptPosition {
@@ -410,7 +429,12 @@ message GetStructureResponse {
   int32 coding_length = 11;         // CDS nt, termination codon included
   repeated Exon exons = 12;
   TranscriptPosition position = 13;  // set only when the request carried a position to locate
-  google.protobuf.Struct raw = 15;   // the VariantValidator transcript record (alignment cigars included)
+  // The versioned RefSeq `NP_` accession the transcript encodes, which residue positions on it are
+  // counted on.
+  string protein = 17;
+  // The record the table was read from, alignment cigars included: VariantValidator's for
+  // GetStructure, the release's transcript bundle for GetStructureFromRelease.
+  google.protobuf.Struct raw = 15;
   repeated themis.evidence.models.Provenance provenance = 16;
 }
 

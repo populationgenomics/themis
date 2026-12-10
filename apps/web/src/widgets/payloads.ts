@@ -5,6 +5,7 @@ import {
   file_themis_widgets_models_case_overview,
   file_themis_widgets_models_checklist,
   file_themis_widgets_models_svcv4_classification,
+  file_themis_widgets_models_transcript_map,
   widget,
 } from "@/models/widgets";
 
@@ -17,6 +18,7 @@ export const PAYLOAD_FILES: readonly DescFile[] = [
   file_themis_widgets_models_case_overview,
   file_themis_widgets_models_checklist,
   file_themis_widgets_models_svcv4_classification,
+  file_themis_widgets_models_transcript_map,
 ];
 
 const PAYLOADS: ReadonlyMap<string, DescMessage> = new Map(

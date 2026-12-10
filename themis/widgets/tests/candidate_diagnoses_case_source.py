@@ -74,7 +74,7 @@ _CALLS_STATED: dict[str, Json] = {
     'no genotype, of a member who does not carry': {'carries': False},
 }
 _VARIANT_BLOCKS = ['BLOCK_CALLS', 'BLOCK_ANNOTATION', 'BLOCK_POPULATION', 'BLOCK_SCORES', 'BLOCK_CLINVAR']
-_GENE_BLOCKS = ['BLOCK_VALIDITY', 'BLOCK_PANELS']
+_GENE_BLOCKS = ['BLOCK_VALIDITY', 'BLOCK_PANELS', 'BLOCK_TRANSCRIPT_MAP']
 _PREDICTORS = {
     'PREDICTOR_REVEL': 'REVEL',
     'PREDICTOR_ALPHAMISSENSE': "AlphaMissense's main file",
@@ -112,6 +112,7 @@ _CANDIDATE_NON_BLANK = 'set_aside.candidate.non_blank'
 _SET_ASIDE_REASON_NON_BLANK = 'set_aside.reason.non_blank'
 _EMPTY_LIST_OUTCOME = 'candidate_diagnoses.empty_list_outcome'
 _NO_RECORD = 'clinvar.no_record_holds_nothing'
+_CONSTRAINT_STATES_A_VALUE = 'constraint.states_a_value'
 # A term that is not the term of `_VALIDITY`.
 _OTHER_TERM = 'MONDO:9999800'
 _PATTERN = 'string.pattern'
@@ -278,6 +279,20 @@ _CLINVAR: Json = {
     'conditions': ['Example syndrome, type 1', 'not provided'],
     'source': _CLINVAR_SOURCE,
 }
+# Each value is a sum of powers of two, which a 32-bit field holds exactly, so the JSON form writes it back as it is.
+_CONSTRAINT: Json = {
+    'regional_missense': {'observed_expected': 0.375, 'high_coverage': True},
+    'mpc': 1.5,
+    'genomic_z': 2.75,
+    'source': {
+        'name': 'variants, transcripts',
+        'versions': [
+            'genomic_constraint: file example-windows.txt',
+            'mcr: file example-regions.tsv',
+            'mpc: file example-scores.tsv',
+        ],
+    },
+}
 _GAP: Json = {'block': 'BLOCK_POPULATION', 'reason': 'no evidence service takes a symbolic allele'}
 _VALIDITY: Json = {
     'source': 'ClinGen Gene Validity',
@@ -314,11 +329,50 @@ _VALIDITY_CURATED_TWICE: Json = {
     ],
     'inheritance': 'AD',
 }
-_PANEL: Json = {'panel': 'Example panel', 'confidence': 'CONFIDENCE_GREEN', 'inheritance': 'Monoallelic'}
+_PANEL: Json = {
+    'panel': 'Example panel',
+    'confidence': 'CONFIDENCE_GREEN',
+    'inheritance': 'Monoallelic',
+    'panel_id': 9907,
+}
 _DISPUTED_VALIDITY_STATEMENT: Json = {'submitter': 'Example Submitter A', 'classification': 'Definitive'}
 # What the rules ask of an element, for the lists that are filled to their bounds.
 _BARE_VALIDITY: Json = {'source': 'GenCC', 'statements': [{'classification': 'Supportive'}]}
 _BARE_PANEL: Json = {'panel': 'Example panel', 'confidence': 'CONFIDENCE_AMBER'}
+# A transcript of one exon on the plus strand with one variant on it, as a transcript map states it. A 64-bit
+# coordinate is a string in a record's JSON form.
+_MAP_VARIANT: Json = {
+    'label': 'c.100C>T',
+    'genomic': {'start': '2000300', 'end': '2000300'},
+    'consequence': 'MOLECULAR_CONSEQUENCE_MISSENSE_VARIANT',
+}
+_MAP_TRACK: Json = {
+    'label': 'Candidate variants',
+    'variants': {'items': [_MAP_VARIANT], 'spec': {'method': "Placed from the family's tables."}},
+}
+_TRANSCRIPT_MAP: Json = {
+    'transcript': {
+        'accession': 'NM_000000.0',
+        'gene_symbol': 'GENE1',
+        'protein': 'NP_000000.0',
+        'genome_build': 'GRCh38',
+        'chromosome_accession': 'NC_000007.14',
+        'strand': 1,
+        'mane_select': True,
+        'coding_length': 300,
+        'exons': [
+            {
+                'start': 1,
+                'end': 400,
+                'genomic': {'start': '2000101', 'end': '2000500'},
+                'runs': [{'start': 1, 'genomic_start': '2000101', 'length': 400}],
+            }
+        ],
+        'cds_start': 101,
+    },
+    'tracks': [_MAP_TRACK],
+    'provenance': [{'source': 'RefSeq release', 'dataset_versions': ['release-2026-01']}],
+}
 # Each block of a variant and of a gene, with the facts that hold it filled.
 _VARIANT_BLOCKS_HELD: dict[str, Json] = {
     'BLOCK_CALLS': {'calls': [_CALL], 'calls_source': _TABLES},
@@ -330,6 +384,7 @@ _VARIANT_BLOCKS_HELD: dict[str, Json] = {
 _GENE_BLOCKS_HELD: dict[str, Json] = {
     'BLOCK_VALIDITY': {'validity': [_VALIDITY], 'validity_source': _GENE_DISEASE},
     'BLOCK_PANELS': {'panels': [_PANEL], 'panels_source': _PANELAPP},
+    'BLOCK_TRANSCRIPT_MAP': {'transcript_map': _TRANSCRIPT_MAP},
 }
 
 
@@ -355,6 +410,7 @@ JSON_FORM: Json = {
                                 'population': _POPULATION,
                                 'scores': [_SCORE, _PICK],
                                 'gaps': [{'block': 'BLOCK_CLINVAR', 'reason': 'the lookup found no accession'}],
+                                'constraint': _CONSTRAINT,
                             },
                         }
                     ],
@@ -363,6 +419,7 @@ JSON_FORM: Json = {
                     'inheritance': _DOMINANT,
                     'hgnc_id': _GENE,
                     'variant_evidence': {'level': _MODERATE, 'reason': 'No functional study of the variant.'},
+                    'segregation': {'level': _STRONG, 'reason': 'Neither unaffected parent carries the variant.'},
                     'explained_term_ids': ['HP:0001250', 'HP:0001263'],
                     'gene_facts': {
                         'gene_symbol': 'GENE1',
@@ -370,6 +427,7 @@ JSON_FORM: Json = {
                         'validity_source': _GENE_DISEASE,
                         'panels': [_PANEL],
                         'panels_source': _PANELAPP,
+                        'transcript_map': _TRANSCRIPT_MAP,
                     },
                 }
             ],
@@ -406,7 +464,12 @@ JSON_FORM: Json = {
                     'disease': 'Example enzyme deficiency',
                     'inheritance': _RECESSIVE,
                     'hgnc_id': _OTHER_GENE,
-                    'gene_facts': {'gaps': [{'block': 'BLOCK_VALIDITY', 'reason': 'no curation of the gene'}]},
+                    'gene_facts': {
+                        'gaps': [
+                            {'block': 'BLOCK_VALIDITY', 'reason': 'no curation of the gene'},
+                            {'block': 'BLOCK_TRANSCRIPT_MAP', 'reason': 'the release holds no such transcript'},
+                        ]
+                    },
                 },
                 {
                     'id': 'd-third',
@@ -537,6 +600,16 @@ def _facts(**blocks: object) -> Json:
 def _gene(**blocks: object) -> Json:
     """The list whose one diagnosis rests on `_GENE` and holds `blocks` as the facts about it."""
     return _claiming(hgnc_id=_GENE, gene_facts=blocks)
+
+
+def _mapped(**changes: object) -> Json:
+    """The list whose one diagnosis rests on a gene with `_TRANSCRIPT_MAP`, with `changes` laid over the map."""
+    return _gene(transcript_map=_TRANSCRIPT_MAP | changes)
+
+
+def _map_track(**changes: object) -> Json:
+    """`_MAP_TRACK`, with `changes` laid over its variants."""
+    return _MAP_TRACK | {'variants': cast('Json', _MAP_TRACK['variants']) | changes}
 
 
 def _calls(*calls: Json) -> Json:
@@ -708,6 +781,7 @@ def _accepted_ratings() -> list[tuple[str, Json]]:
             (f'{words} variant evidence', _claiming(variant_evidence={'level': level}))
             for level, words in _LEVELS.items()
         ),
+        *((f'{words} segregation', _claiming(segregation={'level': level})) for level, words in _LEVELS.items()),
         (
             'a phenotype fit with its reason',
             _stating(phenotype_fit={'level': _MODERATE, 'reason': 'The short stature stays open.'}),
@@ -715,6 +789,10 @@ def _accepted_ratings() -> list[tuple[str, Json]]:
         (
             'variant evidence with its reason',
             _claiming(variant_evidence={'level': _STRONG, 'reason': 'A known disease variant, de novo.'}),
+        ),
+        (
+            'segregation with its reason',
+            _claiming(segregation={'level': _WEAK, 'reason': 'An affected sibling does not carry the variant.'}),
         ),
     ]
 
@@ -894,7 +972,21 @@ def _accepted_variant_facts() -> list[tuple[str, Json]]:
                 population=_POPULATION,
                 scores=[_SCORE, _PICK],
                 clinvar=_CLINVAR,
+                constraint=_CONSTRAINT,
             ),
+        ),
+        (
+            'a constraint block of a genomic z-score below zero alone',
+            _facts(constraint={'genomic_z': -0.5, 'source': _TABLES}),
+        ),
+        ('a constraint block of an MPC score of zero alone', _facts(constraint={'mpc': 0, 'source': _TABLES})),
+        (
+            'a constraint block of a regional missense ratio alone, with no coverage',
+            _facts(constraint={'regional_missense': {'observed_expected': 0.25}, 'source': _TABLES}),
+        ),
+        (
+            'a constraint block of a regional missense ratio of zero alone',
+            _facts(constraint={'regional_missense': {'observed_expected': 0}, 'source': _TABLES}),
         ),
         *((f'a call of {words}', _calls({'sample_id': 'S-01'} | stated)) for words, stated in _CALLS_STATED.items()),
         ('a call that states its sample alone', _calls({'sample_id': 'S-01'})),
@@ -953,7 +1045,11 @@ def _accepted_variant_facts() -> list[tuple[str, Json]]:
 
 
 def _accepted_gene_facts() -> list[tuple[str, Json]]:
-    gaps = [{'block': 'BLOCK_VALIDITY', 'reason': 'no curation'}, {'block': 'BLOCK_PANELS', 'reason': 'on no panel'}]
+    gaps = [
+        {'block': 'BLOCK_VALIDITY', 'reason': 'no curation'},
+        {'block': 'BLOCK_PANELS', 'reason': 'on no panel'},
+        {'block': 'BLOCK_TRANSCRIPT_MAP', 'reason': 'the release holds no such transcript'},
+    ]
     return [
         ('a gene with no block of facts', _gene()),
         (
@@ -980,8 +1076,10 @@ def _accepted_gene_facts() -> list[tuple[str, Json]]:
                 validity_source=_GENE_DISEASE,
                 panels=[_PANEL],
                 panels_source=_PANELAPP,
+                transcript_map=_TRANSCRIPT_MAP,
             ),
         ),
+        ('a transcript map with a track that holds no variant', _mapped(tracks=[_map_track(items=[])])),
         (
             'a validity curation that states its source and one classification alone',
             _gene(validity=[_BARE_VALIDITY], validity_source=_GENE_DISEASE),
@@ -1048,6 +1146,7 @@ _BOUNDED_TEXT: list[tuple[str, int, Callable[[str], Json]]] = [
     ('a summary', 400, lambda text: _empty(summary=text)),
     ('a reason of a phenotype fit', 300, lambda text: _stating(phenotype_fit={'level': _WEAK, 'reason': text})),
     ('a reason of variant evidence', 300, lambda text: _claiming(variant_evidence={'level': _WEAK, 'reason': text})),
+    ('a reason of segregation', 300, lambda text: _claiming(segregation={'level': _WEAK, 'reason': text})),
     ('a rationale', 2000, lambda text: _stating(rationale=text)),
     ('a statement of what speaks against an entry', 1000, lambda text: _stating(against=text)),
     ('a quote', 2000, lambda text: _stating(citations=[{'doc_id': _DOC_ID, 'quote': text}])),
@@ -1720,8 +1819,10 @@ def _refused_judgement() -> list[tuple[str, Json, list[str]]]:
     return [
         ('a phenotype fit with a reason and no level', _stating(phenotype_fit=reason_alone), ['enum.not_in']),
         ('variant evidence with a reason and no level', _claiming(variant_evidence=reason_alone), ['enum.not_in']),
+        ('segregation with a reason and no level', _claiming(segregation=reason_alone), ['enum.not_in']),
         ('a phenotype fit that states nothing', _stating(phenotype_fit={}), ['enum.not_in']),
         ('variant evidence that states nothing', _claiming(variant_evidence={}), ['enum.not_in']),
+        ('segregation that states nothing', _claiming(segregation={}), ['enum.not_in']),
         (
             'a phenotype fit of a level outside the vocabulary',
             _stating(phenotype_fit={'level': 4}),
@@ -1732,6 +1833,7 @@ def _refused_judgement() -> list[tuple[str, Json, list[str]]]:
             _claiming(variant_evidence={'level': 4}),
             ['enum.defined_only'],
         ),
+        ('segregation of a level outside the vocabulary', _claiming(segregation={'level': 4}), ['enum.defined_only']),
         *((f'the HGNC id {gene!r}', _claiming(hgnc_id=gene), [_PATTERN]) for gene in _MALFORMED_GENES),
         *((f'the explained term {term!r}', _claiming(explained_term_ids=[term]), [_PATTERN]) for term in terms),
         *((f'the unexplained term {term!r}', _stating(unexplained_term_ids=[term]), [_PATTERN]) for term in terms),
@@ -1826,18 +1928,49 @@ def _refused_variant_facts() -> list[tuple[str, Json, list[str]]]:
             for what, stated in clinvar_statements.items()
         ),
         ('a ClinVar record with five stars', _facts(clinvar=_CLINVAR | {'review_stars': 5}), ['uint32.lte']),
+        (
+            'a constraint block that states no value',
+            _facts(constraint={'source': _TABLES}),
+            [_CONSTRAINT_STATES_A_VALUE],
+        ),
+        ('a constraint block with no source', _facts(constraint=_CONSTRAINT | {'source': None}), ['required']),
+        (
+            'a regional missense block that states no ratio',
+            _facts(constraint=_CONSTRAINT | {'regional_missense': {'high_coverage': True}}),
+            ['required'],
+        ),
+        (
+            'a constraint block whose regional missense ratio is below zero',
+            _facts(constraint=_CONSTRAINT | {'regional_missense': {'observed_expected': -0.25}}),
+            ['float.gte'],
+        ),
+        *(
+            (
+                f'a constraint block whose {words} is not finite',
+                _facts(constraint=_CONSTRAINT | stated),
+                ['float.finite'],
+            )
+            for words, stated in cast(
+                'dict[str, Json]',
+                {
+                    'regional missense ratio': {'regional_missense': {'observed_expected': 'Infinity'}},
+                    'MPC score': {'mpc': 'NaN'},
+                    'genomic z-score': {'genomic_z': '-Infinity'},
+                },
+            ).items()
+        ),
         ('six gap lines for a variant', _facts(gaps=six_lines), [_MAX_ITEMS]),
         ('a gap with no block', _facts(gaps=[{'reason': 'no source'}]), ['enum.not_in']),
         (
             'a gap for a block outside the vocabulary',
-            _facts(gaps=[{'block': 8, 'reason': 'no source'}]),
+            _facts(gaps=[{'block': 9, 'reason': 'no source'}]),
             ['enum.defined_only'],
         ),
     ]
 
 
 def _refused_gene_facts() -> list[tuple[str, Json, list[str]]]:
-    three_lines = [{'block': block, 'reason': 'no source'} for block in [*_GENE_BLOCKS, 'BLOCK_VALIDITY']]
+    four_lines = [{'block': block, 'reason': 'no source'} for block in [*_GENE_BLOCKS, 'BLOCK_VALIDITY']]
     return [
         (
             'a validity curation with no statement',
@@ -1854,7 +1987,19 @@ def _refused_gene_facts() -> list[tuple[str, Json, list[str]]]:
             _gene(panels=[_PANEL | {'confidence': 5}], panels_source=_PANELAPP),
             ['enum.defined_only'],
         ),
-        ('three gap lines for a gene', _gene(gaps=three_lines), [_MAX_ITEMS]),
+        ('a panel with the id 0', _gene(panels=[_PANEL | {'panel_id': 0}], panels_source=_PANELAPP), ['uint32.gt']),
+        ('four gap lines for a gene', _gene(gaps=four_lines), [_MAX_ITEMS]),
+        ('a transcript map with no track', _mapped(tracks=[]), ['repeated.min_items']),
+        (
+            'a transcript map with a variant whose genomic span ends before it starts',
+            _mapped(tracks=[_map_track(items=[_MAP_VARIANT | {'genomic': {'start': '2000300', 'end': '2000299'}}])]),
+            ['transcript_map.variant.genomic_ordered'],
+        ),
+        (
+            'a transcript map with a track that does not say how it was made',
+            _mapped(tracks=[_map_track(spec=None)]),
+            ['required'],
+        ),
     ]
 
 

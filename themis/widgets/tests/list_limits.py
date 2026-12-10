@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import string
 import types
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 
 from google.protobuf import descriptor, message
 
@@ -26,7 +26,7 @@ _NO_LIST: Mapping[str, SetApart] = types.MappingProxyType({})
 
 
 def at_list_limits[Payload: message.Message](
-    payload: Payload, *, set_apart: Mapping[str, SetApart] = _NO_LIST
+    payload: Payload, *, set_apart: Mapping[str, SetApart] = _NO_LIST, as_written: Collection[str] = ()
 ) -> Payload:
     """A copy of `payload` in which every list holding an element is as long as its `max_items` allows.
 
@@ -41,6 +41,9 @@ def at_list_limits[Payload: message.Message](
         payload: The payload to lengthen.
         set_apart: For a list that a rule in CEL holds to distinct elements, which no declaration states: the list
             field's full name, with what makes each copy differ as the rule asks.
+        as_written: The full name of each list field of messages that keeps the length `payload` gives it, with the
+            lists beneath its elements still filled. It is for a list that no copy of its first element lengthens
+            into a valid one, and for a list at whose limit a rule cannot be evaluated; the caller says which.
 
     Raises:
         NotImplementedError: If `payload` fills a map or a list of distinct enum members, which this does not
@@ -49,15 +52,15 @@ def at_list_limits[Payload: message.Message](
     """
     filled = type(payload)()
     filled.CopyFrom(payload)
-    _fill(filled, set_apart)
+    _fill(filled, set_apart, as_written)
     return filled
 
 
-def _fill(msg: message.Message, set_apart: Mapping[str, SetApart]) -> None:
+def _fill(msg: message.Message, set_apart: Mapping[str, SetApart], as_written: Collection[str]) -> None:
     for field, value in msg.ListFields():
         if not field.is_repeated:
             if field.message_type is not None:
-                _fill(value, set_apart)
+                _fill(value, set_apart, as_written)
             continue
         if field.message_type is not None and field.message_type.GetOptions().map_entry:
             raise NotImplementedError(f'{field.full_name} is a map')
@@ -74,7 +77,9 @@ def _fill(msg: message.Message, set_apart: Mapping[str, SetApart]) -> None:
                 value.append(latest)
             continue
         for element in value:
-            _fill(element, set_apart)
+            _fill(element, set_apart, as_written)
+        if field.full_name in as_written:
+            continue
         key = _key_of(field)
         taken = set() if key is None else {getattr(element, key.name) for element in value}
         latest = None if key is None else getattr(value[0], key.name)

@@ -45,12 +45,13 @@ class DescribeGeneRequest(_message.Message):
     def __init__(self, hgnc_id: _Optional[str] = ...) -> None: ...
 
 class DescribeGeneResponse(_message.Message):
-    __slots__ = ("entities", "gene_scoped", "coverage", "gene_symbol", "previous_symbols", "raw", "provenance")
+    __slots__ = ("entities", "gene_scoped", "coverage", "gene_symbol", "previous_symbols", "hgnc", "raw", "provenance")
     ENTITIES_FIELD_NUMBER: _ClassVar[int]
     GENE_SCOPED_FIELD_NUMBER: _ClassVar[int]
     COVERAGE_FIELD_NUMBER: _ClassVar[int]
     GENE_SYMBOL_FIELD_NUMBER: _ClassVar[int]
     PREVIOUS_SYMBOLS_FIELD_NUMBER: _ClassVar[int]
+    HGNC_FIELD_NUMBER: _ClassVar[int]
     RAW_FIELD_NUMBER: _ClassVar[int]
     PROVENANCE_FIELD_NUMBER: _ClassVar[int]
     entities: _containers.RepeatedCompositeFieldContainer[CuratedEntity]
@@ -58,9 +59,24 @@ class DescribeGeneResponse(_message.Message):
     coverage: GeneCoverage
     gene_symbol: str
     previous_symbols: _containers.RepeatedScalarFieldContainer[str]
+    hgnc: HgncGene
     raw: _struct_pb2.Struct
     provenance: _containers.RepeatedCompositeFieldContainer[_evidence_pb2.Provenance]
-    def __init__(self, entities: _Optional[_Iterable[_Union[CuratedEntity, _Mapping]]] = ..., gene_scoped: _Optional[_Union[GeneScopedSignals, _Mapping]] = ..., coverage: _Optional[_Union[GeneCoverage, str]] = ..., gene_symbol: _Optional[str] = ..., previous_symbols: _Optional[_Iterable[str]] = ..., raw: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., provenance: _Optional[_Iterable[_Union[_evidence_pb2.Provenance, _Mapping]]] = ...) -> None: ...
+    def __init__(self, entities: _Optional[_Iterable[_Union[CuratedEntity, _Mapping]]] = ..., gene_scoped: _Optional[_Union[GeneScopedSignals, _Mapping]] = ..., coverage: _Optional[_Union[GeneCoverage, str]] = ..., gene_symbol: _Optional[str] = ..., previous_symbols: _Optional[_Iterable[str]] = ..., hgnc: _Optional[_Union[HgncGene, _Mapping]] = ..., raw: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., provenance: _Optional[_Iterable[_Union[_evidence_pb2.Provenance, _Mapping]]] = ...) -> None: ...
+
+class HgncGene(_message.Message):
+    __slots__ = ("name", "alias_symbols", "ensembl_gene_id", "uniprot_ids", "previous_symbols")
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    ALIAS_SYMBOLS_FIELD_NUMBER: _ClassVar[int]
+    ENSEMBL_GENE_ID_FIELD_NUMBER: _ClassVar[int]
+    UNIPROT_IDS_FIELD_NUMBER: _ClassVar[int]
+    PREVIOUS_SYMBOLS_FIELD_NUMBER: _ClassVar[int]
+    name: str
+    alias_symbols: _containers.RepeatedScalarFieldContainer[str]
+    ensembl_gene_id: str
+    uniprot_ids: _containers.RepeatedScalarFieldContainer[str]
+    previous_symbols: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, name: _Optional[str] = ..., alias_symbols: _Optional[_Iterable[str]] = ..., ensembl_gene_id: _Optional[str] = ..., uniprot_ids: _Optional[_Iterable[str]] = ..., previous_symbols: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class CuratedEntity(_message.Message):
     __slots__ = ("source", "disease_label", "mondo_id", "inheritance_term", "mechanism_statements", "assertions")

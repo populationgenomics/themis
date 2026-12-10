@@ -2,8 +2,9 @@
 // mechanism x exon-relevance matrix built over it. Design: docs/design/evidence-interfaces.md.
 //
 // Modelled from:
-//   VariantValidator (transcript record): `GetStructureResponse.raw`; `Exon` and `TranscriptPosition`
-//     re-express its alignment in genomic / n. / c. coordinates.
+//   VariantValidator (transcript record) and an hgvs-weaver-data store's transcript bundle (the pinned
+//     RefSeq release, docs/design/reference-data.md): `GetStructureResponse.raw`; `Exon` and
+//     `TranscriptPosition` re-express either's alignment in genomic / n. / c. coordinates.
 //   gnomAD (gene constraint, published pext regions, MANE pair): `ExonPext`, `PextTissueValue`,
 //     `ManeSelectPair`, `loeuf`.
 //   GTEx (isoform expression by tissue): `TranscriptExpression`.
@@ -35,7 +36,7 @@ import type { JsonObject, Message } from "@bufbuild/protobuf";
  * Describes the file themis/rpc/transcript.proto.
  */
 export const file_themis_rpc_transcript: GenFile = /*@__PURE__*/
-  fileDesc("Cht0aGVtaXMvcnBjL3RyYW5zY3JpcHQucHJvdG8SFXRoZW1pcy5ycGMudHJhbnNjcmlwdCLoAQoaQXNzZXNzRXhvblJlbGV2YW5jZVJlcXVlc3QSDAoEZ2VuZRgBIAEoCRISCgp0cmFuc2NyaXB0GAIgASgJEgwKBGV4b24YAyABKAUSGwoOaW5fbWFuZV9zZWxlY3QYBCABKAhIAIgBARIiChVpbl9tYW5lX3BsdXNfY2xpbmljYWwYBSABKAhIAYgBARIPCgd0aXNzdWVzGAYgAygJEhsKE2luY2x1ZGVfZ3RleF9kZXRhaWwYByABKAhCEQoPX2luX21hbmVfc2VsZWN0QhgKFl9pbl9tYW5lX3BsdXNfY2xpbmljYWwiZwoUVHJhbnNjcmlwdEV4cHJlc3Npb24SEgoKdHJhbnNjcmlwdBgBIAEoCRIOCgZ0aXNzdWUYAiABKAkSEgoKbWVkaWFuX3RwbRgDIAEoARIXCg90cmFuc2NyaXB0X2Jhc2UYBCABKAkinwMKGFRyYW5zY3JpcHRFeG9uTWVtYmVyc2hpcBISCgp0cmFuc2NyaXB0GAEgASgJEhYKDmFjY2Vzc2lvbl9iYXNlGAIgASgJEj0KCW5hbWVzcGFjZRgDIAEoDjIqLnRoZW1pcy5ycGMudHJhbnNjcmlwdC5UcmFuc2NyaXB0TmFtZXNwYWNlEhMKC21hbmVfc2VsZWN0GAQgASgIEhoKEm1hbmVfcGx1c19jbGluaWNhbBgFIAEoCBIOCgZjb2RpbmcYBiABKAgSOQoKbWVtYmVyc2hpcBgHIAEoDjIlLnRoZW1pcy5ycGMudHJhbnNjcmlwdC5FeG9uTWVtYmVyc2hpcBI/CgpleHByZXNzaW9uGAggAygLMisudGhlbWlzLnJwYy50cmFuc2NyaXB0LlRyYW5zY3JpcHRFeHByZXNzaW9uEhsKE2Fzc2Vzc2VkX3RyYW5zY3JpcHQYCSABKAgSPgoRb3ZlcmxhcHBpbmdfZXhvbnMYCiADKAsyIy50aGVtaXMuZXZpZGVuY2UubW9kZWxzLkdlbm9taWNTcGFuIqMBCh5UcmFuc2NyaXB0SW52ZW50b3J5RGVub21pbmF0b3ISPQoJbmFtZXNwYWNlGAEgASgOMioudGhlbWlzLnJwYy50cmFuc2NyaXB0LlRyYW5zY3JpcHROYW1lc3BhY2USHgoWdHJhbnNjcmlwdHNfY29uc2lkZXJlZBgCIAEoBRIiChp0cmFuc2NyaXB0c19ub3RfY2xhc3NpZmllZBgDIAMoCSIxCg5NYW5lU2VsZWN0UGFpchIOCgZyZWZzZXEYASABKAkSDwoHZW5zZW1ibBgCIAEoCSIwCg9QZXh0VGlzc3VlVmFsdWUSDgoGdGlzc3VlGAEgASgJEg0KBXZhbHVlGAIgASgBIpgBCghFeG9uUGV4dBIMCgRleG9uGAEgASgFEhEKBG1lYW4YAiABKAFIAIgBARI3Cgd0aXNzdWVzGAMgAygLMiYudGhlbWlzLnJwYy50cmFuc2NyaXB0LlBleHRUaXNzdWVWYWx1ZRIVCg1jb3ZlcmVkX2Jhc2VzGAQgASgFEhIKCmV4b25fYmFzZXMYBSABKAVCBwoFX21lYW4i2gUKG0Fzc2Vzc0V4b25SZWxldmFuY2VSZXNwb25zZRIWCg5pbl9tYW5lX3NlbGVjdBgBIAEoCBIdChVpbl9tYW5lX3BsdXNfY2xpbmljYWwYAiABKAgSLQoEcGV4dBgDIAMoCzIfLnRoZW1pcy5ycGMudHJhbnNjcmlwdC5FeG9uUGV4dBISCgVsb2V1ZhgEIAEoAUgAiAEBEhsKE2NsaW52YXJfcGxwX2RlbnNpdHkYBSABKAUSRAoPZ3RleF9leHByZXNzaW9uGAYgAygLMisudGhlbWlzLnJwYy50cmFuc2NyaXB0LlRyYW5zY3JpcHRFeHByZXNzaW9uEhwKFHRpc3N1ZXNfd2l0aG91dF9wZXh0GAcgAygJEiIKGnRpc3N1ZXNfd2l0aG91dF9leHByZXNzaW9uGAggAygJEk0KFHRyYW5zY3JpcHRfaW52ZW50b3J5GAkgAygLMi8udGhlbWlzLnJwYy50cmFuc2NyaXB0LlRyYW5zY3JpcHRFeG9uTWVtYmVyc2hpcBJVChZpbnZlbnRvcnlfZGVub21pbmF0b3JzGAogAygLMjUudGhlbWlzLnJwYy50cmFuc2NyaXB0LlRyYW5zY3JpcHRJbnZlbnRvcnlEZW5vbWluYXRvchIlCh10cmFuc2NyaXB0c193aXRob3V0X3N0cnVjdHVyZRgLIAMoCRImCh50cmFuc2NyaXB0c193aXRob3V0X2V4cHJlc3Npb24YDCADKAkSPwoQcGV4dF9tYW5lX3NlbGVjdBgNIAEoCzIlLnRoZW1pcy5ycGMudHJhbnNjcmlwdC5NYW5lU2VsZWN0UGFpchIkCgNyYXcYDyABKAsyFy5nb29nbGUucHJvdG9idWYuU3RydWN0EjYKCnByb3ZlbmFuY2UYECADKAsyIi50aGVtaXMuZXZpZGVuY2UubW9kZWxzLlByb3ZlbmFuY2VCCAoGX2xvZXVmIoUBChNHZXRTdHJ1Y3R1cmVSZXF1ZXN0EhIKCnRyYW5zY3JpcHQYASABKAkSFAoMZ2Vub21lX2J1aWxkGAIgASgJEhYKDGNkc19wb3NpdGlvbhgDIAEoBUgAEhoKEGdlbm9taWNfcG9zaXRpb24YBCABKANIAEIQCg5xdWVyeV9wb3NpdGlvbiKDAgoERXhvbhIOCgZudW1iZXIYASABKAUSFQoNZ2Vub21pY19zdGFydBgCIAEoAxITCgtnZW5vbWljX2VuZBgDIAEoAxIYChB0cmFuc2NyaXB0X3N0YXJ0GAQgASgFEhYKDnRyYW5zY3JpcHRfZW5kGAUgASgFEhYKCWNkc19zdGFydBgGIAEoBUgAiAEBEhQKB2Nkc19lbmQYByABKAVIAYgBARIOCgZsZW5ndGgYCCABKAUSFQoNY29kaW5nX2xlbmd0aBgJIAEoBRIeChZmcmFtZV9zaGlmdF9pZl9za2lwcGVkGAogASgFQgwKCl9jZHNfc3RhcnRCCgoIX2Nkc19lbmQiygEKElRyYW5zY3JpcHRQb3NpdGlvbhIMCgRleG9uGAEgASgFEhoKEm50X2Zyb21fZXhvbl9zdGFydBgCIAEoBRIWCg5udF90b19leG9uX2VuZBgDIAEoBRIOCgZpbnRyb24YBCABKAUSHAoUbnRfZnJvbV9pbnRyb25fc3RhcnQYBSABKAUSGAoQbnRfdG9faW50cm9uX2VuZBgGIAEoBRIZCgxjZHNfcG9zaXRpb24YByABKAVIAIgBAUIPCg1fY2RzX3Bvc2l0aW9uIuADChRHZXRTdHJ1Y3R1cmVSZXNwb25zZRISCgp0cmFuc2NyaXB0GAEgASgJEgwKBGdlbmUYAiABKAkSFAoMZ2Vub21lX2J1aWxkGAMgASgJEhwKFGNocm9tb3NvbWVfYWNjZXNzaW9uGAQgASgJEg4KBnN0cmFuZBgFIAEoBRITCgttYW5lX3NlbGVjdBgGIAEoCBIaChJtYW5lX3BsdXNfY2xpbmljYWwYByABKAgSGQoRdHJhbnNjcmlwdF9sZW5ndGgYCCABKAUSHAoUY2RzX3RyYW5zY3JpcHRfc3RhcnQYCSABKAUSGgoSY2RzX3RyYW5zY3JpcHRfZW5kGAogASgFEhUKDWNvZGluZ19sZW5ndGgYCyABKAUSKgoFZXhvbnMYDCADKAsyGy50aGVtaXMucnBjLnRyYW5zY3JpcHQuRXhvbhI7Cghwb3NpdGlvbhgNIAEoCzIpLnRoZW1pcy5ycGMudHJhbnNjcmlwdC5UcmFuc2NyaXB0UG9zaXRpb24SJAoDcmF3GA8gASgLMhcuZ29vZ2xlLnByb3RvYnVmLlN0cnVjdBI2Cgpwcm92ZW5hbmNlGBAgAygLMiIudGhlbWlzLmV2aWRlbmNlLm1vZGVscy5Qcm92ZW5hbmNlKtIBCg5FeG9uTWVtYmVyc2hpcBIfChtFWE9OX01FTUJFUlNISVBfVU5TUEVDSUZJRUQQABIkCiBFWE9OX01FTUJFUlNISVBfQ0FSUklFU19USEVfRVhPThABEjAKLEVYT05fTUVNQkVSU0hJUF9DQVJSSUVTX0FfRElGRkVSRU5UX0lOVEVSVkFMEAISIwofRVhPTl9NRU1CRVJTSElQX1NQQU5TX0JVVF9TS0lQUxADEiIKHkVYT05fTUVNQkVSU0hJUF9ET0VTX05PVF9SRUFDSBAEKn4KE1RyYW5zY3JpcHROYW1lc3BhY2USJAogVFJBTlNDUklQVF9OQU1FU1BBQ0VfVU5TUEVDSUZJRUQQABIfChtUUkFOU0NSSVBUX05BTUVTUEFDRV9SRUZTRVEQARIgChxUUkFOU0NSSVBUX05BTUVTUEFDRV9FTlNFTUJMEAIyggIKClRyYW5zY3JpcHQSbgoMR2V0U3RydWN0dXJlEioudGhlbWlzLnJwYy50cmFuc2NyaXB0LkdldFN0cnVjdHVyZVJlcXVlc3QaKy50aGVtaXMucnBjLnRyYW5zY3JpcHQuR2V0U3RydWN0dXJlUmVzcG9uc2UiBaK1GAEDEoMBChNBc3Nlc3NFeG9uUmVsZXZhbmNlEjEudGhlbWlzLnJwYy50cmFuc2NyaXB0LkFzc2Vzc0V4b25SZWxldmFuY2VSZXF1ZXN0GjIudGhlbWlzLnJwYy50cmFuc2NyaXB0LkFzc2Vzc0V4b25SZWxldmFuY2VSZXNwb25zZSIForUYAQNiBnByb3RvMw", [file_google_protobuf_struct, file_themis_evidence_models_evidence, file_themis_rpc_sandbox_options]);
+  fileDesc("Cht0aGVtaXMvcnBjL3RyYW5zY3JpcHQucHJvdG8SFXRoZW1pcy5ycGMudHJhbnNjcmlwdCLoAQoaQXNzZXNzRXhvblJlbGV2YW5jZVJlcXVlc3QSDAoEZ2VuZRgBIAEoCRISCgp0cmFuc2NyaXB0GAIgASgJEgwKBGV4b24YAyABKAUSGwoOaW5fbWFuZV9zZWxlY3QYBCABKAhIAIgBARIiChVpbl9tYW5lX3BsdXNfY2xpbmljYWwYBSABKAhIAYgBARIPCgd0aXNzdWVzGAYgAygJEhsKE2luY2x1ZGVfZ3RleF9kZXRhaWwYByABKAhCEQoPX2luX21hbmVfc2VsZWN0QhgKFl9pbl9tYW5lX3BsdXNfY2xpbmljYWwiZwoUVHJhbnNjcmlwdEV4cHJlc3Npb24SEgoKdHJhbnNjcmlwdBgBIAEoCRIOCgZ0aXNzdWUYAiABKAkSEgoKbWVkaWFuX3RwbRgDIAEoARIXCg90cmFuc2NyaXB0X2Jhc2UYBCABKAkinwMKGFRyYW5zY3JpcHRFeG9uTWVtYmVyc2hpcBISCgp0cmFuc2NyaXB0GAEgASgJEhYKDmFjY2Vzc2lvbl9iYXNlGAIgASgJEj0KCW5hbWVzcGFjZRgDIAEoDjIqLnRoZW1pcy5ycGMudHJhbnNjcmlwdC5UcmFuc2NyaXB0TmFtZXNwYWNlEhMKC21hbmVfc2VsZWN0GAQgASgIEhoKEm1hbmVfcGx1c19jbGluaWNhbBgFIAEoCBIOCgZjb2RpbmcYBiABKAgSOQoKbWVtYmVyc2hpcBgHIAEoDjIlLnRoZW1pcy5ycGMudHJhbnNjcmlwdC5FeG9uTWVtYmVyc2hpcBI/CgpleHByZXNzaW9uGAggAygLMisudGhlbWlzLnJwYy50cmFuc2NyaXB0LlRyYW5zY3JpcHRFeHByZXNzaW9uEhsKE2Fzc2Vzc2VkX3RyYW5zY3JpcHQYCSABKAgSPgoRb3ZlcmxhcHBpbmdfZXhvbnMYCiADKAsyIy50aGVtaXMuZXZpZGVuY2UubW9kZWxzLkdlbm9taWNTcGFuIqMBCh5UcmFuc2NyaXB0SW52ZW50b3J5RGVub21pbmF0b3ISPQoJbmFtZXNwYWNlGAEgASgOMioudGhlbWlzLnJwYy50cmFuc2NyaXB0LlRyYW5zY3JpcHROYW1lc3BhY2USHgoWdHJhbnNjcmlwdHNfY29uc2lkZXJlZBgCIAEoBRIiChp0cmFuc2NyaXB0c19ub3RfY2xhc3NpZmllZBgDIAMoCSIxCg5NYW5lU2VsZWN0UGFpchIOCgZyZWZzZXEYASABKAkSDwoHZW5zZW1ibBgCIAEoCSIwCg9QZXh0VGlzc3VlVmFsdWUSDgoGdGlzc3VlGAEgASgJEg0KBXZhbHVlGAIgASgBIpgBCghFeG9uUGV4dBIMCgRleG9uGAEgASgFEhEKBG1lYW4YAiABKAFIAIgBARI3Cgd0aXNzdWVzGAMgAygLMiYudGhlbWlzLnJwYy50cmFuc2NyaXB0LlBleHRUaXNzdWVWYWx1ZRIVCg1jb3ZlcmVkX2Jhc2VzGAQgASgFEhIKCmV4b25fYmFzZXMYBSABKAVCBwoFX21lYW4i2gUKG0Fzc2Vzc0V4b25SZWxldmFuY2VSZXNwb25zZRIWCg5pbl9tYW5lX3NlbGVjdBgBIAEoCBIdChVpbl9tYW5lX3BsdXNfY2xpbmljYWwYAiABKAgSLQoEcGV4dBgDIAMoCzIfLnRoZW1pcy5ycGMudHJhbnNjcmlwdC5FeG9uUGV4dBISCgVsb2V1ZhgEIAEoAUgAiAEBEhsKE2NsaW52YXJfcGxwX2RlbnNpdHkYBSABKAUSRAoPZ3RleF9leHByZXNzaW9uGAYgAygLMisudGhlbWlzLnJwYy50cmFuc2NyaXB0LlRyYW5zY3JpcHRFeHByZXNzaW9uEhwKFHRpc3N1ZXNfd2l0aG91dF9wZXh0GAcgAygJEiIKGnRpc3N1ZXNfd2l0aG91dF9leHByZXNzaW9uGAggAygJEk0KFHRyYW5zY3JpcHRfaW52ZW50b3J5GAkgAygLMi8udGhlbWlzLnJwYy50cmFuc2NyaXB0LlRyYW5zY3JpcHRFeG9uTWVtYmVyc2hpcBJVChZpbnZlbnRvcnlfZGVub21pbmF0b3JzGAogAygLMjUudGhlbWlzLnJwYy50cmFuc2NyaXB0LlRyYW5zY3JpcHRJbnZlbnRvcnlEZW5vbWluYXRvchIlCh10cmFuc2NyaXB0c193aXRob3V0X3N0cnVjdHVyZRgLIAMoCRImCh50cmFuc2NyaXB0c193aXRob3V0X2V4cHJlc3Npb24YDCADKAkSPwoQcGV4dF9tYW5lX3NlbGVjdBgNIAEoCzIlLnRoZW1pcy5ycGMudHJhbnNjcmlwdC5NYW5lU2VsZWN0UGFpchIkCgNyYXcYDyABKAsyFy5nb29nbGUucHJvdG9idWYuU3RydWN0EjYKCnByb3ZlbmFuY2UYECADKAsyIi50aGVtaXMuZXZpZGVuY2UubW9kZWxzLlByb3ZlbmFuY2VCCAoGX2xvZXVmIoUBChNHZXRTdHJ1Y3R1cmVSZXF1ZXN0EhIKCnRyYW5zY3JpcHQYASABKAkSFAoMZ2Vub21lX2J1aWxkGAIgASgJEhYKDGNkc19wb3NpdGlvbhgDIAEoBUgAEhoKEGdlbm9taWNfcG9zaXRpb24YBCABKANIAEIQCg5xdWVyeV9wb3NpdGlvbiK4AgoERXhvbhIOCgZudW1iZXIYASABKAUSFQoNZ2Vub21pY19zdGFydBgCIAEoAxITCgtnZW5vbWljX2VuZBgDIAEoAxIYChB0cmFuc2NyaXB0X3N0YXJ0GAQgASgFEhYKDnRyYW5zY3JpcHRfZW5kGAUgASgFEhYKCWNkc19zdGFydBgGIAEoBUgAiAEBEhQKB2Nkc19lbmQYByABKAVIAYgBARIOCgZsZW5ndGgYCCABKAUSFQoNY29kaW5nX2xlbmd0aBgJIAEoBRIeChZmcmFtZV9zaGlmdF9pZl9za2lwcGVkGAogASgFEjMKBmJsb2NrcxgLIAMoCzIjLnRoZW1pcy5ycGMudHJhbnNjcmlwdC5BbGlnbmVkQmxvY2tCDAoKX2Nkc19zdGFydEIKCghfY2RzX2VuZCJPCgxBbGlnbmVkQmxvY2sSGAoQdHJhbnNjcmlwdF9zdGFydBgBIAEoBRIVCg1nZW5vbWljX3N0YXJ0GAIgASgDEg4KBmxlbmd0aBgDIAEoBSLKAQoSVHJhbnNjcmlwdFBvc2l0aW9uEgwKBGV4b24YASABKAUSGgoSbnRfZnJvbV9leG9uX3N0YXJ0GAIgASgFEhYKDm50X3RvX2V4b25fZW5kGAMgASgFEg4KBmludHJvbhgEIAEoBRIcChRudF9mcm9tX2ludHJvbl9zdGFydBgFIAEoBRIYChBudF90b19pbnRyb25fZW5kGAYgASgFEhkKDGNkc19wb3NpdGlvbhgHIAEoBUgAiAEBQg8KDV9jZHNfcG9zaXRpb24i8QMKFEdldFN0cnVjdHVyZVJlc3BvbnNlEhIKCnRyYW5zY3JpcHQYASABKAkSDAoEZ2VuZRgCIAEoCRIUCgxnZW5vbWVfYnVpbGQYAyABKAkSHAoUY2hyb21vc29tZV9hY2Nlc3Npb24YBCABKAkSDgoGc3RyYW5kGAUgASgFEhMKC21hbmVfc2VsZWN0GAYgASgIEhoKEm1hbmVfcGx1c19jbGluaWNhbBgHIAEoCBIZChF0cmFuc2NyaXB0X2xlbmd0aBgIIAEoBRIcChRjZHNfdHJhbnNjcmlwdF9zdGFydBgJIAEoBRIaChJjZHNfdHJhbnNjcmlwdF9lbmQYCiABKAUSFQoNY29kaW5nX2xlbmd0aBgLIAEoBRIqCgVleG9ucxgMIAMoCzIbLnRoZW1pcy5ycGMudHJhbnNjcmlwdC5FeG9uEjsKCHBvc2l0aW9uGA0gASgLMikudGhlbWlzLnJwYy50cmFuc2NyaXB0LlRyYW5zY3JpcHRQb3NpdGlvbhIPCgdwcm90ZWluGBEgASgJEiQKA3JhdxgPIAEoCzIXLmdvb2dsZS5wcm90b2J1Zi5TdHJ1Y3QSNgoKcHJvdmVuYW5jZRgQIAMoCzIiLnRoZW1pcy5ldmlkZW5jZS5tb2RlbHMuUHJvdmVuYW5jZSrSAQoORXhvbk1lbWJlcnNoaXASHwobRVhPTl9NRU1CRVJTSElQX1VOU1BFQ0lGSUVEEAASJAogRVhPTl9NRU1CRVJTSElQX0NBUlJJRVNfVEhFX0VYT04QARIwCixFWE9OX01FTUJFUlNISVBfQ0FSUklFU19BX0RJRkZFUkVOVF9JTlRFUlZBTBACEiMKH0VYT05fTUVNQkVSU0hJUF9TUEFOU19CVVRfU0tJUFMQAxIiCh5FWE9OX01FTUJFUlNISVBfRE9FU19OT1RfUkVBQ0gQBCp+ChNUcmFuc2NyaXB0TmFtZXNwYWNlEiQKIFRSQU5TQ1JJUFRfTkFNRVNQQUNFX1VOU1BFQ0lGSUVEEAASHwobVFJBTlNDUklQVF9OQU1FU1BBQ0VfUkVGU0VREAESIAocVFJBTlNDUklQVF9OQU1FU1BBQ0VfRU5TRU1CTBACMoICCgpUcmFuc2NyaXB0Em4KDEdldFN0cnVjdHVyZRIqLnRoZW1pcy5ycGMudHJhbnNjcmlwdC5HZXRTdHJ1Y3R1cmVSZXF1ZXN0GisudGhlbWlzLnJwYy50cmFuc2NyaXB0LkdldFN0cnVjdHVyZVJlc3BvbnNlIgWitRgBAxKDAQoTQXNzZXNzRXhvblJlbGV2YW5jZRIxLnRoZW1pcy5ycGMudHJhbnNjcmlwdC5Bc3Nlc3NFeG9uUmVsZXZhbmNlUmVxdWVzdBoyLnRoZW1pcy5ycGMudHJhbnNjcmlwdC5Bc3Nlc3NFeG9uUmVsZXZhbmNlUmVzcG9uc2UiBaK1GAEDYgZwcm90bzM", [file_google_protobuf_struct, file_themis_evidence_models_evidence, file_themis_rpc_sandbox_options]);
 
 /**
  * ---- AssessExonRelevance: the exon axis of the mechanism x exon-relevance matrix ----------------
@@ -703,7 +704,9 @@ export type GetStructureRequest = Message<"themis.rpc.transcript.GetStructureReq
     case: "cdsPosition";
   } | {
     /**
-     * 1-based coordinate on `genome_build`; may be intronic, and the response says which intron.
+     * 1-based coordinate on `genome_build`; may be intronic, and the response says which intron. A
+     * base inside an exon that the transcript lacks, a gap in the exon's alignment, has no position
+     * to report: FAILED_PRECONDITION.
      *
      * @generated from field: int64 genomic_position = 4;
      */
@@ -792,6 +795,16 @@ export type Exon = Message<"themis.rpc.transcript.Exon"> & {
    * @generated from field: int32 frame_shift_if_skipped = 10;
    */
   frameShiftIfSkipped: number;
+
+  /**
+   * The exon's alignment as its ungapped runs, in transcript order: one run for an exon aligned
+   * without indels, more where the transcript holds bases the genome lacks or the genome bases the
+   * transcript lacks. Filled by GetStructureFromRelease from the release's alignment; GetStructure
+   * leaves it empty, since VariantValidator's cigar is passed on in `raw` unread.
+   *
+   * @generated from field: repeated themis.rpc.transcript.AlignedBlock blocks = 11;
+   */
+  blocks: AlignedBlock[];
 };
 
 /**
@@ -800,6 +813,43 @@ export type Exon = Message<"themis.rpc.transcript.Exon"> & {
  */
 export const ExonSchema: GenMessage<Exon> = /*@__PURE__*/
   messageDesc(file_themis_rpc_transcript, 9);
+
+/**
+ * An ungapped run of an exon's alignment: `length` transcript bases from n. `transcript_start`, each
+ * on one genomic base of the run. The run's genomic span starts at `genomic_start`, its lowest
+ * coordinate on both strands; on the minus strand n. ascends as the genomic coordinate descends.
+ *
+ * @generated from message themis.rpc.transcript.AlignedBlock
+ */
+export type AlignedBlock = Message<"themis.rpc.transcript.AlignedBlock"> & {
+  /**
+   * The run's first base on the transcript, as an n. coordinate.
+   *
+   * @generated from field: int32 transcript_start = 1;
+   */
+  transcriptStart: number;
+
+  /**
+   * The run's lowest genomic coordinate, on both strands.
+   *
+   * @generated from field: int64 genomic_start = 2;
+   */
+  genomicStart: bigint;
+
+  /**
+   * The run's length, the same on the transcript and the genome.
+   *
+   * @generated from field: int32 length = 3;
+   */
+  length: number;
+};
+
+/**
+ * Describes the message themis.rpc.transcript.AlignedBlock.
+ * Use `create(AlignedBlockSchema)` to create a new message.
+ */
+export const AlignedBlockSchema: GenMessage<AlignedBlock> = /*@__PURE__*/
+  messageDesc(file_themis_rpc_transcript, 10);
 
 /**
  * Where a queried position sits in the table. Exactly one of `exon` / `intron` is non-zero.
@@ -862,7 +912,7 @@ export type TranscriptPosition = Message<"themis.rpc.transcript.TranscriptPositi
  * Use `create(TranscriptPositionSchema)` to create a new message.
  */
 export const TranscriptPositionSchema: GenMessage<TranscriptPosition> = /*@__PURE__*/
-  messageDesc(file_themis_rpc_transcript, 10);
+  messageDesc(file_themis_rpc_transcript, 11);
 
 /**
  * The transcript's exon table in genomic / n. / c. coordinates, plus a located position if asked.
@@ -954,7 +1004,16 @@ export type GetStructureResponse = Message<"themis.rpc.transcript.GetStructureRe
   position?: TranscriptPosition | undefined;
 
   /**
-   * the VariantValidator transcript record (alignment cigars included)
+   * The versioned RefSeq `NP_` accession the transcript encodes, which residue positions on it are
+   * counted on.
+   *
+   * @generated from field: string protein = 17;
+   */
+  protein: string;
+
+  /**
+   * The record the table was read from, alignment cigars included: VariantValidator's for
+   * GetStructure, the release's transcript bundle for GetStructureFromRelease.
    *
    * @generated from field: google.protobuf.Struct raw = 15;
    */
@@ -971,7 +1030,7 @@ export type GetStructureResponse = Message<"themis.rpc.transcript.GetStructureRe
  * Use `create(GetStructureResponseSchema)` to create a new message.
  */
 export const GetStructureResponseSchema: GenMessage<GetStructureResponse> = /*@__PURE__*/
-  messageDesc(file_themis_rpc_transcript, 11);
+  messageDesc(file_themis_rpc_transcript, 12);
 
 /**
  * How one transcript relates to the assessed exon's genomic interval. Four disjoint outcomes over

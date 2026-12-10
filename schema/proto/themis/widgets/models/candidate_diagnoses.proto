@@ -22,6 +22,7 @@ syntax = "proto3";
 package themis.widgets.models;
 
 import "buf/validate/validate.proto";
+import "themis/widgets/models/transcript_map.proto";
 import "themis/widgets/models/widget.proto";
 
 message CandidateDiagnoses {
@@ -79,7 +80,8 @@ message CandidateDiagnoses {
   }
 
   message Source {
-    // The rpc or the table that answered, such as `GeneDisease.DescribeGene` or `variants`.
+    // The rpc or the tables that answered, such as `GeneDisease.DescribeGene`, `variants` or
+    // `variants, transcripts`.
     string name = 1 [(buf.validate.field).string = {
       min_len: 1
       max_len: 200
@@ -100,6 +102,7 @@ message CandidateDiagnoses {
       BLOCK_CLINVAR = 5;
       BLOCK_VALIDITY = 6;
       BLOCK_PANELS = 7;
+      BLOCK_TRANSCRIPT_MAP = 8;
     }
 
     Block block = 1 [(buf.validate.field).enum = {
@@ -291,6 +294,40 @@ message CandidateDiagnoses {
     Source source = 6 [(buf.validate.field).required = true];
   }
 
+  // gnomAD's constraint at the variant, as the family's tables state it. An unset value is one the
+  // tables do not state; the ratio and the MPC are also unset where no row of `transcripts` scores
+  // the variant's transcript.
+  message Constraint {
+    option (buf.validate.message).cel = {
+      id: "constraint.states_a_value"
+      message: "a constraint block states at least one of its values"
+      expression: "has(this.regional_missense) || has(this.mpc) || has(this.genomic_z)"
+    };
+
+    message RegionalMissense {
+      // Observed over expected missense variation in the variant's region (`mcr_oe`): lower is more
+      // constrained.
+      optional float observed_expected = 1 [
+        (buf.validate.field).required = true,
+        (buf.validate.field).float = {
+          finite: true
+          gte: 0
+        }
+      ];
+      // Whether the region had high coverage in gnomAD (`mcr_high_coverage`).
+      optional bool high_coverage = 2;
+    }
+
+    // Read from the row of `transcripts` that `PREDICTOR_ALPHAMISSENSE` is read from.
+    RegionalMissense regional_missense = 1;
+    // The MPC score of the missense change (`mpc`), from the same row: higher is more constrained.
+    optional float mpc = 2 [(buf.validate.field).float.finite = true];
+    // The genomic constraint z-score of the variant's 1 kb window (`genomic_constraint_z` of
+    // `variants`): higher is more constrained.
+    optional float genomic_z = 3 [(buf.validate.field).float.finite = true];
+    Source source = 4 [(buf.validate.field).required = true];
+  }
+
   // Facts about the variant that holds them, as the variant's `chrom`, `pos`, `ref`, `alt` and
   // `end` state it. The annotation and the policy's predictor are on one transcript of the
   // diagnosis's gene: the transcript that the variant names, or the gene's MANE Select transcript.
@@ -309,6 +346,8 @@ message CandidateDiagnoses {
     // What a block lacks, or why it is absent. `themis.agent.candidate_diagnoses` writes at most one
     // line for each of the blocks CALLS, ANNOTATION, POPULATION, SCORES and CLINVAR.
     repeated Gap gaps = 7 [(buf.validate.field).repeated.max_items = 5];
+    // Unset where it would state no value.
+    Constraint constraint = 8;
   }
 
   // One curation of the gene's link to a disease, as `GeneDisease.DescribeGene` states it: what one
@@ -383,6 +422,34 @@ message CandidateDiagnoses {
     }];
     // The mode of inheritance as PanelApp words it.
     string inheritance = 3;
+    // PanelApp Australia's id of the panel, as the PanelApp Australia snapshot states it, which
+    // names the panel's page for the gene.
+    optional uint32 panel_id = 4 [(buf.validate.field).uint32.gt = 0];
+  }
+
+  // A gene as the HGNC complete set records it beside its symbol, which names the gene's pages in
+  // other databases.
+  message HgncGene {
+    // The name HGNC approves for the gene, such as `BRCA1 DNA repair associated`.
+    string name = 1 [(buf.validate.field).string.min_len = 1];
+    // Every symbol HGNC approved for the gene before its symbol, in the set's order, those that HGNC
+    // has since given to another gene too.
+    repeated string previous_symbols = 2;
+    // HGNC's alias symbols for the gene, in the set's order: symbols in use for the gene that HGNC
+    // never approved for it. An alias can name other genes too.
+    repeated string alias_symbols = 3;
+    // The gene's Ensembl id, without a version. Empty where the set records none.
+    string ensembl_gene_id = 4 [(buf.validate.field).string.pattern = "^(ENSG[0-9]{11})?$"];
+    // The UniProtKB accessions of the gene's products, in the set's order.
+    repeated string uniprot_ids = 5 [(buf.validate.field).repeated = {
+      unique: true
+      items: {
+        string: {
+          pattern: "^([OPQ][0-9][A-Z0-9]{3}[0-9]|[A-NR-Z][0-9]([A-Z][A-Z0-9]{2}[0-9]){1,2})$"
+        }
+      }
+    }];
+    Source source = 6 [(buf.validate.field).required = true];
   }
 
   // Facts about the gene of the diagnosis that holds them.
@@ -398,8 +465,17 @@ message CandidateDiagnoses {
     // Set where the source answered: with no entry in `panels`, it holds no gene entry for the gene.
     Source panels_source = 6;
     // What a block lacks, or why it is absent. `themis.agent.candidate_diagnoses` writes at most one
-    // line for each of the blocks VALIDITY and PANELS.
-    repeated Gap gaps = 7 [(buf.validate.field).repeated.max_items = 2];
+    // line for each of the blocks VALIDITY, PANELS and TRANSCRIPT_MAP.
+    repeated Gap gaps = 7 [(buf.validate.field).repeated.max_items = 3];
+    // One transcript of the gene with the diagnosis's sequence variants on it. Each variant is drawn
+    // at the reference bases that its `pos` and `ref` state, under the HGVS name and with the first
+    // of the consequence terms that its `facts.annotation` states. Unset where the record holds no
+    // map; a line in `gaps` then says why.
+    themis.widgets.models.TranscriptMap transcript_map = 8;
+    // The gene as the service states that the HGNC complete set records it under the diagnosis's
+    // `hgnc_id`. Unset where the service's release of the set does not hold the id. Unset too where
+    // the record holds no answer of the service, and a line in `gaps` under VALIDITY then says why.
+    HgncGene hgnc = 9;
   }
 
   // A transcript that the run names for a variant, and why.
@@ -738,6 +814,11 @@ message CandidateDiagnoses {
     //   WEAK: The evidence is thin, as where a variant's effect is uncertain or a recessive disease
     //   has one variant found and no second.
     Rating variant_evidence = 8;
+    // How well the variants segregate with the disease among the sequenced members, under this mode
+    // of inheritance. Unset where the family's data say nothing about it.
+    //   STRONG: every sequenced member fits. MODERATE: one member's genotype is left to explain.
+    //   WEAK: the variants do not go with the disease.
+    Rating segregation = 11;
     // The recorded phenotype terms that this diagnosis explains, by the ids the registry gives
     // them.
     repeated string explained_term_ids = 9 [(buf.validate.field).repeated = {

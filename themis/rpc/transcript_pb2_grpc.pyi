@@ -5,8 +5,9 @@ transcript: the exon table every positional judgement rests on, and the exon axi
 mechanism x exon-relevance matrix built over it. Design: docs/design/evidence-interfaces.md.
 
 Modelled from:
-  VariantValidator (transcript record): `GetStructureResponse.raw`; `Exon` and `TranscriptPosition`
-    re-express its alignment in genomic / n. / c. coordinates.
+  VariantValidator (transcript record) and an hgvs-weaver-data store's transcript bundle (the pinned
+    RefSeq release, docs/design/reference-data.md): `GetStructureResponse.raw`; `Exon` and
+    `TranscriptPosition` re-express either's alignment in genomic / n. / c. coordinates.
   gnomAD (gene constraint, published pext regions, MANE pair): `ExonPext`, `PextTissueValue`,
     `ManeSelectPair`, `loeuf`.
   GTEx (isoform expression by tissue): `TranscriptExpression`.

@@ -733,11 +733,16 @@ def test_the_messages_the_conversion_has_tables_for_are_the_record_and_those_a_f
 
 
 def _fields_set(held: message.Message) -> set[str]:
-    """The full name of every field that `held`, or a message anywhere inside it, sets."""
+    """The full name of every field that `held`, or a message of the record's contract anywhere inside it, sets.
+
+    A message that another contract declares, as a gene's transcript map, counts as the one field that holds it.
+    """
     names: set[str] = set()
     for field, value in held.ListFields():
         names.add(field.full_name)
-        if field.message_type is not None:
+        if field.message_type is not None and field.message_type.full_name.startswith(
+            f'{Record.DESCRIPTOR.full_name}.'
+        ):
             for item in value if field.is_repeated else [value]:
                 names |= _fields_set(item)
     return names
@@ -857,10 +862,11 @@ def _facts_about_a_variant_that_break_a_rule(record: Record) -> None:
 
 
 def _facts_about_a_gene_that_break_a_rule(record: Record) -> None:
-    """Two lines more than the one that `_two_entries` gives the gene's facts, where the contract takes two."""
+    """Three lines more than the one that `_two_entries` gives the gene's facts, where the contract takes three."""
     gaps = record.ranked[0].diagnoses[0].gene_facts.gaps
     gaps.add(block=Record.Gap.BLOCK_VALIDITY, reason='A second line.')
     gaps.add(block=Record.Gap.BLOCK_PANELS, reason='A third line.')
+    gaps.add(block=Record.Gap.BLOCK_TRANSCRIPT_MAP, reason='A fourth line.')
 
 
 def _a_verdict_and_an_outcome_of_a_newer_schema(record: Record) -> None:

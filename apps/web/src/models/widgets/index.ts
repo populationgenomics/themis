@@ -6,4 +6,5 @@ export * from "@/gen/themis/widgets/models/candidate_diagnoses_pb";
 export * from "@/gen/themis/widgets/models/case_overview_pb";
 export * from "@/gen/themis/widgets/models/checklist_pb";
 export * from "@/gen/themis/widgets/models/svcv4_classification_pb";
+export * from "@/gen/themis/widgets/models/transcript_map_pb";
 export * from "@/gen/themis/widgets/models/widget_pb";

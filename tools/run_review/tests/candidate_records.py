@@ -9,9 +9,11 @@ the answer's own.
 
 from __future__ import annotations
 
-from themis.widgets.models import candidate_diagnoses_pb2
+from themis.evidence.models import evidence_pb2
+from themis.widgets.models import candidate_diagnoses_pb2, transcript_map_pb2
 
 Record = candidate_diagnoses_pb2.CandidateDiagnoses
+_Map = transcript_map_pb2.TranscriptMap
 
 _TABLES = Record.Source(name='variants', versions=['tables 0.0.1'])
 
@@ -80,6 +82,19 @@ FACTS_FOUND = Record.VariantFacts(
         conditions=['An invented condition'],
         source=Record.Source(name='ClinVar.DescribeVariant', versions=['release 0000-00']),
     ),
+    constraint=Record.Constraint(
+        regional_missense=Record.Constraint.RegionalMissense(observed_expected=0.375, high_coverage=True),
+        mpc=1.5,
+        genomic_z=2.75,
+        source=Record.Source(
+            name='variants, transcripts',
+            versions=[
+                'genomic_constraint: file example-windows.txt',
+                'mcr: file example-regions.tsv',
+                'mpc: file example-scores.tsv',
+            ],
+        ),
+    ),
 )
 # The facts about a variant that two sources answered they do not hold, and that the others could not be asked
 # about.
@@ -92,9 +107,17 @@ FACTS_NOT_FOUND = Record.VariantFacts(
         Record.Gap(block=Record.Gap.BLOCK_SCORES, reason='No predictor covers the variant.'),
     ],
 )
-# The facts about a gene whose validity was curated and whose panels could not be read.
+# The facts about a gene whose validity was curated, with its HGNC record, and whose panels could not be read.
 GENE_FACTS_WITH_VALIDITY = Record.GeneFacts(
     gene_symbol='GENE2',
+    hgnc=Record.HgncGene(
+        name='an invented protein 2',
+        previous_symbols=['GENE2OLD'],
+        alias_symbols=['GENE2ALIAS'],
+        ensembl_gene_id='ENSG09999990002',
+        uniprot_ids=['O0TS02'],
+        source=Record.Source(name='GeneDisease.DescribeGene', versions=['symbols 0000-00']),
+    ),
     validity=[
         Record.Validity(
             source='An invented curation',
@@ -111,15 +134,46 @@ GENE_FACTS_WITH_VALIDITY = Record.GeneFacts(
     validity_source=Record.Source(name='GeneDisease.DescribeGene', versions=['curations 0000-00']),
     gaps=[Record.Gap(block=Record.Gap.BLOCK_PANELS, reason='The panel tables could not be read.')],
 )
-# The facts about a gene that panels list and that no curation of validity could be read for.
+# The facts about a gene that panels list, whose transcript has a map, and that no curation of validity could be
+# read for.
 GENE_FACTS_WITH_PANELS = Record.GeneFacts(
     gene_symbol='GENE3',
     panels=[
         Record.PanelEntry(
-            panel='An invented panel', confidence=Record.PanelEntry.CONFIDENCE_GREEN, inheritance='BIALLELIC'
+            panel='An invented panel',
+            confidence=Record.PanelEntry.CONFIDENCE_GREEN,
+            inheritance='BIALLELIC',
+            panel_id=9907,
         )
     ],
     panels_source=Record.Source(name='panelapp_australia.entries', versions=['snapshot 0000-00']),
+    transcript_map=_Map(
+        transcript=_Map.Transcript(
+            accession='NM_000000.0',
+            gene_symbol='GENE3',
+            protein='NP_000000.0',
+            genome_build='GRCh38',
+            chromosome_accession='NC_000000.0',
+            strand=1,
+            coding_length=300,
+            cds_start=1,
+            exons=[
+                _Map.Exon(
+                    start=1,
+                    end=300,
+                    genomic=evidence_pb2.GenomicSpan(start=1, end=300),
+                    runs=[_Map.Run(start=1, genomic_start=1, length=300)],
+                )
+            ],
+        ),
+        tracks=[
+            _Map.Track(
+                label='Invented variants',
+                variants=_Map.Variants(spec=_Map.CustomSpec(method='An invented account of the track.')),
+            )
+        ],
+        provenance=[evidence_pb2.Provenance(source='An invented release')],
+    ),
     gaps=[Record.Gap(block=Record.Gap.BLOCK_VALIDITY, reason='The curations could not be read.')],
 )
 
@@ -147,11 +201,12 @@ def judged(answer: candidate_diagnoses_pb2.CandidateDiagnoses) -> candidate_diag
 
     The call on the list, its summary and a candidate set aside. On each entry a phenotype fit, a term left
     unexplained, a rationale, what speaks against it, a citation, and a user's verdict and note. On each diagnosis
-    a gene of its own, the variant evidence, a term explained and the facts about the gene: of validity for the
-    first diagnosis of an entry and of panels for the others. On each variant a user's tick and its facts: every
-    block for the first variant of a diagnosis, which names the transcript that `FACTS_FOUND` annotates on, and for
-    every other what the sources answer about a variant they do not hold. A list of one entry of two diagnoses, one
-    of them of two variants, therefore sets every field of every message but those that `answer` states.
+    a gene of its own, the variant evidence, the segregation, a term explained and the facts about the gene: of
+    validity for the first diagnosis of an entry and of panels for the others. On each variant a user's tick and
+    its facts: every block for the first variant of a diagnosis, which names the transcript that `FACTS_FOUND`
+    annotates on, and for every other what the sources answer about a variant they do not hold. A list of one entry
+    of two diagnoses, one of them of two variants, therefore sets every field of every message but those that
+    `answer` states.
     """
     record = keyed(answer)
     record.outcome = Record.OUTCOME_POSSIBLE_CANDIDATE if record.ranked else Record.OUTCOME_NO_STRONG_CANDIDATE
@@ -169,6 +224,9 @@ def judged(answer: candidate_diagnoses_pb2.CandidateDiagnoses) -> candidate_diag
             diagnosis.hgnc_id = f'HGNC:99{rank:02}{place}'
             diagnosis.variant_evidence.CopyFrom(
                 Record.Rating(level=Record.STRENGTH_MODERATE, reason='A reason for the evidence.')
+            )
+            diagnosis.segregation.CopyFrom(
+                Record.Rating(level=Record.STRENGTH_STRONG, reason='A reason for the segregation.')
             )
             diagnosis.explained_term_ids.append('TST:0000001')
             diagnosis.gene_facts.CopyFrom(GENE_FACTS_WITH_VALIDITY if place == 1 else GENE_FACTS_WITH_PANELS)

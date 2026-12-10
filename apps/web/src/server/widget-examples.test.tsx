@@ -103,6 +103,18 @@ const SET_APART: Readonly<Record<string, SetApart>> = {
   },
 };
 
+/** The two lists of a transcript map that keep the length an example gives them, each for a
+ *  reason of its own. `transcript_map.transcript.exons_tile` has each exon start where the one
+ *  before it ends, so no copy of the first exon lengthens the list into a valid one, and
+ *  src/widgets/transcript-map-rules.test.ts holds that rule to a transcript of `max_items` exons.
+ *  The guest's validator stops `transcript_map.residues_within_protein` on a map whose tracks are
+ *  at their limit, which themis/widgets/tests/test_examples.py holds it to; the browser's validator
+ *  evaluates the rule there, and a test in src/widgets/list-limits.test.ts holds it to that. */
+const AS_WRITTEN: ReadonlySet<string> = new Set([
+  "themis.widgets.models.TranscriptMap.Transcript.exons",
+  "themis.widgets.models.TranscriptMap.tracks",
+]);
+
 /** The examples with no list to lengthen. `largest-family` fills no list, and `long-summary` fills
  *  its one list, the highlighted terms, with the eight that the contract allows. */
 const AT_THEIR_LIMITS: ReadonlySet<string> = new Set([
@@ -194,6 +206,7 @@ describe("the committed examples", () => {
         schema,
         readPayload(readAny(example.asset), schema),
         SET_APART,
+        AS_WRITTEN,
       ),
     );
   }

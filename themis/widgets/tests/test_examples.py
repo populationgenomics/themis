@@ -9,8 +9,8 @@ Each example is also validated in a lengthened form: every list that the example
 `max_items` its contract states. The copies differ where the contract holds a list to distinct elements: by their
 `element_key`, as values of a list with `repeated.unique`, and for a list that a rule in CEL holds to distinct elements
 by what `_SET_APART` names for it. A list that the example leaves empty stays empty, and so do a list without a
-`max_items` and a text at any length below its limit. The rules have to be evaluated on that record too, and
-apps/web/src/server/widget-examples.test.tsx holds the browser's validator to the same.
+`max_items`, a list that `_AS_WRITTEN` names and a text at any length below its limit. The rules have to be evaluated
+on that record too, and apps/web/src/server/widget-examples.test.tsx holds the browser's validator to the same.
 """
 
 from __future__ import annotations
@@ -18,15 +18,18 @@ from __future__ import annotations
 import pathlib
 import re
 
+import protovalidate
 import pytest
 from google.protobuf import descriptor_pool, message, message_factory, text_format
 
+from themis.evidence.models import evidence_pb2
 from themis.widgets import asset
 from themis.widgets.models import (
     candidate_diagnoses_pb2,
     case_overview_pb2,
     checklist_pb2,
     svcv4_classification_pb2,
+    transcript_map_pb2,
 )
 from themis.widgets.tests import list_limits
 
@@ -46,6 +49,15 @@ def _moved(diagnosis: message.Message, bases: int) -> None:
 
 # `entry.diagnoses.distinct_variants` refuses two diagnoses of an entry with the same variants.
 _SET_APART = {'themis.widgets.models.CandidateDiagnoses.Entry.diagnoses': _moved}
+
+_EXONS = 'themis.widgets.models.TranscriptMap.Transcript.exons'
+_TRACKS = 'themis.widgets.models.TranscriptMap.tracks'
+# The two lists of a transcript map that keep the length an example gives them, each for a reason of its own.
+# `transcript_map.transcript.exons_tile` has each exon start where the one before it ends, so no copy of the first
+# exon lengthens the list into a valid one, and test_transcript_map_rules.py holds that rule to a transcript of
+# `max_items` exons. `transcript_map.residues_within_protein` walks every item of every track, and the validator
+# stops it on a map whose tracks are at their limit, which a test below holds it to.
+_AS_WRITTEN = frozenset({_EXONS, _TRACKS})
 
 
 def _payload(path: pathlib.Path) -> message.Message:
@@ -73,7 +85,64 @@ def test_an_example_is_a_payload_an_embed_could_hold(path: pathlib.Path) -> None
 @pytest.mark.parametrize('path', _FILES, ids=lambda path: f'{path.parent.name}/{path.name}')
 def test_an_example_with_its_lists_at_their_limits_still_passes_its_rules(path: pathlib.Path) -> None:
     # A rule the validator cannot evaluate on a payload this long raises here.
-    asset.decode(asset.encode(list_limits.at_list_limits(_payload(path), set_apart=_SET_APART)))
+    lengthened = list_limits.at_list_limits(_payload(path), set_apart=_SET_APART, as_written=_AS_WRITTEN)
+    asset.decode(asset.encode(lengthened))
+
+
+def test_the_rule_on_a_maps_residues_cannot_be_evaluated_on_a_map_with_its_tracks_at_their_limit() -> None:
+    """Why `_AS_WRITTEN` names a map's tracks. Once this fails, the tracks are lengthened like every other list."""
+    Map = transcript_map_pb2.TranscriptMap  # noqa: N806 - a message class
+    one_variant = Map(
+        transcript=Map.Transcript(
+            accession='NM_999901.1',
+            gene_symbol='TST1',
+            protein='NP_999901.1',
+            genome_build='GRCh38',
+            chromosome_accession='NC_000099.1',
+            strand=1,
+            coding_length=300,
+            cds_start=1,
+            exons=[
+                Map.Exon(
+                    start=1,
+                    end=300,
+                    genomic=evidence_pb2.GenomicSpan(start=1001, end=1300),
+                    runs=[Map.Run(start=1, genomic_start=1001, length=300)],
+                )
+            ],
+        ),
+        tracks=[
+            Map.Track(
+                label='Invented variants',
+                variants=Map.Variants(
+                    items=[
+                        Map.Variant(
+                            label='c.100C>T',
+                            genomic=evidence_pb2.GenomicSpan(start=1100, end=1100),
+                            consequence=evidence_pb2.MOLECULAR_CONSEQUENCE_MISSENSE_VARIANT,
+                        )
+                    ],
+                    spec=Map.CustomSpec(method='An invented account of the track.'),
+                ),
+            )
+        ],
+        provenance=[evidence_pb2.Provenance(source='An invented release')],
+    )
+    at_every_limit = list_limits.at_list_limits(one_variant, as_written={_EXONS})
+
+    assert (len(at_every_limit.tracks), len(at_every_limit.tracks[19].variants.items)) == (20, 2000)
+    with pytest.raises(
+        protovalidate.EvaluationError,
+        match=r'^error evaluating transcript_map\.residues_within_protein: Iteration budget exceeded$',
+    ):
+        asset.encode(at_every_limit)
+
+
+def test_a_list_named_as_written_keeps_its_length_and_the_lists_beneath_it_are_filled() -> None:
+    record = svcv4_classification_pb2.Svcv4Classification
+    one_cell = record(codes=[record.Code(code='CLN_DNV', cells=[record.Cell(cell_id='CLN_DNV.specific.confirmed')])])
+    filled = list_limits.at_list_limits(one_cell, as_written={'themis.widgets.models.Svcv4Classification.codes'})
+    assert (len(filled.codes), len(filled.codes[0].cells)) == (1, 64)
 
 
 def test_a_list_holding_an_element_is_filled_to_its_limit() -> None:

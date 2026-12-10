@@ -11,7 +11,8 @@
 //   SVCv4 variant-type workflows (docs/design/evidence-interfaces.md § "place the variant, and route
 //     it to a decision tree"): `Consequence` is the partition its decision trees select on; VEP's
 //     term is re-encoded onto it.
-//   This interface's own design: `Provenance`, `GenomicSpan`.
+//   Ensembl VEP's consequence table: `MolecularConsequence`, one value per transcript term.
+//   This interface's own design: `Provenance`, `GenomicSpan`, `ResidueSpan`.
 
 syntax = "proto3";
 
@@ -38,6 +39,51 @@ enum Consequence {
   CONSEQUENCE_NON_CODING = 12;
 }
 
+// What a variant does to one transcript, as Ensembl VEP states it: one value per Sequence Ontology
+// term VEP assigns to a transcript, named after the term, so a VEP consequence maps onto exactly one
+// value and none is coarsened. Where VEP states several terms for the transcript, the value is the
+// most severe in VEP's ranking. VEP's terms for other features (regulatory regions, motifs,
+// intergenic) are not here: a variant VEP places on no transcript has no value. Unlike
+// `Consequence`, which partitions variants into the SVCv4 decision trees, this is for describing and
+// drawing a variant; the two are not interchangeable. Value numbers follow VEP's table order when
+// written, and a term VEP adds later takes the next number, so a number carries no severity.
+enum MolecularConsequence {
+  MOLECULAR_CONSEQUENCE_UNSPECIFIED = 0;
+  MOLECULAR_CONSEQUENCE_TRANSCRIPT_ABLATION = 1;
+  MOLECULAR_CONSEQUENCE_SPLICE_ACCEPTOR_VARIANT = 2;
+  MOLECULAR_CONSEQUENCE_SPLICE_DONOR_VARIANT = 3;
+  MOLECULAR_CONSEQUENCE_STOP_GAINED = 4;
+  MOLECULAR_CONSEQUENCE_FRAMESHIFT_VARIANT = 5;
+  MOLECULAR_CONSEQUENCE_STOP_LOST = 6;
+  MOLECULAR_CONSEQUENCE_START_LOST = 7;
+  MOLECULAR_CONSEQUENCE_TRANSCRIPT_AMPLIFICATION = 8;
+  MOLECULAR_CONSEQUENCE_FEATURE_ELONGATION = 9;
+  MOLECULAR_CONSEQUENCE_FEATURE_TRUNCATION = 10;
+  MOLECULAR_CONSEQUENCE_INFRAME_INSERTION = 11;
+  MOLECULAR_CONSEQUENCE_INFRAME_DELETION = 12;
+  MOLECULAR_CONSEQUENCE_MISSENSE_VARIANT = 13;
+  MOLECULAR_CONSEQUENCE_PROTEIN_ALTERING_VARIANT = 14;
+  MOLECULAR_CONSEQUENCE_SPLICE_DONOR_5TH_BASE_VARIANT = 15;
+  MOLECULAR_CONSEQUENCE_SPLICE_REGION_VARIANT = 16;
+  MOLECULAR_CONSEQUENCE_SPLICE_DONOR_REGION_VARIANT = 17;
+  MOLECULAR_CONSEQUENCE_SPLICE_POLYPYRIMIDINE_TRACT_VARIANT = 18;
+  MOLECULAR_CONSEQUENCE_INCOMPLETE_TERMINAL_CODON_VARIANT = 19;
+  MOLECULAR_CONSEQUENCE_START_RETAINED_VARIANT = 20;
+  MOLECULAR_CONSEQUENCE_STOP_RETAINED_VARIANT = 21;
+  MOLECULAR_CONSEQUENCE_SYNONYMOUS_VARIANT = 22;
+  MOLECULAR_CONSEQUENCE_CODING_SEQUENCE_VARIANT = 23;
+  MOLECULAR_CONSEQUENCE_MATURE_MIRNA_VARIANT = 24;
+  MOLECULAR_CONSEQUENCE_FIVE_PRIME_UTR_VARIANT = 25;  // 5_prime_UTR_variant
+  MOLECULAR_CONSEQUENCE_THREE_PRIME_UTR_VARIANT = 26;  // 3_prime_UTR_variant
+  MOLECULAR_CONSEQUENCE_NON_CODING_TRANSCRIPT_EXON_VARIANT = 27;
+  MOLECULAR_CONSEQUENCE_INTRON_VARIANT = 28;
+  MOLECULAR_CONSEQUENCE_NMD_TRANSCRIPT_VARIANT = 29;
+  MOLECULAR_CONSEQUENCE_NON_CODING_TRANSCRIPT_VARIANT = 30;
+  MOLECULAR_CONSEQUENCE_CODING_TRANSCRIPT_VARIANT = 31;
+  MOLECULAR_CONSEQUENCE_UPSTREAM_GENE_VARIANT = 32;
+  MOLECULAR_CONSEQUENCE_DOWNSTREAM_GENE_VARIANT = 33;
+}
+
 // Where a fact came from, so every claim is reproducible without a mirror (PRODUCT §6). For a live
 // query, `retrieved_at` stamps the as-of time; for a reference table, `dataset_versions` carries its
 // refresh date.
@@ -52,6 +98,12 @@ message Provenance {
   // are stripped — this field is returned to callers and read by the model
   string query = 3;
   google.protobuf.Timestamp retrieved_at = 4;
+}
+
+// A residue interval on a protein (1-based, both ends inclusive; one residue when they are equal).
+message ResidueSpan {
+  int32 start = 1;
+  int32 end = 2;
 }
 
 // A genomic interval, ascending on both strands (1-based, both ends inclusive).

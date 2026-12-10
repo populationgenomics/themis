@@ -125,6 +125,10 @@ message DescribeGeneResponse {
   // previous symbol is left out. Empty also where the set does not hold the id and `gene_symbol`
   // is the reference tables': the check then has that one symbol to compare with.
   repeated string previous_symbols = 6;
+  // The rest of what the pinned HGNC complete set records for the gene, for a reader to recognise
+  // the gene by and look it up elsewhere. Set where the set holds the id, as for an HGNC
+  // `gene_symbol`; unset where `gene_symbol` is the reference tables'.
+  HgncGene hgnc = 7;
   google.protobuf.Struct raw = 15;      // the per-source rows (ClinGen, GenCC)
   // One per source read for the answer. The three reference tables (ClinGen validity, GenCC, ClinGen
   // dosage) are read for every gene, so each has an entry with its release whether or not it
@@ -132,6 +136,25 @@ message DescribeGeneResponse {
   // `gene_scoped.sources_holding_the_gene` lists the tables that carry the gene. The "HGNC" entry
   // is present only where the pinned complete set holds the id (see `gene_symbol`).
   repeated themis.evidence.models.Provenance provenance = 16;
+}
+// A gene as the HGNC complete set records it, beside its symbols.
+message HgncGene {
+  // The name HGNC approves for the gene, such as "BRCA1 DNA repair associated". Never empty.
+  string name = 1;
+  // HGNC's alias symbols for the gene, in the set's order: symbols in use for the gene that HGNC
+  // never approved for it. Many name several genes, so an alias confirms no id;
+  // `DescribeGeneResponse.previous_symbols` is for that.
+  repeated string alias_symbols = 2;
+  // The gene's Ensembl id, such as "ENSG00000012048", without a version. Empty where the set
+  // records none.
+  string ensembl_gene_id = 3;
+  // The UniProtKB accessions of the gene's products, in the set's order. Empty where the set
+  // records none, as for a gene with no protein product.
+  repeated string uniprot_ids = 4;
+  // Every symbol HGNC approved for the gene before its approved one, in the set's order. Unlike
+  // `DescribeGeneResponse.previous_symbols`, it keeps those that name another gene too: it is for a
+  // reader to recognise the gene by in older text, and confirms no id.
+  repeated string previous_symbols = 5;
 }
 // One source's record for one (MONDO term, the source's mode term), with every assertion the source
 // states for it.

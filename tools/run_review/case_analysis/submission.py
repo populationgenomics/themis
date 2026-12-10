@@ -93,7 +93,7 @@ ENTRY_FIELDS_LEFT_OUT: frozenset[str] = frozenset(
     {'id', 'phenotype_fit', 'unexplained_term_ids', 'rationale', 'against', 'citations', 'verdict', 'note'}
 )
 DIAGNOSIS_FIELDS_LEFT_OUT: frozenset[str] = frozenset(
-    {'id', 'hgnc_id', 'variant_evidence', 'explained_term_ids', 'gene_facts'}
+    {'id', 'hgnc_id', 'variant_evidence', 'segregation', 'explained_term_ids', 'gene_facts'}
 )
 VARIANT_FIELDS_LEFT_OUT: frozenset[str] = frozenset({'id', 'reads_checked', 'transcript', 'origin', 'facts'})
 

@@ -22,7 +22,7 @@
 import type { GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
 import { fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
 import { file_google_protobuf_struct } from "@bufbuild/protobuf/wkt";
-import type { Consequence, Provenance } from "../evidence/models/evidence_pb";
+import type { Consequence, GenomicSpan, MolecularConsequence, Provenance, ResidueSpan } from "../evidence/models/evidence_pb";
 import { file_themis_evidence_models_evidence } from "../evidence/models/evidence_pb";
 import { file_themis_rpc_sandbox_options } from "./sandbox_options_pb";
 import type { JsonObject, Message } from "@bufbuild/protobuf";
@@ -31,7 +31,7 @@ import type { JsonObject, Message } from "@bufbuild/protobuf";
  * Describes the file themis/rpc/variant.proto.
  */
 export const file_themis_rpc_variant: GenFile = /*@__PURE__*/
-  fileDesc("Chh0aGVtaXMvcnBjL3ZhcmlhbnQucHJvdG8SEnRoZW1pcy5ycGMudmFyaWFudCI5ChBOb3JtYWxpemVSZXF1ZXN0Eg8KB3ZhcmlhbnQYASABKAkSFAoMZ2Vub21lX2J1aWxkGAIgASgJIsgDChFOb3JtYWxpemVSZXNwb25zZRIMCgRjYWlkGAEgASgJEhQKDGdub21hZF92NF9pZBgCIAEoCRIUCgxnbm9tYWRfdjJfaWQYAyABKAkSOAoLY29uc2VxdWVuY2UYBCABKA4yIy50aGVtaXMuZXZpZGVuY2UubW9kZWxzLkNvbnNlcXVlbmNlEj0KC3RyYW5zY3JpcHRzGAUgAygLMigudGhlbWlzLnJwYy52YXJpYW50LlRyYW5zY3JpcHRQcm9qZWN0aW9uEhMKC2dlbmVfc3ltYm9sGAYgASgJEg8KB2hnbmNfaWQYByABKAkSQAoSY2xpbnZhcl92YXJpYXRpb25zGAggAygLMiQudGhlbWlzLnJwYy52YXJpYW50LkNsaW5WYXJWYXJpYXRpb24SOgoPY2xpbnZhcl9hbGxlbGVzGAkgAygLMiEudGhlbWlzLnJwYy52YXJpYW50LkNsaW5WYXJBbGxlbGUSJAoDcmF3GA8gASgLMhcuZ29vZ2xlLnByb3RvYnVmLlN0cnVjdBI2Cgpwcm92ZW5hbmNlGBAgAygLMiIudGhlbWlzLmV2aWRlbmNlLm1vZGVscy5Qcm92ZW5hbmNlIqQBChRUcmFuc2NyaXB0UHJvamVjdGlvbhISCgp0cmFuc2NyaXB0GAEgASgJEg4KBmhndnNfYxgCIAEoCRIOCgZoZ3ZzX3AYAyABKAkSEwoLbWFuZV9zZWxlY3QYBCABKAgSGgoSbWFuZV9wbHVzX2NsaW5pY2FsGAUgASgIEg8KB3NvdXJjZXMYBiADKAkSFgoOYWNjZXNzaW9uX2Jhc2UYByABKAkiQgoQQ2xpblZhclZhcmlhdGlvbhIUCgx2YXJpYXRpb25faWQYASABKAUSCwoDdmN2GAIgASgJEgsKA3JjdhgDIAMoCSI6Cg1DbGluVmFyQWxsZWxlEhEKCWFsbGVsZV9pZBgBIAEoBRIWCg5wcmVmZXJyZWRfbmFtZRgCIAEoCTJqCgdWYXJpYW50El8KCU5vcm1hbGl6ZRIkLnRoZW1pcy5ycGMudmFyaWFudC5Ob3JtYWxpemVSZXF1ZXN0GiUudGhlbWlzLnJwYy52YXJpYW50Lk5vcm1hbGl6ZVJlc3BvbnNlIgWitRgBA2IGcHJvdG8z", [file_google_protobuf_struct, file_themis_evidence_models_evidence, file_themis_rpc_sandbox_options]);
+  fileDesc("Chh0aGVtaXMvcnBjL3ZhcmlhbnQucHJvdG8SEnRoZW1pcy5ycGMudmFyaWFudCI5ChBOb3JtYWxpemVSZXF1ZXN0Eg8KB3ZhcmlhbnQYASABKAkSFAoMZ2Vub21lX2J1aWxkGAIgASgJIsgDChFOb3JtYWxpemVSZXNwb25zZRIMCgRjYWlkGAEgASgJEhQKDGdub21hZF92NF9pZBgCIAEoCRIUCgxnbm9tYWRfdjJfaWQYAyABKAkSOAoLY29uc2VxdWVuY2UYBCABKA4yIy50aGVtaXMuZXZpZGVuY2UubW9kZWxzLkNvbnNlcXVlbmNlEj0KC3RyYW5zY3JpcHRzGAUgAygLMigudGhlbWlzLnJwYy52YXJpYW50LlRyYW5zY3JpcHRQcm9qZWN0aW9uEhMKC2dlbmVfc3ltYm9sGAYgASgJEg8KB2hnbmNfaWQYByABKAkSQAoSY2xpbnZhcl92YXJpYXRpb25zGAggAygLMiQudGhlbWlzLnJwYy52YXJpYW50LkNsaW5WYXJWYXJpYXRpb24SOgoPY2xpbnZhcl9hbGxlbGVzGAkgAygLMiEudGhlbWlzLnJwYy52YXJpYW50LkNsaW5WYXJBbGxlbGUSJAoDcmF3GA8gASgLMhcuZ29vZ2xlLnByb3RvYnVmLlN0cnVjdBI2Cgpwcm92ZW5hbmNlGBAgAygLMiIudGhlbWlzLmV2aWRlbmNlLm1vZGVscy5Qcm92ZW5hbmNlIqQBChRUcmFuc2NyaXB0UHJvamVjdGlvbhISCgp0cmFuc2NyaXB0GAEgASgJEg4KBmhndnNfYxgCIAEoCRIOCgZoZ3ZzX3AYAyABKAkSEwoLbWFuZV9zZWxlY3QYBCABKAgSGgoSbWFuZV9wbHVzX2NsaW5pY2FsGAUgASgIEg8KB3NvdXJjZXMYBiADKAkSFgoOYWNjZXNzaW9uX2Jhc2UYByABKAkiQgoQQ2xpblZhclZhcmlhdGlvbhIUCgx2YXJpYXRpb25faWQYASABKAUSCwoDdmN2GAIgASgJEgsKA3JjdhgDIAMoCSI6Cg1DbGluVmFyQWxsZWxlEhEKCWFsbGVsZV9pZBgBIAEoBRIWCg5wcmVmZXJyZWRfbmFtZRgCIAEoCSJyCg1Mb2NhdGVSZXF1ZXN0EhIKCnRyYW5zY3JpcHQYASABKAkSFAoMZ2Vub21lX2J1aWxkGAIgASgJEjcKCHZhcmlhbnRzGAMgAygLMiUudGhlbWlzLnJwYy52YXJpYW50LlZhcmlhbnRFeHByZXNzaW9uIkwKEVZhcmlhbnRFeHByZXNzaW9uEg4KBGhndnMYASABKAlIABIZCg92cnNfYWxsZWxlX2pzb24YAiABKAlIAEIMCgpleHByZXNzaW9uItcBCg5Mb2NhdGVSZXNwb25zZRISCgp0cmFuc2NyaXB0GAEgASgJEg8KB3Byb3RlaW4YAiABKAkSFAoMZ2Vub21lX2J1aWxkGAMgASgJEhwKFGNocm9tb3NvbWVfYWNjZXNzaW9uGAQgASgJEjQKCHZhcmlhbnRzGAUgAygLMiIudGhlbWlzLnJwYy52YXJpYW50LkxvY2F0ZWRWYXJpYW50EjYKCnByb3ZlbmFuY2UYBiADKAsyIi50aGVtaXMuZXZpZGVuY2UubW9kZWxzLlByb3ZlbmFuY2UiXwoOTG9jYXRlZFZhcmlhbnQSMAoIbG9jYXRpb24YASABKAsyHC50aGVtaXMucnBjLnZhcmlhbnQuTG9jYXRpb25IABIRCgdmYWlsdXJlGAIgASgJSABCCAoGcmVzdWx0ItoBCghMb2NhdGlvbhI0CgdnZW5vbWljGAEgASgLMiMudGhlbWlzLmV2aWRlbmNlLm1vZGVscy5HZW5vbWljU3BhbhI1CghyZXNpZHVlcxgCIAEoCzIjLnRoZW1pcy5ldmlkZW5jZS5tb2RlbHMuUmVzaWR1ZVNwYW4SDgoGaGd2c19jGAMgASgJEg4KBmhndnNfcBgEIAEoCRJBCgtjb25zZXF1ZW5jZRgFIAEoDjIsLnRoZW1pcy5ldmlkZW5jZS5tb2RlbHMuTW9sZWN1bGFyQ29uc2VxdWVuY2UyagoHVmFyaWFudBJfCglOb3JtYWxpemUSJC50aGVtaXMucnBjLnZhcmlhbnQuTm9ybWFsaXplUmVxdWVzdBolLnRoZW1pcy5ycGMudmFyaWFudC5Ob3JtYWxpemVSZXNwb25zZSIForUYAQNiBnByb3RvMw", [file_google_protobuf_struct, file_themis_evidence_models_evidence, file_themis_rpc_sandbox_options]);
 
 /**
  * Canonicalise a transcript HGVS onto the MANE Select transcript and project it, so every
@@ -309,6 +309,256 @@ export type ClinVarAllele = Message<"themis.rpc.variant.ClinVarAllele"> & {
  */
 export const ClinVarAlleleSchema: GenMessage<ClinVarAllele> = /*@__PURE__*/
   messageDesc(file_themis_rpc_variant, 4);
+
+/**
+ * Place many variants on one transcript. weaver parses and projects each expression over the pinned
+ * RefSeq release the evidence service holds (docs/design/reference-data.md), so a position never
+ * changes for a given release; Ensembl VEP, a live service with a release of its own, states each
+ * consequence on the target. Every coordinate in the reply is a number, so a caller never reads a
+ * position back out of HGVS text.
+ *
+ * @generated from message themis.rpc.variant.LocateRequest
+ */
+export type LocateRequest = Message<"themis.rpc.variant.LocateRequest"> & {
+  /**
+   * The transcript every variant is placed on: a versioned RefSeq `NM_` accession current in the
+   * release, since VEP states consequences only on current versions. Where VEP's own release still
+   * annotates an older version whose coding sequence is this one's, on the same exons and with the same
+   * exon edges within splice-region reach of c.1 and the termination codon, that version's
+   * consequences are taken for variants from the first coding base to the last before the termination
+   * codon, and the VEP provenance names it. A change to the termination codon reads the bases after
+   * it, which a new version may change, so it takes no older version's consequence. An accession the release does
+   * not hold fails the whole call with NOT_FOUND; a version it has replaced fails with
+   * FAILED_PRECONDITION; an unversioned one, an Ensembl `ENST` or an `NR_` fails with
+   * INVALID_ARGUMENT.
+   *
+   * @generated from field: string transcript = 1;
+   */
+  transcript: string;
+
+  /**
+   * "GRCh38". A build whose release the service has not opened fails with FAILED_PRECONDITION, as
+   * does a target the release holds but cannot place variants on: one it has replaced or suppressed,
+   * one with no protein or no closed CDS, one it places nowhere on the build, one placed only on a
+   * scaffold or patch, or one placed on more than one chromosome, as in the pseudoautosomal regions.
+   *
+   * @generated from field: string genome_build = 2;
+   */
+  genomeBuild: string;
+
+  /**
+   * One to 200; more fails with INVALID_ARGUMENT. The reply answers each in the same order.
+   *
+   * @generated from field: repeated themis.rpc.variant.VariantExpression variants = 3;
+   */
+  variants: VariantExpression[];
+};
+
+/**
+ * Describes the message themis.rpc.variant.LocateRequest.
+ * Use `create(LocateRequestSchema)` to create a new message.
+ */
+export const LocateRequestSchema: GenMessage<LocateRequest> = /*@__PURE__*/
+  messageDesc(file_themis_rpc_variant, 5);
+
+/**
+ * One variant, as its source names it. Exactly one of the two forms is set. Its own reference sequence may be any the release holds: the
+ * target, another version or another transcript of the gene, the target's protein, or a chromosome of
+ * the build. An expression naming a sequence the release does not hold fails for that item alone.
+ *
+ * @generated from message themis.rpc.variant.VariantExpression
+ */
+export type VariantExpression = Message<"themis.rpc.variant.VariantExpression"> & {
+  /**
+   * @generated from oneof themis.rpc.variant.VariantExpression.expression
+   */
+  expression: {
+    /**
+     * An HGVS expression carrying its reference accession, e.g. "NM_000546.5:c.524G>A",
+     * "NP_000537.3:p.R175H", "NC_000017.11:g.7675088C>T". A bare description ("c.524G>A",
+     * "R175H") fails: which sequence it was written against is the caller's to state. ClinVar's
+     * decorated form, "NM_000546.6(TP53):c.524G>A (p.Arg175His)", is read as the expression it
+     * decorates.
+     *
+     * @generated from field: string hgvs = 1;
+     */
+    value: string;
+    case: "hgvs";
+  } | {
+    /**
+     * A GA4GH VRS 2.0 Allele as its JSON serialisation.
+     *
+     * @generated from field: string vrs_allele_json = 2;
+     */
+    value: string;
+    case: "vrsAlleleJson";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message themis.rpc.variant.VariantExpression.
+ * Use `create(VariantExpressionSchema)` to create a new message.
+ */
+export const VariantExpressionSchema: GenMessage<VariantExpression> = /*@__PURE__*/
+  messageDesc(file_themis_rpc_variant, 6);
+
+/**
+ * Every request item placed on the target, or why it could not be.
+ *
+ * @generated from message themis.rpc.variant.LocateResponse
+ */
+export type LocateResponse = Message<"themis.rpc.variant.LocateResponse"> & {
+  /**
+   * The target, as requested.
+   *
+   * @generated from field: string transcript = 1;
+   */
+  transcript: string;
+
+  /**
+   * The RefSeq `NP_` the target encodes, which every `residues` span is on.
+   *
+   * @generated from field: string protein = 2;
+   */
+  protein: string;
+
+  /**
+   * The build every `genomic` span is on, as requested.
+   *
+   * @generated from field: string genome_build = 3;
+   */
+  genomeBuild: string;
+
+  /**
+   * What every `genomic` span is on, e.g. "NC_000017.11".
+   *
+   * @generated from field: string chromosome_accession = 4;
+   */
+  chromosomeAccession: string;
+
+  /**
+   * One per request item, in the request's order.
+   *
+   * @generated from field: repeated themis.rpc.variant.LocatedVariant variants = 5;
+   */
+  variants: LocatedVariant[];
+
+  /**
+   * The release every position rests on (the release, its store and genome, and the weaver and
+   * store-reader versions; no retrieval time, since the release does not change), and the VEP
+   * release every consequence does.
+   *
+   * @generated from field: repeated themis.evidence.models.Provenance provenance = 6;
+   */
+  provenance: Provenance[];
+};
+
+/**
+ * Describes the message themis.rpc.variant.LocateResponse.
+ * Use `create(LocateResponseSchema)` to create a new message.
+ */
+export const LocateResponseSchema: GenMessage<LocateResponse> = /*@__PURE__*/
+  messageDesc(file_themis_rpc_variant, 7);
+
+/**
+ * Where one variant falls on the target transcript, or why it could not be placed there. Exactly one
+ * of the two is set.
+ *
+ * @generated from message themis.rpc.variant.LocatedVariant
+ */
+export type LocatedVariant = Message<"themis.rpc.variant.LocatedVariant"> & {
+  /**
+   * @generated from oneof themis.rpc.variant.LocatedVariant.result
+   */
+  result: {
+    /**
+     * @generated from field: themis.rpc.variant.Location location = 1;
+     */
+    value: Location;
+    case: "location";
+  } | {
+    /**
+     * Why this item has no location: it does not parse, the reference bases it states disagree with
+     * the sequence it names, the release does not hold that sequence, it cannot be projected onto the
+     * target, it is a protein change no single genomic allele produces, it is a change crossing an
+     * exon junction that would read as a different allele on the genome (a `c.` range with no
+     * intronic offset, or a `g.` change read back as one), it touches or lies beside a base that the
+     * release's alignment of the target puts on the target or the chromosome alone, VEP refuses it,
+     * VEP states no consequence for it on the target, or VEP annotates only an older version of the
+     * target whose consequence does not carry over: one whose coding sequence or exons differ, or any
+     * for a variant outside the coding stretch or on the termination codon. Plain text for a reader.
+     *
+     * @generated from field: string failure = 2;
+     */
+    value: string;
+    case: "failure";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message themis.rpc.variant.LocatedVariant.
+ * Use `create(LocatedVariantSchema)` to create a new message.
+ */
+export const LocatedVariantSchema: GenMessage<LocatedVariant> = /*@__PURE__*/
+  messageDesc(file_themis_rpc_variant, 8);
+
+/**
+ * One variant placed on the target, as a single genomic allele: every nucleotide expression is one,
+ * and a protein expression is one when exactly one nucleotide change produces it.
+ *
+ * @generated from message themis.rpc.variant.Location
+ */
+export type Location = Message<"themis.rpc.variant.Location"> & {
+  /**
+   * The genomic extent the variant touches, on `chromosome_accession`, read back from `hgvs_c` so
+   * the two name the same bases on either strand. An insertion spans the two bases it falls between;
+   * one weaver normalises to a duplication spans the duplicated bases. Always set.
+   *
+   * @generated from field: themis.evidence.models.GenomicSpan genomic = 1;
+   */
+  genomic?: GenomicSpan | undefined;
+
+  /**
+   * The residues its protein description names as changed, on `protein`: from the first to the last
+   * for a substitution, deletion or insertion inside the CDS; the first changed residue alone for a
+   * frameshift or an extension. A change reaching outside the CDS gives the codons it overlaps, the
+   * termination codon counting as a residue, except an insertion, which gives none. Absent when it
+   * changes no residue's codon.
+   *
+   * @generated from field: themis.evidence.models.ResidueSpan residues = 2;
+   */
+  residues?: ResidueSpan | undefined;
+
+  /**
+   * The variant on the target, normalised as weaver states it, for display.
+   *
+   * @generated from field: string hgvs_c = 3;
+   */
+  hgvsC: string;
+
+  /**
+   * The change on `protein` as weaver predicts it from `hgvs_c`, for display. A variant whose protein
+   * effect it cannot predict, such as an intronic one, reads `p.?`; `residues` says whether a codon
+   * changes.
+   *
+   * @generated from field: string hgvs_p = 4;
+   */
+  hgvsP: string;
+
+  /**
+   * VEP's most severe consequence on the target transcript.
+   *
+   * @generated from field: themis.evidence.models.MolecularConsequence consequence = 5;
+   */
+  consequence: MolecularConsequence;
+};
+
+/**
+ * Describes the message themis.rpc.variant.Location.
+ * Use `create(LocationSchema)` to create a new message.
+ */
+export const LocationSchema: GenMessage<Location> = /*@__PURE__*/
+  messageDesc(file_themis_rpc_variant, 9);
 
 /**
  * @generated from service themis.rpc.variant.Variant

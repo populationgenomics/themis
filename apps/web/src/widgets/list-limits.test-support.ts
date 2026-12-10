@@ -35,6 +35,11 @@ export type SetApart = (copy: Message, number: number) => void;
  *  declaration states: the message's type name, a dot and the list field's name, with what makes
  *  each copy differ as the rule asks.
  *
+ *  A list of messages named in `asWritten`, in the same form, keeps the length `payload` gives it,
+ *  with the lists beneath its elements still filled. It is for a list that no copy of its first
+ *  element lengthens into a valid one, and for a list at whose limit a rule cannot be evaluated; the
+ *  caller says which.
+ *
  *  Raises when `payload` fills a map or a list of distinct enum members, which this does not
  *  lengthen, and when a list of distinct keys or values needs more of them than the shape of its
  *  first one has. */
@@ -42,21 +47,23 @@ export function atListLimits<Desc extends DescMessage>(
   schema: Desc,
   payload: MessageShape<Desc>,
   setApart: Readonly<Record<string, SetApart>> = {},
+  asWritten: ReadonlySet<string> = new Set(),
 ): MessageShape<Desc> {
   const filled = clone(schema, payload);
-  fill(reflect(schema, filled), setApart);
+  fill(reflect(schema, filled), setApart, asWritten);
   return filled;
 }
 
 function fill(
   message: ReflectMessage,
   setApart: Readonly<Record<string, SetApart>>,
+  asWritten: ReadonlySet<string>,
 ): void {
   for (const field of message.fields) {
     if (!message.isSet(field)) continue;
     if (field.fieldKind === "map") throw new Error(`${field} is a map`);
     if (field.fieldKind === "message") {
-      fill(message.get(field), setApart);
+      fill(message.get(field), setApart, asWritten);
     } else if (field.fieldKind === "list") {
       const list = message.get(field);
       const rules = getOption(field, fieldRules).type;
@@ -76,7 +83,8 @@ function fill(
         continue;
       }
       const elements = [...list] as ReflectMessage[];
-      for (const element of elements) fill(element, setApart);
+      for (const element of elements) fill(element, setApart, asWritten);
+      if (asWritten.has(`${field.parent.typeName}.${field.name}`)) continue;
       const key = field.message.fields.find((each) =>
         getOption(each, element_key),
       );

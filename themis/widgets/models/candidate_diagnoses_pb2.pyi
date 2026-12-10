@@ -1,4 +1,5 @@
 from buf.validate import validate_pb2 as _validate_pb2
+from themis.widgets.models import transcript_map_pb2 as _transcript_map_pb2
 from themis.widgets.models import widget_pb2 as _widget_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf.internal import enum_type_wrapper as _enum_type_wrapper
@@ -74,6 +75,7 @@ class CandidateDiagnoses(_message.Message):
             BLOCK_CLINVAR: _ClassVar[CandidateDiagnoses.Gap.Block]
             BLOCK_VALIDITY: _ClassVar[CandidateDiagnoses.Gap.Block]
             BLOCK_PANELS: _ClassVar[CandidateDiagnoses.Gap.Block]
+            BLOCK_TRANSCRIPT_MAP: _ClassVar[CandidateDiagnoses.Gap.Block]
         BLOCK_UNSPECIFIED: CandidateDiagnoses.Gap.Block
         BLOCK_CALLS: CandidateDiagnoses.Gap.Block
         BLOCK_ANNOTATION: CandidateDiagnoses.Gap.Block
@@ -82,6 +84,7 @@ class CandidateDiagnoses(_message.Message):
         BLOCK_CLINVAR: CandidateDiagnoses.Gap.Block
         BLOCK_VALIDITY: CandidateDiagnoses.Gap.Block
         BLOCK_PANELS: CandidateDiagnoses.Gap.Block
+        BLOCK_TRANSCRIPT_MAP: CandidateDiagnoses.Gap.Block
         BLOCK_FIELD_NUMBER: _ClassVar[int]
         REASON_FIELD_NUMBER: _ClassVar[int]
         block: CandidateDiagnoses.Gap.Block
@@ -219,8 +222,26 @@ class CandidateDiagnoses(_message.Message):
         conditions: _containers.RepeatedScalarFieldContainer[str]
         source: CandidateDiagnoses.Source
         def __init__(self, no_record: _Optional[bool] = ..., variation_id: _Optional[str] = ..., classification: _Optional[str] = ..., review_stars: _Optional[int] = ..., conditions: _Optional[_Iterable[str]] = ..., source: _Optional[_Union[CandidateDiagnoses.Source, _Mapping]] = ...) -> None: ...
+    class Constraint(_message.Message):
+        __slots__ = ("regional_missense", "mpc", "genomic_z", "source")
+        class RegionalMissense(_message.Message):
+            __slots__ = ("observed_expected", "high_coverage")
+            OBSERVED_EXPECTED_FIELD_NUMBER: _ClassVar[int]
+            HIGH_COVERAGE_FIELD_NUMBER: _ClassVar[int]
+            observed_expected: float
+            high_coverage: bool
+            def __init__(self, observed_expected: _Optional[float] = ..., high_coverage: _Optional[bool] = ...) -> None: ...
+        REGIONAL_MISSENSE_FIELD_NUMBER: _ClassVar[int]
+        MPC_FIELD_NUMBER: _ClassVar[int]
+        GENOMIC_Z_FIELD_NUMBER: _ClassVar[int]
+        SOURCE_FIELD_NUMBER: _ClassVar[int]
+        regional_missense: CandidateDiagnoses.Constraint.RegionalMissense
+        mpc: float
+        genomic_z: float
+        source: CandidateDiagnoses.Source
+        def __init__(self, regional_missense: _Optional[_Union[CandidateDiagnoses.Constraint.RegionalMissense, _Mapping]] = ..., mpc: _Optional[float] = ..., genomic_z: _Optional[float] = ..., source: _Optional[_Union[CandidateDiagnoses.Source, _Mapping]] = ...) -> None: ...
     class VariantFacts(_message.Message):
-        __slots__ = ("calls", "calls_source", "annotation", "population", "scores", "clinvar", "gaps")
+        __slots__ = ("calls", "calls_source", "annotation", "population", "scores", "clinvar", "gaps", "constraint")
         CALLS_FIELD_NUMBER: _ClassVar[int]
         CALLS_SOURCE_FIELD_NUMBER: _ClassVar[int]
         ANNOTATION_FIELD_NUMBER: _ClassVar[int]
@@ -228,6 +249,7 @@ class CandidateDiagnoses(_message.Message):
         SCORES_FIELD_NUMBER: _ClassVar[int]
         CLINVAR_FIELD_NUMBER: _ClassVar[int]
         GAPS_FIELD_NUMBER: _ClassVar[int]
+        CONSTRAINT_FIELD_NUMBER: _ClassVar[int]
         calls: _containers.RepeatedCompositeFieldContainer[CandidateDiagnoses.MemberCall]
         calls_source: CandidateDiagnoses.Source
         annotation: CandidateDiagnoses.Annotation
@@ -235,7 +257,8 @@ class CandidateDiagnoses(_message.Message):
         scores: _containers.RepeatedCompositeFieldContainer[CandidateDiagnoses.PredictorScore]
         clinvar: CandidateDiagnoses.ClinVar
         gaps: _containers.RepeatedCompositeFieldContainer[CandidateDiagnoses.Gap]
-        def __init__(self, calls: _Optional[_Iterable[_Union[CandidateDiagnoses.MemberCall, _Mapping]]] = ..., calls_source: _Optional[_Union[CandidateDiagnoses.Source, _Mapping]] = ..., annotation: _Optional[_Union[CandidateDiagnoses.Annotation, _Mapping]] = ..., population: _Optional[_Union[CandidateDiagnoses.Population, _Mapping]] = ..., scores: _Optional[_Iterable[_Union[CandidateDiagnoses.PredictorScore, _Mapping]]] = ..., clinvar: _Optional[_Union[CandidateDiagnoses.ClinVar, _Mapping]] = ..., gaps: _Optional[_Iterable[_Union[CandidateDiagnoses.Gap, _Mapping]]] = ...) -> None: ...
+        constraint: CandidateDiagnoses.Constraint
+        def __init__(self, calls: _Optional[_Iterable[_Union[CandidateDiagnoses.MemberCall, _Mapping]]] = ..., calls_source: _Optional[_Union[CandidateDiagnoses.Source, _Mapping]] = ..., annotation: _Optional[_Union[CandidateDiagnoses.Annotation, _Mapping]] = ..., population: _Optional[_Union[CandidateDiagnoses.Population, _Mapping]] = ..., scores: _Optional[_Iterable[_Union[CandidateDiagnoses.PredictorScore, _Mapping]]] = ..., clinvar: _Optional[_Union[CandidateDiagnoses.ClinVar, _Mapping]] = ..., gaps: _Optional[_Iterable[_Union[CandidateDiagnoses.Gap, _Mapping]]] = ..., constraint: _Optional[_Union[CandidateDiagnoses.Constraint, _Mapping]] = ...) -> None: ...
     class Validity(_message.Message):
         __slots__ = ("source", "disease", "ontology_id", "statements", "inheritance")
         class Statement(_message.Message):
@@ -259,7 +282,7 @@ class CandidateDiagnoses(_message.Message):
         inheritance: str
         def __init__(self, source: _Optional[str] = ..., disease: _Optional[str] = ..., ontology_id: _Optional[str] = ..., statements: _Optional[_Iterable[_Union[CandidateDiagnoses.Validity.Statement, _Mapping]]] = ..., inheritance: _Optional[str] = ...) -> None: ...
     class PanelEntry(_message.Message):
-        __slots__ = ("panel", "confidence", "inheritance")
+        __slots__ = ("panel", "confidence", "inheritance", "panel_id")
         class Confidence(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
             __slots__ = ()
             CONFIDENCE_UNSPECIFIED: _ClassVar[CandidateDiagnoses.PanelEntry.Confidence]
@@ -275,25 +298,46 @@ class CandidateDiagnoses(_message.Message):
         PANEL_FIELD_NUMBER: _ClassVar[int]
         CONFIDENCE_FIELD_NUMBER: _ClassVar[int]
         INHERITANCE_FIELD_NUMBER: _ClassVar[int]
+        PANEL_ID_FIELD_NUMBER: _ClassVar[int]
         panel: str
         confidence: CandidateDiagnoses.PanelEntry.Confidence
         inheritance: str
-        def __init__(self, panel: _Optional[str] = ..., confidence: _Optional[_Union[CandidateDiagnoses.PanelEntry.Confidence, str]] = ..., inheritance: _Optional[str] = ...) -> None: ...
+        panel_id: int
+        def __init__(self, panel: _Optional[str] = ..., confidence: _Optional[_Union[CandidateDiagnoses.PanelEntry.Confidence, str]] = ..., inheritance: _Optional[str] = ..., panel_id: _Optional[int] = ...) -> None: ...
+    class HgncGene(_message.Message):
+        __slots__ = ("name", "previous_symbols", "alias_symbols", "ensembl_gene_id", "uniprot_ids", "source")
+        NAME_FIELD_NUMBER: _ClassVar[int]
+        PREVIOUS_SYMBOLS_FIELD_NUMBER: _ClassVar[int]
+        ALIAS_SYMBOLS_FIELD_NUMBER: _ClassVar[int]
+        ENSEMBL_GENE_ID_FIELD_NUMBER: _ClassVar[int]
+        UNIPROT_IDS_FIELD_NUMBER: _ClassVar[int]
+        SOURCE_FIELD_NUMBER: _ClassVar[int]
+        name: str
+        previous_symbols: _containers.RepeatedScalarFieldContainer[str]
+        alias_symbols: _containers.RepeatedScalarFieldContainer[str]
+        ensembl_gene_id: str
+        uniprot_ids: _containers.RepeatedScalarFieldContainer[str]
+        source: CandidateDiagnoses.Source
+        def __init__(self, name: _Optional[str] = ..., previous_symbols: _Optional[_Iterable[str]] = ..., alias_symbols: _Optional[_Iterable[str]] = ..., ensembl_gene_id: _Optional[str] = ..., uniprot_ids: _Optional[_Iterable[str]] = ..., source: _Optional[_Union[CandidateDiagnoses.Source, _Mapping]] = ...) -> None: ...
     class GeneFacts(_message.Message):
-        __slots__ = ("gene_symbol", "validity", "validity_source", "panels", "panels_source", "gaps")
+        __slots__ = ("gene_symbol", "validity", "validity_source", "panels", "panels_source", "gaps", "transcript_map", "hgnc")
         GENE_SYMBOL_FIELD_NUMBER: _ClassVar[int]
         VALIDITY_FIELD_NUMBER: _ClassVar[int]
         VALIDITY_SOURCE_FIELD_NUMBER: _ClassVar[int]
         PANELS_FIELD_NUMBER: _ClassVar[int]
         PANELS_SOURCE_FIELD_NUMBER: _ClassVar[int]
         GAPS_FIELD_NUMBER: _ClassVar[int]
+        TRANSCRIPT_MAP_FIELD_NUMBER: _ClassVar[int]
+        HGNC_FIELD_NUMBER: _ClassVar[int]
         gene_symbol: str
         validity: _containers.RepeatedCompositeFieldContainer[CandidateDiagnoses.Validity]
         validity_source: CandidateDiagnoses.Source
         panels: _containers.RepeatedCompositeFieldContainer[CandidateDiagnoses.PanelEntry]
         panels_source: CandidateDiagnoses.Source
         gaps: _containers.RepeatedCompositeFieldContainer[CandidateDiagnoses.Gap]
-        def __init__(self, gene_symbol: _Optional[str] = ..., validity: _Optional[_Iterable[_Union[CandidateDiagnoses.Validity, _Mapping]]] = ..., validity_source: _Optional[_Union[CandidateDiagnoses.Source, _Mapping]] = ..., panels: _Optional[_Iterable[_Union[CandidateDiagnoses.PanelEntry, _Mapping]]] = ..., panels_source: _Optional[_Union[CandidateDiagnoses.Source, _Mapping]] = ..., gaps: _Optional[_Iterable[_Union[CandidateDiagnoses.Gap, _Mapping]]] = ...) -> None: ...
+        transcript_map: _transcript_map_pb2.TranscriptMap
+        hgnc: CandidateDiagnoses.HgncGene
+        def __init__(self, gene_symbol: _Optional[str] = ..., validity: _Optional[_Iterable[_Union[CandidateDiagnoses.Validity, _Mapping]]] = ..., validity_source: _Optional[_Union[CandidateDiagnoses.Source, _Mapping]] = ..., panels: _Optional[_Iterable[_Union[CandidateDiagnoses.PanelEntry, _Mapping]]] = ..., panels_source: _Optional[_Union[CandidateDiagnoses.Source, _Mapping]] = ..., gaps: _Optional[_Iterable[_Union[CandidateDiagnoses.Gap, _Mapping]]] = ..., transcript_map: _Optional[_Union[_transcript_map_pb2.TranscriptMap, _Mapping]] = ..., hgnc: _Optional[_Union[CandidateDiagnoses.HgncGene, _Mapping]] = ...) -> None: ...
     class TranscriptChoice(_message.Message):
         __slots__ = ("accession", "reason")
         ACCESSION_FIELD_NUMBER: _ClassVar[int]
@@ -381,7 +425,7 @@ class CandidateDiagnoses(_message.Message):
         facts: CandidateDiagnoses.VariantFacts
         def __init__(self, reads_checked: _Optional[bool] = ..., id: _Optional[str] = ..., chrom: _Optional[str] = ..., pos: _Optional[int] = ..., ref: _Optional[str] = ..., alt: _Optional[str] = ..., end: _Optional[int] = ..., zygosity: _Optional[_Union[CandidateDiagnoses.Variant.Zygosity, str]] = ..., parent_of_origin: _Optional[_Union[CandidateDiagnoses.Variant.ParentOfOrigin, str]] = ..., disomy: _Optional[_Union[CandidateDiagnoses.Variant.Disomy, str]] = ..., transcript: _Optional[_Union[CandidateDiagnoses.TranscriptChoice, _Mapping]] = ..., origin: _Optional[_Union[CandidateDiagnoses.Variant.Origin, str]] = ..., facts: _Optional[_Union[CandidateDiagnoses.VariantFacts, _Mapping]] = ...) -> None: ...
     class CandidateDiagnosis(_message.Message):
-        __slots__ = ("variants", "phase", "disease", "ontology_id", "inheritance", "id", "hgnc_id", "variant_evidence", "explained_term_ids", "gene_facts")
+        __slots__ = ("variants", "phase", "disease", "ontology_id", "inheritance", "id", "hgnc_id", "variant_evidence", "segregation", "explained_term_ids", "gene_facts")
         class Phase(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
             __slots__ = ()
             PHASE_UNSPECIFIED: _ClassVar[CandidateDiagnoses.CandidateDiagnosis.Phase]
@@ -416,6 +460,7 @@ class CandidateDiagnoses(_message.Message):
         ID_FIELD_NUMBER: _ClassVar[int]
         HGNC_ID_FIELD_NUMBER: _ClassVar[int]
         VARIANT_EVIDENCE_FIELD_NUMBER: _ClassVar[int]
+        SEGREGATION_FIELD_NUMBER: _ClassVar[int]
         EXPLAINED_TERM_IDS_FIELD_NUMBER: _ClassVar[int]
         GENE_FACTS_FIELD_NUMBER: _ClassVar[int]
         variants: _containers.RepeatedCompositeFieldContainer[CandidateDiagnoses.Variant]
@@ -426,9 +471,10 @@ class CandidateDiagnoses(_message.Message):
         id: str
         hgnc_id: str
         variant_evidence: CandidateDiagnoses.Rating
+        segregation: CandidateDiagnoses.Rating
         explained_term_ids: _containers.RepeatedScalarFieldContainer[str]
         gene_facts: CandidateDiagnoses.GeneFacts
-        def __init__(self, variants: _Optional[_Iterable[_Union[CandidateDiagnoses.Variant, _Mapping]]] = ..., phase: _Optional[_Union[CandidateDiagnoses.CandidateDiagnosis.Phase, str]] = ..., disease: _Optional[str] = ..., ontology_id: _Optional[str] = ..., inheritance: _Optional[_Union[CandidateDiagnoses.CandidateDiagnosis.Inheritance, str]] = ..., id: _Optional[str] = ..., hgnc_id: _Optional[str] = ..., variant_evidence: _Optional[_Union[CandidateDiagnoses.Rating, _Mapping]] = ..., explained_term_ids: _Optional[_Iterable[str]] = ..., gene_facts: _Optional[_Union[CandidateDiagnoses.GeneFacts, _Mapping]] = ...) -> None: ...
+        def __init__(self, variants: _Optional[_Iterable[_Union[CandidateDiagnoses.Variant, _Mapping]]] = ..., phase: _Optional[_Union[CandidateDiagnoses.CandidateDiagnosis.Phase, str]] = ..., disease: _Optional[str] = ..., ontology_id: _Optional[str] = ..., inheritance: _Optional[_Union[CandidateDiagnoses.CandidateDiagnosis.Inheritance, str]] = ..., id: _Optional[str] = ..., hgnc_id: _Optional[str] = ..., variant_evidence: _Optional[_Union[CandidateDiagnoses.Rating, _Mapping]] = ..., segregation: _Optional[_Union[CandidateDiagnoses.Rating, _Mapping]] = ..., explained_term_ids: _Optional[_Iterable[str]] = ..., gene_facts: _Optional[_Union[CandidateDiagnoses.GeneFacts, _Mapping]] = ...) -> None: ...
     class Entry(_message.Message):
         __slots__ = ("verdict", "note", "id", "diagnoses", "phenotype_fit", "unexplained_term_ids", "rationale", "against", "citations")
         VERDICT_FIELD_NUMBER: _ClassVar[int]

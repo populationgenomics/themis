@@ -78,3 +78,59 @@ class ClinVarAllele(_message.Message):
     allele_id: int
     preferred_name: str
     def __init__(self, allele_id: _Optional[int] = ..., preferred_name: _Optional[str] = ...) -> None: ...
+
+class LocateRequest(_message.Message):
+    __slots__ = ("transcript", "genome_build", "variants")
+    TRANSCRIPT_FIELD_NUMBER: _ClassVar[int]
+    GENOME_BUILD_FIELD_NUMBER: _ClassVar[int]
+    VARIANTS_FIELD_NUMBER: _ClassVar[int]
+    transcript: str
+    genome_build: str
+    variants: _containers.RepeatedCompositeFieldContainer[VariantExpression]
+    def __init__(self, transcript: _Optional[str] = ..., genome_build: _Optional[str] = ..., variants: _Optional[_Iterable[_Union[VariantExpression, _Mapping]]] = ...) -> None: ...
+
+class VariantExpression(_message.Message):
+    __slots__ = ("hgvs", "vrs_allele_json")
+    HGVS_FIELD_NUMBER: _ClassVar[int]
+    VRS_ALLELE_JSON_FIELD_NUMBER: _ClassVar[int]
+    hgvs: str
+    vrs_allele_json: str
+    def __init__(self, hgvs: _Optional[str] = ..., vrs_allele_json: _Optional[str] = ...) -> None: ...
+
+class LocateResponse(_message.Message):
+    __slots__ = ("transcript", "protein", "genome_build", "chromosome_accession", "variants", "provenance")
+    TRANSCRIPT_FIELD_NUMBER: _ClassVar[int]
+    PROTEIN_FIELD_NUMBER: _ClassVar[int]
+    GENOME_BUILD_FIELD_NUMBER: _ClassVar[int]
+    CHROMOSOME_ACCESSION_FIELD_NUMBER: _ClassVar[int]
+    VARIANTS_FIELD_NUMBER: _ClassVar[int]
+    PROVENANCE_FIELD_NUMBER: _ClassVar[int]
+    transcript: str
+    protein: str
+    genome_build: str
+    chromosome_accession: str
+    variants: _containers.RepeatedCompositeFieldContainer[LocatedVariant]
+    provenance: _containers.RepeatedCompositeFieldContainer[_evidence_pb2.Provenance]
+    def __init__(self, transcript: _Optional[str] = ..., protein: _Optional[str] = ..., genome_build: _Optional[str] = ..., chromosome_accession: _Optional[str] = ..., variants: _Optional[_Iterable[_Union[LocatedVariant, _Mapping]]] = ..., provenance: _Optional[_Iterable[_Union[_evidence_pb2.Provenance, _Mapping]]] = ...) -> None: ...
+
+class LocatedVariant(_message.Message):
+    __slots__ = ("location", "failure")
+    LOCATION_FIELD_NUMBER: _ClassVar[int]
+    FAILURE_FIELD_NUMBER: _ClassVar[int]
+    location: Location
+    failure: str
+    def __init__(self, location: _Optional[_Union[Location, _Mapping]] = ..., failure: _Optional[str] = ...) -> None: ...
+
+class Location(_message.Message):
+    __slots__ = ("genomic", "residues", "hgvs_c", "hgvs_p", "consequence")
+    GENOMIC_FIELD_NUMBER: _ClassVar[int]
+    RESIDUES_FIELD_NUMBER: _ClassVar[int]
+    HGVS_C_FIELD_NUMBER: _ClassVar[int]
+    HGVS_P_FIELD_NUMBER: _ClassVar[int]
+    CONSEQUENCE_FIELD_NUMBER: _ClassVar[int]
+    genomic: _evidence_pb2.GenomicSpan
+    residues: _evidence_pb2.ResidueSpan
+    hgvs_c: str
+    hgvs_p: str
+    consequence: _evidence_pb2.MolecularConsequence
+    def __init__(self, genomic: _Optional[_Union[_evidence_pb2.GenomicSpan, _Mapping]] = ..., residues: _Optional[_Union[_evidence_pb2.ResidueSpan, _Mapping]] = ..., hgvs_c: _Optional[str] = ..., hgvs_p: _Optional[str] = ..., consequence: _Optional[_Union[_evidence_pb2.MolecularConsequence, str]] = ...) -> None: ...

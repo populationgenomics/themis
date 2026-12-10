@@ -27,7 +27,7 @@ from themis.evidence.models import evidence_pb2 as themis_dot_evidence_dot_model
 from themis.rpc import sandbox_options_pb2 as themis_dot_rpc_dot_sandbox__options__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1dthemis/rpc/gene_disease.proto\x12\x17themis.rpc.gene_disease\x1a\x1cgoogle/protobuf/struct.proto\x1a%themis/evidence/models/evidence.proto\x1a themis/rpc/sandbox_options.proto\"I\n\x13\x44\x65scribeGeneRequest\x12\x0f\n\x07hgnc_id\x18\x01 \x01(\tJ\x04\x08\x02\x10\x03J\x04\x08\x03\x10\x04R\x08mondo_idR\x0binheritance\"\xe9\x02\n\x14\x44\x65scribeGeneResponse\x12\x38\n\x08\x65ntities\x18\x01 \x03(\x0b\x32&.themis.rpc.gene_disease.CuratedEntity\x12?\n\x0bgene_scoped\x18\x03 \x01(\x0b\x32*.themis.rpc.gene_disease.GeneScopedSignals\x12\x37\n\x08\x63overage\x18\x04 \x01(\x0e\x32%.themis.rpc.gene_disease.GeneCoverage\x12\x13\n\x0bgene_symbol\x18\x05 \x01(\t\x12\x18\n\x10previous_symbols\x18\x06 \x03(\t\x12$\n\x03raw\x18\x0f \x01(\x0b\x32\x17.google.protobuf.Struct\x12\x36\n\nprovenance\x18\x10 \x03(\x0b\x32\".themis.evidence.models.ProvenanceJ\x04\x08\x02\x10\x03R\nresolution\"\xc4\x02\n\rCuratedEntity\x12\x0e\n\x06source\x18\x01 \x01(\t\x12\x15\n\rdisease_label\x18\x02 \x01(\t\x12\x10\n\x08mondo_id\x18\x03 \x01(\t\x12\x18\n\x10inheritance_term\x18\x05 \x01(\t\x12I\n\x14mechanism_statements\x18\t \x03(\x0b\x32+.themis.rpc.gene_disease.MechanismStatement\x12>\n\nassertions\x18\n \x03(\x0b\x32*.themis.rpc.gene_disease.ValidityAssertionJ\x04\x08\x04\x10\x05J\x04\x08\x06\x10\x07J\x04\x08\x07\x10\x08J\x04\x08\x08\x10\tR\x0binheritanceR\x17validity_classificationR\ngate_levelR\x0bsubmissions\"w\n\x11ValidityAssertion\x12\x11\n\tsubmitter\x18\x01 \x01(\t\x12\x1f\n\x17validity_classification\x18\x02 \x01(\t\x12\x16\n\x0e\x61ssertion_date\x18\x03 \x01(\t\x12\x16\n\x0emechanism_note\x18\x04 \x01(\t\"\xcd\x01\n\x11GeneScopedSignals\x12%\n\x18haploinsufficiency_score\x18\x01 \x01(\x05H\x00\x88\x01\x01\x12 \n\x18sources_holding_the_gene\x18\x05 \x03(\tB\x1b\n\x19_haploinsufficiency_scoreJ\x04\x08\x02\x10\x03J\x04\x08\x03\x10\x04J\x04\x08\x04\x10\x05R\x15mode_of_pathogenicityR\x13mode_of_inheritanceR\x14mechanism_statements\"C\n\x12MechanismStatement\x12\x0e\n\x06source\x18\x01 \x01(\t\x12\x0f\n\x07\x63ontext\x18\x02 \x01(\t\x12\x0c\n\x04text\x18\x03 \x01(\t*\xd0\x01\n\tGateLevel\x12\x1a\n\x16GATE_LEVEL_UNSPECIFIED\x10\x00\x12\x19\n\x15GATE_LEVEL_DEFINITIVE\x10\x01\x12\x15\n\x11GATE_LEVEL_STRONG\x10\x02\x12\x17\n\x13GATE_LEVEL_MODERATE\x10\x03\x12\x16\n\x12GATE_LEVEL_LIMITED\x10\x04\x12 \n\x1cGATE_LEVEL_LESS_THAN_LIMITED\x10\x05\x12\"\n\x1eGATE_LEVEL_DISPUTED_OR_REFUTED\x10\x06*\x8b\x01\n\x0cGeneCoverage\x12\x1d\n\x19GENE_COVERAGE_UNSPECIFIED\x10\x00\x12\x19\n\x15GENE_COVERAGE_CURATED\x10\x01\x12\'\n#GENE_COVERAGE_NO_VALIDITY_ASSERTION\x10\x02\x12\x18\n\x14GENE_COVERAGE_ABSENT\x10\x03\x32\x81\x01\n\x0bGeneDisease\x12r\n\x0c\x44\x65scribeGene\x12,.themis.rpc.gene_disease.DescribeGeneRequest\x1a-.themis.rpc.gene_disease.DescribeGeneResponse\"\x05\xa2\xb5\x18\x01\x03\x62\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1dthemis/rpc/gene_disease.proto\x12\x17themis.rpc.gene_disease\x1a\x1cgoogle/protobuf/struct.proto\x1a%themis/evidence/models/evidence.proto\x1a themis/rpc/sandbox_options.proto\"I\n\x13\x44\x65scribeGeneRequest\x12\x0f\n\x07hgnc_id\x18\x01 \x01(\tJ\x04\x08\x02\x10\x03J\x04\x08\x03\x10\x04R\x08mondo_idR\x0binheritance\"\x9a\x03\n\x14\x44\x65scribeGeneResponse\x12\x38\n\x08\x65ntities\x18\x01 \x03(\x0b\x32&.themis.rpc.gene_disease.CuratedEntity\x12?\n\x0bgene_scoped\x18\x03 \x01(\x0b\x32*.themis.rpc.gene_disease.GeneScopedSignals\x12\x37\n\x08\x63overage\x18\x04 \x01(\x0e\x32%.themis.rpc.gene_disease.GeneCoverage\x12\x13\n\x0bgene_symbol\x18\x05 \x01(\t\x12\x18\n\x10previous_symbols\x18\x06 \x03(\t\x12/\n\x04hgnc\x18\x07 \x01(\x0b\x32!.themis.rpc.gene_disease.HgncGene\x12$\n\x03raw\x18\x0f \x01(\x0b\x32\x17.google.protobuf.Struct\x12\x36\n\nprovenance\x18\x10 \x03(\x0b\x32\".themis.evidence.models.ProvenanceJ\x04\x08\x02\x10\x03R\nresolution\"w\n\x08HgncGene\x12\x0c\n\x04name\x18\x01 \x01(\t\x12\x15\n\ralias_symbols\x18\x02 \x03(\t\x12\x17\n\x0f\x65nsembl_gene_id\x18\x03 \x01(\t\x12\x13\n\x0buniprot_ids\x18\x04 \x03(\t\x12\x18\n\x10previous_symbols\x18\x05 \x03(\t\"\xc4\x02\n\rCuratedEntity\x12\x0e\n\x06source\x18\x01 \x01(\t\x12\x15\n\rdisease_label\x18\x02 \x01(\t\x12\x10\n\x08mondo_id\x18\x03 \x01(\t\x12\x18\n\x10inheritance_term\x18\x05 \x01(\t\x12I\n\x14mechanism_statements\x18\t \x03(\x0b\x32+.themis.rpc.gene_disease.MechanismStatement\x12>\n\nassertions\x18\n \x03(\x0b\x32*.themis.rpc.gene_disease.ValidityAssertionJ\x04\x08\x04\x10\x05J\x04\x08\x06\x10\x07J\x04\x08\x07\x10\x08J\x04\x08\x08\x10\tR\x0binheritanceR\x17validity_classificationR\ngate_levelR\x0bsubmissions\"w\n\x11ValidityAssertion\x12\x11\n\tsubmitter\x18\x01 \x01(\t\x12\x1f\n\x17validity_classification\x18\x02 \x01(\t\x12\x16\n\x0e\x61ssertion_date\x18\x03 \x01(\t\x12\x16\n\x0emechanism_note\x18\x04 \x01(\t\"\xcd\x01\n\x11GeneScopedSignals\x12%\n\x18haploinsufficiency_score\x18\x01 \x01(\x05H\x00\x88\x01\x01\x12 \n\x18sources_holding_the_gene\x18\x05 \x03(\tB\x1b\n\x19_haploinsufficiency_scoreJ\x04\x08\x02\x10\x03J\x04\x08\x03\x10\x04J\x04\x08\x04\x10\x05R\x15mode_of_pathogenicityR\x13mode_of_inheritanceR\x14mechanism_statements\"C\n\x12MechanismStatement\x12\x0e\n\x06source\x18\x01 \x01(\t\x12\x0f\n\x07\x63ontext\x18\x02 \x01(\t\x12\x0c\n\x04text\x18\x03 \x01(\t*\xd0\x01\n\tGateLevel\x12\x1a\n\x16GATE_LEVEL_UNSPECIFIED\x10\x00\x12\x19\n\x15GATE_LEVEL_DEFINITIVE\x10\x01\x12\x15\n\x11GATE_LEVEL_STRONG\x10\x02\x12\x17\n\x13GATE_LEVEL_MODERATE\x10\x03\x12\x16\n\x12GATE_LEVEL_LIMITED\x10\x04\x12 \n\x1cGATE_LEVEL_LESS_THAN_LIMITED\x10\x05\x12\"\n\x1eGATE_LEVEL_DISPUTED_OR_REFUTED\x10\x06*\x8b\x01\n\x0cGeneCoverage\x12\x1d\n\x19GENE_COVERAGE_UNSPECIFIED\x10\x00\x12\x19\n\x15GENE_COVERAGE_CURATED\x10\x01\x12\'\n#GENE_COVERAGE_NO_VALIDITY_ASSERTION\x10\x02\x12\x18\n\x14GENE_COVERAGE_ABSENT\x10\x03\x32\x81\x01\n\x0bGeneDisease\x12r\n\x0c\x44\x65scribeGene\x12,.themis.rpc.gene_disease.DescribeGeneRequest\x1a-.themis.rpc.gene_disease.DescribeGeneResponse\"\x05\xa2\xb5\x18\x01\x03\x62\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -36,22 +36,24 @@ if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
   _globals['_GENEDISEASE'].methods_by_name['DescribeGene']._loaded_options = None
   _globals['_GENEDISEASE'].methods_by_name['DescribeGene']._serialized_options = b'\242\265\030\001\003'
-  _globals['_GATELEVEL']._serialized_start=1326
-  _globals['_GATELEVEL']._serialized_end=1534
-  _globals['_GENECOVERAGE']._serialized_start=1537
-  _globals['_GENECOVERAGE']._serialized_end=1676
+  _globals['_GATELEVEL']._serialized_start=1496
+  _globals['_GATELEVEL']._serialized_end=1704
+  _globals['_GENECOVERAGE']._serialized_start=1707
+  _globals['_GENECOVERAGE']._serialized_end=1846
   _globals['_DESCRIBEGENEREQUEST']._serialized_start=161
   _globals['_DESCRIBEGENEREQUEST']._serialized_end=234
   _globals['_DESCRIBEGENERESPONSE']._serialized_start=237
-  _globals['_DESCRIBEGENERESPONSE']._serialized_end=598
-  _globals['_CURATEDENTITY']._serialized_start=601
-  _globals['_CURATEDENTITY']._serialized_end=925
-  _globals['_VALIDITYASSERTION']._serialized_start=927
-  _globals['_VALIDITYASSERTION']._serialized_end=1046
-  _globals['_GENESCOPEDSIGNALS']._serialized_start=1049
-  _globals['_GENESCOPEDSIGNALS']._serialized_end=1254
-  _globals['_MECHANISMSTATEMENT']._serialized_start=1256
-  _globals['_MECHANISMSTATEMENT']._serialized_end=1323
-  _globals['_GENEDISEASE']._serialized_start=1679
-  _globals['_GENEDISEASE']._serialized_end=1808
+  _globals['_DESCRIBEGENERESPONSE']._serialized_end=647
+  _globals['_HGNCGENE']._serialized_start=649
+  _globals['_HGNCGENE']._serialized_end=768
+  _globals['_CURATEDENTITY']._serialized_start=771
+  _globals['_CURATEDENTITY']._serialized_end=1095
+  _globals['_VALIDITYASSERTION']._serialized_start=1097
+  _globals['_VALIDITYASSERTION']._serialized_end=1216
+  _globals['_GENESCOPEDSIGNALS']._serialized_start=1219
+  _globals['_GENESCOPEDSIGNALS']._serialized_end=1424
+  _globals['_MECHANISMSTATEMENT']._serialized_start=1426
+  _globals['_MECHANISMSTATEMENT']._serialized_end=1493
+  _globals['_GENEDISEASE']._serialized_start=1849
+  _globals['_GENEDISEASE']._serialized_end=1978
 # @@protoc_insertion_point(module_scope)

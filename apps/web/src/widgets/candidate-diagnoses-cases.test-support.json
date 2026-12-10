@@ -116,7 +116,23 @@
                       "block": "BLOCK_CLINVAR",
                       "reason": "the lookup found no accession"
                     }
-                  ]
+                  ],
+                  "constraint": {
+                    "regional_missense": {
+                      "observed_expected": 0.375,
+                      "high_coverage": true
+                    },
+                    "mpc": 1.5,
+                    "genomic_z": 2.75,
+                    "source": {
+                      "name": "variants, transcripts",
+                      "versions": [
+                        "genomic_constraint: file example-windows.txt",
+                        "mcr: file example-regions.tsv",
+                        "mpc: file example-scores.tsv"
+                      ]
+                    }
+                  }
                 }
               }
             ],
@@ -127,6 +143,10 @@
             "variant_evidence": {
               "level": "STRENGTH_MODERATE",
               "reason": "No functional study of the variant."
+            },
+            "segregation": {
+              "level": "STRENGTH_STRONG",
+              "reason": "Neither unaffected parent carries the variant."
             },
             "explained_term_ids": ["HP:0001250", "HP:0001263"],
             "gene_facts": {
@@ -152,12 +172,69 @@
                 {
                   "panel": "Example panel",
                   "confidence": "CONFIDENCE_GREEN",
-                  "inheritance": "Monoallelic"
+                  "inheritance": "Monoallelic",
+                  "panel_id": 9907
                 }
               ],
               "panels_source": {
                 "name": "panelapp_australia.entries",
                 "versions": ["2026-01"]
+              },
+              "transcript_map": {
+                "transcript": {
+                  "accession": "NM_000000.0",
+                  "gene_symbol": "GENE1",
+                  "protein": "NP_000000.0",
+                  "genome_build": "GRCh38",
+                  "chromosome_accession": "NC_000007.14",
+                  "strand": 1,
+                  "mane_select": true,
+                  "coding_length": 300,
+                  "exons": [
+                    {
+                      "start": 1,
+                      "end": 400,
+                      "genomic": {
+                        "start": "2000101",
+                        "end": "2000500"
+                      },
+                      "runs": [
+                        {
+                          "start": 1,
+                          "genomic_start": "2000101",
+                          "length": 400
+                        }
+                      ]
+                    }
+                  ],
+                  "cds_start": 101
+                },
+                "tracks": [
+                  {
+                    "label": "Candidate variants",
+                    "variants": {
+                      "items": [
+                        {
+                          "label": "c.100C>T",
+                          "genomic": {
+                            "start": "2000300",
+                            "end": "2000300"
+                          },
+                          "consequence": "MOLECULAR_CONSEQUENCE_MISSENSE_VARIANT"
+                        }
+                      ],
+                      "spec": {
+                        "method": "Placed from the family's tables."
+                      }
+                    }
+                  }
+                ],
+                "provenance": [
+                  {
+                    "source": "RefSeq release",
+                    "dataset_versions": ["release-2026-01"]
+                  }
+                ]
               }
             }
           }
@@ -239,6 +316,10 @@
                 {
                   "block": "BLOCK_VALIDITY",
                   "reason": "no curation of the gene"
+                },
+                {
+                  "block": "BLOCK_TRANSCRIPT_MAP",
+                  "reason": "the release holds no such transcript"
                 }
               ]
             }
@@ -3558,6 +3639,102 @@
       "rules": []
     },
     {
+      "name": "strong segregation",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
+                "segregation": {
+                  "level": "STRENGTH_STRONG"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "rules": []
+    },
+    {
+      "name": "moderate segregation",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
+                "segregation": {
+                  "level": "STRENGTH_MODERATE"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "rules": []
+    },
+    {
+      "name": "weak segregation",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
+                "segregation": {
+                  "level": "STRENGTH_WEAK"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "rules": []
+    },
+    {
       "name": "a phenotype fit with its reason",
       "record": {
         "ranked": [
@@ -3615,6 +3792,39 @@
                 "variant_evidence": {
                   "level": "STRENGTH_STRONG",
                   "reason": "A known disease variant, de novo."
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "rules": []
+    },
+    {
+      "name": "segregation with its reason",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
+                "segregation": {
+                  "level": "STRENGTH_WEAK",
+                  "reason": "An affected sibling does not carry the variant."
                 }
               }
             ]
@@ -6121,6 +6331,178 @@
                         "source": {
                           "name": "ClinVar.DescribeVariant",
                           "versions": ["2026-01"]
+                        }
+                      },
+                      "constraint": {
+                        "regional_missense": {
+                          "observed_expected": 0.375,
+                          "high_coverage": true
+                        },
+                        "mpc": 1.5,
+                        "genomic_z": 2.75,
+                        "source": {
+                          "name": "variants, transcripts",
+                          "versions": [
+                            "genomic_constraint: file example-windows.txt",
+                            "mcr: file example-regions.tsv",
+                            "mpc: file example-scores.tsv"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT"
+              }
+            ]
+          }
+        ]
+      },
+      "rules": []
+    },
+    {
+      "name": "a constraint block of a genomic z-score below zero alone",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL",
+                    "facts": {
+                      "constraint": {
+                        "genomic_z": -0.5,
+                        "source": {
+                          "name": "variants",
+                          "versions": ["tables-2026-01"]
+                        }
+                      }
+                    }
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT"
+              }
+            ]
+          }
+        ]
+      },
+      "rules": []
+    },
+    {
+      "name": "a constraint block of an MPC score of zero alone",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL",
+                    "facts": {
+                      "constraint": {
+                        "mpc": 0,
+                        "source": {
+                          "name": "variants",
+                          "versions": ["tables-2026-01"]
+                        }
+                      }
+                    }
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT"
+              }
+            ]
+          }
+        ]
+      },
+      "rules": []
+    },
+    {
+      "name": "a constraint block of a regional missense ratio alone, with no coverage",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL",
+                    "facts": {
+                      "constraint": {
+                        "regional_missense": {
+                          "observed_expected": 0.25
+                        },
+                        "source": {
+                          "name": "variants",
+                          "versions": ["tables-2026-01"]
+                        }
+                      }
+                    }
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT"
+              }
+            ]
+          }
+        ]
+      },
+      "rules": []
+    },
+    {
+      "name": "a constraint block of a regional missense ratio of zero alone",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL",
+                    "facts": {
+                      "constraint": {
+                        "regional_missense": {
+                          "observed_expected": 0
+                        },
+                        "source": {
+                          "name": "variants",
+                          "versions": ["tables-2026-01"]
                         }
                       }
                     }
@@ -9185,12 +9567,148 @@
                     {
                       "panel": "Example panel",
                       "confidence": "CONFIDENCE_GREEN",
-                      "inheritance": "Monoallelic"
+                      "inheritance": "Monoallelic",
+                      "panel_id": 9907
                     }
                   ],
                   "panels_source": {
                     "name": "panelapp_australia.entries",
                     "versions": ["2026-01"]
+                  },
+                  "transcript_map": {
+                    "transcript": {
+                      "accession": "NM_000000.0",
+                      "gene_symbol": "GENE1",
+                      "protein": "NP_000000.0",
+                      "genome_build": "GRCh38",
+                      "chromosome_accession": "NC_000007.14",
+                      "strand": 1,
+                      "mane_select": true,
+                      "coding_length": 300,
+                      "exons": [
+                        {
+                          "start": 1,
+                          "end": 400,
+                          "genomic": {
+                            "start": "2000101",
+                            "end": "2000500"
+                          },
+                          "runs": [
+                            {
+                              "start": 1,
+                              "genomic_start": "2000101",
+                              "length": 400
+                            }
+                          ]
+                        }
+                      ],
+                      "cds_start": 101
+                    },
+                    "tracks": [
+                      {
+                        "label": "Candidate variants",
+                        "variants": {
+                          "items": [
+                            {
+                              "label": "c.100C>T",
+                              "genomic": {
+                                "start": "2000300",
+                                "end": "2000300"
+                              },
+                              "consequence": "MOLECULAR_CONSEQUENCE_MISSENSE_VARIANT"
+                            }
+                          ],
+                          "spec": {
+                            "method": "Placed from the family's tables."
+                          }
+                        }
+                      }
+                    ],
+                    "provenance": [
+                      {
+                        "source": "RefSeq release",
+                        "dataset_versions": ["release-2026-01"]
+                      }
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "rules": []
+    },
+    {
+      "name": "a transcript map with a track that holds no variant",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
+                "hgnc_id": "HGNC:99990",
+                "gene_facts": {
+                  "transcript_map": {
+                    "transcript": {
+                      "accession": "NM_000000.0",
+                      "gene_symbol": "GENE1",
+                      "protein": "NP_000000.0",
+                      "genome_build": "GRCh38",
+                      "chromosome_accession": "NC_000007.14",
+                      "strand": 1,
+                      "mane_select": true,
+                      "coding_length": 300,
+                      "exons": [
+                        {
+                          "start": 1,
+                          "end": 400,
+                          "genomic": {
+                            "start": "2000101",
+                            "end": "2000500"
+                          },
+                          "runs": [
+                            {
+                              "start": 1,
+                              "genomic_start": "2000101",
+                              "length": 400
+                            }
+                          ]
+                        }
+                      ],
+                      "cds_start": 101
+                    },
+                    "tracks": [
+                      {
+                        "label": "Candidate variants",
+                        "variants": {
+                          "items": [],
+                          "spec": {
+                            "method": "Placed from the family's tables."
+                          }
+                        }
+                      }
+                    ],
+                    "provenance": [
+                      {
+                        "source": "RefSeq release",
+                        "dataset_versions": ["release-2026-01"]
+                      }
+                    ]
                   }
                 }
               }
@@ -10777,7 +11295,8 @@
                     {
                       "panel": "Example panel",
                       "confidence": "CONFIDENCE_GREEN",
-                      "inheritance": "Monoallelic"
+                      "inheritance": "Monoallelic",
+                      "panel_id": 9907
                     }
                   ],
                   "panels_source": {
@@ -10820,7 +11339,8 @@
                     {
                       "panel": "Example panel",
                       "confidence": "CONFIDENCE_AMBER",
-                      "inheritance": "Monoallelic"
+                      "inheritance": "Monoallelic",
+                      "panel_id": 9907
                     }
                   ],
                   "panels_source": {
@@ -10863,7 +11383,8 @@
                     {
                       "panel": "Example panel",
                       "confidence": "CONFIDENCE_RED",
-                      "inheritance": "Monoallelic"
+                      "inheritance": "Monoallelic",
+                      "panel_id": 9907
                     }
                   ],
                   "panels_source": {
@@ -10906,7 +11427,8 @@
                     {
                       "panel": "Example panel",
                       "confidence": "CONFIDENCE_NO_LIST",
-                      "inheritance": "Monoallelic"
+                      "inheritance": "Monoallelic",
+                      "panel_id": 9907
                     }
                   ],
                   "panels_source": {
@@ -12305,6 +12827,10 @@
                     {
                       "block": "BLOCK_PANELS",
                       "reason": "on no panel"
+                    },
+                    {
+                      "block": "BLOCK_TRANSCRIPT_MAP",
+                      "reason": "the release holds no such transcript"
                     }
                   ]
                 }
@@ -12404,12 +12930,107 @@
                     {
                       "panel": "Example panel",
                       "confidence": "CONFIDENCE_GREEN",
-                      "inheritance": "Monoallelic"
+                      "inheritance": "Monoallelic",
+                      "panel_id": 9907
                     }
                   ],
                   "panels_source": {
                     "name": "panelapp_australia.entries",
                     "versions": ["2026-01"]
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "rules": []
+    },
+    {
+      "name": "a gap line of a gene for BLOCK_TRANSCRIPT_MAP, which is present",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
+                "hgnc_id": "HGNC:99990",
+                "gene_facts": {
+                  "gaps": [
+                    {
+                      "block": "BLOCK_TRANSCRIPT_MAP",
+                      "reason": "a part is missing"
+                    }
+                  ],
+                  "transcript_map": {
+                    "transcript": {
+                      "accession": "NM_000000.0",
+                      "gene_symbol": "GENE1",
+                      "protein": "NP_000000.0",
+                      "genome_build": "GRCh38",
+                      "chromosome_accession": "NC_000007.14",
+                      "strand": 1,
+                      "mane_select": true,
+                      "coding_length": 300,
+                      "exons": [
+                        {
+                          "start": 1,
+                          "end": 400,
+                          "genomic": {
+                            "start": "2000101",
+                            "end": "2000500"
+                          },
+                          "runs": [
+                            {
+                              "start": 1,
+                              "genomic_start": "2000101",
+                              "length": 400
+                            }
+                          ]
+                        }
+                      ],
+                      "cds_start": 101
+                    },
+                    "tracks": [
+                      {
+                        "label": "Candidate variants",
+                        "variants": {
+                          "items": [
+                            {
+                              "label": "c.100C>T",
+                              "genomic": {
+                                "start": "2000300",
+                                "end": "2000300"
+                              },
+                              "consequence": "MOLECULAR_CONSEQUENCE_MISSENSE_VARIANT"
+                            }
+                          ],
+                          "spec": {
+                            "method": "Placed from the family's tables."
+                          }
+                        }
+                      }
+                    ],
+                    "provenance": [
+                      {
+                        "source": "RefSeq release",
+                        "dataset_versions": ["release-2026-01"]
+                      }
+                    ]
                   }
                 }
               }
@@ -12484,6 +13105,39 @@
                 "disease": "Example syndrome, type 1",
                 "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
                 "variant_evidence": {
+                  "level": "STRENGTH_WEAK",
+                  "reason": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "rules": []
+    },
+    {
+      "name": "a reason of segregation of 300 characters",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
+                "segregation": {
                   "level": "STRENGTH_WEAK",
                   "reason": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
                 }
@@ -13814,7 +14468,8 @@
                     {
                       "panel": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
                       "confidence": "CONFIDENCE_GREEN",
-                      "inheritance": "Monoallelic"
+                      "inheritance": "Monoallelic",
+                      "panel_id": 9907
                     }
                   ],
                   "panels_source": {
@@ -13857,7 +14512,8 @@
                     {
                       "panel": "Example panel",
                       "confidence": "CONFIDENCE_GREEN",
-                      "inheritance": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+                      "inheritance": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+                      "panel_id": 9907
                     }
                   ],
                   "panels_source": {
@@ -24076,6 +24732,38 @@
       "rules": ["enum.not_in"]
     },
     {
+      "name": "segregation with a reason and no level",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
+                "segregation": {
+                  "reason": "The short stature stays open."
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "rules": ["enum.not_in"]
+    },
+    {
       "name": "a phenotype fit that states nothing",
       "record": {
         "ranked": [
@@ -24128,6 +24816,36 @@
                 "disease": "Example syndrome, type 1",
                 "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
                 "variant_evidence": {}
+              }
+            ]
+          }
+        ]
+      },
+      "rules": ["enum.not_in"]
+    },
+    {
+      "name": "segregation that states nothing",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
+                "segregation": {}
               }
             ]
           }
@@ -24190,6 +24908,38 @@
                 "disease": "Example syndrome, type 1",
                 "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
                 "variant_evidence": {
+                  "level": 4
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "rules": ["enum.defined_only"]
+    },
+    {
+      "name": "segregation of a level outside the vocabulary",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
+                "segregation": {
                   "level": 4
                 }
               }
@@ -27002,6 +27752,314 @@
       "rules": ["uint32.lte"]
     },
     {
+      "name": "a constraint block that states no value",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL",
+                    "facts": {
+                      "constraint": {
+                        "source": {
+                          "name": "variants",
+                          "versions": ["tables-2026-01"]
+                        }
+                      }
+                    }
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT"
+              }
+            ]
+          }
+        ]
+      },
+      "rules": ["constraint.states_a_value"]
+    },
+    {
+      "name": "a constraint block with no source",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL",
+                    "facts": {
+                      "constraint": {
+                        "regional_missense": {
+                          "observed_expected": 0.375,
+                          "high_coverage": true
+                        },
+                        "mpc": 1.5,
+                        "genomic_z": 2.75
+                      }
+                    }
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT"
+              }
+            ]
+          }
+        ]
+      },
+      "rules": ["required"]
+    },
+    {
+      "name": "a regional missense block that states no ratio",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL",
+                    "facts": {
+                      "constraint": {
+                        "regional_missense": {
+                          "high_coverage": true
+                        },
+                        "mpc": 1.5,
+                        "genomic_z": 2.75,
+                        "source": {
+                          "name": "variants, transcripts",
+                          "versions": [
+                            "genomic_constraint: file example-windows.txt",
+                            "mcr: file example-regions.tsv",
+                            "mpc: file example-scores.tsv"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT"
+              }
+            ]
+          }
+        ]
+      },
+      "rules": ["required"]
+    },
+    {
+      "name": "a constraint block whose regional missense ratio is below zero",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL",
+                    "facts": {
+                      "constraint": {
+                        "regional_missense": {
+                          "observed_expected": -0.25
+                        },
+                        "mpc": 1.5,
+                        "genomic_z": 2.75,
+                        "source": {
+                          "name": "variants, transcripts",
+                          "versions": [
+                            "genomic_constraint: file example-windows.txt",
+                            "mcr: file example-regions.tsv",
+                            "mpc: file example-scores.tsv"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT"
+              }
+            ]
+          }
+        ]
+      },
+      "rules": ["float.gte"]
+    },
+    {
+      "name": "a constraint block whose regional missense ratio is not finite",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL",
+                    "facts": {
+                      "constraint": {
+                        "regional_missense": {
+                          "observed_expected": "Infinity"
+                        },
+                        "mpc": 1.5,
+                        "genomic_z": 2.75,
+                        "source": {
+                          "name": "variants, transcripts",
+                          "versions": [
+                            "genomic_constraint: file example-windows.txt",
+                            "mcr: file example-regions.tsv",
+                            "mpc: file example-scores.tsv"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT"
+              }
+            ]
+          }
+        ]
+      },
+      "rules": ["float.finite"]
+    },
+    {
+      "name": "a constraint block whose MPC score is not finite",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL",
+                    "facts": {
+                      "constraint": {
+                        "regional_missense": {
+                          "observed_expected": 0.375,
+                          "high_coverage": true
+                        },
+                        "mpc": "NaN",
+                        "genomic_z": 2.75,
+                        "source": {
+                          "name": "variants, transcripts",
+                          "versions": [
+                            "genomic_constraint: file example-windows.txt",
+                            "mcr: file example-regions.tsv",
+                            "mpc: file example-scores.tsv"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT"
+              }
+            ]
+          }
+        ]
+      },
+      "rules": ["float.finite"]
+    },
+    {
+      "name": "a constraint block whose genomic z-score is not finite",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL",
+                    "facts": {
+                      "constraint": {
+                        "regional_missense": {
+                          "observed_expected": 0.375,
+                          "high_coverage": true
+                        },
+                        "mpc": 1.5,
+                        "genomic_z": "-Infinity",
+                        "source": {
+                          "name": "variants, transcripts",
+                          "versions": [
+                            "genomic_constraint: file example-windows.txt",
+                            "mcr: file example-regions.tsv",
+                            "mpc: file example-scores.tsv"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT"
+              }
+            ]
+          }
+        ]
+      },
+      "rules": ["float.finite"]
+    },
+    {
       "name": "six gap lines for a variant",
       "record": {
         "ranked": [
@@ -27115,7 +28173,7 @@
                     "facts": {
                       "gaps": [
                         {
-                          "block": 8,
+                          "block": 9,
                           "reason": "no source"
                         }
                       ]
@@ -27204,7 +28262,8 @@
                     {
                       "panel": "Example panel",
                       "confidence": "CONFIDENCE_UNSPECIFIED",
-                      "inheritance": "Monoallelic"
+                      "inheritance": "Monoallelic",
+                      "panel_id": 9907
                     }
                   ],
                   "panels_source": {
@@ -27247,7 +28306,8 @@
                     {
                       "panel": "Example panel",
                       "confidence": 5,
-                      "inheritance": "Monoallelic"
+                      "inheritance": "Monoallelic",
+                      "panel_id": 9907
                     }
                   ],
                   "panels_source": {
@@ -27263,7 +28323,51 @@
       "rules": ["enum.defined_only"]
     },
     {
-      "name": "three gap lines for a gene",
+      "name": "a panel with the id 0",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
+                "hgnc_id": "HGNC:99990",
+                "gene_facts": {
+                  "panels": [
+                    {
+                      "panel": "Example panel",
+                      "confidence": "CONFIDENCE_GREEN",
+                      "inheritance": "Monoallelic",
+                      "panel_id": 0
+                    }
+                  ],
+                  "panels_source": {
+                    "name": "panelapp_australia.entries",
+                    "versions": ["2026-01"]
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "rules": ["uint32.gt"]
+    },
+    {
+      "name": "four gap lines for a gene",
       "record": {
         "ranked": [
           {
@@ -27296,6 +28400,10 @@
                       "reason": "no source"
                     },
                     {
+                      "block": "BLOCK_TRANSCRIPT_MAP",
+                      "reason": "no source"
+                    },
+                    {
                       "block": "BLOCK_VALIDITY",
                       "reason": "no source"
                     }
@@ -27307,6 +28415,248 @@
         ]
       },
       "rules": ["repeated.max_items"]
+    },
+    {
+      "name": "a transcript map with no track",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
+                "hgnc_id": "HGNC:99990",
+                "gene_facts": {
+                  "transcript_map": {
+                    "transcript": {
+                      "accession": "NM_000000.0",
+                      "gene_symbol": "GENE1",
+                      "protein": "NP_000000.0",
+                      "genome_build": "GRCh38",
+                      "chromosome_accession": "NC_000007.14",
+                      "strand": 1,
+                      "mane_select": true,
+                      "coding_length": 300,
+                      "exons": [
+                        {
+                          "start": 1,
+                          "end": 400,
+                          "genomic": {
+                            "start": "2000101",
+                            "end": "2000500"
+                          },
+                          "runs": [
+                            {
+                              "start": 1,
+                              "genomic_start": "2000101",
+                              "length": 400
+                            }
+                          ]
+                        }
+                      ],
+                      "cds_start": 101
+                    },
+                    "tracks": [],
+                    "provenance": [
+                      {
+                        "source": "RefSeq release",
+                        "dataset_versions": ["release-2026-01"]
+                      }
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "rules": ["repeated.min_items"]
+    },
+    {
+      "name": "a transcript map with a variant whose genomic span ends before it starts",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
+                "hgnc_id": "HGNC:99990",
+                "gene_facts": {
+                  "transcript_map": {
+                    "transcript": {
+                      "accession": "NM_000000.0",
+                      "gene_symbol": "GENE1",
+                      "protein": "NP_000000.0",
+                      "genome_build": "GRCh38",
+                      "chromosome_accession": "NC_000007.14",
+                      "strand": 1,
+                      "mane_select": true,
+                      "coding_length": 300,
+                      "exons": [
+                        {
+                          "start": 1,
+                          "end": 400,
+                          "genomic": {
+                            "start": "2000101",
+                            "end": "2000500"
+                          },
+                          "runs": [
+                            {
+                              "start": 1,
+                              "genomic_start": "2000101",
+                              "length": 400
+                            }
+                          ]
+                        }
+                      ],
+                      "cds_start": 101
+                    },
+                    "tracks": [
+                      {
+                        "label": "Candidate variants",
+                        "variants": {
+                          "items": [
+                            {
+                              "label": "c.100C>T",
+                              "genomic": {
+                                "start": "2000300",
+                                "end": "2000299"
+                              },
+                              "consequence": "MOLECULAR_CONSEQUENCE_MISSENSE_VARIANT"
+                            }
+                          ],
+                          "spec": {
+                            "method": "Placed from the family's tables."
+                          }
+                        }
+                      }
+                    ],
+                    "provenance": [
+                      {
+                        "source": "RefSeq release",
+                        "dataset_versions": ["release-2026-01"]
+                      }
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "rules": ["transcript_map.variant.genomic_ordered"]
+    },
+    {
+      "name": "a transcript map with a track that does not say how it was made",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
+                "hgnc_id": "HGNC:99990",
+                "gene_facts": {
+                  "transcript_map": {
+                    "transcript": {
+                      "accession": "NM_000000.0",
+                      "gene_symbol": "GENE1",
+                      "protein": "NP_000000.0",
+                      "genome_build": "GRCh38",
+                      "chromosome_accession": "NC_000007.14",
+                      "strand": 1,
+                      "mane_select": true,
+                      "coding_length": 300,
+                      "exons": [
+                        {
+                          "start": 1,
+                          "end": 400,
+                          "genomic": {
+                            "start": "2000101",
+                            "end": "2000500"
+                          },
+                          "runs": [
+                            {
+                              "start": 1,
+                              "genomic_start": "2000101",
+                              "length": 400
+                            }
+                          ]
+                        }
+                      ],
+                      "cds_start": 101
+                    },
+                    "tracks": [
+                      {
+                        "label": "Candidate variants",
+                        "variants": {
+                          "items": [
+                            {
+                              "label": "c.100C>T",
+                              "genomic": {
+                                "start": "2000300",
+                                "end": "2000300"
+                              },
+                              "consequence": "MOLECULAR_CONSEQUENCE_MISSENSE_VARIANT"
+                            }
+                          ]
+                        }
+                      }
+                    ],
+                    "provenance": [
+                      {
+                        "source": "RefSeq release",
+                        "dataset_versions": ["release-2026-01"]
+                      }
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "rules": ["required"]
     },
     {
       "name": "a summary of 401 characters",
@@ -27373,6 +28723,39 @@
                 "disease": "Example syndrome, type 1",
                 "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
                 "variant_evidence": {
+                  "level": "STRENGTH_WEAK",
+                  "reason": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "rules": ["string.max_len"]
+    },
+    {
+      "name": "a reason of segregation of 301 characters",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
+                "segregation": {
                   "level": "STRENGTH_WEAK",
                   "reason": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
                 }
@@ -28150,7 +29533,8 @@
                     {
                       "panel": "",
                       "confidence": "CONFIDENCE_GREEN",
-                      "inheritance": "Monoallelic"
+                      "inheritance": "Monoallelic",
+                      "panel_id": 9907
                     }
                   ],
                   "panels_source": {

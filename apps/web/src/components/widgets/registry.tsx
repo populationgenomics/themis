@@ -6,6 +6,7 @@ import {
   CaseOverviewSchema,
   ChecklistSchema,
   Svcv4ClassificationSchema,
+  TranscriptMapSchema,
 } from "@/models/widgets";
 import { readPayload } from "@/widgets/asset";
 import type { FileAtCommit } from "@/workspace-copy/copy";
@@ -79,5 +80,6 @@ export const WIDGETS: ReadonlyMap<string, RegisteredWidget> = new Map(
     widget(CaseOverviewSchema, CaseOverviewWidget),
     widget(ChecklistSchema, ChecklistWidget),
     widget(Svcv4ClassificationSchema, Svcv4ClassificationWidget),
+    placeholder(TranscriptMapSchema),
   ].map((entry) => [entry.schema.typeName, entry]),
 );

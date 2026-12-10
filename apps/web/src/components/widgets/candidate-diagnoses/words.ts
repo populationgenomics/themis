@@ -283,6 +283,10 @@ const BLOCK: Record<Exclude<Block, Block.UNSPECIFIED>, BlockWords> = {
     name: "PanelApp Australia panels",
     absent: "The record holds no PanelApp Australia panel.",
   },
+  [Block.TRANSCRIPT_MAP]: {
+    name: "Gene view",
+    absent: "The record holds no map of this gene's transcript.",
+  },
 };
 
 /** The words for a block of facts. Raises for a value that names no block, which the record's

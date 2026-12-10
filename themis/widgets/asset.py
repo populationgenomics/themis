@@ -25,6 +25,7 @@ from themis.widgets.models import (
     case_overview_pb2,  # noqa: F401  (likewise)
     checklist_pb2,  # noqa: F401  (likewise)
     svcv4_classification_pb2,  # noqa: F401  (likewise)
+    transcript_map_pb2,  # noqa: F401  (likewise)
     widget_pb2,
 )
 

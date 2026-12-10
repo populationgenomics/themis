@@ -44,6 +44,8 @@ _ENTRY_FIELDS = (
     'family. An entry that does not list it states nothing about the fit, which is no claim that the fit is good.',
     'variant_evidence: how strong the evidence is that the variants of a diagnosis cause the disease. A diagnosis '
     'that does not list it states nothing about the evidence, which is no claim that the evidence is strong.',
+    'segregation: how well the variants of a diagnosis go with the disease in the family, by how the sequenced '
+    "members carry them. A diagnosis leaves it out where the family's data say nothing about segregation.",
     'explained_term_ids, unexplained_term_ids: phenotype terms by the ids the registry gives them: those a diagnosis '
     'explains, and those recorded as present in an affected member that an entry leaves unexplained.',
     'verdict, note, reads_checked: set by a user of the working document and not by the run.',

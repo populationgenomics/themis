@@ -37,7 +37,7 @@ import type { JsonObject, Message } from "@bufbuild/protobuf";
  * Describes the file themis/rpc/gene_disease.proto.
  */
 export const file_themis_rpc_gene_disease: GenFile = /*@__PURE__*/
-  fileDesc("Ch10aGVtaXMvcnBjL2dlbmVfZGlzZWFzZS5wcm90bxIXdGhlbWlzLnJwYy5nZW5lX2Rpc2Vhc2UiSQoTRGVzY3JpYmVHZW5lUmVxdWVzdBIPCgdoZ25jX2lkGAEgASgJSgQIAhADSgQIAxAEUghtb25kb19pZFILaW5oZXJpdGFuY2Ui6QIKFERlc2NyaWJlR2VuZVJlc3BvbnNlEjgKCGVudGl0aWVzGAEgAygLMiYudGhlbWlzLnJwYy5nZW5lX2Rpc2Vhc2UuQ3VyYXRlZEVudGl0eRI/CgtnZW5lX3Njb3BlZBgDIAEoCzIqLnRoZW1pcy5ycGMuZ2VuZV9kaXNlYXNlLkdlbmVTY29wZWRTaWduYWxzEjcKCGNvdmVyYWdlGAQgASgOMiUudGhlbWlzLnJwYy5nZW5lX2Rpc2Vhc2UuR2VuZUNvdmVyYWdlEhMKC2dlbmVfc3ltYm9sGAUgASgJEhgKEHByZXZpb3VzX3N5bWJvbHMYBiADKAkSJAoDcmF3GA8gASgLMhcuZ29vZ2xlLnByb3RvYnVmLlN0cnVjdBI2Cgpwcm92ZW5hbmNlGBAgAygLMiIudGhlbWlzLmV2aWRlbmNlLm1vZGVscy5Qcm92ZW5hbmNlSgQIAhADUgpyZXNvbHV0aW9uIsQCCg1DdXJhdGVkRW50aXR5Eg4KBnNvdXJjZRgBIAEoCRIVCg1kaXNlYXNlX2xhYmVsGAIgASgJEhAKCG1vbmRvX2lkGAMgASgJEhgKEGluaGVyaXRhbmNlX3Rlcm0YBSABKAkSSQoUbWVjaGFuaXNtX3N0YXRlbWVudHMYCSADKAsyKy50aGVtaXMucnBjLmdlbmVfZGlzZWFzZS5NZWNoYW5pc21TdGF0ZW1lbnQSPgoKYXNzZXJ0aW9ucxgKIAMoCzIqLnRoZW1pcy5ycGMuZ2VuZV9kaXNlYXNlLlZhbGlkaXR5QXNzZXJ0aW9uSgQIBBAFSgQIBhAHSgQIBxAISgQICBAJUgtpbmhlcml0YW5jZVIXdmFsaWRpdHlfY2xhc3NpZmljYXRpb25SCmdhdGVfbGV2ZWxSC3N1Ym1pc3Npb25zIncKEVZhbGlkaXR5QXNzZXJ0aW9uEhEKCXN1Ym1pdHRlchgBIAEoCRIfChd2YWxpZGl0eV9jbGFzc2lmaWNhdGlvbhgCIAEoCRIWCg5hc3NlcnRpb25fZGF0ZRgDIAEoCRIWCg5tZWNoYW5pc21fbm90ZRgEIAEoCSLNAQoRR2VuZVNjb3BlZFNpZ25hbHMSJQoYaGFwbG9pbnN1ZmZpY2llbmN5X3Njb3JlGAEgASgFSACIAQESIAoYc291cmNlc19ob2xkaW5nX3RoZV9nZW5lGAUgAygJQhsKGV9oYXBsb2luc3VmZmljaWVuY3lfc2NvcmVKBAgCEANKBAgDEARKBAgEEAVSFW1vZGVfb2ZfcGF0aG9nZW5pY2l0eVITbW9kZV9vZl9pbmhlcml0YW5jZVIUbWVjaGFuaXNtX3N0YXRlbWVudHMiQwoSTWVjaGFuaXNtU3RhdGVtZW50Eg4KBnNvdXJjZRgBIAEoCRIPCgdjb250ZXh0GAIgASgJEgwKBHRleHQYAyABKAkq0AEKCUdhdGVMZXZlbBIaChZHQVRFX0xFVkVMX1VOU1BFQ0lGSUVEEAASGQoVR0FURV9MRVZFTF9ERUZJTklUSVZFEAESFQoRR0FURV9MRVZFTF9TVFJPTkcQAhIXChNHQVRFX0xFVkVMX01PREVSQVRFEAMSFgoSR0FURV9MRVZFTF9MSU1JVEVEEAQSIAocR0FURV9MRVZFTF9MRVNTX1RIQU5fTElNSVRFRBAFEiIKHkdBVEVfTEVWRUxfRElTUFVURURfT1JfUkVGVVRFRBAGKosBCgxHZW5lQ292ZXJhZ2USHQoZR0VORV9DT1ZFUkFHRV9VTlNQRUNJRklFRBAAEhkKFUdFTkVfQ09WRVJBR0VfQ1VSQVRFRBABEicKI0dFTkVfQ09WRVJBR0VfTk9fVkFMSURJVFlfQVNTRVJUSU9OEAISGAoUR0VORV9DT1ZFUkFHRV9BQlNFTlQQAzKBAQoLR2VuZURpc2Vhc2UScgoMRGVzY3JpYmVHZW5lEiwudGhlbWlzLnJwYy5nZW5lX2Rpc2Vhc2UuRGVzY3JpYmVHZW5lUmVxdWVzdBotLnRoZW1pcy5ycGMuZ2VuZV9kaXNlYXNlLkRlc2NyaWJlR2VuZVJlc3BvbnNlIgWitRgBA2IGcHJvdG8z", [file_google_protobuf_struct, file_themis_evidence_models_evidence, file_themis_rpc_sandbox_options]);
+  fileDesc("Ch10aGVtaXMvcnBjL2dlbmVfZGlzZWFzZS5wcm90bxIXdGhlbWlzLnJwYy5nZW5lX2Rpc2Vhc2UiSQoTRGVzY3JpYmVHZW5lUmVxdWVzdBIPCgdoZ25jX2lkGAEgASgJSgQIAhADSgQIAxAEUghtb25kb19pZFILaW5oZXJpdGFuY2UimgMKFERlc2NyaWJlR2VuZVJlc3BvbnNlEjgKCGVudGl0aWVzGAEgAygLMiYudGhlbWlzLnJwYy5nZW5lX2Rpc2Vhc2UuQ3VyYXRlZEVudGl0eRI/CgtnZW5lX3Njb3BlZBgDIAEoCzIqLnRoZW1pcy5ycGMuZ2VuZV9kaXNlYXNlLkdlbmVTY29wZWRTaWduYWxzEjcKCGNvdmVyYWdlGAQgASgOMiUudGhlbWlzLnJwYy5nZW5lX2Rpc2Vhc2UuR2VuZUNvdmVyYWdlEhMKC2dlbmVfc3ltYm9sGAUgASgJEhgKEHByZXZpb3VzX3N5bWJvbHMYBiADKAkSLwoEaGduYxgHIAEoCzIhLnRoZW1pcy5ycGMuZ2VuZV9kaXNlYXNlLkhnbmNHZW5lEiQKA3JhdxgPIAEoCzIXLmdvb2dsZS5wcm90b2J1Zi5TdHJ1Y3QSNgoKcHJvdmVuYW5jZRgQIAMoCzIiLnRoZW1pcy5ldmlkZW5jZS5tb2RlbHMuUHJvdmVuYW5jZUoECAIQA1IKcmVzb2x1dGlvbiJ3CghIZ25jR2VuZRIMCgRuYW1lGAEgASgJEhUKDWFsaWFzX3N5bWJvbHMYAiADKAkSFwoPZW5zZW1ibF9nZW5lX2lkGAMgASgJEhMKC3VuaXByb3RfaWRzGAQgAygJEhgKEHByZXZpb3VzX3N5bWJvbHMYBSADKAkixAIKDUN1cmF0ZWRFbnRpdHkSDgoGc291cmNlGAEgASgJEhUKDWRpc2Vhc2VfbGFiZWwYAiABKAkSEAoIbW9uZG9faWQYAyABKAkSGAoQaW5oZXJpdGFuY2VfdGVybRgFIAEoCRJJChRtZWNoYW5pc21fc3RhdGVtZW50cxgJIAMoCzIrLnRoZW1pcy5ycGMuZ2VuZV9kaXNlYXNlLk1lY2hhbmlzbVN0YXRlbWVudBI+Cgphc3NlcnRpb25zGAogAygLMioudGhlbWlzLnJwYy5nZW5lX2Rpc2Vhc2UuVmFsaWRpdHlBc3NlcnRpb25KBAgEEAVKBAgGEAdKBAgHEAhKBAgIEAlSC2luaGVyaXRhbmNlUhd2YWxpZGl0eV9jbGFzc2lmaWNhdGlvblIKZ2F0ZV9sZXZlbFILc3VibWlzc2lvbnMidwoRVmFsaWRpdHlBc3NlcnRpb24SEQoJc3VibWl0dGVyGAEgASgJEh8KF3ZhbGlkaXR5X2NsYXNzaWZpY2F0aW9uGAIgASgJEhYKDmFzc2VydGlvbl9kYXRlGAMgASgJEhYKDm1lY2hhbmlzbV9ub3RlGAQgASgJIs0BChFHZW5lU2NvcGVkU2lnbmFscxIlChhoYXBsb2luc3VmZmljaWVuY3lfc2NvcmUYASABKAVIAIgBARIgChhzb3VyY2VzX2hvbGRpbmdfdGhlX2dlbmUYBSADKAlCGwoZX2hhcGxvaW5zdWZmaWNpZW5jeV9zY29yZUoECAIQA0oECAMQBEoECAQQBVIVbW9kZV9vZl9wYXRob2dlbmljaXR5UhNtb2RlX29mX2luaGVyaXRhbmNlUhRtZWNoYW5pc21fc3RhdGVtZW50cyJDChJNZWNoYW5pc21TdGF0ZW1lbnQSDgoGc291cmNlGAEgASgJEg8KB2NvbnRleHQYAiABKAkSDAoEdGV4dBgDIAEoCSrQAQoJR2F0ZUxldmVsEhoKFkdBVEVfTEVWRUxfVU5TUEVDSUZJRUQQABIZChVHQVRFX0xFVkVMX0RFRklOSVRJVkUQARIVChFHQVRFX0xFVkVMX1NUUk9ORxACEhcKE0dBVEVfTEVWRUxfTU9ERVJBVEUQAxIWChJHQVRFX0xFVkVMX0xJTUlURUQQBBIgChxHQVRFX0xFVkVMX0xFU1NfVEhBTl9MSU1JVEVEEAUSIgoeR0FURV9MRVZFTF9ESVNQVVRFRF9PUl9SRUZVVEVEEAYqiwEKDEdlbmVDb3ZlcmFnZRIdChlHRU5FX0NPVkVSQUdFX1VOU1BFQ0lGSUVEEAASGQoVR0VORV9DT1ZFUkFHRV9DVVJBVEVEEAESJwojR0VORV9DT1ZFUkFHRV9OT19WQUxJRElUWV9BU1NFUlRJT04QAhIYChRHRU5FX0NPVkVSQUdFX0FCU0VOVBADMoEBCgtHZW5lRGlzZWFzZRJyCgxEZXNjcmliZUdlbmUSLC50aGVtaXMucnBjLmdlbmVfZGlzZWFzZS5EZXNjcmliZUdlbmVSZXF1ZXN0Gi0udGhlbWlzLnJwYy5nZW5lX2Rpc2Vhc2UuRGVzY3JpYmVHZW5lUmVzcG9uc2UiBaK1GAEDYgZwcm90bzM", [file_google_protobuf_struct, file_themis_evidence_models_evidence, file_themis_rpc_sandbox_options]);
 
 /**
  * The gene to describe. The request names no disease, and the rpc matches none.
@@ -130,6 +130,15 @@ export type DescribeGeneResponse = Message<"themis.rpc.gene_disease.DescribeGene
   previousSymbols: string[];
 
   /**
+   * The rest of what the pinned HGNC complete set records for the gene, for a reader to recognise
+   * the gene by and look it up elsewhere. Set where the set holds the id, as for an HGNC
+   * `gene_symbol`; unset where `gene_symbol` is the reference tables'.
+   *
+   * @generated from field: themis.rpc.gene_disease.HgncGene hgnc = 7;
+   */
+  hgnc?: HgncGene | undefined;
+
+  /**
    * the per-source rows (ClinGen, GenCC)
    *
    * @generated from field: google.protobuf.Struct raw = 15;
@@ -154,6 +163,61 @@ export type DescribeGeneResponse = Message<"themis.rpc.gene_disease.DescribeGene
  */
 export const DescribeGeneResponseSchema: GenMessage<DescribeGeneResponse> = /*@__PURE__*/
   messageDesc(file_themis_rpc_gene_disease, 1);
+
+/**
+ * A gene as the HGNC complete set records it, beside its symbols.
+ *
+ * @generated from message themis.rpc.gene_disease.HgncGene
+ */
+export type HgncGene = Message<"themis.rpc.gene_disease.HgncGene"> & {
+  /**
+   * The name HGNC approves for the gene, such as "BRCA1 DNA repair associated". Never empty.
+   *
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * HGNC's alias symbols for the gene, in the set's order: symbols in use for the gene that HGNC
+   * never approved for it. Many name several genes, so an alias confirms no id;
+   * `DescribeGeneResponse.previous_symbols` is for that.
+   *
+   * @generated from field: repeated string alias_symbols = 2;
+   */
+  aliasSymbols: string[];
+
+  /**
+   * The gene's Ensembl id, such as "ENSG00000012048", without a version. Empty where the set
+   * records none.
+   *
+   * @generated from field: string ensembl_gene_id = 3;
+   */
+  ensemblGeneId: string;
+
+  /**
+   * The UniProtKB accessions of the gene's products, in the set's order. Empty where the set
+   * records none, as for a gene with no protein product.
+   *
+   * @generated from field: repeated string uniprot_ids = 4;
+   */
+  uniprotIds: string[];
+
+  /**
+   * Every symbol HGNC approved for the gene before its approved one, in the set's order. Unlike
+   * `DescribeGeneResponse.previous_symbols`, it keeps those that name another gene too: it is for a
+   * reader to recognise the gene by in older text, and confirms no id.
+   *
+   * @generated from field: repeated string previous_symbols = 5;
+   */
+  previousSymbols: string[];
+};
+
+/**
+ * Describes the message themis.rpc.gene_disease.HgncGene.
+ * Use `create(HgncGeneSchema)` to create a new message.
+ */
+export const HgncGeneSchema: GenMessage<HgncGene> = /*@__PURE__*/
+  messageDesc(file_themis_rpc_gene_disease, 2);
 
 /**
  * One source's record for one (MONDO term, the source's mode term), with every assertion the source
@@ -219,7 +283,7 @@ export type CuratedEntity = Message<"themis.rpc.gene_disease.CuratedEntity"> & {
  * Use `create(CuratedEntitySchema)` to create a new message.
  */
 export const CuratedEntitySchema: GenMessage<CuratedEntity> = /*@__PURE__*/
-  messageDesc(file_themis_rpc_gene_disease, 2);
+  messageDesc(file_themis_rpc_gene_disease, 3);
 
 /**
  * One assertion of gene-disease validity as its source states it: a ClinGen curation, or one GenCC
@@ -266,7 +330,7 @@ export type ValidityAssertion = Message<"themis.rpc.gene_disease.ValidityAsserti
  * Use `create(ValidityAssertionSchema)` to create a new message.
  */
 export const ValidityAssertionSchema: GenMessage<ValidityAssertion> = /*@__PURE__*/
-  messageDesc(file_themis_rpc_gene_disease, 3);
+  messageDesc(file_themis_rpc_gene_disease, 4);
 
 /**
  * Signals curated for the gene rather than for any one of its entities.
@@ -296,7 +360,7 @@ export type GeneScopedSignals = Message<"themis.rpc.gene_disease.GeneScopedSigna
  * Use `create(GeneScopedSignalsSchema)` to create a new message.
  */
 export const GeneScopedSignalsSchema: GenMessage<GeneScopedSignals> = /*@__PURE__*/
-  messageDesc(file_themis_rpc_gene_disease, 4);
+  messageDesc(file_themis_rpc_gene_disease, 5);
 
 /**
  * One free-text mechanism narrative, with the source and the scope it was filed under.
@@ -331,7 +395,7 @@ export type MechanismStatement = Message<"themis.rpc.gene_disease.MechanismState
  * Use `create(MechanismStatementSchema)` to create a new message.
  */
 export const MechanismStatementSchema: GenMessage<MechanismStatement> = /*@__PURE__*/
-  messageDesc(file_themis_rpc_gene_disease, 5);
+  messageDesc(file_themis_rpc_gene_disease, 6);
 
 /**
  * The levels the gene-disease-validity gate is keyed by, which are the levels of ClinGen's framework

@@ -116,6 +116,107 @@ message ClinVarAllele {
   string preferred_name = 2;
 }
 
+// Place many variants on one transcript. weaver parses and projects each expression over the pinned
+// RefSeq release the evidence service holds (docs/design/reference-data.md), so a position never
+// changes for a given release; Ensembl VEP, a live service with a release of its own, states each
+// consequence on the target. Every coordinate in the reply is a number, so a caller never reads a
+// position back out of HGVS text.
+message LocateRequest {
+  // The transcript every variant is placed on: a versioned RefSeq `NM_` accession current in the
+  // release, since VEP states consequences only on current versions. Where VEP's own release still
+  // annotates an older version whose coding sequence is this one's, on the same exons and with the same
+  // exon edges within splice-region reach of c.1 and the termination codon, that version's
+  // consequences are taken for variants from the first coding base to the last before the termination
+  // codon, and the VEP provenance names it. A change to the termination codon reads the bases after
+  // it, which a new version may change, so it takes no older version's consequence. An accession the release does
+  // not hold fails the whole call with NOT_FOUND; a version it has replaced fails with
+  // FAILED_PRECONDITION; an unversioned one, an Ensembl `ENST` or an `NR_` fails with
+  // INVALID_ARGUMENT.
+  string transcript = 1;
+  // "GRCh38". A build whose release the service has not opened fails with FAILED_PRECONDITION, as
+  // does a target the release holds but cannot place variants on: one it has replaced or suppressed,
+  // one with no protein or no closed CDS, one it places nowhere on the build, one placed only on a
+  // scaffold or patch, or one placed on more than one chromosome, as in the pseudoautosomal regions.
+  string genome_build = 2;
+  // One to 200; more fails with INVALID_ARGUMENT. The reply answers each in the same order.
+  repeated VariantExpression variants = 3;
+}
+
+// One variant, as its source names it. Exactly one of the two forms is set. Its own reference sequence may be any the release holds: the
+// target, another version or another transcript of the gene, the target's protein, or a chromosome of
+// the build. An expression naming a sequence the release does not hold fails for that item alone.
+message VariantExpression {
+  oneof expression {
+    // An HGVS expression carrying its reference accession, e.g. "NM_000546.5:c.524G>A",
+    // "NP_000537.3:p.R175H", "NC_000017.11:g.7675088C>T". A bare description ("c.524G>A",
+    // "R175H") fails: which sequence it was written against is the caller's to state. ClinVar's
+    // decorated form, "NM_000546.6(TP53):c.524G>A (p.Arg175His)", is read as the expression it
+    // decorates.
+    string hgvs = 1;
+    // A GA4GH VRS 2.0 Allele as its JSON serialisation.
+    string vrs_allele_json = 2;
+  }
+}
+
+// Every request item placed on the target, or why it could not be.
+message LocateResponse {
+  // The target, as requested.
+  string transcript = 1;
+  // The RefSeq `NP_` the target encodes, which every `residues` span is on.
+  string protein = 2;
+  // The build every `genomic` span is on, as requested.
+  string genome_build = 3;
+  // What every `genomic` span is on, e.g. "NC_000017.11".
+  string chromosome_accession = 4;
+  // One per request item, in the request's order.
+  repeated LocatedVariant variants = 5;
+  // The release every position rests on (the release, its store and genome, and the weaver and
+  // store-reader versions; no retrieval time, since the release does not change), and the VEP
+  // release every consequence does.
+  repeated themis.evidence.models.Provenance provenance = 6;
+}
+
+// Where one variant falls on the target transcript, or why it could not be placed there. Exactly one
+// of the two is set.
+message LocatedVariant {
+  oneof result {
+    Location location = 1;
+    // Why this item has no location: it does not parse, the reference bases it states disagree with
+    // the sequence it names, the release does not hold that sequence, it cannot be projected onto the
+    // target, it is a protein change no single genomic allele produces, it is a change crossing an
+    // exon junction that would read as a different allele on the genome (a `c.` range with no
+    // intronic offset, or a `g.` change read back as one), it touches or lies beside a base that the
+    // release's alignment of the target puts on the target or the chromosome alone, VEP refuses it,
+    // VEP states no consequence for it on the target, or VEP annotates only an older version of the
+    // target whose consequence does not carry over: one whose coding sequence or exons differ, or any
+    // for a variant outside the coding stretch or on the termination codon. Plain text for a reader.
+    string failure = 2;
+  }
+}
+
+// One variant placed on the target, as a single genomic allele: every nucleotide expression is one,
+// and a protein expression is one when exactly one nucleotide change produces it.
+message Location {
+  // The genomic extent the variant touches, on `chromosome_accession`, read back from `hgvs_c` so
+  // the two name the same bases on either strand. An insertion spans the two bases it falls between;
+  // one weaver normalises to a duplication spans the duplicated bases. Always set.
+  themis.evidence.models.GenomicSpan genomic = 1;
+  // The residues its protein description names as changed, on `protein`: from the first to the last
+  // for a substitution, deletion or insertion inside the CDS; the first changed residue alone for a
+  // frameshift or an extension. A change reaching outside the CDS gives the codons it overlaps, the
+  // termination codon counting as a residue, except an insertion, which gives none. Absent when it
+  // changes no residue's codon.
+  themis.evidence.models.ResidueSpan residues = 2;
+  // The variant on the target, normalised as weaver states it, for display.
+  string hgvs_c = 3;
+  // The change on `protein` as weaver predicts it from `hgvs_c`, for display. A variant whose protein
+  // effect it cannot predict, such as an intronic one, reads `p.?`; `residues` says whether a codon
+  // changes.
+  string hgvs_p = 4;
+  // VEP's most severe consequence on the target transcript.
+  themis.evidence.models.MolecularConsequence consequence = 5;
+}
+
 service Variant {
   // Canonicalise the variant, project transcripts, set the routing consequence — the join
   // key every other interface's facts hang on. ClinGen Allele Registry + VariantValidator + VEP.
