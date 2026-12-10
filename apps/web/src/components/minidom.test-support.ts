@@ -1,6 +1,11 @@
 // The least DOM react-dom's client renderer needs, for a test that mounts a component and changes
 // its props: nodes, text, attributes and listeners, and nothing it does not call. `install` puts it
-// on the global object and returns what takes it off again, so no other test sees it.
+// on the global object and returns what takes it off again.
+//
+// The process has one document. `react-dom/client` keeps the document it is first loaded under for
+// as long as its module lives, and its resource dispatcher (`preload` and the like) stays on
+// `react-dom` with it, where a server render in a later test file reaches it. So `install` hands
+// out the same document every time, and that document answers a resource hint.
 
 class MiniNode {
   childNodes: MiniNode[] = [];
@@ -212,7 +217,26 @@ export class MiniElement extends MiniNode {
   }
 }
 
+/** The one shape of selector react-dom asks a document with, for a resource hint: a tag and
+ *  attribute tests, as in `link[rel="preload"][href="/a.png"]`. */
+const HINT_SELECTOR =
+  /^([a-z][a-z0-9]*)((?:\[[a-z-]+(?:="(?:[^"\\]|\\.)*")?\])*)$/i;
+const HINT_ATTRIBUTE = /\[([a-z-]+)(?:="((?:[^"\\]|\\.)*)")?\]/gi;
+
+/** A quoted selector value as the string it stands for: `\22 ` is the character U+0022, and `\"`
+ *  the character after the backslash. */
+function unescapeSelectorValue(value: string): string {
+  return value.replace(
+    /\\(?:([0-9a-f]{1,6}) ?|(.))/gi,
+    (_, codePoint: string | undefined, literal: string) =>
+      codePoint === undefined
+        ? literal
+        : String.fromCodePoint(Number.parseInt(codePoint, 16)),
+  );
+}
+
 class MiniDocument extends MiniNode {
+  head: MiniElement;
   body: MiniElement;
   documentElement: MiniElement;
   activeElement: MiniElement | null = null;
@@ -225,9 +249,46 @@ class MiniDocument extends MiniNode {
     this.nodeType = 9;
     this.nodeName = "#document";
     this.documentElement = this.createElement("html");
+    this.head = this.createElement("head");
     this.body = this.createElement("body");
+    this.documentElement.appendChild(this.head);
     this.documentElement.appendChild(this.body);
     this.appendChild(this.documentElement);
+  }
+
+  /** The first element a resource hint's selector matches, or null. A selector of any other shape
+   *  fails the caller rather than guessing. */
+  querySelector(selector: string): MiniElement | null {
+    const shape = HINT_SELECTOR.exec(selector);
+    if (shape === null) {
+      throw new Error(`the mini DOM cannot match ${selector}`);
+    }
+    const tagName = shape[1].toUpperCase();
+    const tests = [...shape[2].matchAll(HINT_ATTRIBUTE)].map(
+      ([, name, value]) => ({
+        name,
+        value: value === undefined ? undefined : unescapeSelectorValue(value),
+      }),
+    );
+    const [first] = findAll(
+      this,
+      (node) =>
+        node instanceof MiniElement &&
+        node.tagName === tagName &&
+        tests.every(({ name, value }) =>
+          value === undefined
+            ? node.hasAttribute(name)
+            : node.getAttribute(name) === value,
+        ),
+    );
+    return first instanceof MiniElement ? first : null;
+  }
+
+  /** Empty the body and leave focus on nothing. The head keeps its resource hints: react-dom
+   *  inserts each once in the life of its module, and would not insert a removed one again. */
+  emptyBody(): void {
+    for (const child of [...this.body.childNodes]) this.body.removeChild(child);
+    this.activeElement = null;
   }
 
   createElement(tag: string): MiniElement {
@@ -256,6 +317,9 @@ export function findAll(
   walk(node);
   return found;
 }
+
+/** The process's one document, which `react-dom/client` holds from its first load on. */
+const processDocument = new MiniDocument();
 
 /** Dispatch a click on `target` to the listeners React put on `root`, as a browser's would reach
  *  them by bubbling. A disabled control (or child of one) suppresses the click, as browsers do. */
@@ -312,7 +376,8 @@ export function input(
 /** Put a mini DOM on the global object; returns its document and what removes it again. */
 export function install(): { document: MiniDocument; uninstall: () => void } {
   const global = globalThis as Record<string, unknown>;
-  const document = new MiniDocument();
+  const document = processDocument;
+  document.emptyBody();
   const added: Record<string, unknown> = {
     document,
     window: globalThis,
