@@ -423,14 +423,14 @@ whenever its ranking changes. §"Alternatives considered" weighs one record for 
 Much of what a widget shows is not in its record, and some of what a record holds was not written by the agent. The
 design sorts everything that a reader sees by who can vouch for it:
 
-| What a reader sees                                                                                                                                                                                                                                                                                      | Who supplies it                                                                                 | Where it is kept                                                                                           |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| The ranking, the outcome and its one-sentence summary, the two ratings with their reasons, each entry's reasoning and what speaks against it, the phenotype terms that an entry explains or leaves open, the candidates set aside, and the Case widget's phenotype summary with the terms it highlights | The agent, as its judgement                                                                     | The two records                                                                                            |
-| The family's members with their sex, affected status and parents, their phenotype terms with labels, age of onset and notes, their samples, and which data exists for whom                                                                                                                              | The sample registry, read by the web tier when a widget is drawn                                | No record                                                                                                  |
-| How the affected member carries each variant: its zygosity, where the member's copies of it came from, and the phase of a diagnosis's variants                                                                                                                                                          | The agent, as part of its claim                                                                 | The candidates record, on the variant and the diagnosis                                                    |
-| What the family's tables state of a variant in each member, its annotation on a transcript, its population counts, predictor scores and ClinVar record, and a gene's validity and panel entries                                                                                                         | A builder in the agent's sandbox, from the family's annotation tables and the evidence services | The candidates record, beneath the variant and the diagnosis that they bear on, each block with its source |
-| A call's allele balance, the label of a stated id, the order of a gene's curations, and the window and the tracks of the reads view                                                                                                                                                                     | The widget, as presentation of what the rows above state (§"What stays in the web app")         | Nowhere                                                                                                    |
-| The tick that the phenotype summary is accurate, the verdict on an entry, the tick that a variant's reads were checked, and the notes                                                                                                                                                                   | A curator                                                                                       | The two records, in fields that only a user can set                                                        |
+| What a reader sees                                                                                                                                                                                                                                                                                  | Who supplies it                                                                                 | Where it is kept                                                                                           |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| The ranking, the outcome and its one-sentence summary, the ratings with their reasons, each entry's reasoning and what speaks against it, the phenotype terms that an entry explains or leaves open, the candidates set aside, and the Case widget's phenotype summary with the terms it highlights | The agent, as its judgement                                                                     | The two records                                                                                            |
+| The family's members with their sex, affected status and parents, their phenotype terms with labels, age of onset and notes, their samples, and which data exists for whom                                                                                                                          | The sample registry, read by the web tier when a widget is drawn                                | No record                                                                                                  |
+| How the affected member carries each variant: its zygosity, where the member's copies of it came from, and the phase of a diagnosis's variants                                                                                                                                                      | The agent, as part of its claim                                                                 | The candidates record, on the variant and the diagnosis                                                    |
+| What the family's tables state of a variant in each member, its annotation on a transcript, its population counts, predictor scores, constraint values and ClinVar record, and a gene's validity and panel entries                                                                                  | A builder in the agent's sandbox, from the family's annotation tables and the evidence services | The candidates record, beneath the variant and the diagnosis that they bear on, each block with its source |
+| A call's allele balance, the count of carriers among the sequenced affected members, the label of a stated id, the order of a gene's curations, and the window and the tracks of the reads view                                                                                                     | The widget, as presentation of what the rows above state (§"What stays in the web app")         | Nowhere                                                                                                    |
+| The tick that the phenotype summary is accurate, the verdict on an entry, the tick that a variant's reads were checked, and the notes                                                                                                                                                               | A curator                                                                                       | The two records, in fields that only a user can set                                                        |
 
 The subsections below take these rows up one at a time. The family comes first, because both records refer to it. The
 shape of the candidates record follows, and the remaining subsections build on it.
@@ -566,7 +566,7 @@ Whether two diagnoses share an entry follows from what the agent claims. An agen
 conditions writes both diagnoses into one entry. An agent that is unsure between two explanations writes two entries and
 ranks them. How well supported a diagnosis is does not decide where it goes. A diagnosis with thin evidence shares an
 entry with a well-supported one when the agent claims that the member has both conditions, and it is an entry of its own
-when it is an alternative. In either place it rates its own evidence (§"Two ratings and an outcome").
+when it is an alternative. In either place it rates its own evidence (§"Ratings and an outcome").
 
 The rank of an entry is its place in the list, so the record has no rank field that could disagree with the order. The
 list stops at ten entries because a curator reads the list to its end, and because the limit makes the agent choose: an
@@ -764,20 +764,22 @@ with the reference alone and a member whose alleles at the site are other altern
 The obvious record words each call for the curator, hemizygous for a one-allele call on X or Y and homozygous for every
 other homozygous-alternate call. That rule is right in the common case alone. A boy whose X the caller wrote with two
 alleles would read as homozygous, and a one-allele call on an autosome, which a caller can write, would too. So a call
-in the record holds the tables' three statements as they are, and the widget words them so that each word is true of
-every genotype it covers: "this allele only" for the tables' homozygous-alternate, "does not carry it" where no allele
-of the genotype is the row's, and the genotype's text beside either. A call that states nothing of the allele is drawn
-apart from a call without it, because a parent with no call does not show that the parent lacks the variant. The agent
-reads the member's sex, the chromosome and the site's other rows to tell hemizygous from homozygous, and states the
-result in the variant's `zygosity`. The table holds calls on the mitochondrial genome like any other, and there the
-member's read counts for the allele show whether nearly all reads carry it or only a share. The phase of a diagnosis
-with a homozygous variant, and of hemizygous variants, follows from the zygosities alone. For two heterozygous variants
-the parents' genotypes give it: one variant from each parent means `trans`. It is `unknown` when the parents' genotypes
-do not settle it and no read spans both variants. Take family `f-7` above, whose father has not been sequenced. The
-child is heterozygous for two variants in one gene. The mother carries the first and not the second, and the two lie too
-far apart for one read to cover both. The second then came from the father, which puts the two on different copies, or
-it arose new in the child, which could put it on either copy. The data cannot say which, so the agent states both
-variants as heterozygous, the first as maternal, the origin of the second as `unknown`, and their phase as `unknown`.
+in the record holds the tables' three statements as they are, and the widget words them without adding to them: "this
+allele only" for the tables' homozygous-alternate, which is true of a genotype of one allele and of a genotype of two,
+and the tables' own "hom ref" where no allele of the genotype is the row's, with the genotype's text beside either. The
+widget reads no word off a member's sex, the chromosome or the number of alleles in a genotype's text. A call that
+states nothing of the allele is drawn apart from a call without it, because a parent with no call does not show that the
+parent lacks the variant. The agent reads the member's sex, the chromosome and the site's other rows to tell hemizygous
+from homozygous, and states the result in the variant's `zygosity`. The table holds calls on the mitochondrial genome
+like any other, and there the member's read counts for the allele show whether nearly all reads carry it or only a
+share. The phase of a diagnosis with a homozygous variant, and of hemizygous variants, follows from the zygosities
+alone. For two heterozygous variants the parents' genotypes give it: one variant from each parent means `trans`. It is
+`unknown` when the parents' genotypes do not settle it and no read spans both variants. Take family `f-7` above, whose
+father has not been sequenced. The child is heterozygous for two variants in one gene. The mother carries the first and
+not the second, and the two lie too far apart for one read to cover both. The second then came from the father, which
+puts the two on different copies, or it arose new in the child, which could put it on either copy. The data cannot say
+which, so the agent states both variants as heterozygous, the first as maternal, the origin of the second as `unknown`,
+and their phase as `unknown`.
 
 Some diagnoses rest on no change of sequence. In a uniparental disomy an affected member has both copies of a
 chromosome, or of a stretch of one, from the same parent. It causes disease in two ways. Some regions of the genome are
@@ -896,7 +898,7 @@ show no consequence until the agent names a transcript (§"Facts with their sour
 on is the agent's judgement. The variant's consequence on that transcript is a fact, so the builder looks it up (§"Facts
 with their sources"), and the widget marks the transcript as the run's choice wherever it shows the variant.
 
-#### Two ratings and an outcome
+#### Ratings and an outcome
 
 The list holds weak candidates beside strong ones. The obvious rule would admit a candidate only when its disease
 explains what the registry records of the family, and when its variants are shown to cause that disease. A list under
@@ -914,19 +916,19 @@ a question about the phenotype, such as whether the registry's record of it is c
 the variant, such as what further evidence would settle its effect. A single rating of a candidate would not say which
 of the two it raises.
 
-So the record has two ratings, phenotype fit and variant evidence, and they sit at different levels of it, because they
-rate different things. The evidence that certain variants cause a certain disease is a fact about one diagnosis, so
-`variant_evidence` is a field of the diagnosis. The obvious place for the fit is beside it. That works while an entry
-holds one diagnosis, and it breaks on a blended entry. Take the child with seizures and a hearing loss again. The
-seizure disorder explains the seizures and nothing of the hearing loss, so on its own it fits the recorded phenotype
-only in part. In the blended entry that is no weakness of the answer, because the entry's other diagnosis explains the
-hearing loss. The fit can only be judged for an entry's diagnoses taken together, and a rating on each diagnosis would
-need a rule for what it says beside another diagnosis. So `phenotype_fit` is a field of the entry, where it needs no
-such rule. An entry is not held to explain all that the registry records of the family, and its rating says how far it
-falls short.
+So the record has a rating for each of the two, phenotype fit and variant evidence, and the two ratings sit at different
+levels of it, because they rate different things. The evidence that certain variants cause a certain disease is a fact
+about one diagnosis, so `variant_evidence` is a field of the diagnosis. The obvious place for the fit is beside it. That
+works while an entry holds one diagnosis, and it breaks on a blended entry. Take the child with seizures and a hearing
+loss again. The seizure disorder explains the seizures and nothing of the hearing loss, so on its own it fits the
+recorded phenotype only in part. In the blended entry that is no weakness of the answer, because the entry's other
+diagnosis explains the hearing loss. The fit can only be judged for an entry's diagnoses taken together, and a rating on
+each diagnosis would need a rule for what it says beside another diagnosis. So `phenotype_fit` is a field of the entry,
+where it needs no such rule. An entry is not held to explain all that the registry records of the family, and its rating
+says how far it falls short.
 
 Each rating has a level, which is strong, moderate or weak, and a reason of one line. The record's contract defines the
-three levels of each rating, in the comments on the two fields
+three levels of each rating, in the comment on the rating's field
 ([`candidate_diagnoses.proto`](../../schema/proto/themis/widgets/models/candidate_diagnoses.proto)), and this doc does
 not repeat them. Variant evidence is measured by how well established it is that these variants cause the disease.
 Phenotype fit is measured against the recorded phenotype of the affected members. Here are the seizure disorder as an
@@ -960,10 +962,34 @@ are drawn alike, and the first view cannot tell an analyst which of the two they
 considered" says what the marker does better.
 
 A rating is a statement that the agent makes. An entry or a diagnosis without one makes no statement on that side, so a
-reader cannot take the absence as a claim that the fit is good or that the evidence is strong, and the widget draws it
-as "not rated". A rating of the variant evidence is also no classification of a variant. It is the agent's reading of
-the evidence for one diagnosis, and an SVCv4 class is the result of a variant classification (§"One family scenario").
-No rule of the record ties a rating to any other field, beyond the rule that a reason comes with a level.
+reader cannot take the absence as a claim that the fit is good or that the evidence is strong, and the widget draws an
+unset fit or variant evidence as "not rated". A rating of the variant evidence is also no classification of a variant.
+It is the agent's reading of the evidence for one diagnosis, and an SVCv4 class is the result of a variant
+classification (§"One family scenario"). No rule of the record ties a rating to any other field, beyond the rule that a
+reason comes with a level.
+
+A diagnosis can state a third rating, its segregation: how well its variants go with the disease in the family, by how
+the sequenced members carry them. The obvious design has the widget work this out. The record holds a call for every
+sequenced member, the registry says who is affected, and the diagnosis states its mode of inheritance, so code can count
+the members whose genotype fits the mode. That count is right where the disease is fully penetrant, every member's
+status is recorded correctly and each variant acts alone. It misleads in the families where a curator most needs the
+reading. Take a dominant variant that five affected members of a family carry, and that one unaffected aunt carries too.
+A rule that assumes full penetrance says that the variant does not segregate. An analyst who knows that the disease
+often starts late in life reads the same calls as support for the diagnosis. A parent who is mosaic for the variant, a
+member whose recorded phenotype is incomplete, and two variants that lie on one copy break the rule as well. So the
+reading is a judgement, and the agent states it (§"Where a shown value is established"). `segregation` is a rating on
+the diagnosis beside `variant_evidence`, with the same three levels and a reason of one line, and the comment on the
+field defines what each level says. The variant evidence can still rest on how the variants segregate. The segregation
+rating states that one part by itself, so that a curator can hold it against the members' calls.
+
+The agent leaves the segregation unset where the family's data say nothing about it, as where one member alone is
+sequenced. The widget then draws no line for it, where an unset fit or variant evidence reads "not rated". The two
+differ because a family with one sequenced member has no segregation to rate, and "not rated" would read as a rating
+that the agent skipped. What the widget shows of the calls is what they state. An entry's pedigree draws each sequenced
+member's genotype in one colour, whatever the mode of inheritance. In a family with two or more sequenced affected
+members, a variant's line also counts the affected members whose call says that they carry the variant, such as "2 of
+2", which is a count of stated values (§"What stays in the web app"). The cost is that a curator has no reading of the
+calls that is independent of the agent's.
 
 The record has no field for a confidence in an entry. The order of the list already says which answer the agent holds
 likeliest, and a confidence beside it would be a number that the agent asserts, with nothing to check it against. A
@@ -995,10 +1021,11 @@ the other way. The list is best first as the agent judges it, whatever the ratin
 until runs show where agents place weak candidates (§Open questions).
 
 The ratings and the outcome have two readers. The widget draws them for the curator: the outcome and the summary at its
-top, the fit once on its entry, and the variant evidence beside its diagnosis. The run-review harness shows them in its
-rendering of a run's list to whoever reads the run in the run-review loop. No evaluation reads them. Where the harness
-restates a list as a submission to an evaluation, that format holds the entries with their diagnoses and variants and
-has no place for a rating, an outcome or a reason, and the harness leaves them out.
+top, the fit once on its entry, and the variant evidence beside its diagnosis, with the segregation under it where the
+diagnosis states one. The run-review harness shows them in its rendering of a run's list to whoever reads the run in the
+run-review loop. No evaluation reads them. Where the harness restates a list as a submission to an evaluation, that
+format holds the entries with their diagnoses and variants and has no place for a rating, an outcome or a reason, and
+the harness leaves them out.
 
 #### The reasoning of an entry
 
@@ -1070,8 +1097,14 @@ So code fills the facts. The guest SDK has a builder, `themis.agent.candidate_di
 gives its judgement: the entries with their diagnoses, their variants, their ratings and their reasoning. For each
 variant and each gene the builder fetches the facts itself, inside the sandbox, and writes them into the record as typed
 blocks. Each block names its source, which is the table or the rpc that answered, and the versions of the datasets
-behind the answer. The source lists every dataset that the block reads, by the annotation source and the type that the
-annotator gives the dataset in the tables' manifest. A dataset whose source the manifest lacks is listed with the words
+behind the answer. In a diagnosis's evidence the widget says a block's source and its versions in the help on the
+block's heading, which opens on hover and on keyboard focus, and a variant's full evidence lists each block's source
+under the block. The source lists every dataset that the block reads, by the annotation source and the type that the
+annotator gives the dataset in the tables' manifest. The pipeline joins some columns from a file, as it does gnomAD's
+constraint values, and the manifest states the file's name and no version of it. Such a dataset is listed by the name
+that the manifest gives the file's source and by the file's name. The constraint block is the exception. Its values are
+in two tables, and each value is joined from a file of its own. Its source lists the tables and the files of the values
+that the block holds, and of no other value. A dataset whose source the manifest lacks is listed with the words
 `no version stated`, so a missing version does not look like a dataset that was not read; a source that the annotator
 has renamed reads the same, because its manifest looks like one without the source. A manifest that has the source and
 not the type that the block reads has the type under another name, and the builder refuses such tables before it asks
@@ -1085,17 +1118,19 @@ anew each time it fills the record, so the facts are about the variant as it was
 verdict on an entry covers the facts beneath it, which §"A curator's judgements" argues, and §"Alternatives considered"
 weighs keeping the facts in lists beside the ranking.
 
-| Block of facts   | What it tells a reader                                                                                                                                                                                                                  | Where the builder reads it                                  |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
-| Calls            | What the tables state of each sequenced member at the variant: the genotype as written, whether the member carries the allele and the tables' zygosity, with the read depth, the reads that carry the variant, and the genotype quality | The family's annotation tables                              |
-| Annotation       | The variant on one transcript of the gene: its HGVS names, every consequence term that the tables state for it there, and its gene                                                                                                      | The family's annotation tables                              |
-| Population       | How often the variant is seen in gnomAD: the joint counts, and what each callset counts, overall and by ancestry group, with the homozygotes and the hemizygotes                                                                        | The family's annotation tables                              |
-| Predictor scores | The REVEL, AlphaMissense and SpliceAI scores, and for a missense change the score of the SVCv4 policy's predictor with the initial points of the framework's threshold table                                                            | The family's annotation tables                              |
-| ClinVar          | ClinVar's aggregate record of the variant: its classification, its review stars and the conditions it names                                                                                                                             | The family's annotation tables                              |
-| Gene validity    | The gene's links to diseases as ClinGen and GenCC curate them, each with its disease, its mode of inheritance and every statement that the source holds of it: a classification, its submitter and its date                             | The gene-disease service, in one call for each gene         |
-| Panels           | The gene's entries on PanelApp Australia's panels, each with its confidence level and its mode of inheritance                                                                                                                           | The snapshot of PanelApp Australia that every session reads |
+| Block of facts   | What it tells a reader                                                                                                                                                                                                                  | Where the builder reads it                                                                               |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Calls            | What the tables state of each sequenced member at the variant: the genotype as written, whether the member carries the allele and the tables' zygosity, with the read depth, the reads that carry the variant, and the genotype quality | The family's annotation tables                                                                           |
+| Annotation       | The variant on one transcript of the gene: its HGVS names, every consequence term that the tables state for it there, and its gene                                                                                                      | The family's annotation tables                                                                           |
+| Population       | How often the variant is seen in gnomAD: the joint counts, and what each callset counts, overall and by ancestry group, with the homozygotes and the hemizygotes                                                                        | The family's annotation tables                                                                           |
+| Predictor scores | The REVEL, AlphaMissense and SpliceAI scores, and for a missense change the score of the SVCv4 policy's predictor with the initial points of the framework's threshold table                                                            | The family's annotation tables                                                                           |
+| Constraint       | gnomAD's constraint where the variant lies: the regional missense constraint and the MPC score on the variant's transcript, and the genomic constraint of the 1 kb window around the variant                                            | The family's annotation tables                                                                           |
+| ClinVar          | ClinVar's aggregate record of the variant: its classification, its review stars and the conditions it names                                                                                                                             | The family's annotation tables                                                                           |
+| Gene validity    | The gene's links to diseases as ClinGen and GenCC curate them, each with its disease, its mode of inheritance and every statement that the source holds of it: a classification, its submitter and its date                             | The gene-disease service, in one call for each gene                                                      |
+| Panels           | The gene's entries on PanelApp Australia's panels, each with its confidence level and its mode of inheritance                                                                                                                           | The snapshot of PanelApp Australia that every session reads                                              |
+| Gene view        | One transcript of the gene with the diagnosis's sequence variants on it, each coloured by the first of its consequence terms                                                                                                            | The variants from the family's annotation tables, and the transcript's exons from the transcript service |
 
-The first five blocks belong to a variant and the last two to a diagnosis's gene. The policy's predictor is marked
+The first six blocks belong to a variant and the last three to a diagnosis's gene. The policy's predictor is marked
 because the SVCv4 framework's predictor policy selects one predictor for a gene ([`themis/svcv4`](../../themis/svcv4)).
 An analyst sees which score the framework would count, and the initial points that the framework's threshold table gives
 that score, without a classification being run. The framework multiplies positive initial points by a factor for the
@@ -1210,20 +1245,69 @@ on the transcript that the annotation shows, the missense change has no selected
 which score is missing. The builder asks no service for that score: the agent has `Vep.Annotate` as a tool of its own,
 and calls it where it judges that a case needs the score.
 
-The gene-disease service is called through the hatch, as the agent's code calls it, so the builder's calls belong to the
+The constraint block holds three of gnomAD's values, each where the tables state one. The genomic constraint is a
+z-score of the 1 kb window around the variant, so the builder reads it from the variant's own row. The regional missense
+constraint and the MPC score are stated for a transcript. The builder reads them from the row that gives the
+AlphaMissense score of the annotation's transcript, so the three values that the record shows for a transcript come from
+one row of the tables. A variant on a RefSeq transcript that is not MANE Select therefore has the genomic z-score alone.
+The tables state no threshold for any of these values, so the block marks none as constrained, and the widget draws them
+without a colour. A variant for which the tables state none of the three has no constraint block.
+
+The gene view is a block of a gene's facts that shows where the diagnosis's variants lie on the gene. It is a transcript
+map ([`transcript-map-widget.md`](transcript-map-widget.md)): the exons of one transcript, and on them a point for each
+sequence variant of the diagnosis, coloured by a consequence term of the variant. A diagnosis holds the facts about its
+gene, so each diagnosis has a map of its own variants.
+
+The obvious way to place a variant on a transcript is to ask a service. The transcript map's own builder does so: it
+sends each variant to the evidence service, which projects it onto the transcript and asks Ensembl's VEP for its
+consequence. For this record that would be a second annotator beside the tables. Take an intronic deletion of four bases
+inside a repeat, on a gene of the minus strand. The tables name it by the last copy of the repeat along the transcript,
+as HGVS asks, and the variant's line shows that name. The service projects the genome's last copy, which on the minus
+strand is the first along the transcript, so the map would name the same deletion three bases further upstream. Both
+names are defensible and a reader cannot know that they are one variant. The service is also slow where the tables are
+not: one answer of VEP can take longer than the whole time that a build gives its lookups.
+
+So the builder takes everything about a variant from what the record and the tables state. The map is of the transcript
+that the annotations of the diagnosis's sequence variants are on. Each variant is drawn at the reference bases that the
+record states for it, from its position to the last base of its reference allele, under the HGVS name of its annotation.
+For a deletion or an insertion those bases start one base before the change, as the row of a call file does. The builder
+does not trim the allele to find the changed bases, because that would spell the variant in a way that no source states.
+A point has one colour, and an annotation holds a list of consequence terms. The map draws a variant in the colour of
+the list's first term, which is the one that the tables call the worst consequence. The builder copies that term and
+ranks nothing, and the variant's line beside the map shows the whole list. The one lookup is the exon table of the
+transcript, which the transcript service reads from the pinned reference release
+([`reference-data.md`](reference-data.md)). That is an exact lookup by accession, and for one release its answer never
+changes. The map therefore holds no time of retrieval, like every other block.
+
+A map is one transcript with marks on it. The record has one only where every sequence variant of the diagnosis is
+annotated on the same transcript, and where that is a RefSeq transcript whose accession starts with `NM_`, the kind that
+the release holds exon tables for. The builder draws every sequence variant of the diagnosis or no map at all, because a
+map with one of two variants missing would read as a diagnosis of one variant. Where it draws none, a line says why: the
+variants are annotated on two transcripts or on none, the release does not hold the transcript, the tables state a
+variant on another reference sequence than the one to which the release aligns the transcript, or a variant's annotation
+holds no consequence term, or its first term is one that a map has no colour for. A structural variant or a uniparental
+disomy is never drawn, and a line beside the map of the diagnosis's other variants says so.
+
+Both services are called through the hatch, as the agent's code calls them, so the builder's calls belong to the
 Analysis's session and a session's ClinVar mask applies to them as it does to the agent's
 ([`sandbox-rpc-exposure.md`](sandbox-rpc-exposure.md) §"The ClinVar mask"). The builder sends one request for each gene,
 and the request names the gene and nothing else. The service answers it from the reference tables that it holds in
 memory, without a call to another service, so a gene costs one short call however many diagnoses name it. The calls of
-one build share a bounded time. A service that has not answered by then leaves a line in the record, and a later build
-asks again only for what is missing. A service that fails for the moment leaves the same kind of line. A service can
-also answer about what the record states, for example that it holds no gene under an HGNC id. The line then holds the
-service's own words, which state the release of the HGNC set that it read, because an id that HGNC approved later is
-answered in the same way. Every other failure is a defect, such as a request that the service refuses or an answer that
-breaks its rpc's contract. The build then raises and returns no record, because such a failure says nothing about the
-family and a curator cannot act on it. The panels need no call, because the snapshot of PanelApp Australia is reference
-data that every session reads as tables ([`family-data.md`](family-data.md) §"Reference data is served to every
-session").
+one build share a bounded time. The gene-disease calls share one span, and the lookups of exon tables share a second
+span that begins after the first, so a slow answer about a gene costs no map. Each call gets what is left of its span as
+its time limit. A service that has not answered by then leaves a line in the record, and a later build asks again only
+for what is missing. The line names the rpc and says that the time limit was the builder's own and how long it was.
+Where the call had been retried, it also states the status with which the earlier attempt failed. A line that said only
+"no answer" would leave open whether the service was slow, the limit was too tight, or an upstream had failed before the
+time ran out, and those call for different actions. A service that fails for the moment leaves the same kind of line. A
+service can also answer about what the record states, for example that it holds no gene under an HGNC id or that the
+release holds no such transcript. The line then holds the service's own words. For an unknown gene they state the
+release of the HGNC set that the service read, because an id that HGNC approved later is answered in the same way. Every
+other failure is a defect: a request that the service refuses, an answer that breaks its rpc's contract, or a rule of
+the record that the validator cannot evaluate. The build then raises and returns no record, because such a failure says
+nothing about the family and a curator cannot act on it. The panels need no call, because the snapshot of PanelApp
+Australia is reference data that every session reads as tables ([`family-data.md`](family-data.md) §"Reference data is
+served to every session").
 
 Two vocabularies of the sources are typed in the record, because the widget orders and folds rows by them and may not
 rank a source's words itself (§"Where a shown value is established"). A panel holds PanelApp's confidence level as one
@@ -1371,13 +1455,14 @@ is written. Who establishes it follows from what kind of value it is. The builde
 exact computation from stated inputs. The agent states what takes judgement. The widget draws, and §"What stays in the
 web app" lists the work that it still does itself.
 
-| What a reader sees                                            | Who establishes it                                                    | Where it is kept                 |
-| ------------------------------------------------------------- | --------------------------------------------------------------------- | -------------------------------- |
-| Where a variant in the affected member came from              | The agent, as part of its claim                                       | The variant, beside its zygosity |
-| What the tables state of each sequenced member at the variant | The builder, from the family's tables                                 | The variant's calls              |
-| Every statement of a gene's curation                          | The builder, which copies each from the gene-disease service's answer | The gene's facts                 |
-| A panel's confidence in the gene                              | The builder, as one of PanelApp's four levels                         | The gene's facts                 |
-| A variant's consequences and its place on a transcript        | The builder, from the variant's rows in the family's tables           | The variant's annotation         |
+| What a reader sees                                                | Who establishes it                                                    | Where it is kept                           |
+| ----------------------------------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------ |
+| Where a variant in the affected member came from                  | The agent, as part of its claim                                       | The variant, beside its zygosity           |
+| How well a diagnosis's variants go with the disease in the family | The agent, as a rating with its reason                                | The diagnosis, beside its variant evidence |
+| What the tables state of each sequenced member at the variant     | The builder, from the family's tables                                 | The variant's calls                        |
+| Every statement of a gene's curation                              | The builder, which copies each from the gene-disease service's answer | The gene's facts                           |
+| A panel's confidence in the gene                                  | The builder, as one of PanelApp's four levels                         | The gene's facts                           |
+| A variant's consequences and its place on a transcript            | The builder, from the variant's rows in the family's tables           | The variant's annotation                   |
 
 The origin of a variant is the agent's statement because the reading takes judgement, and because the agent has already
 made it. Its search goes by inheritance pattern, so it knows which candidates neither parent carries. It can also rest
@@ -1416,13 +1501,14 @@ record's contract grows with every view that needs a value, where a widget that 
 The web app establishes no fact about a case. What it still does is presentation of what a record or a service states,
 and each kind stays for a reason of its own:
 
-| What the widget does                                               | Examples                                                                                                                                                        | Why it stays in the web app                                                                                                                 |
-| ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| It resolves a stated id to its label through a service             | A phenotype term's name, a member's external id, the member whose sample a call names                                                                           | The registry owns the label and corrects it, and a copy in a kept revision would not follow (§"The family in a record and in the registry") |
-| It orders, groups and folds rows by a field that the record states | A gene's curations by their source and their disease, "PanelApp gene entries: 2 Green, 1 Amber, 2 Red", the reads view's tracks with the affected members first | The rows state the field, so any reader of the record can make the same fold                                                                |
-| It does arithmetic on two numbers of one statement                 | A call's allele balance, from its reads that carry the variant and its depth; a callset's frequency, from its own count and allele number                       | A stored result could disagree with the two numbers beside it                                                                               |
-| It chooses how much a view shows around what the record names      | The window of the reads view and its flank, one window or two for a structural variant, whether the clipped bases of the reads are shown                        | None of these states anything about the case, and a curator changes each in the viewer                                                      |
-| It decides what depends on the viewer or the moment                | Whether this person may open a member's reads, whether the registry is available now                                                                            | The answer differs with the reader and the time, so no revision can hold it                                                                 |
+| What the widget does                                                       | Examples                                                                                                                                                                                                                                                                                                      | Why it stays in the web app                                                                                                                                                                       |
+| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| It words a stated value in a display label                                 | "het" for a heterozygous zygosity, "AD" for an autosomal dominant mode, and "LP" for a ClinVar classification that is, as a whole, "Likely pathogenic"                                                                                                                                                        | The label is an exact lookup of the whole value and changes nothing: a classification that is not one of the listed terms in full, such as one of several terms, is drawn as the record states it |
+| It resolves a stated id to its label through a service                     | A phenotype term's name, a member's external id, the member whose sample a call names                                                                                                                                                                                                                         | The registry owns the label and corrects it, and a copy in a kept revision would not follow (§"The family in a record and in the registry")                                                       |
+| It orders, groups, folds and counts rows by a field that the record states | A gene's curations by their source and their disease, "PanelApp gene entries: 2 Green, 1 Amber, 2 Red", how many of the sequenced affected members' calls state that the member carries a variant (a member whose samples' calls differ is left out), the reads view's tracks with the affected members first | The rows state the field, so any reader of the record can make the same fold                                                                                                                      |
+| It does arithmetic on two numbers of one statement                         | A call's allele balance, from its reads that carry the variant and its depth; a callset's frequency, from its own count and allele number                                                                                                                                                                     | A stored result could disagree with the two numbers beside it                                                                                                                                     |
+| It chooses how much a view shows around what the record names              | The window of the reads view and its flank, one window or two for a structural variant, whether the clipped bases of the reads are shown                                                                                                                                                                      | None of these states anything about the case, and a curator changes each in the viewer                                                                                                            |
+| It decides what depends on the viewer or the moment                        | Whether this person may open a member's reads, whether the registry is available now                                                                                                                                                                                                                          | The answer differs with the reader and the time, so no revision can hold it                                                                                                                       |
 
 The reads view needs the most care, because two of its defaults depend on the kind of variant. A curator opens the view
 on a variant to look at the aligned reads. It opens on the bases that the variant states, with a flank on either side,
@@ -1437,8 +1523,8 @@ alternative is a field in which the agent states that there is nothing to view, 
 absence was judged worse than one rule in the widget.
 
 Anything outside these kinds that derives, ranks, matches or defaults a value of a case belongs in the record's
-contract. The cost of drawing the line here is that it has to be kept: a label table over a source's free text, or a
-count that the widget words by the mode of inheritance, crosses it without any test failing.
+contract. The cost of drawing the line here is that it has to be kept: a label that is matched on a part of a source's
+free text, or a count that the widget words by the mode of inheritance, crosses it without any test failing.
 
 #### A curator's judgements
 
@@ -1674,9 +1760,9 @@ no assets/candidates.binpb                       no list: the run ended before i
 
 An empty list is a statement about a finished search, and two things keep a run that was cut off from leaving one by
 accident. The skill has the agent write an empty list only once its search has ended. And the record's rules refuse an
-empty list that does not state the outcome "no strong candidate" (§"Two ratings and an outcome"). A record with no
-entries can therefore not be a placeholder that awaits its call. Whoever reads an empty list reads the agent's statement
-that it searched and found nothing.
+empty list that does not state the outcome "no strong candidate" (§"Ratings and an outcome"). A record with no entries
+can therefore not be a placeholder that awaits its call. Whoever reads an empty list reads the agent's statement that it
+searched and found nothing.
 
 Writing the record early has a cost. A curator who opens the document during a run sees a ranking that is not final, and
 the widget draws it exactly as it draws a final one, because nothing in the record marks it as provisional. The title's
@@ -2123,15 +2209,15 @@ evidence, where an absent marker makes no statement. Markers ask the least of th
 namely that something is thin, and it never asserts that evidence is strong. Markers need no definition of levels that
 two runs have to apply alike, and no reader can mistake one for a score.
 
-They lost because the first view has to say how good the leading entry is (§"Two ratings and an outcome"). Under
-markers, an entry of established strength and an entry of middling strength both show no marker, and by the marker's own
-definition its absence says nothing. A marker also has no reason beside it. The ratings cost what the markers save: each
-level is an assertion that needs a definition, and two runs can rate the same evidence differently.
+They lost because the first view has to say how good the leading entry is (§"Ratings and an outcome"). Under markers, an
+entry of established strength and an entry of middling strength both show no marker, and by the marker's own definition
+its absence says nothing. A marker also has no reason beside it. The ratings cost what the markers save: each level is
+an assertion that needs a definition, and two runs can rate the same evidence differently.
 
 ### "Fit" and "impact" as the rated axes
 
-The two ratings could be named "fit" and "impact". Both words are short enough for a row of the widget, and they are
-close to how an analyst speaks about a candidate.
+The ratings of the fit and of the variant evidence could be named "fit" and "impact". Both words are short enough for a
+row of the widget, and they are close to how an analyst speaks about a candidate.
 
 "Fit" is the first axis under a shorter name. "Impact" names less than the second axis has to cover. A variant's impact
 is its effect on the gene's product. Whether these variants cause this disease in this family also rests on how the
@@ -2167,18 +2253,18 @@ The cost is two longer labels on every row.
   label. The builder could ask the registry for the family once when it fills the record and report each written id that
   no member has. Which terms an entry leaves unexplained would stay the agent's to state, because a diagnosis can
   explain a term in one affected member and not in another who has it too.
-- **Where a weak candidate ranks.** The design has no rule for it (§"Two ratings and an outcome"). Whether it needs one,
-  and what the rule would say, waits for runs that show where agents place weak candidates of each kind.
+- **Where a weak candidate ranks.** The design has no rule for it (§"Ratings and an outcome"). Whether it needs one, and
+  what the rule would say, waits for runs that show where agents place weak candidates of each kind.
 - **A source for disease hallmarks.** The comparison with the phenotype shows the recorded terms that a diagnosis
   explains and the terms that an entry leaves open. A third part would show the features that are typical of the disease
   and that the family's record lacks or states as absent. That needs associations between diseases and phenotype terms
   that the agent can read from a source that can be cited and reproduced. Without one, the list would rest on the
   model's memory. Which source that is, and how it is served, is open.
-- **Gene-wide tracks for a view of the gene.** A view of a diagnosis's gene along its transcript would show where a
-  variant lies among the protein's domains, the pathogenic variants that ClinVar holds and the variants seen in the
-  population. No source gives the coordinates of protein domains for a transcript. The family's tables hold the family's
-  own variants, and the ClinVar and population services answer for one variant, one codon or one exon per call. What
-  would serve a whole gene is open.
+- **Gene-wide tracks for the gene view.** The gene view shows the diagnosis's own variants on the gene's transcript
+  (§"Facts with their sources"). Tracks along the whole gene would show where a variant lies among the protein's
+  domains, the pathogenic variants that ClinVar holds and the variants seen in the population. No source gives the
+  coordinates of protein domains for a transcript. The family's tables hold the family's own variants, and the ClinVar
+  and population services answer for one variant, one codon or one exon per call. What would serve a whole gene is open.
 - **The class of a candidate.** An entry does not show the SVCv4 class that a variant classification reached for its
   variant (§"One family scenario"). Showing it needs a way to tie a candidate's variant, which the record states as a
   VCF row, to a variant-classification Analysis, which names its variant by a transcript and a coding change. Where that

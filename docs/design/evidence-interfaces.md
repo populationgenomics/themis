@@ -126,8 +126,10 @@ constraint requires mirroring external databases locally.
 
 Variant classification, the building block of every Analysis, is curator-in-the-loop and evaluates one variant at a time
 rather than batch-processing a VCF ([`../PRODUCT.md`](../PRODUCT.md) §12). Classifying one variant takes a couple of
-dozen public REST calls. Every per-variant upstream is therefore wrapped live and stamped with its retrieval time. Local
-mirrors are the at-scale form of the same design, staged behind explicit volume and completeness triggers
+dozen public REST calls. Every per-variant upstream is therefore wrapped live and stamped with its retrieval time. The
+exception is the pinned reference release that `Variant.Locate` and `Transcript.GetStructureFromRelease` read in process
+([`reference-data.md`](reference-data.md)), whose provenance is the release rather than a time. Local mirrors are the
+at-scale form of the same design, staged behind explicit volume and completeness triggers
 ([Alternatives considered](#alternatives-considered)).
 
 ## Non-goals
@@ -212,33 +214,36 @@ Sharing a deployment has two operational consequences on this surface ([`service
   caller admission (`admits_caller`; see [`rpc-authorization.md`](rpc-authorization.md)). The sandbox agent reaches only
   the methods listed on the hatch's allowlist, derived per RPC from `option (themis.rpc.admits_caller) = CALLER_AGENT`
   on its proto declaration ([`sandbox-rpc-exposure.md`](sandbox-rpc-exposure.md)).
-- **`gene_disease` is a startup dependency of the entire process.** Request failures isolate per RPC, but startup is
-  shared. `GeneDisease.DescribeGene` loads four reference objects from GCS before serving; if that bucket cannot be
-  read, the container refuses to start — which is the intended behaviour, not a defect in the startup probe. Starting
-  with an unreadable reference store would answer "absent" for every gene-disease query, and an absence there is scored
-  evidence.
+- **`gene_disease` and the reference release are startup dependencies of the entire process.** Request failures isolate
+  per RPC, but startup is shared. `GeneDisease.DescribeGene` loads four reference objects from GCS before serving, and
+  the release-backed RPCs open the reference release's store and genome ([`reference-data.md`](reference-data.md) §"Who
+  reads it"); if either cannot be read, the container refuses to start — which is the intended behaviour, not a defect
+  in the startup probe. Starting with an unreadable gene-disease store would answer "absent" for every gene-disease
+  query, and an absence there is scored evidence.
 
 A source moves to its own deployment only when it brings dedicated model weights, large reference data, or heavy compute
 — such as self-hosting a splice predictor, a local dbNSFP query service, or `ensembl-vep`.
 
 ### The rpc surface
 
-The nine interfaces expose twelve RPCs ([`themis/services/evidence/`](../../themis/services/evidence/)):
+The nine interfaces expose fourteen RPCs ([`themis/services/evidence/`](../../themis/services/evidence/)):
 
-| RPC                              | Upstream(s)                                      | Feeds                                                                 |
-| -------------------------------- | ------------------------------------------------ | --------------------------------------------------------------------- |
-| `Variant.Normalize`              | ClinGen Allele Registry + VariantValidator + VEP | routing consequence; the canonical join key                           |
-| `Vep.Annotate`                   | Ensembl VEP REST                                 | consequence; `MIS_PRD`; `SPL_PRD`; a ClinVar/gnomAD snapshot          |
-| `Gnomad.DescribeVariant`         | gnomAD GraphQL                                   | `POP_FRQ` / `POP_HMZ` inputs; exon-relevance signals                  |
-| `ClinVar.DescribeVariant`        | NCBI ClinVar                                     | the `*_INF` pathogenic arm; P/LP density; expert-panel consensus      |
-| `ClinVar.SearchCodingSpan`       | VariantValidator + NCBI ClinVar                  | the `*_INF` candidate set at a codon or exon, every classification    |
-| `GeneDisease.DescribeGene`       | ClinGen validity + dosage + GenCC                | a gene's validity curations and mechanism signals                     |
-| `Transcript.GetStructure`        | VariantValidator                                 | exon membership; splice-site distances; per-exon skip frame           |
-| `Transcript.AssessExonRelevance` | GTEx + gnomAD + ClinVar + VariantValidator       | the exon axis of the matrix                                           |
-| `Splice.PredictDeltas`           | Broad SpliceAI + Pangolin                        | the `SPL_PRD` trichotomy                                              |
-| `Splice.PredictSkipOutcome`      | VariantValidator + NCBI Nucleotide               | the aberrant transcript: frame, PTC and NMD — the null vs coding fork |
-| `MaveDb.DescribeVariant`         | MaveDB (keyed via ClinGen Allele Registry)       | `*_FXN` from public MAVE assays                                       |
-| `Cspec.ListSpecifications`       | ClinGen CSpec Registry                           | a VCEP's own criterion wording and thresholds                         |
+| RPC                                  | Upstream(s)                                      | Feeds                                                                       |
+| ------------------------------------ | ------------------------------------------------ | --------------------------------------------------------------------------- |
+| `Variant.Normalize`                  | ClinGen Allele Registry + VariantValidator + VEP | routing consequence; the canonical join key                                 |
+| `Variant.Locate`                     | weaver over the pinned RefSeq release + VEP      | many variants placed on one transcript, numeric coordinates and consequence |
+| `Vep.Annotate`                       | Ensembl VEP REST                                 | consequence; `MIS_PRD`; `SPL_PRD`; a ClinVar/gnomAD snapshot                |
+| `Gnomad.DescribeVariant`             | gnomAD GraphQL                                   | `POP_FRQ` / `POP_HMZ` inputs; exon-relevance signals                        |
+| `ClinVar.DescribeVariant`            | NCBI ClinVar                                     | the `*_INF` pathogenic arm; P/LP density; expert-panel consensus            |
+| `ClinVar.SearchCodingSpan`           | VariantValidator + NCBI ClinVar                  | the `*_INF` candidate set at a codon or exon, every classification          |
+| `GeneDisease.DescribeGene`           | ClinGen validity + dosage + GenCC                | a gene's validity curations and mechanism signals                           |
+| `Transcript.GetStructure`            | VariantValidator                                 | exon membership; splice-site distances; per-exon skip frame                 |
+| `Transcript.GetStructureFromRelease` | the pinned RefSeq release                        | the same exon table, from a release that never changes                      |
+| `Transcript.AssessExonRelevance`     | GTEx + gnomAD + ClinVar + VariantValidator       | the exon axis of the matrix                                                 |
+| `Splice.PredictDeltas`               | Broad SpliceAI + Pangolin                        | the `SPL_PRD` trichotomy                                                    |
+| `Splice.PredictSkipOutcome`          | VariantValidator + NCBI Nucleotide               | the aberrant transcript: frame, PTC and NMD — the null vs coding fork       |
+| `MaveDb.DescribeVariant`             | MaveDB (keyed via ClinGen Allele Registry)       | `*_FXN` from public MAVE assays                                             |
+| `Cspec.ListSpecifications`           | ClinGen CSpec Registry                           | a VCEP's own criterion wording and thresholds                               |
 
 Protos: [`variant`](../../schema/proto/themis/rpc/variant.proto), [`vep`](../../schema/proto/themis/rpc/vep.proto),
 [`gnomad`](../../schema/proto/themis/rpc/gnomad.proto), [`clinvar`](../../schema/proto/themis/rpc/clinvar.proto),
@@ -248,7 +253,7 @@ Protos: [`variant`](../../schema/proto/themis/rpc/variant.proto), [`vep`](../../
 Authentication follows the standard service pattern: the session token arrives as gRPC request metadata and never as a
 message field ([`services.md`](services.md), [`security.md`](security.md)).
 
-Three cross-surface properties shape how callers use these twelve RPCs:
+Three cross-surface properties shape how callers use these fourteen RPCs:
 
 - **VEP acts as a consolidator.** One `Vep.Annotate` call returns molecular consequence, per-transcript HGVS, MANE
   flags, six of the seven SVCv4-calibrated missense predictors, SpliceAI deltas, and an inline ClinVar/gnomAD snapshot,
@@ -266,7 +271,7 @@ Three cross-surface properties shape how callers use these twelve RPCs:
 
 ### Goal: place the variant, and route it to a decision tree
 
-Before any evidence is scored, all twelve retrievals must refer to the exact same allele. SVCv4 selects a workflow by
+Before any evidence is scored, every retrieval must refer to the exact same allele. SVCv4 selects a workflow by
 molecular consequence, while each downstream source keys variants differently: a positional ID at gnomAD and the splice
 hosts, transcript HGVS at ClinVar and VEP, an HGNC ID at `gene_disease`, and a ClinGen allele ID at MaveDB.
 
@@ -598,8 +603,14 @@ read the records of `AK4` as its own. The set also lists `AK3L1` as a previous s
 would confirm either ID. So when the interface loads the set, it drops every previous symbol that the set approves for a
 gene today, and it drops a previous symbol that the set lists for two or more genes from each of them. A caller whose
 source still writes `AK3` or `AK3L1` for `HGNC:363` then gets no confirmation, and cannot settle from the symbol alone
-which gene its source meant. HGNC's alias symbols are not offered either, because HGNC never approved an alias for the
-gene and many aliases belong to several genes (`ASP` is an alias of seven).
+which gene its source meant. HGNC's alias symbols are not among them either, because HGNC never approved an alias for
+the gene and many aliases belong to several genes (`ASP` is an alias of seven).
+
+A reader who wants to recognise the gene rather than confirm an ID has a different need: the name `IFT54` alone does not
+say what the gene is, and a paper from before the rename calls it `TRAF3IP1`. So where the pinned set holds the ID, the
+response also carries the set's record of the gene in `hgnc`: its approved name, every previous symbol as the set lists
+it, its alias symbols, and its Ensembl and UniProt IDs, which name its pages elsewhere. These symbols are for a person
+to read, never to confirm an ID: the list keeps the `AK3` that `HGNC:363` once carried, which the confirming list drops.
 
 The three tables are refreshed weekly and the set is pinned to one release, so each side can hold an ID that the other
 lacks. The answer depends on which of them hold the requested ID:
