@@ -439,7 +439,9 @@ a workload reads a stored credential, because it offers the ids to whoever creat
 not among them ([`agent-runtime.md`](agent-runtime.md) §"The model and effort of an Analysis"). A signed-in member of a
 Project therefore sees the ids, in the create composer and on each Analysis. The design accepts that, because a
 deployment's users are people whom its site admits, and they cannot choose a model without seeing the choices. The ids
-stay hidden from readers of the tracked files, which the mirror publishes.
+stay hidden from readers of the tracked files, which the mirror publishes. A deployment's own monitoring may hold them
+as well: a metric label or a trace attribute with a model's id is read by the deployment's operators and is published
+nowhere.
 
 The site's rule for naming a dataset's storage and its registry project needs no such treatment. It is two templates in
 plain stack config, like the other site values that a stack file holds, because neither is a credential and neither

@@ -133,12 +133,11 @@ Cloud Monitoring enforces two limits per time series (a unique combination of me
   worker model, and CI workflow. Operators who need to inspect individual sessions during an incident use the CLI
   drill-down in the [Appendix](#appendix-per-session-drill-down).
 - **Session spend split by model**: The session series are labelled by agent, and every Analysis runs the one agent,
-  whichever of the deployment's models it runs on. The dashboard therefore shows one total for the agent's sessions. A
-  `model` label on those series would write the ids of the models that the agent runs into Cloud Monitoring. Those ids
-  are confidential configuration ([`deployment.md`](deployment.md) §"State, secrets and confidential configuration"),
-  and the design keeps them out of metric labels and trace attributes. An operator who needs the spend of one model
-  lists the sessions with the drill-down in the [Appendix](#appendix-per-session-drill-down), where each session's
-  record states the model it ran on.
+  whichever of the deployment's models it runs on. The dashboard therefore shows one total for the agent's sessions. The
+  series carry no `model` label. Confidentiality does not forbid one: a model's id is kept out of tracked files, and a
+  deployment's own monitoring may hold it ([`deployment.md`](deployment.md) §"State, secrets and confidential
+  configuration"). An operator who needs the spend of one model lists the sessions with the drill-down in the
+  [Appendix](#appendix-per-session-drill-down), where each session's record states the model it ran on.
 - **Per-session runaway alerting**: The platform-enforced session budget set at creation guards against a single looping
   session, and the morning report is the human backstop. Per-session metric series would introduce unbounded label
   cardinality, so the monitor does not carry them.
