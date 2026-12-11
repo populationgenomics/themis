@@ -1,6 +1,7 @@
 import { headers } from "next/headers";
 import { AppBar } from "@/components/app-bar";
 import { BackLink } from "@/components/back-link";
+import { ViewportFrame } from "@/components/viewport-frame";
 import { projectPath } from "@/lib/routes";
 import { userContext } from "@/server/context";
 import { memberProject } from "../member-project";
@@ -24,7 +25,7 @@ export default async function FamiliesPage({
   const project = await memberProject(backend, projectId);
 
   return (
-    <div className="flex h-svh flex-col overflow-hidden bg-surface-warm-panel">
+    <ViewportFrame className="bg-surface-warm-panel">
       <AppBar
         userEmail={userEmail}
         left={
@@ -37,6 +38,6 @@ export default async function FamiliesPage({
         }
       />
       <FamilyList projectId={project.id} />
-    </div>
+    </ViewportFrame>
   );
 }

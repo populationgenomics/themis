@@ -1,5 +1,6 @@
 import { headers } from "next/headers";
 import { AppBar } from "@/components/app-bar";
+import { FrameScrollArea, ViewportFrame } from "@/components/viewport-frame";
 import { userContext } from "@/server/context";
 import { ProjectsPanel } from "@/workbench/projects-panel";
 
@@ -12,13 +13,13 @@ export const dynamic = "force-dynamic";
 export default async function LandingPage() {
   const { userEmail } = await userContext(await headers());
   return (
-    <div className="flex h-svh flex-col overflow-hidden bg-surface-warm-panel">
+    <ViewportFrame className="bg-surface-warm-panel">
       <AppBar userEmail={userEmail} />
-      <main className="tscroll flex-1 overflow-auto px-[56px] py-[40px]">
+      <FrameScrollArea className="px-[56px] py-[40px]">
         <div className="mx-auto flex max-w-[1100px] flex-col gap-[24px]">
           <ProjectsPanel />
         </div>
-      </main>
-    </div>
+      </FrameScrollArea>
+    </ViewportFrame>
   );
 }

@@ -4,6 +4,7 @@ import { AppBar } from "@/components/app-bar";
 import { BackLink } from "@/components/back-link";
 import { Eyebrow } from "@/components/eyebrow";
 import { IdentifierTag } from "@/components/identifier-tag";
+import { FrameScrollArea, ViewportFrame } from "@/components/viewport-frame";
 import { drawAsset } from "@/components/widgets/draw";
 import { WIDGETS } from "@/components/widgets/registry";
 import { selectedBackend } from "@/server/backend";
@@ -35,7 +36,7 @@ export default async function WidgetBrowserPage() {
   const covered = new Set(examples.map((example) => example.typeName));
   const uncovered = payloadTypeNames().filter((type) => !covered.has(type));
   return (
-    <div className="flex h-svh flex-col overflow-hidden bg-surface-warm-panel">
+    <ViewportFrame className="bg-surface-warm-panel">
       <AppBar
         userEmail={userEmail}
         left={
@@ -47,7 +48,7 @@ export default async function WidgetBrowserPage() {
           </>
         }
       />
-      <main className="tscroll flex-1 overflow-auto px-[56px] py-[40px]">
+      <FrameScrollArea className="px-[56px] py-[40px]">
         <div className="mx-auto flex max-w-[1100px] flex-col gap-[32px]">
           <div className="flex flex-col gap-[6px]">
             <h1 className="text-[22px] font-semibold tracking-[-0.01em] text-ink-primary">
@@ -129,8 +130,8 @@ export default async function WidgetBrowserPage() {
             </section>
           )}
         </div>
-      </main>
-    </div>
+      </FrameScrollArea>
+    </ViewportFrame>
   );
 }
 

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo } from "react";
 import { AppBar } from "@/components/app-bar";
 import { BackLink } from "@/components/back-link";
 import { useGroupRef } from "@/components/ui/resizable";
+import { ViewportFrame } from "@/components/viewport-frame";
 import {
   type AnalysisFamily,
   AnalysisFamilyContext,
@@ -178,7 +179,7 @@ export function Workbench({
   );
 
   return (
-    <div className="flex h-svh flex-col overflow-hidden">
+    <ViewportFrame>
       <AppBar
         userEmail={userEmail}
         left={
@@ -276,6 +277,6 @@ export function Workbench({
           </WorkspaceDataProvider>
         </AnalysisFamilyContext.Provider>
       </div>
-    </div>
+    </ViewportFrame>
   );
 }

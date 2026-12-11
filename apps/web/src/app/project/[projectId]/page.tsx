@@ -3,6 +3,7 @@ import Link from "next/link";
 import { AppBar } from "@/components/app-bar";
 import { BackLink } from "@/components/back-link";
 import { Tooltip } from "@/components/ui/tooltip";
+import { FrameScrollArea, ViewportFrame } from "@/components/viewport-frame";
 import { curationPath, familiesPath, SCENARIO_PARAM } from "@/lib/routes";
 import { userContext } from "@/server/context";
 import { defaultCaseAnalysisKickoffBody } from "@/server/kickoff";
@@ -37,7 +38,7 @@ export default async function ProjectPage({
   );
 
   return (
-    <div className="flex h-svh flex-col overflow-hidden bg-surface-warm-panel">
+    <ViewportFrame className="bg-surface-warm-panel">
       <AppBar
         userEmail={userEmail}
         left={
@@ -76,7 +77,7 @@ export default async function ProjectPage({
         }
       />
       {/* No padding above: what sticks to the top of the list sticks to this box's padding edge. */}
-      <main className="tscroll flex-1 overflow-auto px-[20px] pb-[56px] md:px-[56px]">
+      <FrameScrollArea className="px-[20px] pb-[56px] md:px-[56px]">
         <div className="mx-auto flex max-w-[1280px] flex-col gap-[14px] pt-[26px]">
           <ProjectView
             projectId={projectId}
@@ -90,8 +91,8 @@ export default async function ProjectPage({
             models={await backend.offeredModels(projectId)}
           />
         </div>
-      </main>
-    </div>
+      </FrameScrollArea>
+    </ViewportFrame>
   );
 }
 

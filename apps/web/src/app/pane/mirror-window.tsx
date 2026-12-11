@@ -2,6 +2,7 @@
 
 import { useSearchParams } from "next/navigation";
 import { type ReactNode, Suspense, useEffect, useRef, useState } from "react";
+import { ViewportFrame } from "@/components/viewport-frame";
 import {
   type AnalysisFamily,
   AnalysisFamilyContext,
@@ -208,9 +209,7 @@ function MirrorWindow({
 
 function PaneShell({ children }: { children: ReactNode }): React.ReactElement {
   return (
-    <div className="flex h-svh flex-col overflow-hidden bg-surface-doc-pane">
-      {children}
-    </div>
+    <ViewportFrame className="bg-surface-doc-pane">{children}</ViewportFrame>
   );
 }
 
