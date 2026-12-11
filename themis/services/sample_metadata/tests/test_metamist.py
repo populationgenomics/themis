@@ -680,8 +680,8 @@ def test_a_request_the_registry_answers_with_errors_is_a_failed_span_that_holds_
 def test_a_request_that_reaches_no_registry_is_a_failed_span_of_the_error_as_it_was_raised(
     recorded_spans: in_memory_span_exporter.InMemorySpanExporter,
 ) -> None:
-    with pytest.raises(backend_mod.RegistryUnavailableError, match='could not be reached'):
-        asyncio.run(_ask(fake.unused_url(), ['7']))
+    with fake.unused_url() as url, pytest.raises(backend_mod.RegistryUnavailableError, match='could not be reached'):
+        asyncio.run(_ask(url, ['7']))
     (request,) = _named(recorded_spans, 'metamist.graphql')
     assert _failed_with(request) == 'httpx2.ConnectError'
 
@@ -777,8 +777,8 @@ def test_a_request_sent_on_a_pooled_connection_records_no_span_of_a_connection(
 def test_a_connection_that_is_refused_is_a_failed_span_that_holds_the_error_s_type_alone(
     recorded_spans: in_memory_span_exporter.InMemorySpanExporter,
 ) -> None:
-    with pytest.raises(backend_mod.RegistryUnavailableError, match='could not be reached'):
-        asyncio.run(_ask(fake.unused_url(), ['7']))
+    with fake.unused_url() as url, pytest.raises(backend_mod.RegistryUnavailableError, match='could not be reached'):
+        asyncio.run(_ask(url, ['7']))
     (connect,) = _named(recorded_spans, 'metamist.connect_tcp')
     assert connect.status.status_code is trace.StatusCode.ERROR
     assert dict(connect.attributes or {}) == {'error.type': 'httpcore2.ConnectError'}
@@ -856,11 +856,11 @@ def test_a_phase_still_ends_as_one_span_after_events_that_were_ignored(
 
 
 def test_an_unreachable_registry_is_unavailable() -> None:
-    async def ask() -> None:
-        await _ask(fake.unused_url(), ['7'])
-
-    with pytest.raises(backend_mod.RegistryUnavailableError, match='could not be reached') as raised:
-        asyncio.run(ask())
+    with (
+        fake.unused_url() as url,
+        pytest.raises(backend_mod.RegistryUnavailableError, match='could not be reached') as raised,
+    ):
+        asyncio.run(_ask(url, ['7']))
     assert _discloses_nothing(raised.value)
 
 

@@ -33,6 +33,7 @@ from themis.services.sandbox_worker import (
     object_storage,
 )
 from themis.services.sandbox_worker.tests import dataset_fakes, fake_storage, local_launch
+from themis.testing import loopback
 
 _REPO_ROOT = pathlib.Path(__file__).resolve().parents[4]
 _BUCKET = dataset_fakes.STORAGE.name
@@ -76,14 +77,12 @@ class _Path:
 
 @pytest.fixture
 def path(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[_Path]:
-    with socket.socket() as probe:
-        probe.bind(('127.0.0.1', 0))
-        port = probe.getsockname()[1]
-    monkeypatch.setattr(file_channel, 'GUEST_PORT', port)
     storage = fake_storage.FakeStorage()
     storage.put(_BUCKET, 'cram/inst-0042.cram', _DATA)
     storage.put(_BUCKET, 'tables/empty.parquet', b'')
-    with dataset_fakes.reading(storage) as reads:
+    # The proof's program asks the port by its number, so the port is held for all the launches of a test.
+    with loopback.held_port() as port, dataset_fakes.reading(storage) as reads:
+        monkeypatch.setattr(file_channel, 'GUEST_PORT', port)
         # The empty file comes first, as a map may hold one first.
         files = {
             _EMPTY_NAME: reads.pin(_BUCKET, 'tables/empty.parquet'),

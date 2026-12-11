@@ -246,21 +246,37 @@ const { routePatterns, guarded, cases }: Walk = built
   ? walk()
   : { routePatterns: [], guarded: [], cases: [] };
 
-async function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = net.createServer();
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      server.close(() => {
-        if (address === null || typeof address === "string") {
-          reject(new Error("no port"));
-        } else {
-          resolve(address.port);
-        }
-      });
-    });
+/** A loopback port that stays this process's from its choice on, and `release` to end that. The
+ *  server runs in a child process and is told its port by number, and a port that was chosen by
+ *  listening and released again is anyone's until the child listens on it. This one stays in use by
+ *  a connection that was accepted on it before its listener was closed: the system gives such a
+ *  port to no other socket, and a listener is opened on it as that of a server that restarts while
+ *  its old connections last. */
+async function heldPort(): Promise<{ port: number; release: () => void }> {
+  const first = net.createServer();
+  await new Promise<void>((resolve, reject) => {
+    first.once("error", reject);
+    first.listen(0, "127.0.0.1", resolve);
   });
+  const address = first.address();
+  if (address === null || typeof address === "string") {
+    first.close();
+    throw new Error("no port");
+  }
+  const dialled = net.connect(address.port, "127.0.0.1");
+  const accepted = await new Promise<net.Socket>((resolve, reject) => {
+    first.once("connection", resolve);
+    dialled.once("error", reject);
+  });
+  // Stops the listening alone: the two ends of the connection stay open.
+  first.close();
+  return {
+    port: address.port,
+    release: () => {
+      dialled.destroy();
+      accepted.destroy();
+    },
+  };
 }
 
 /** The live backend's config, with every dependency at an address that refuses connections: a
@@ -280,12 +296,14 @@ const LIVE_ENV = {
 
 let origin = "";
 let server: ReturnType<typeof Bun.spawn> | undefined;
+let held: { port: number; release: () => void } | undefined;
 
 beforeAll(async () => {
   if (!built) return;
   // Where the image puts Next's build assets beside the standalone server (Dockerfile).
   fs.cpSync(STATIC, path.join(BUILD, "static"), { recursive: true });
-  const port = await freePort();
+  held = await heldPort();
+  const port = held.port;
   origin = `http://127.0.0.1:${port}`;
   server = Bun.spawn(["bun", "server.js"], {
     cwd: STANDALONE,
@@ -317,6 +335,7 @@ beforeAll(async () => {
 
 afterAll(() => {
   server?.kill();
+  held?.release();
 });
 
 const send = (c: Pick<Case, "path" | "init">) =>

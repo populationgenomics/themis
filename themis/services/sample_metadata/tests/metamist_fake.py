@@ -16,7 +16,6 @@ import contextlib
 import dataclasses
 import http.server
 import json
-import socket
 import threading
 from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
 from typing import override
@@ -27,6 +26,7 @@ from metamist import graphql as metamist_graphql
 from themis.family_data import naming_template
 from themis.services.sample_metadata import backend as backend_mod
 from themis.services.sample_metadata import metamist
+from themis.testing import loopback
 
 # The registry project of Project `ds-a` under `TEMPLATE`, and its storage.
 PROJECT = 'ds-a'
@@ -382,11 +382,11 @@ def serving(registry: Registry, *, keep_alive: bool = False) -> Iterator[str]:
         thread.join()
 
 
-def unused_url() -> str:
-    """The base URL of a loopback port that nothing listens on."""
-    with socket.socket() as probe:
-        probe.bind(('127.0.0.1', 0))
-        return f'http://127.0.0.1:{probe.getsockname()[1]}'
+@contextlib.contextmanager
+def unused_url() -> Iterator[str]:
+    """The base URL of a loopback port that nothing listens on, for the block: no other process is given the port."""
+    with loopback.held_port() as port:
+        yield f'http://127.0.0.1:{port}'
 
 
 @contextlib.asynccontextmanager

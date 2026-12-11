@@ -205,8 +205,6 @@ def test_the_graphql_endpoint_lies_under_the_registry_s_base_url(base_url: str, 
 def test_the_http_client_is_closed_when_the_stack_the_backend_was_built_on_unwinds(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv(metamist.URL_VAR, fake.unused_url().replace('http://', 'https://'))
-
     async def call_before_and_after() -> tuple[str, str]:
         async def outcome(backend: backend_mod.SampleMetadataBackend) -> str:
             with pytest.raises(backend_mod.RegistryUnavailableError) as raised:
@@ -219,10 +217,12 @@ def test_the_http_client_is_closed_when_the_stack_the_backend_was_built_on_unwin
         return while_serving, await outcome(backend)
 
     # Nothing listens at the address: an open client is refused the connection, a closed one sends nothing.
-    assert asyncio.run(call_before_and_after()) == (
-        'the registry could not be reached',
-        'the request to the registry failed (RuntimeError)',
-    )
+    with fake.unused_url() as url:
+        monkeypatch.setenv(metamist.URL_VAR, url.replace('http://', 'https://'))
+        assert asyncio.run(call_before_and_after()) == (
+            'the registry could not be reached',
+            'the request to the registry failed (RuntimeError)',
+        )
 
 
 def test_the_metamist_backend_takes_its_token_from_the_shared_helper_for_the_configured_audience(
@@ -242,10 +242,11 @@ def test_the_metamist_backend_takes_its_token_from_the_shared_helper_for_the_con
 
     metamist_selected.setattr(metamist.id_token, 'http_authorization', http_authorization)
     # Nothing listens at the address, so the call ends once it has its token and the connection is refused.
-    metamist_selected.setenv(metamist.URL_VAR, fake.unused_url().replace('http://', 'https://'))
-    backend = main_mod.build_backend(stack)
-    with pytest.raises(backend_mod.RegistryUnavailableError, match='could not be reached'):
-        asyncio.run(backend.list_family_file_locations(harness.PROJECT, ['7']))
+    with fake.unused_url() as url:
+        metamist_selected.setenv(metamist.URL_VAR, url.replace('http://', 'https://'))
+        backend = main_mod.build_backend(stack)
+        with pytest.raises(backend_mod.RegistryUnavailableError, match='could not be reached'):
+            asyncio.run(backend.list_family_file_locations(harness.PROJECT, ['7']))
     assert audiences == asked == [_METAMIST_VARS[metamist.AUDIENCE_VAR]]
 
 

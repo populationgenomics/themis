@@ -14,6 +14,13 @@ connection to one whose channel fails to take it. `LocalSandbox` stands in for t
 hand-over to a `launch_serving.Launches`, which is what the file channel's process gives each hand-over to, and
 runs the launch's program in a callable a test gives it. All of these run on every platform the suite runs on.
 
+A guest's port is its own, and this machine's loopback is every launch's. A test that states the port before a
+launch exists, as a number in a command, gives every launch of a `LocalSandbox` that one port. Two things then
+hold that a guest needs neither. The port is held for as long as the sandbox launches (`loopback.held_port`), so
+no other process is given it between two launches. And a launch ends only once its handler has closed the
+launch's listener, which a handler does on a thread of its own after the launch's end, so the next launch's
+listener is opened on a port that nothing listens on.
+
 A control socket itself is an `AF_UNIX` socket of the type `SOCK_SEQPACKET`, which macOS does not have. A test
 that binds one, at a `control_path`, takes the `seqpacket` fixture.
 """
@@ -29,6 +36,7 @@ import socket
 import tempfile
 import threading
 from collections.abc import Callable, Iterator
+from typing import override
 
 import postern
 import pytest
@@ -36,6 +44,48 @@ from opentelemetry import trace
 from postern import forward
 
 from themis.services.sandbox_worker import file_channel, launch_serving
+
+# How long a handler may take to close a launch's listener after the launch's end. The file channel bounds its own
+# closing of a launch at twice its grace for the launch's connections, which is 10 s.
+_LISTENER_CLOSED_WITHIN_S = 30.0
+
+
+class _Listener(socket.socket):
+    """A launch's listener, which says when it was closed: its handler closes it, on a thread of the handler's."""
+
+    def __init__(self) -> None:
+        super().__init__(socket.AF_INET, socket.SOCK_STREAM)
+        self.closed = threading.Event()
+
+    @override
+    def close(self) -> None:
+        super().close()
+        self.closed.set()
+
+
+def _listening(port: int) -> _Listener:
+    """A listener on `port` of this machine's loopback, as a handler receives one."""
+    listener = _Listener()
+    try:
+        # As `socket.create_server` sets it, so a port that is held for its launches is listened on again.
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind(('127.0.0.1', port))
+        listener.listen()
+        # A handler receives its listener non-blocking (`forward.Handoff.listener`).
+        listener.setblocking(False)
+    except BaseException:
+        listener.close()
+        raise
+    return listener
+
+
+def _handed_over(listener: socket.socket, token: bytes) -> tuple[forward.Handoff, socket.socket]:
+    try:
+        of_the_launch, of_the_handler = socket.socketpair()
+    except BaseException:
+        listener.close()
+        raise
+    return forward.Handoff(file_channel.GUEST_PORT, listener, of_the_handler, token), of_the_launch
 
 
 def handed_over(*, port: int = 0, token: bytes = b'') -> tuple[forward.Handoff, socket.socket]:
@@ -49,15 +99,7 @@ def handed_over(*, port: int = 0, token: bytes = b'') -> tuple[forward.Handoff, 
         The hand-over, which the caller owns, and the launch's end of its control connection, whose close is the
         launch's end.
     """
-    listener = socket.create_server(('127.0.0.1', port))
-    try:
-        # A handler receives its listener non-blocking (`forward.Handoff.listener`).
-        listener.setblocking(False)
-        of_the_launch, of_the_handler = socket.socketpair()
-    except BaseException:
-        listener.close()
-        raise
-    return forward.Handoff(file_channel.GUEST_PORT, listener, of_the_handler, token), of_the_launch
+    return _handed_over(_listening(port), token)
 
 
 @contextlib.contextmanager
@@ -212,7 +254,9 @@ class LocalSandbox:
             handler: Takes each launch's hand-over, as the process's own launches take it from the control socket.
             program: Runs a launch's program: its arguments are the launch's argv and the loopback port its
                 listener is on.
-            port: The loopback port of each launch's listener; 0 has the system choose one for each.
+            port: The loopback port of each launch's listener; 0 has the system choose one for each. A port that
+                is given here is every launch's, so the caller holds it for as long as the sandbox launches
+                (`loopback.held_port`), and `run` returns only once the handler has closed its launch's listener.
             workspace: What the sandbox gives as its workspace.
         """
         self._handler = handler
@@ -228,20 +272,33 @@ class LocalSandbox:
     def run(
         self, argv: list[str], *, timeout: float = 60, max_output: int | None = None, launch_token: bytes = b''
     ) -> postern.ProcResult:
-        """Run a launch's program on this machine, between its hand-over and the close of its control connection."""
+        """Run a launch's program on this machine, between its hand-over and the close of its control connection.
+
+        Raises:
+            RuntimeError: The sandbox launches on a port of the caller's, and the handler had not closed the
+                launch's listener `_LISTENER_CLOSED_WITHIN_S` seconds after the launch's end.
+        """
         del timeout, max_output
         self.launches.append(argv)
         self.tokens.append(launch_token)
         if not self.hands_over:
             return self._program(argv, self._port)
-        handoff, of_the_launch = handed_over(port=self._port, token=launch_token)
-        # postern closes the launch's control connection when the launch has ended, however it ended.
-        with of_the_launch:
-            port = handoff.listener.getsockname()[1]
-            self._handler.take(handoff)
-            if self.start_error is not None:
-                raise self.start_error
-            return self._program(argv, port)
+        listener = _listening(self._port)
+        handoff, of_the_launch = _handed_over(listener, launch_token)
+        try:
+            # postern closes the launch's control connection when the launch has ended, however it ended.
+            with of_the_launch:
+                port = listener.getsockname()[1]
+                self._handler.take(handoff)
+                if self.start_error is not None:
+                    raise self.start_error
+                return self._program(argv, port)
+        finally:
+            if self._port and not listener.closed.wait(_LISTENER_CLOSED_WITHIN_S):
+                raise RuntimeError(
+                    f'the handler had not closed the listener of a launch on port {self._port} '
+                    f"{_LISTENER_CLOSED_WITHIN_S:g} s after the launch's end, so the next launch cannot listen there"
+                )
 
     def close(self) -> None:
         self.closed = True

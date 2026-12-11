@@ -105,6 +105,7 @@ from themis.sheaf import refdoc
 from themis.sheaf.wire import bare, protect
 from themis.testing import auth as auth_fixture
 from themis.testing import in_process_grpc
+from themis.testing import loopback as loopback_ports
 
 _GIT = shutil.which('git') or 'git'
 
@@ -738,12 +739,6 @@ def _serving_sheaf(
         yield target
 
 
-def _free_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(('127.0.0.1', 0))
-        return probe.getsockname()[1]
-
-
 class _Client(anthropic.AsyncAnthropic):
     """The SDK's client, which gives the event loop a turn as its block ends.
 
@@ -855,8 +850,9 @@ def _wired_serve(
         }
         target = sheaf_target if sheaf_target is not None else stack.enter_context(_serving_sheaf(backend, resolved))
         patch.setenv('THEMIS_SHEAF_URL', target)
-        # The proof's program asks the port by its number, so each run has a free one of this machine's loopback.
-        harness.guest_port = _free_port()
+        # The proof's program asks the port by its number, so each run has one of this machine's loopback, held
+        # for the run: every launch listens on it in turn, and no other process is given it in between.
+        harness.guest_port = stack.enter_context(loopback_ports.held_port())
         patch.setattr(file_channel, 'GUEST_PORT', harness.guest_port)
         if not postern_itself:
             _wire_sandboxes(patch, harness, script)
@@ -946,7 +942,15 @@ def _wire_channels(
             socket_path=socket_path,
         )
         harness.grpc_hatches.append(hatch)
-        real_close = hatch.close
+        real_start, real_close = hatch.start, hatch.close
+        # postern's start looks whether the hatch is started and then starts it, with nothing held in between. A
+        # launch starts the hatch on its own thread, and the close below starts it on the event loop's while a
+        # launch of a serving that was cancelled may still run: the two starts take their turns here.
+        starting = threading.Lock()
+
+        def start() -> None:
+            with starting:
+                real_start()
 
         def close() -> None:
             harness.closed.append('hatch')
@@ -955,10 +959,12 @@ def _wire_channels(
             # leaves two more open. The hatch outlives the run here, since the SDK's function tool keeps the
             # frames of whatever built it and an injected error keeps its traceback. So the hatch is started
             # where no launch started it, closed, and made to let go of its server.
-            hatch.start()
-            real_close()
-            hatch._server = None  # pyright: ignore[reportAttributeAccessIssue]
+            with starting:
+                real_start()
+                real_close()
+                hatch._server = None  # pyright: ignore[reportAttributeAccessIssue]
 
+        hatch.start = start
         hatch.close = close
         return hatch
 
