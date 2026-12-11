@@ -6,6 +6,13 @@
 // as long as its module lives, and its resource dispatcher (`preload` and the like) stays on
 // `react-dom` with it, where a server render in a later test file reaches it. So `install` hands
 // out the same document every time, and that document answers a resource hint.
+//
+// A component that is mounted keeps its timers and subscriptions, which its unmount cancels. One
+// that fires once the DOM is gone updates the component, React then reads `window`, and the error
+// fails whichever test of whichever file runs at that moment. So a root is unmounted before its
+// document goes: `uninstall` fails while a root is mounted in the body and says where each was put
+// there, a container leaves the body only unmounted, and `install` fails over a DOM that is still
+// installed.
 
 class MiniNode {
   childNodes: MiniNode[] = [];
@@ -326,9 +333,69 @@ function unescapeSelectorValue(value: string): string {
   );
 }
 
+/** What the key starts with under which react-dom holds a root on its container: it sets the key
+ *  in `createRoot`, and to null in the root's `unmount`. */
+const ROOT_KEY_PREFIX = "__reactContainer$";
+
+/** The most places that `uninstall` lists of roots that are still mounted. */
+const SITES_SHOWN = 10;
+
+/** Whether a React root is mounted on `element`. */
+function holdsRoot(element: MiniElement): boolean {
+  return Object.entries(element).some(
+    ([key, value]) => key.startsWith(ROOT_KEY_PREFIX) && value !== null,
+  );
+}
+
+/** Where in a test file the running code was called from, as `file:line:column` from the working
+ *  directory: the outermost frame of a test file, which is the test's own line where a helper of
+ *  its file made the call. */
+function callingTest(): string {
+  const frames = (new Error().stack ?? "")
+    .split("\n")
+    .filter((frame) => /\.test\.tsx?:\d+/.test(frame));
+  const outermost = frames[frames.length - 1];
+  if (outermost === undefined) return "code outside a test file";
+  return outermost
+    .replace(/^.*?([^\s(]+\.test\.tsx?:\d+:\d+).*$/, "$1")
+    .replace(`${process.cwd()}/`, "");
+}
+
+/** The document's body, which records where each of its children was put in it. */
+class MiniBody extends MiniElement {
+  readonly putAt = new WeakMap<MiniNode, string>();
+
+  override appendChild(child: MiniNode): MiniNode {
+    this.putAt.set(child, callingTest());
+    return super.appendChild(child);
+  }
+
+  override insertBefore(child: MiniNode, before: MiniNode | null): MiniNode {
+    if (before !== null) this.putAt.set(child, callingTest());
+    return super.insertBefore(child, before);
+  }
+
+  /** Drop every child, a container with a mounted root too: what an earlier install left there. */
+  empty(): void {
+    for (const child of [...this.childNodes]) super.removeChild(child);
+  }
+
+  override removeChild(child: MiniNode): MiniNode {
+    if (
+      findAll(child, (node) => node instanceof MiniElement && holdsRoot(node))
+        .length > 0
+    ) {
+      throw new Error(
+        "a container left the document's body while a React root was still mounted in it: unmount the root first",
+      );
+    }
+    return super.removeChild(child);
+  }
+}
+
 class MiniDocument extends MiniNode {
   head: MiniElement;
-  body: MiniElement;
+  body: MiniBody;
   documentElement: MiniElement;
   activeElement: MiniElement | null = null;
   defaultView: unknown;
@@ -341,7 +408,7 @@ class MiniDocument extends MiniNode {
     this.nodeName = "#document";
     this.documentElement = this.createElement("html");
     this.head = this.createElement("head");
-    this.body = this.createElement("body");
+    this.body = new MiniBody(this, "body");
     this.documentElement.appendChild(this.head);
     this.documentElement.appendChild(this.body);
     this.appendChild(this.documentElement);
@@ -368,10 +435,28 @@ class MiniDocument extends MiniNode {
     return first instanceof MiniElement ? first : null;
   }
 
+  /** Where each React root that is still mounted in the body was put in the document. */
+  mountedRoots(): string[] {
+    const sites: string[] = [];
+    for (const child of this.body.childNodes) {
+      const roots = findAll(
+        child,
+        (node) => node instanceof MiniElement && holdsRoot(node),
+      );
+      if (roots.length === 0) continue;
+      const site = this.body.putAt.get(child);
+      if (site === undefined) {
+        throw new Error("a child of the body was put there unrecorded");
+      }
+      for (const _ of roots) sites.push(site);
+    }
+    return sites;
+  }
+
   /** Empty the body and leave focus on nothing. The head keeps its resource hints: react-dom
    *  inserts each once in the life of its module, and would not insert a removed one again. */
   emptyBody(): void {
-    for (const child of [...this.body.childNodes]) this.body.removeChild(child);
+    this.body.empty();
     this.activeElement = null;
   }
 
@@ -564,10 +649,17 @@ export function press(
   for (const listener of root.listeners.keydown ?? []) listener(event);
 }
 
-/** Put a mini DOM on the global object; returns its document and what removes it again. */
+/** Put a mini DOM on the global object; returns its document and what removes it again. Raises
+ *  where the mini DOM is still installed. `uninstall` removes it, and then raises if a React root
+ *  is still mounted in the document's body. */
 export function install(): { document: MiniDocument; uninstall: () => void } {
   const global = globalThis as Record<string, unknown>;
   const document = processDocument;
+  if (global.document === document) {
+    throw new Error(
+      "the test DOM is still installed: the test file that installed it has not removed it",
+    );
+  }
   document.emptyBody();
   const added: Record<string, unknown> = {
     document,
@@ -612,6 +704,17 @@ export function install(): { document: MiniDocument; uninstall: () => void } {
       for (const [key, descriptor] of before) {
         if (descriptor === undefined) delete global[key];
         else Object.defineProperty(global, key, descriptor);
+      }
+      const mounted = document.mountedRoots();
+      if (mounted.length > 0) {
+        const listed = mounted.slice(0, SITES_SHOWN);
+        throw new Error(
+          `the test DOM was removed while ${mounted.length} React root(s) were still mounted in it. ` +
+            `${listed.length === mounted.length ? "They" : `The first ${listed.length}`} were put in the document at:\n` +
+            `${listed.map((site) => `  ${site}\n`).join("")}` +
+            "Unmount each root after the test that rendered it: a timer or a subscription of a " +
+            "mounted component that fires once the DOM is gone fails whichever test runs then.",
+        );
       }
     },
   };

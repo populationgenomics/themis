@@ -79,6 +79,7 @@ let QueryClientProvider: typeof import("@tanstack/react-query").QueryClientProvi
 let WorkingDocumentView: typeof import("./tab-views").WorkingDocumentView;
 let documentState: typeof import("./working-document").documentState;
 let REGISTRY: typeof import("./content-kinds").REGISTRY;
+const unmounts: (() => void)[] = [];
 const realPublish = workspaceCopy.publish;
 const realSync = workspaceCopy.sync;
 const realIsAncestor = workspaceCopy.isAncestor;
@@ -96,6 +97,7 @@ beforeAll(async () => {
 });
 
 afterEach(() => {
+  while (unmounts.length > 0) unmounts.pop()?.();
   workspaceCopy.publish = realPublish;
   workspaceCopy.sync = realSync;
   workspaceCopy.isAncestor = realIsAncestor;
@@ -135,6 +137,7 @@ function mount(
   const container = dom.document.createElement("div");
   dom.document.body.appendChild(container);
   const root = createRoot(container as unknown as Element);
+  unmounts.push(() => React.act(() => root.unmount()));
   const view = (
     shown: {
       commit: string;

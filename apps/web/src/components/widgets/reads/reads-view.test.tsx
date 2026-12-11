@@ -89,6 +89,7 @@ describe("the open reads view", () => {
   let dom: ReturnType<typeof install>;
   let React: typeof import("react");
   let createRoot: typeof import("react-dom/client").createRoot;
+  const unmounts: (() => void)[] = [];
   const realFetch = globalThis.fetch;
 
   beforeAll(async () => {
@@ -98,6 +99,7 @@ describe("the open reads view", () => {
   });
 
   afterEach(() => {
+    while (unmounts.length > 0) unmounts.pop()?.();
     globalThis.fetch = realFetch;
   });
 
@@ -143,6 +145,10 @@ describe("the open reads view", () => {
     const page = dom.document.createElement("div");
     dom.document.body.appendChild(page);
     const root = createRoot(page as unknown as Element);
+    unmounts.push(() => {
+      React.act(() => root.unmount());
+      dom.document.body.removeChild(page);
+    });
     await React.act(async () =>
       root.render(
         <ReadsView

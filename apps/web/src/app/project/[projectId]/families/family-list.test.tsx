@@ -1,4 +1,11 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  test,
+} from "bun:test";
 import { create } from "@bufbuild/protobuf";
 import { Code, ConnectError } from "@connectrpc/connect";
 import {
@@ -23,6 +30,7 @@ import {
 let dom: ReturnType<typeof install>;
 let React: typeof import("react");
 let createRoot: typeof import("react-dom/client").createRoot;
+const unmounts: (() => void)[] = [];
 let FamilyList: typeof import("./family-list").FamilyList;
 let withFocusedRow: typeof import("./family-list").withFocusedRow;
 
@@ -31,6 +39,10 @@ beforeAll(async () => {
   React = await import("react");
   ({ createRoot } = await import("react-dom/client"));
   ({ FamilyList, withFocusedRow } = await import("./family-list"));
+});
+
+afterEach(() => {
+  while (unmounts.length > 0) unmounts.pop()?.();
 });
 
 afterAll(() => {
@@ -117,6 +129,10 @@ async function mount(using: FamilyReads): Promise<MiniElement> {
   const container = dom.document.createElement("div");
   dom.document.body.appendChild(container);
   const root = createRoot(container as unknown as Element);
+  unmounts.push(() => {
+    React.act(() => root.unmount());
+    dom.document.body.removeChild(container);
+  });
   await React.act(async () =>
     root.render(<FamilyList projectId="ds-a" reads={using} />),
   );

@@ -90,3 +90,88 @@ describe("the mini DOM's document", () => {
     expect(dom.document.activeElement).toBeNull();
   });
 });
+
+describe("a React root that is still mounted", () => {
+  /** A root that draws nothing, mounted in a new child of `document`'s body: the child, and what
+   *  unmounts the root, for a document that is installed. */
+  async function mountNothing(
+    document: ReturnType<typeof install>["document"],
+  ): Promise<{ container: MiniElement; unmount: () => void }> {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const React = await import("react");
+    const { createRoot } = await import("react-dom/client");
+    const root = createRoot(container as unknown as Element);
+    await React.act(async () => root.render(null));
+    return { container, unmount: () => React.act(() => root.unmount()) };
+  }
+
+  test("fails the removal of the mini DOM", async () => {
+    const earlier = install();
+    const { unmount } = await mountNothing(earlier.document);
+
+    expect(() => earlier.uninstall()).toThrow(
+      "1 React root(s) were still mounted",
+    );
+
+    // A root is unmounted under a DOM.
+    dom = install();
+    unmount();
+  });
+
+  test("is named in that failure by the line of the test that put its container in the document", async () => {
+    const earlier = install();
+    const here = /minidom\.test\.ts:(\d+)/.exec(new Error().stack ?? "");
+    const { unmount } = await mountNothing(earlier.document);
+
+    // The call that mounts is on the line after the one that read the stack.
+    expect(() => earlier.uninstall()).toThrow(
+      `minidom.test.ts:${Number(here?.[1]) + 1}:`,
+    );
+
+    dom = install();
+    unmount();
+  });
+
+  test("does not keep the mini DOM on the global object when its removal fails", async () => {
+    const earlier = install();
+    const { unmount } = await mountNothing(earlier.document);
+
+    expect(() => earlier.uninstall()).toThrow();
+
+    expect("document" in globalThis).toBe(false);
+    dom = install();
+    unmount();
+  });
+
+  test("keeps its container in the body until it is unmounted", async () => {
+    dom = install();
+    const { container, unmount } = await mountNothing(dom.document);
+
+    expect(() => dom?.document.body.removeChild(container)).toThrow(
+      "while a React root was still mounted in it",
+    );
+
+    unmount();
+    dom.document.body.removeChild(container);
+    expect(dom.document.body.childNodes).toEqual([]);
+  });
+
+  test("lets the mini DOM go once it is unmounted", async () => {
+    const earlier = install();
+    const { unmount } = await mountNothing(earlier.document);
+    unmount();
+
+    earlier.uninstall();
+
+    expect("document" in globalThis).toBe(false);
+  });
+});
+
+describe("installing the mini DOM", () => {
+  test("fails while it is still installed, which is a test file that has not removed it", () => {
+    dom = install();
+
+    expect(() => install()).toThrow("the test DOM is still installed");
+  });
+});

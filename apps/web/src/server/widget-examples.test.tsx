@@ -1,4 +1,12 @@
-import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  spyOn,
+  test,
+} from "bun:test";
 import {
   mkdirSync,
   mkdtempSync,
@@ -245,11 +253,16 @@ describe("the committed examples", () => {
     let dom: ReturnType<typeof install>;
     let React: typeof import("react");
     let createRoot: typeof import("react-dom/client").createRoot;
+    const unmounts: (() => void)[] = [];
 
     beforeAll(async () => {
       dom = install();
       React = await import("react");
       ({ createRoot } = await import("react-dom/client"));
+    });
+
+    afterEach(() => {
+      while (unmounts.length > 0) unmounts.pop()?.();
     });
 
     afterAll(() => {
@@ -277,6 +290,7 @@ describe("the committed examples", () => {
       const container = dom.document.createElement("div");
       dom.document.body.appendChild(container);
       const root = createRoot(container as unknown as Element);
+      unmounts.push(() => React.act(() => root.unmount()));
       await React.act(async () =>
         root.render(
           <FamilySurface family={family} reads={reads}>

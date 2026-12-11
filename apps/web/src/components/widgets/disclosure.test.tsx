@@ -1,4 +1,11 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  test,
+} from "bun:test";
 import {
   click,
   findAll,
@@ -13,6 +20,7 @@ import {
 let dom: ReturnType<typeof install>;
 let React: typeof import("react");
 let createRoot: typeof import("react-dom/client").createRoot;
+const unmounts: (() => void)[] = [];
 let DisclosureRow: typeof import("./disclosure").DisclosureRow;
 let DisclosurePanel: typeof import("./disclosure").DisclosurePanel;
 
@@ -25,6 +33,10 @@ beforeAll(async () => {
   React = await import("react");
   ({ createRoot } = await import("react-dom/client"));
   ({ DisclosureRow, DisclosurePanel } = await import("./disclosure"));
+});
+
+afterEach(() => {
+  while (unmounts.length > 0) unmounts.pop()?.();
 });
 
 afterAll(() => {
@@ -68,6 +80,10 @@ async function mount(followed = { count: 0 }): Promise<MiniElement> {
   const container = dom.document.createElement("div");
   dom.document.body.appendChild(container);
   const root = createRoot(container as unknown as Element);
+  unmounts.push(() => {
+    React.act(() => root.unmount());
+    dom.document.body.removeChild(container);
+  });
   await React.act(async () => root.render(<Example followed={followed} />));
   return container;
 }

@@ -1,4 +1,11 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  test,
+} from "bun:test";
 import type { ReactElement } from "react";
 import { findAll, install, MiniElement } from "../minidom.test-support";
 
@@ -8,6 +15,7 @@ import { findAll, install, MiniElement } from "../minidom.test-support";
 let dom: ReturnType<typeof install>;
 let React: typeof import("react");
 let createRoot: typeof import("react-dom/client").createRoot;
+const unmounts: (() => void)[] = [];
 let Tooltip: typeof import("./tooltip").Tooltip;
 
 beforeAll(async () => {
@@ -15,6 +23,10 @@ beforeAll(async () => {
   React = await import("react");
   ({ createRoot } = await import("react-dom/client"));
   ({ Tooltip } = await import("./tooltip"));
+});
+
+afterEach(() => {
+  while (unmounts.length > 0) unmounts.pop()?.();
 });
 
 afterAll(() => {
@@ -25,6 +37,10 @@ async function mount(element: ReactElement): Promise<MiniElement> {
   const container = dom.document.createElement("div");
   dom.document.body.appendChild(container);
   const root = createRoot(container as unknown as Element);
+  unmounts.push(() => {
+    React.act(() => root.unmount());
+    dom.document.body.removeChild(container);
+  });
   await React.act(async () => root.render(element));
   return container;
 }

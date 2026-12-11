@@ -86,6 +86,7 @@ describe("the reads control of a variant", () => {
   let dom: ReturnType<typeof install>;
   let React: typeof import("react");
   let createRoot: typeof import("react-dom/client").createRoot;
+  const unmounts: (() => void)[] = [];
   const realFetch = globalThis.fetch;
 
   beforeAll(async () => {
@@ -95,6 +96,7 @@ describe("the reads control of a variant", () => {
   });
 
   afterEach(() => {
+    while (unmounts.length > 0) unmounts.pop()?.();
     globalThis.fetch = realFetch;
   });
 
@@ -121,6 +123,10 @@ describe("the reads control of a variant", () => {
     const container = dom.document.createElement("div");
     dom.document.body.appendChild(container);
     const root = createRoot(container as unknown as Element);
+    unmounts.push(() => {
+      React.act(() => root.unmount());
+      dom.document.body.removeChild(container);
+    });
     await React.act(async () =>
       root.render(
         <FamilySurface
