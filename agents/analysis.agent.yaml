@@ -37,6 +37,8 @@ system: |-
   - A session's files hold a snapshot of PanelApp Australia as two tables: every public gene panel, each panel's
     gene, STR and region entries with their confidence level and mode of inheritance, and the curators' reviews and
     comments. Read `/workspace/skills/reading-panelapp-australia/SKILL.md` before you query them.
+  - A session's files hold Illumina's precomputed SpliceAI2 scores as three tables. Read
+    `/workspace/skills/reading-spliceai2-scores/SKILL.md` before you query them.
 
   ```python
   from themis.agent import services, retry, display
@@ -69,6 +71,8 @@ skills:
     directory: diagnosing-family-cases
   - type: custom
     directory: reading-panelapp-australia
+  - type: custom
+    directory: reading-spliceai2-scores
 tools:
   # The prebuilt `agent_toolset_20260401`, default-deny: a tool is on only where `configs` enables it, and
   # `tools.agents` refuses a prebuilt toolset whose default is on. On: the file tools

@@ -35,10 +35,11 @@ reconsider evidence)" and SM12 §1c/§2c the softer "+0 (may need to reconsider 
 softer reading is scored, so an incomplete assay leaves `SPL_PRD` standing; and the violet middle
 bucket, which SM11/SM12 §5b label "only low-level" where SM6 pairs it "low-level/substantial".
 
-The entry to all of this is a splice-predictor score, and `entry_tier` bins it: the SVI trichotomy
-the three flows state identically, over SpliceAI's stronger delta. What the tier is not is the
-colour — every flow asks a second question about the predicted product, and that answer selects the
-path — so the binning is the library's and the colour stays the analyst's.
+The entry to all of this is a splice-predictor score, and `entry_tier` bins it onto the trichotomy
+the three flows state identically. The score is SpliceAI2's strongest delta score on the strand of
+the gene under classification (`scores_from_spliceai2`), and the bounds are interim (`entry_tier`).
+What the tier is not is the colour — every flow asks a second question about the predicted product, and that
+answer selects the path — so the binning is the library's and the colour stays the analyst's.
 
 Not modelled, and the caller's to make before choosing a label: the concordance diamond SM11 §1c/§2c
 and SM12 §1c/§2c put ahead of the proportion question on the scaled colours ("are splicing data and
@@ -62,7 +63,7 @@ from __future__ import annotations
 import dataclasses
 import decimal
 import enum
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 from themis.rpc import splice_pb2
 from themis.svcv4 import exact, provenance, reference, scoring
@@ -389,11 +390,13 @@ class EntryTier(enum.Enum):
     UNLIKELY = 'unlikely'  # a splice effect is unlikely
 
 
-# The SVI thresholds the three flows enter on, stated for SpliceAI. The trees gloss the middle band
-# as two open bounds ("> 0.1 and < 0.2"), which leaves 0.1 and 0.2 themselves in no bin at all; the
-# corpus summary states the same band closed ("indeterminate 0.1-0.2"), which is the reading that
-# assigns every score, and both endpoints go to the band they bound.
-_INDETERMINATE = (decimal.Decimal('0.1'), decimal.Decimal('0.2'))
+# Interim bins for a SpliceAI2 delta score: docs/design/svcv4-interpretations.md.
+_INDETERMINATE = (decimal.Decimal('0.05'), decimal.Decimal('0.1'))
+
+_HUNDREDTH = decimal.Decimal('0.01')
+_STRAND_NAMES = {1: 'plus', -1: 'minus'}
+# How many sites of an effect a `Splice.PredictSpliceAi2` answer lists at most, and a computed answer always.
+_LISTED_SITES = 3
 
 
 def _tier(score: decimal.Decimal) -> EntryTier:
@@ -406,140 +409,204 @@ def _tier(score: decimal.Decimal) -> EntryTier:
 
 
 @dataclasses.dataclass(frozen=True)
-class SpliceDeltas:
-    """Both splice predictors' strongest gain and loss, on the orientation the rpc reduced them to.
+class BelowCutoff:
+    """An effect that a precomputed answer lists no site for: every site is below its `score_cutoff`."""
 
-    The pairs are kept apart per predictor because the concordance check compares gain against gain:
-    the two hosts do not share a sign convention upstream, and a predicted loss is invisible beside a
-    co-reported gain once they are collapsed into one maximum.
+
+Effect = decimal.Decimal | BelowCutoff
+"""The delta score of an effect's strongest site, or the statement that it lies below a precomputed cutoff."""
+
+
+@dataclasses.dataclass(frozen=True)
+class StrandScores:
+    """Each effect's strongest delta score on one strand, as a `Splice.PredictSpliceAi2` answer states it.
 
     Attributes:
-        spliceai_gain: `max(DS_AG, DS_DG)`; None where SpliceAI scored nothing at the position.
-        spliceai_loss: `max(DS_AL, DS_DL)`, likewise.
-        pangolin_gain: `DS_SG`.
-        pangolin_loss: `-DS_SL`, so a larger number is a stronger predicted loss on both hosts.
-        releases: The releases behind the predictions.
+        strand: +1 or -1.
+        cutoff: A precomputed answer's `score_cutoff`. None for a computed answer, which has no cutoff.
+        releases: The releases behind the answer.
     """
 
-    spliceai_gain: decimal.Decimal | None
-    spliceai_loss: decimal.Decimal | None
-    pangolin_gain: decimal.Decimal | None
-    pangolin_loss: decimal.Decimal | None
+    strand: int
+    cutoff: decimal.Decimal | None
+    donor_gain: Effect
+    donor_loss: Effect
+    acceptor_gain: Effect
+    acceptor_loss: Effect
     releases: tuple[provenance.Release, ...] = ()
 
     def __post_init__(self) -> None:
-        for host, gain, loss in (
-            ('SpliceAI', self.spliceai_gain, self.spliceai_loss),
-            ('Pangolin', self.pangolin_gain, self.pangolin_loss),
-        ):
-            if (gain is None) is not (loss is None):
-                raise ValueError(f'{host} states one delta of its pair and not the other')
-            for value in (gain, loss):
-                if value is not None and not decimal.Decimal(0) <= value <= decimal.Decimal(1):
-                    raise ValueError(f'a {host} delta of {value} is outside the [0, 1] the scores are stated on')
-        if self.spliceai_gain is None and self.pangolin_gain is None:
-            raise ValueError("neither predictor scored the position; that answer is the rpc's NOT_FOUND")
+        if self.strand not in _STRAND_NAMES:
+            raise ValueError(f'a strand is +1 or -1, not {self.strand!r}')
+        if self.cutoff is not None and not _ZERO < self.cutoff <= 1:
+            raise ValueError(f'a score cutoff of {self.cutoff} is outside the (0, 1] a cutoff can lie in')
+        for kind, effect in self._effects():
+            if isinstance(effect, BelowCutoff):
+                if self.cutoff is None:
+                    raise ValueError(f'the {kind} is stated as below a cutoff, and a computed answer has none')
+                continue
+            if not _ZERO <= effect <= 1:
+                raise ValueError(f'a {kind} delta score of {effect} is outside the [0, 1] the scores are stated on')
+            if effect != effect.quantize(_HUNDREDTH):
+                raise ValueError(
+                    f'a {kind} delta score of {effect} has more than the two decimals a score is stated to'
+                )
+            if self.cutoff is not None and effect < self.cutoff:
+                raise ValueError(
+                    f"a precomputed {kind} delta score of {effect} is below the answer's cutoff of {self.cutoff}, "
+                    'and a precomputed answer states no number below its cutoff'
+                )
 
-    @property
-    def spliceai(self) -> decimal.Decimal | None:
-        """SpliceAI's stronger effect of either kind — the score the tier is read off."""
-        if self.spliceai_gain is None or self.spliceai_loss is None:
-            return None
-        return max(self.spliceai_gain, self.spliceai_loss)
-
-    @property
-    def pangolin(self) -> decimal.Decimal | None:
-        """Pangolin's stronger effect of either kind."""
-        if self.pangolin_gain is None or self.pangolin_loss is None:
-            return None
-        return max(self.pangolin_gain, self.pangolin_loss)
-
-    @property
-    def concordant(self) -> bool | None:
-        """Whether the two predictors agree, gain against gain and loss against loss.
-
-        Agreement is over the tiers rather than the numbers: two scores either side of a threshold
-        disagree about the path where two inside one bin do not, however far apart they are. None
-        where a predictor scored nothing, since there is no second opinion to check against — which
-        is not the same as the two disagreeing.
-
-        The thresholds are the SVI's, stated for SpliceAI. Applying them to Pangolin is what the
-        flows contemplate in naming the two tools interchangeably, and it stays a cross-check: the
-        scored tier is SpliceAI's (`entry_tier`).
-        """
-        if self.spliceai_gain is None or self.spliceai_loss is None:
-            return None
-        if self.pangolin_gain is None or self.pangolin_loss is None:
-            return None
-        return _tier(self.spliceai_gain) is _tier(self.pangolin_gain) and _tier(self.spliceai_loss) is _tier(
-            self.pangolin_loss
+    def _effects(self) -> tuple[tuple[str, Effect], ...]:
+        return (
+            ('donor gain', self.donor_gain),
+            ('donor loss', self.donor_loss),
+            ('acceptor gain', self.acceptor_gain),
+            ('acceptor loss', self.acceptor_loss),
         )
+
+    @property
+    def strongest(self) -> Effect:
+        """The strongest of the four effects, which is the score the tier is read off.
+
+        `BelowCutoff` where the answer states all four as below its cutoff.
+        """
+        numbers = [effect for _, effect in self._effects() if isinstance(effect, decimal.Decimal)]
+        return max(numbers) if numbers else BelowCutoff()
 
     @property
     def derivation(self) -> str:
-        """Both pairs and the concordance verdict, as the trail shows them."""
-        agreement = {None: 'no second opinion', True: 'concordant', False: 'discordant'}[self.concordant]
-        return (
-            f'SpliceAI gain {self.spliceai_gain} / loss {self.spliceai_loss}, '
-            f'Pangolin gain {self.pangolin_gain} / loss {self.pangolin_loss} ({agreement})'
+        """The strand, the answer's source and the four delta scores, as the trail shows them."""
+        source = 'computed by the model' if self.cutoff is None else 'precomputed'
+        stated = ', '.join(
+            f'{kind} {f"below {self.cutoff}" if isinstance(effect, BelowCutoff) else effect}'
+            for kind, effect in self._effects()
         )
+        return f'SpliceAI2 on the {_STRAND_NAMES[self.strand]} strand ({source}): {stated}'
 
 
-def deltas_from_prediction(response: splice_pb2.PredictDeltasResponse) -> SpliceDeltas:
-    """Read both predictors' reduced deltas off a `Splice.PredictDeltas` response.
-
-    The rpc has already reduced each predictor's per-transcript, per-position deltas onto one gain
-    and one loss on a shared orientation, so this reads the four typed scalars and the releases
-    behind them; a predictor that scored nothing states neither of its pair.
+def scores_from_spliceai2(response: splice_pb2.PredictSpliceAi2Response, *, strand: int) -> StrandScores:
+    """Read the delta scores on one strand off a `Splice.PredictSpliceAi2` response.
 
     Args:
-        response: The rpc's answer. A position neither predictor scores does not arrive here — that
-            is the rpc's NOT_FOUND, and the position is unscorable.
+        response: The rpc's answer.
+        strand: The strand of the gene under classification, +1 or -1, as
+            `Transcript.GetStructure` states the transcript's `strand`.
 
     Returns:
-        The `SpliceDeltas`.
+        The `StrandScores` of that strand.
 
     Raises:
-        ValueError: If a predictor states one delta of its pair and not the other, if a delta lies
-            outside [0, 1], if neither predictor scored, or if the response states no provenance.
+        ValueError: If the answer has no entry for `strand`, since another strand's entry is never
+            read in its place, or if the answer is malformed.
     """
-    return SpliceDeltas(
-        spliceai_gain=_delta(response.spliceai_gain, stated=response.HasField('spliceai_gain')),
-        spliceai_loss=_delta(response.spliceai_loss, stated=response.HasField('spliceai_loss')),
-        pangolin_gain=_delta(response.pangolin_gain, stated=response.HasField('pangolin_gain')),
-        pangolin_loss=_delta(response.pangolin_loss, stated=response.HasField('pangolin_loss')),
-        releases=provenance.releases_of(response.provenance),
-    )
+    if strand not in _STRAND_NAMES:
+        raise ValueError(f'a strand is +1 or -1, not {strand!r}')
+    releases = provenance.releases_of(response.provenance)
+    answer = response.WhichOneof('answer')
+    if answer == 'precomputed':
+        precomputed = _entry_for(response.precomputed.strands, strand)
+        return StrandScores(
+            strand=strand,
+            cutoff=exact.decimal_of(response.precomputed.score_cutoff, what="the answer's score cutoff"),
+            donor_gain=_precomputed_effect(precomputed.donor_gain, kind='donor gain'),
+            donor_loss=_precomputed_effect(precomputed.donor_loss, kind='donor loss'),
+            acceptor_gain=_precomputed_effect(precomputed.acceptor_gain, kind='acceptor gain'),
+            acceptor_loss=_precomputed_effect(precomputed.acceptor_loss, kind='acceptor loss'),
+            releases=releases,
+        )
+    if answer == 'computed':
+        computed = _entry_for(response.computed.strands, strand)
+        return StrandScores(
+            strand=strand,
+            cutoff=None,
+            donor_gain=_computed_effect(computed.donor_gain, kind='donor gain'),
+            donor_loss=_computed_effect(computed.donor_loss, kind='donor loss'),
+            acceptor_gain=_computed_effect(computed.acceptor_gain, kind='acceptor gain'),
+            acceptor_loss=_computed_effect(computed.acceptor_loss, kind='acceptor loss'),
+            releases=releases,
+        )
+    raise ValueError('the response holds neither precomputed nor computed scores')
 
 
-def _delta(value: float, *, stated: bool) -> decimal.Decimal | None:
-    # Through `str`: the shortest round-trip decimal of the double is the figure the host published,
-    # where the binary expansion would compare either side of a threshold the figure sits on.
-    return exact.decimal_of(value, what='splice delta') if stated else None
+def _entry_for[Entry: (splice_pb2.PrecomputedStrand, splice_pb2.ComputedStrand)](
+    entries: Sequence[Entry], strand: int
+) -> Entry:
+    """The answer's one entry for `strand`."""
+    stated = [entry.strand for entry in entries]
+    unknown = sorted(set(stated) - set(_STRAND_NAMES))
+    if unknown:
+        raise ValueError(f'the answer holds an entry for strand {unknown[0]}, and a strand is +1 or -1')
+    repeated = sorted(name for value, name in _STRAND_NAMES.items() if stated.count(value) > 1)
+    if repeated:
+        raise ValueError(f'the answer holds more than one entry for the {repeated[0]} strand')
+    matching = [entry for entry in entries if entry.strand == strand]
+    if not matching:
+        scored = ' and '.join(f'the {_STRAND_NAMES[entry.strand]} strand' for entry in entries) or 'no strand'
+        raise ValueError(
+            f'the answer has no scores for the {_STRAND_NAMES[strand]} strand: it scores {scored}. '
+            "Another strand's scores are not read in its place."
+        )
+    return matching[0]
 
 
-def entry_tier(deltas: SpliceDeltas) -> EntryTier:
-    """Bin a splice prediction onto the trichotomy the flows enter on.
+def _precomputed_effect(sites: Sequence[splice_pb2.SpliceAi2Site], *, kind: str) -> Effect:
+    if not sites:
+        return BelowCutoff()
+    if len(sites) > _LISTED_SITES:
+        raise ValueError(f'the precomputed answer lists {len(sites)} sites for the {kind}, more than {_LISTED_SITES}')
+    return _strongest_delta(sites, kind=kind)
 
-    Read off SpliceAI's stronger effect of either kind, since that is the predictor the SVI states
-    the thresholds for. The score alone decides the tier; the flows' second limb — a high score whose
-    predicted consequence is ambiguous, which the analyst reads as uncertain rather than likely — is
-    a judgement over what the product would be, and can only move a `LIKELY` down.
+
+def _computed_effect(sites: Sequence[splice_pb2.SpliceAi2Site], *, kind: str) -> decimal.Decimal:
+    if not sites:
+        raise ValueError(f'the computed answer states no {kind}')
+    if len(sites) != _LISTED_SITES:
+        raise ValueError(
+            f'the computed answer lists {len(sites)} sites for the {kind}, and a computed answer lists {_LISTED_SITES}'
+        )
+    return _strongest_delta(sites, kind=kind)
+
+
+def _strongest_delta(sites: Sequence[splice_pb2.SpliceAi2Site], *, kind: str) -> decimal.Decimal:
+    """The delta score of the first of an effect's sites, which an answer lists strongest first."""
+    deltas = [exact.decimal_of(site.delta_score, what=f'the {kind} delta score') for site in sites]
+    if deltas[0] != max(deltas):
+        raise ValueError(f'the answer does not list the sites of the {kind} strongest first: {deltas}')
+    return deltas[0]
+
+
+def entry_tier(scores: StrandScores) -> EntryTier:
+    """Bin one strand's SpliceAI2 scores onto the trichotomy the flows enter on.
+
+    The strongest of the four delta scores decides, at whatever distance its effect lies: likely
+    above 0.1, uncertain from 0.05 to 0.1 with both ends included, unlikely below 0.05. Four effects
+    below a cutoff of 0.05 or less are unlikely.
+
+    The bounds are interim, and the SVI has endorsed neither. The trees state theirs for SpliceAI,
+    0.2 and 0.1. Illumina equates SpliceAI 0.2 with SpliceAI2 0.1 and states no equivalent of 0.1,
+    so 0.05 extrapolates that halving.
+
+    The flows' second limb stays the analyst's: a high score whose predicted consequence is
+    ambiguous reads as uncertain rather than likely, which can only move a `LIKELY` down.
 
     Args:
-        deltas: The reduced deltas (`deltas_from_prediction`).
+        scores: One strand's scores (`scores_from_spliceai2`).
 
     Returns:
         The tier.
 
     Raises:
-        ValueError: If SpliceAI scored nothing. The thresholds are stated for it, so a
-            Pangolin-only position has no calibrated tier here and the analyst reads it themselves.
+        ValueError: If all four effects are below a cutoff that is above 0.05, which leaves no
+            number to bin.
     """
-    score = deltas.spliceai
-    if score is None:
+    strongest = scores.strongest
+    if isinstance(strongest, decimal.Decimal):
+        return _tier(strongest)
+    low, _ = _INDETERMINATE
+    if scores.cutoff is None or scores.cutoff > low:
         raise ValueError(
-            'SpliceAI scored nothing at this position, and the SVI thresholds are stated for SpliceAI; '
-            'a tier read off Pangolin alone is not one this table calibrates'
+            f"all four effects are below the answer's cutoff of {scores.cutoff}, which is above the {low} "
+            'the uncertain band starts at, so the answer has no number that says which side of it they lie on'
         )
-    return _tier(score)
+    return EntryTier.UNLIKELY

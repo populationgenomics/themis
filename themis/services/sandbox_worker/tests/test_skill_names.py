@@ -24,6 +24,11 @@ those bare names are held to the snapshot's, as the views it names are held to t
 column to the table's declaration. A bare path under `/data` or under the reference data's root names a file that
 is not there, so no text has one.
 
+The SpliceAI2 score table is named by its views and its columns. A view of its schema that any text names has to
+be one the SQL helper makes. The skill that says what the tables hold names columns, effects and the fields of the
+rpc's message bare, so every code span of it that is one lower-case name has to be a view, a column or an effect
+of the table's contract, a field of `SpliceAi2Site`, or a chromosome the table has a file for.
+
 The agent's declaration is read by the same model. Its `system` is held as a skill's text is, and a module that a
 tool's description names is held as well. So is every figure in seconds that its `system` or a tool's description
 states: each is one of the two bounds the code sets. An address is held wherever the model reads one, a tool's
@@ -47,7 +52,8 @@ import pytest
 import yaml
 
 from themis.family_data import guest_paths
-from themis.reference_data import panelapp_australia_snapshot
+from themis.reference_data import panelapp_australia_snapshot, spliceai2_scores
+from themis.rpc import splice_pb2
 from themis.services.evidence.gene_disease.refresh.panelapp_australia import tables as snapshot_tables
 from themis.services.sandbox_worker import file_channel, reference_data, reference_genome, tool
 from themis.services.sandbox_worker.guest import channel, sql
@@ -90,6 +96,14 @@ _SNAPSHOT_COLUMNS = {
 _OF_THE_SNAPSHOT = re.compile(
     rf'({re.escape(sql.PANELAPP_AUSTRALIA_SCHEMA)}|{"|".join(panelapp_australia_snapshot.TABLES)})\.(\w+)'
 )
+# The skill that says what the tables of the SpliceAI2 score table hold.
+_SCORE_TABLE_SKILL = skill_markdown.SKILLS_DIR / 'reading-spliceai2-scores'
+_SCORE_TABLE_VIEWS = frozenset({*(table.name for table in spliceai2_scores.SCORE_TABLES), spliceai2_scores.GENES})
+# A view of the score table's schema, wherever a text names one: `spliceai2.snvs`.
+_OF_THE_SCORE_TABLE = re.compile(rf'\b{re.escape(sql.SPLICEAI2_SCHEMA)}\.(\w+)')
+_LOWER_CASE_NAME = re.compile(r'[a-z][a-z0-9_]*')
+_DECIMAL_FIGURE = re.compile(r'(?<![\w.])\d+\.\d+(?![\w.]*\d)')
+_SITE_FIELDS_OF_THE_RPC = frozenset(splice_pb2.SpliceAi2Site.DESCRIPTOR.fields_by_name)
 
 
 def _rootfs() -> dict[str, pathlib.Path]:
@@ -479,6 +493,76 @@ def test_a_wrong_name_of_the_snapshot_is_read_out_of_a_sentence() -> None:
         'Read `entries.reviews` and `panels.rating`.',
     )
     assert [len(_snapshot_names_astray([sentence])) for sentence in wrong] == [1, 1, 1, 2]
+
+
+def _score_table_views_astray(text: str) -> list[str]:
+    """Every view of the score table's schema that `text` names and the SQL helper does not make."""
+    return [
+        f'{sql.SPLICEAI2_SCHEMA}.{view}' for view in _OF_THE_SCORE_TABLE.findall(text) if view not in _SCORE_TABLE_VIEWS
+    ]
+
+
+def _score_table_names_astray(spans: Iterable[str]) -> list[str]:
+    """Each of `spans` that is one lower-case name and names nothing of the score table or of the rpc's site."""
+    known = {
+        *_SCORE_TABLE_VIEWS,
+        *spliceai2_scores.SCORE_COLUMNS,
+        *spliceai2_scores.GENE_COLUMNS,
+        *spliceai2_scores.EFFECTS,
+        *_SITE_FIELDS_OF_THE_RPC,
+        *spliceai2_scores.SNVS.chromosomes,
+    }
+    return [span for span in spans if _LOWER_CASE_NAME.fullmatch(span) and span not in known]
+
+
+def test_every_view_of_the_score_table_that_a_text_names_is_one_the_sql_helper_makes() -> None:
+    """A skill, a declaration and a helper's docstring each tell the agent a view by its name, in plain words."""
+    texts = {**_texts_the_agent_reads(), **_helper_docstrings()}
+    assert any(_OF_THE_SCORE_TABLE.search(text) for text in texts.values()), 'no text names a view of the score table'
+    astray = {source: _score_table_views_astray(text) for source, text in texts.items()}
+    assert not any(astray.values()), f'views of the SpliceAI2 score table that the SQL helper does not make: {astray}'
+
+
+def test_the_score_tables_skill_names_columns_effects_and_fields_as_the_contract_and_the_rpc_have_them() -> None:
+    """A wrong column fails the agent's query, and a wrong field sends it to a comment the contract does not have."""
+    spans = {span for source in skill_markdown.files(_SCORE_TABLE_SKILL) for span in skill_markdown.code_spans(source)}
+    assert spans & set(spliceai2_scores.SCORE_COLUMNS), 'the skill names no column of a score table'
+    assert _score_table_names_astray(spans) == []
+
+
+def test_every_decimal_figure_the_score_tables_skill_states_is_the_tables_cutoff() -> None:
+    """The skill says where the table is cut, and a table cut elsewhere would leave every such sentence wrong."""
+    stated = {float(figure) for figure in _DECIMAL_FIGURE.findall(skill_markdown.text(_SCORE_TABLE_SKILL))}
+    assert stated == {spliceai2_scores.SCORE_CUTOFF}
+
+
+def test_a_wrong_name_of_the_score_table_is_read_out_of_a_text() -> None:
+    """No text has to hold a wrong name of the score table, so the reading of one that does is held on these."""
+    assert _score_table_views_astray('Query ``spliceai2.snvs`` and `spliceai2.genes`, in `splice.proto`.') == []
+    assert _score_table_views_astray('Query `spliceai2.variants`, or ``spliceai2.snv``.') == [
+        'spliceai2.variants',
+        'spliceai2.snv',
+    ]
+    right = [
+        'snvs',
+        'chr7',
+        'pos',
+        'gene_end',
+        'acceptor_loss',
+        'acceptor_loss_dist_2',
+        'distance',
+        'SpliceAi2Site',
+        '+',
+    ]
+    assert _score_table_names_astray(right) == []
+    assert _score_table_names_astray(['snv', 'chr23', 'position', 'donor_gain_dist', 'donor_gain_dist_3', 'usage']) == [
+        'snv',
+        'chr23',
+        'position',
+        'donor_gain_dist',
+        'donor_gain_dist_3',
+        'usage',
+    ]
 
 
 def test_no_text_names_a_file_of_a_session_as_a_path_of_the_file_system() -> None:

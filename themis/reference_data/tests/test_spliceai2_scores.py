@@ -339,8 +339,14 @@ def test_a_malformed_provenance_is_refused(damage: Callable[[dict[str, object]],
 
 
 def test_the_pinned_build_is_the_one_the_module_names(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(spliceai2_scores, 'PINNED_BUILD_ID', _BUILD_ID)
-    assert spliceai2_scores.pinned_build_id() == '0123456789abcdef'
+    monkeypatch.setattr(spliceai2_scores, 'PINNED_BUILD_ID', '00112233445566ff')
+    assert spliceai2_scores.pinned_build_id() == '00112233445566ff'
+
+
+def test_what_the_module_pins_is_no_build_or_a_build_id() -> None:
+    # A pin in another form would pass every test that sets its own, and fail every start of a deployment.
+    pinned = spliceai2_scores.PINNED_BUILD_ID
+    assert pinned is None or spliceai2_scores.pinned_build_id() == pinned
 
 
 def test_a_module_that_pins_no_build_says_what_to_set_and_where(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -356,3 +362,16 @@ def test_a_pin_that_is_no_build_id_is_refused(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setattr(spliceai2_scores, 'PINNED_BUILD_ID', 'the newest')
     with pytest.raises(ValueError, match='is not a build id'):
         spliceai2_scores.pinned_build_id()
+
+
+def test_a_session_reads_the_tables_files_and_the_manifest_in_one_guest_directory() -> None:
+    names = spliceai2_scores.guest_file_names()
+    assert len(names) == 49
+    assert names[-2:] == ('genes.parquet', 'manifest.json')
+    assert spliceai2_scores.guest_path('snv/chr1.parquet') == '/reference/spliceai2-scores/snv/chr1.parquet'
+    assert spliceai2_scores.guest_path('manifest.json') == '/reference/spliceai2-scores/manifest.json'
+
+
+def test_a_session_has_no_guest_path_for_the_provenance_of_a_copy() -> None:
+    with pytest.raises(ValueError, match=r"no file 'provenance\.json'"):
+        spliceai2_scores.guest_path('provenance.json')

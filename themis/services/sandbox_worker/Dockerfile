@@ -125,7 +125,7 @@ COPY buf/validate/validate_pb2.py buf/validate/validate_pb2.pyi /usr/local/lib/p
 COPY schema/proto/themis/widgets/models/*.proto /usr/local/share/themis/widgets/
 COPY themis/family_data/__init__.py themis/family_data/guest_paths.py /usr/local/lib/python3.13/site-packages/themis/family_data/
 COPY themis/reference_data/__init__.py themis/reference_data/panelapp_australia_snapshot.py \
-    /usr/local/lib/python3.13/site-packages/themis/reference_data/
+    themis/reference_data/spliceai2_scores.py /usr/local/lib/python3.13/site-packages/themis/reference_data/
 COPY themis/services/sandbox_worker/guest/services.py themis/services/sandbox_worker/guest/channel.py \
     themis/services/sandbox_worker/guest/retry.py themis/services/sandbox_worker/guest/display.py \
     themis/services/sandbox_worker/guest/fulltext.py themis/services/sandbox_worker/guest/widgets.py \
@@ -200,8 +200,10 @@ COPY themis/clients/sheaf/__init__.py themis/clients/sheaf/store.py ./themis/cli
 # The grammar the worker checks each guest path of a dataset file against before it serves the file, and the
 # template it names the storage of a Project's dataset by.
 COPY themis/family_data/__init__.py themis/family_data/guest_paths.py themis/family_data/naming_template.py ./themis/family_data/
-# The names of a PanelApp Australia snapshot, which the refresh job writes under and the worker picks one by.
-COPY themis/reference_data/__init__.py themis/reference_data/panelapp_australia_snapshot.py ./themis/reference_data/
+# The names of a PanelApp Australia snapshot, which the refresh job writes under and the worker picks one by, and
+# the names and the pinned build of the SpliceAI2 score table, whose files the worker serves.
+COPY themis/reference_data/__init__.py themis/reference_data/panelapp_australia_snapshot.py \
+    themis/reference_data/spliceai2_scores.py ./themis/reference_data/
 # sheaf whole: the mirror and the pre-receive hook git spawns, which imports it from this tree by its baked path.
 COPY themis/sheaf ./themis/sheaf
 # What the content check the hook imports by name (git_hatches.PROTECTION) reads assets with: the widgets library, its

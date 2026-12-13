@@ -22,7 +22,7 @@ from typing import override
 import grpc
 import pytest
 
-from themis.reference_data import panelapp_australia_snapshot
+from themis.reference_data import panelapp_australia_snapshot, spliceai2_scores
 from themis.rpc import auth_pb2
 from themis.services.sample_metadata import backend as backend_mod
 from themis.services.sample_metadata import fixture, metamist
@@ -49,6 +49,8 @@ _AN_EARLIER_STAMP = panelapp_australia_snapshot.stamp(
 _A_LATER_STAMP = panelapp_australia_snapshot.stamp(
     panelapp_australia_snapshot.parse_stamp(dataset_fakes.SNAPSHOT_STAMP) + datetime.timedelta(days=1)
 )
+# A build of the SpliceAI2 score table other than the one `dataset_fakes.put_reference` puts and the code pins.
+_ANOTHER_BUILD_ID = 'fedcba9876543210'
 
 
 class _NoAnswerBackend(harness.FilesOnlyBackend):
@@ -360,19 +362,38 @@ def test_a_resources_bucket_that_refuses_the_account_is_a_fault_where_no_resourc
 
 
 def test_the_map_holds_the_objects_of_the_reference_data_and_nothing_else_of_the_resources_bucket() -> None:
-    # The bucket holds every reference mirror and build of the deployment, and every earlier snapshot.
+    # The bucket holds every reference mirror and build of the deployment, every earlier snapshot, and every
+    # build of the score table that was ever copied in.
     scene = _Scene()
     scene.storage.put(dataset_fakes.RESOURCES_BUCKET, 'reference/another/genome.fa', b'another assembly')
     dataset_fakes.put_snapshot(scene.storage, _AN_EARLIER_STAMP)
+    dataset_fakes.put_score_table(scene.storage, _ANOTHER_BUILD_ID)
     started = _start(scene)
     of_the_bucket = [p.name for p in started.served.files.values() if p.bucket == dataset_fakes.RESOURCES_BUCKET]
+    # Of the pinned build, the map holds every object but the first, which says where the copy came from.
+    provenance, *of_the_score_table = dataset_fakes.score_table_objects(dataset_fakes.SCORE_TABLE_BUILD_ID)
+    assert provenance.endswith('/provenance.json')
     assert sorted(of_the_bucket) == sorted(
         [
             dataset_fakes.REFERENCE.fasta_object,
             dataset_fakes.REFERENCE.index_object,
             *dataset_fakes.snapshot_objects(dataset_fakes.SNAPSHOT_STAMP),
+            *of_the_score_table,
         ]
     )
+
+
+@pytest.mark.parametrize('scope', [('f-7',), ()], ids=['a family scope', 'the empty scope'])
+def test_every_session_reads_the_build_of_the_score_table_that_the_code_pins(
+    scope: tuple[str, ...], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene = _Scene(auth=harness.family_session(*scope))
+    dataset_fakes.put_score_table(scene.storage, _ANOTHER_BUILD_ID)
+    monkeypatch.setattr(spliceai2_scores, 'PINNED_BUILD_ID', _ANOTHER_BUILD_ID)
+    started = _start(scene)
+    assert set(started.served.files) - set(_dataset_files(started.served)) == set(dataset_fakes.REFERENCE_GUEST_PATHS)
+    of_the_table = [started.served.files[guest_path].name for guest_path in dataset_fakes.SCORE_TABLE_GUEST_PATHS]
+    assert of_the_table == dataset_fakes.score_table_objects(_ANOTHER_BUILD_ID)[1:]
 
 
 @pytest.mark.parametrize('scope', [('f-7',), ()], ids=['a family scope', 'the empty scope'])
@@ -669,6 +690,7 @@ _PROJECT_STORAGE = dataset_fakes.STORAGE.name
 _RESOURCES = dataset_fakes.RESOURCES_BUCKET
 _REFERENCE = dataset_fakes.REFERENCE
 _PANELS_OBJECT, _ENTRIES_OBJECT, _MANIFEST_OBJECT = dataset_fakes.snapshot_objects(dataset_fakes.SNAPSHOT_STAMP)
+_A_SCORE_FILE_OBJECT = spliceai2_scores.object_name(dataset_fakes.SCORE_TABLE_BUILD_ID, 'indel/chr7.parquet')
 
 # Each failure at the start, with what makes it happen and the outcome it has to have.
 _FAILURES: dict[str, tuple[Callable[[_Scene], None], _Verdict | _Fault]] = {
@@ -761,6 +783,10 @@ _FAILURES: dict[str, tuple[Callable[[_Scene], None], _Verdict | _Fault]] = {
         _storage(lambda storage: storage.put(_RESOURCES, _MANIFEST_OBJECT.replace('T', ' '))),
         _Fault(reference_data.ReferenceFaultError),
     ),
+    "The resources bucket lacks a chromosome's file of the pinned build of the SpliceAI2 score table": (
+        _storage(lambda storage: storage.remove(_RESOURCES, _A_SCORE_FILE_OBJECT)),
+        _Fault(reference_data.ReferenceFaultError),
+    ),
     'The resources bucket refuses the sandbox account': (
         _storage(lambda storage: storage.refuse(_RESOURCES)),
         _Fault(reference_data.ReferenceFaultError),
@@ -794,6 +820,13 @@ def test_a_failure_at_the_start_is_a_verdict_or_a_fault(failure: str) -> None:
         if outcome.code is not None:
             assert isinstance(fault.value, grpc.Call)
             assert fault.value.code() is outcome.code
+
+
+def test_a_start_fails_while_the_code_pins_no_build_of_the_score_table(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(spliceai2_scores, 'PINNED_BUILD_ID', None)
+    scene = _Scene(auth=harness.empty_scope_session(), sample_metadata_reached=_Reached.NEVER)
+    with pytest.raises(RuntimeError, match=r'set PINNED_BUILD_ID in themis/reference_data/spliceai2_scores\.py'):
+        _start(scene)
 
 
 _REFERENCE_FAULTS = [

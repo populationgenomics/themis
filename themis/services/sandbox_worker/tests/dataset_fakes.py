@@ -24,7 +24,7 @@ import grpc.aio
 from themis.clients.auth import interceptor as interceptor_mod
 from themis.clients.auth import session as session_mod
 from themis.common import authored_status
-from themis.reference_data import panelapp_australia_snapshot
+from themis.reference_data import panelapp_australia_snapshot, spliceai2_scores
 from themis.rpc import auth_pb2, auth_pb2_grpc, sample_metadata_pb2_grpc
 from themis.services.auth import acl_holder
 from themis.services.auth import servicer as auth_servicer_mod
@@ -52,8 +52,13 @@ SNAPSHOT_STAMP = panelapp_australia_snapshot.stamp(datetime.datetime(2024, 11, 1
 SNAPSHOT_GUEST_PATHS = [
     panelapp_australia_snapshot.guest_path(file_name) for file_name in panelapp_australia_snapshot.file_names()
 ]
+# The build of the SpliceAI2 score table that `put_reference` puts, and that the code pins in every test of the
+# worker (`conftest.py`).
+SCORE_TABLE_BUILD_ID = '0123456789abcdef'
+# The guest paths of the score table's files: its 48 Parquet files and its manifest.
+SCORE_TABLE_GUEST_PATHS = [spliceai2_scores.guest_path(file_name) for file_name in spliceai2_scores.guest_file_names()]
 # The guest paths of the reference data that every session reads.
-REFERENCE_GUEST_PATHS = [*GENOME_GUEST_PATHS, *SNAPSHOT_GUEST_PATHS]
+REFERENCE_GUEST_PATHS = [*GENOME_GUEST_PATHS, *SNAPSHOT_GUEST_PATHS, *SCORE_TABLE_GUEST_PATHS]
 # What the reference data costs a session's start in requests to storage: one for the bucket, one that lists
 # the snapshots, and one for each file.
 REFERENCE_REQUESTS = 2 + len(REFERENCE_GUEST_PATHS)
@@ -82,12 +87,14 @@ def put_objects(storage: fake_storage.FakeStorage, dataset: Mapping[str, object]
 def put_reference(storage: fake_storage.FakeStorage) -> None:
     """Put the reference data into the resources bucket, as the deployment's jobs leave it.
 
-    The reference genome's two objects are there as the mirror holds them, and one snapshot of PanelApp Australia
-    as the refresh job writes one, stamped `SNAPSHOT_STAMP`. Each object holds its own name.
+    The reference genome's two objects are there as the mirror holds them, one snapshot of PanelApp Australia
+    as the refresh job writes one, stamped `SNAPSHOT_STAMP`, and one copy of the SpliceAI2 score table as the copy
+    tool leaves one, with the build id `SCORE_TABLE_BUILD_ID`. Each object holds its own name.
     """
     for name in (REFERENCE.fasta_object, REFERENCE.index_object):
         storage.put(RESOURCES_BUCKET, name, name.encode())
     put_snapshot(storage, SNAPSHOT_STAMP)
+    put_score_table(storage, SCORE_TABLE_BUILD_ID)
 
 
 def snapshot_objects(stamp: str) -> list[str]:
@@ -101,6 +108,20 @@ def snapshot_objects(stamp: str) -> list[str]:
 def put_snapshot(storage: fake_storage.FakeStorage, stamp: str) -> None:
     """Put a whole snapshot of PanelApp Australia stamped `stamp` into the resources bucket."""
     for name in snapshot_objects(stamp):
+        storage.put(RESOURCES_BUCKET, name, name.encode())
+
+
+def score_table_objects(build_id: str) -> list[str]:
+    """The names of the objects of the copy of the SpliceAI2 score table with the build id `build_id`.
+
+    They are in the order the copy tool writes them: the provenance first and the manifest last.
+    """
+    return [spliceai2_scores.object_name(build_id, file_name) for file_name in spliceai2_scores.file_names()]
+
+
+def put_score_table(storage: fake_storage.FakeStorage, build_id: str) -> None:
+    """Put a whole copy of the SpliceAI2 score table with the build id `build_id` into the resources bucket."""
+    for name in score_table_objects(build_id):
         storage.put(RESOURCES_BUCKET, name, name.encode())
 
 

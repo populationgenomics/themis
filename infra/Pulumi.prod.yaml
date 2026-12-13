@@ -55,6 +55,7 @@ config:
     classifying-sequence-variants: skill_01CY8hPcGoch6Ji42WeWSnZp
     diagnosing-family-cases: skill_01DSjPQPqVCLp5k8Ef2cG9Az
     reading-panelapp-australia: skill_01XLC8nYNNd8DgWwY1xdvG4A
+    reading-spliceai2-scores: skill_01J5x9mA6sZt9sk54s9z4UbJ
   themis:anthropicFederationRuleId: fdrl_016aq62XA92FhCzC83ZQKn74
   themis:anthropicServiceAccountId: svac_01PZt4ebM139BEgC6siJ3SdR
   themis:anthropicWorkspaceId: wrkspc_01AXDCXV8JPE3m5J3KnEeFGh

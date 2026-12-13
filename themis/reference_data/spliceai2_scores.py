@@ -20,7 +20,9 @@ unchanged and one more, `provenance.json`, which says where it was copied from (
 writes the provenance first and the manifest last, so a prefix without a manifest is not a table.
 
 Themis reads one copy, the one `PINNED_BUILD_ID` names, in every environment: the evidence service answers from
-it.
+it, and the sandbox worker serves its files to every session. In the guest the table's files lie in one directory,
+`GUEST_DIRECTORY`, under their names in a table's folder, whichever build is pinned (`guest_file_names`,
+`guest_path`). A session is served no `provenance.json`.
 
 What a row means, which every reader relies on:
 
@@ -77,6 +79,10 @@ MANIFEST_FILE_NAME = 'manifest.json'
 # bucket, which `tools/resources/spliceai2_table.py` prints. One table has one build id, so one value pins dev's
 # copy and prod's. `None` pins no build, and `pinned_build_id` raises for it.
 PINNED_BUILD_ID: str | None = '7d514f5fd0b45aa4'
+# The name of the table's directory in the guest, and the directory itself, which is the sandbox worker's
+# directory for the reference data of this name (`reference_data.GUEST_ROOT` in the worker).
+GUEST_DIRECTORY_NAME = 'spliceai2-scores'
+GUEST_DIRECTORY = f'/reference/{GUEST_DIRECTORY_NAME}'
 
 CHROM = 'chrom'
 POS = 'pos'
@@ -270,6 +276,22 @@ def pinned_build_id() -> str:
         )
     prefix(PINNED_BUILD_ID)
     return PINNED_BUILD_ID
+
+
+def guest_file_names() -> tuple[str, ...]:
+    """The names of the files of a table that a session reads: its Parquet files, then the manifest."""
+    return (*table_file_names(), MANIFEST_FILE_NAME)
+
+
+def guest_path(file_name: str) -> str:
+    """The guest path of the file `file_name`, one of `guest_file_names()`, of the table a session reads.
+
+    Raises:
+        ValueError: A session reads no file `file_name` of a table.
+    """
+    if file_name not in guest_file_names():
+        raise ValueError(f'a session reads no file {file_name!r} of a table')
+    return f'{GUEST_DIRECTORY}/{file_name}'
 
 
 @dataclasses.dataclass(frozen=True)

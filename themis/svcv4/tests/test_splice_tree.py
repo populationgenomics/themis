@@ -20,6 +20,7 @@ import itertools
 
 import pytest
 
+from themis.rpc import splice_pb2
 from themis.svcv4 import provenance, reference, scoring, splice_tree
 from themis.svcv4.tests import responses
 
@@ -340,29 +341,130 @@ def test_the_prd_plus_spa_cap_is_the_union_over_the_colours(ref: reference.Refer
     )
 
 
-def test_both_predictors_pairs_are_read_off_the_response() -> None:
-    deltas = splice_tree.deltas_from_prediction(responses.splice_deltas_response())
-    assert deltas.spliceai_loss == D('0.87')
-    assert deltas.pangolin_loss == D('0.79')
-    assert deltas.spliceai == D('0.87')  # the stronger effect of either kind
-    assert provenance.Release('Broad SpliceAI', 'SpliceAI 1.3.1') in deltas.releases
+def test_a_precomputed_answers_scores_are_read_for_the_stated_strand() -> None:
+    response = responses.spliceai2_precomputed_response(
+        responses.precomputed_strand(-1, donor_gain=0.07, donor_loss=0.87, acceptor_gain=None, acceptor_loss=0.12),
+        score_cutoff=0.05,
+    )
+    scores = splice_tree.scores_from_spliceai2(response, strand=-1)
+    assert scores.strand == -1
+    assert scores.cutoff == D('0.05')
+    assert scores.donor_gain == D('0.07')
+    assert scores.donor_loss == D('0.87')
+    assert scores.acceptor_gain == splice_tree.BelowCutoff()
+    assert scores.acceptor_loss == D('0.12')
+    assert scores.strongest == D('0.87')
+    assert provenance.Release('Illumina SpliceAI2 precomputed scores', 'SpliceAI2 2.0') in scores.releases
+
+
+def test_a_computed_answer_has_a_number_for_every_effect_and_no_cutoff() -> None:
+    response = responses.spliceai2_computed_response(
+        responses.computed_strand(1, donor_gain=0.01, donor_loss=0.03, acceptor_gain=0.04, acceptor_loss=0.02)
+    )
+    scores = splice_tree.scores_from_spliceai2(response, strand=1)
+    assert scores.cutoff is None
+    assert scores.donor_gain == D('0.01')
+    assert scores.donor_loss == D('0.03')
+    assert scores.acceptor_gain == D('0.04')
+    assert scores.acceptor_loss == D('0.02')
+    assert scores.strongest == D('0.04')
+    assert provenance.Release('Illumina SpliceAI2 model', 'SpliceAI2 2.0') in scores.releases
 
 
 @pytest.mark.parametrize(
     ('score', 'expected'),
     [
-        ('0.87', splice_tree.EntryTier.LIKELY),
-        ('0.21', splice_tree.EntryTier.LIKELY),
-        ('0.2', splice_tree.EntryTier.UNCERTAIN),  # both bounds of the indeterminate band are in it
-        ('0.15', splice_tree.EntryTier.UNCERTAIN),
-        ('0.1', splice_tree.EntryTier.UNCERTAIN),
-        ('0.09', splice_tree.EntryTier.UNLIKELY),
-        ('0.0', splice_tree.EntryTier.UNLIKELY),
+        (0.87, splice_tree.EntryTier.LIKELY),
+        (0.11, splice_tree.EntryTier.LIKELY),
+        (0.1, splice_tree.EntryTier.UNCERTAIN),  # both bounds of the indeterminate band are in it
+        (0.09, splice_tree.EntryTier.UNCERTAIN),
+        (0.06, splice_tree.EntryTier.UNCERTAIN),
+        (0.05, splice_tree.EntryTier.UNCERTAIN),
+        (0.04, splice_tree.EntryTier.UNLIKELY),
+        (0.0, splice_tree.EntryTier.UNLIKELY),
     ],
 )
-def test_the_score_bins_onto_the_trichotomy_the_flows_enter_on(score: str, expected: splice_tree.EntryTier) -> None:
-    deltas = splice_tree.deltas_from_prediction(responses.splice_deltas_response(spliceai=(0.0, float(score))))
-    assert splice_tree.entry_tier(deltas) is expected
+def test_a_computed_score_bins_onto_the_trichotomy_the_flows_enter_on(
+    score: float, expected: splice_tree.EntryTier
+) -> None:
+    response = responses.spliceai2_computed_response(responses.computed_strand(1, donor_loss=score))
+    assert splice_tree.entry_tier(splice_tree.scores_from_spliceai2(response, strand=1)) is expected
+
+
+@pytest.mark.parametrize(
+    ('score', 'expected'),
+    [
+        (0.87, splice_tree.EntryTier.LIKELY),
+        (0.11, splice_tree.EntryTier.LIKELY),
+        (0.1, splice_tree.EntryTier.UNCERTAIN),
+        (0.06, splice_tree.EntryTier.UNCERTAIN),
+        (0.05, splice_tree.EntryTier.UNCERTAIN),  # the lowest number a precomputed answer states
+    ],
+)
+def test_a_precomputed_score_bins_onto_the_same_trichotomy(score: float, expected: splice_tree.EntryTier) -> None:
+    response = responses.spliceai2_precomputed_response(
+        responses.precomputed_strand(1, acceptor_gain=score), score_cutoff=0.05
+    )
+    assert splice_tree.entry_tier(splice_tree.scores_from_spliceai2(response, strand=1)) is expected
+
+
+def test_a_precomputed_answer_with_every_effect_below_the_cutoff_is_unlikely_without_a_number() -> None:
+    response = responses.spliceai2_precomputed_response(
+        responses.precomputed_strand(1, donor_gain=None, donor_loss=None, acceptor_gain=None, acceptor_loss=None),
+        score_cutoff=0.05,
+    )
+    scores = splice_tree.scores_from_spliceai2(response, strand=1)
+    assert scores.strongest == splice_tree.BelowCutoff()
+    assert splice_tree.entry_tier(scores) is splice_tree.EntryTier.UNLIKELY
+
+
+def test_a_precomputed_strands_derivation_states_the_cutoff_for_an_effect_without_a_number() -> None:
+    response = responses.spliceai2_precomputed_response(
+        responses.precomputed_strand(-1, donor_gain=0.07, donor_loss=0.87, acceptor_gain=None, acceptor_loss=0.12),
+        score_cutoff=0.05,
+    )
+    assert splice_tree.scores_from_spliceai2(response, strand=-1).derivation == (
+        'SpliceAI2 on the minus strand (precomputed): '
+        'donor gain 0.07, donor loss 0.87, acceptor gain below 0.05, acceptor loss 0.12'
+    )
+
+
+def test_a_computed_strands_derivation_says_the_model_computed_it() -> None:
+    response = responses.spliceai2_computed_response(
+        responses.computed_strand(1, donor_gain=0.01, donor_loss=0.03, acceptor_gain=0.04, acceptor_loss=0.02)
+    )
+    assert 'plus strand (computed by the model)' in splice_tree.scores_from_spliceai2(response, strand=1).derivation
+
+
+@pytest.mark.parametrize(
+    'strand',
+    [
+        responses.computed_strand(1, donor_gain=0.4, donor_loss=0.04, acceptor_gain=0.04, acceptor_loss=0.04),
+        responses.computed_strand(1, donor_gain=0.04, donor_loss=0.4, acceptor_gain=0.04, acceptor_loss=0.04),
+        responses.computed_strand(1, donor_gain=0.04, donor_loss=0.04, acceptor_gain=0.4, acceptor_loss=0.04),
+        responses.computed_strand(1, donor_gain=0.04, donor_loss=0.04, acceptor_gain=0.04, acceptor_loss=0.4),
+    ],
+    ids=['donor gain', 'donor loss', 'acceptor gain', 'acceptor loss'],
+)
+def test_the_tier_is_read_off_the_strongest_effect_whichever_kind_it_is(strand: splice_pb2.ComputedStrand) -> None:
+    # 0.04 on the three other kinds is unlikely, so only reading the fourth makes the tier likely.
+    response = responses.spliceai2_computed_response(strand)
+    assert splice_tree.entry_tier(splice_tree.scores_from_spliceai2(response, strand=1)) is splice_tree.EntryTier.LIKELY
+
+
+@pytest.mark.parametrize(
+    ('strand', 'expected'), [(1, splice_tree.EntryTier.UNLIKELY), (-1, splice_tree.EntryTier.LIKELY)]
+)
+def test_a_stronger_effect_on_the_other_strand_does_not_set_the_tier(
+    strand: int, expected: splice_tree.EntryTier
+) -> None:
+    # Genes on both strands: the plus strand's strongest effect is below the cutoff, the minus strand's is 0.9.
+    response = responses.spliceai2_precomputed_response(
+        responses.precomputed_strand(1, donor_loss=None),
+        responses.precomputed_strand(-1, donor_loss=0.9),
+        score_cutoff=0.05,
+    )
+    assert splice_tree.entry_tier(splice_tree.scores_from_spliceai2(response, strand=strand)) is expected
 
 
 def test_the_tiers_are_monotone_over_the_score_line() -> None:
@@ -370,7 +472,10 @@ def test_the_tiers_are_monotone_over_the_score_line() -> None:
     order = [splice_tree.EntryTier.UNLIKELY, splice_tree.EntryTier.UNCERTAIN, splice_tree.EntryTier.LIKELY]
     tiers = [
         splice_tree.entry_tier(
-            splice_tree.deltas_from_prediction(responses.splice_deltas_response(spliceai=(0.0, hundredth / 100)))
+            splice_tree.scores_from_spliceai2(
+                responses.spliceai2_computed_response(responses.computed_strand(1, donor_loss=hundredth / 100)),
+                strand=1,
+            )
         )
         for hundredth in range(101)
     ]
@@ -378,38 +483,163 @@ def test_the_tiers_are_monotone_over_the_score_line() -> None:
     assert set(tiers) == set(splice_tree.EntryTier)
 
 
-def test_a_position_only_pangolin_scored_has_no_calibrated_tier() -> None:
-    deltas = splice_tree.deltas_from_prediction(responses.splice_deltas_response(spliceai=None))
-    assert deltas.spliceai is None
-    with pytest.raises(ValueError, match='stated for SpliceAI'):
-        splice_tree.entry_tier(deltas)
+def test_an_answer_without_the_stated_strand_is_refused() -> None:
+    # The minus strand's 0.9 must not stand in for a plus strand the answer does not score.
+    response = responses.spliceai2_precomputed_response(responses.precomputed_strand(-1, donor_loss=0.9))
+    with pytest.raises(ValueError, match='no scores for the plus strand: it scores the minus strand'):
+        splice_tree.scores_from_spliceai2(response, strand=1)
 
 
-def test_the_predictors_are_compared_gain_against_gain() -> None:
-    # A loss one predictor calls likely and the other unlikely is a discordance a single maximum
-    # over each predictor's own pair would hide.
-    concordant = splice_tree.deltas_from_prediction(responses.splice_deltas_response())
-    discordant = splice_tree.deltas_from_prediction(
-        responses.splice_deltas_response(spliceai=(0.02, 0.87), pangolin=(0.02, 0.03))
+def test_a_precomputed_number_below_the_answers_cutoff_is_refused() -> None:
+    response = responses.spliceai2_precomputed_response(
+        responses.precomputed_strand(1, donor_loss=0.04), score_cutoff=0.05
     )
-    assert concordant.concordant is True
-    assert discordant.concordant is False
-    assert 'discordant' in discordant.derivation
+    with pytest.raises(ValueError, match=r"donor loss delta score of 0\.04 is below the answer's cutoff of 0\.05"):
+        splice_tree.scores_from_spliceai2(response, strand=1)
 
 
-def test_one_predictor_scoring_nothing_is_no_second_opinion_rather_than_a_disagreement() -> None:
-    deltas = splice_tree.deltas_from_prediction(responses.splice_deltas_response(pangolin=None))
-    assert deltas.concordant is None
+@pytest.mark.parametrize('score_cutoff', [0.06, 0.08])
+def test_effects_below_a_cutoff_inside_the_indeterminate_band_have_no_tier(score_cutoff: float) -> None:
+    # An effect below a cutoff above 0.05 can be 0.05, which is indeterminate, or 0.01, which is unlikely.
+    response = responses.spliceai2_precomputed_response(
+        responses.precomputed_strand(1, donor_gain=None, donor_loss=None, acceptor_gain=None, acceptor_loss=None),
+        score_cutoff=score_cutoff,
+    )
+    scores = splice_tree.scores_from_spliceai2(response, strand=1)
+    with pytest.raises(ValueError, match='all four effects are below'):
+        splice_tree.entry_tier(scores)
 
 
-def test_a_predictor_stating_one_delta_of_its_pair_is_refused() -> None:
-    response = responses.splice_deltas_response()
-    response.ClearField('spliceai_loss')
-    with pytest.raises(ValueError, match='one delta of its pair'):
-        splice_tree.deltas_from_prediction(response)
+@pytest.mark.parametrize('score_cutoff', [0.0, 1.5])  # 0.0 is the field left unset
+def test_a_precomputed_answer_whose_cutoff_is_no_score_is_refused(score_cutoff: float) -> None:
+    response = responses.spliceai2_precomputed_response(
+        responses.precomputed_strand(1, donor_loss=0.3), score_cutoff=score_cutoff
+    )
+    with pytest.raises(ValueError, match='a score cutoff of'):
+        splice_tree.scores_from_spliceai2(response, strand=1)
 
 
-def test_a_position_neither_predictor_scored_is_refused() -> None:
-    # That answer is the rpc's NOT_FOUND — the position is unscorable — not an empty response.
-    with pytest.raises(ValueError, match='neither predictor scored'):
-        splice_tree.deltas_from_prediction(responses.splice_deltas_response(spliceai=None, pangolin=None))
+def test_an_effect_s_score_is_that_of_the_first_of_its_sites() -> None:
+    strand = responses.precomputed_strand(1, donor_loss=0.87, acceptor_gain=0.07)
+    strand.donor_loss.extend(
+        [
+            responses.spliceai2_site(0.3, gain=False, distance=140),
+            responses.spliceai2_site(0.06, gain=False, distance=-75),
+        ]
+    )
+    strand.acceptor_gain.append(responses.spliceai2_site(0.07, gain=True, distance=9))
+    scores = splice_tree.scores_from_spliceai2(responses.spliceai2_precomputed_response(strand), strand=1)
+    assert (scores.donor_loss, scores.acceptor_gain, scores.strongest) == (D('0.87'), D('0.07'), D('0.87'))
+
+
+@pytest.mark.parametrize('computed', [False, True], ids=['precomputed', 'computed'])
+def test_sites_that_are_not_listed_strongest_first_are_refused(computed: bool) -> None:
+    # Read by its first site, the donor loss would bin as uncertain, and its 0.87 as likely.
+    if computed:
+        strand = responses.computed_strand(1, donor_loss=0.07)
+        strand.donor_loss[1].delta_score = 0.87
+        response = responses.spliceai2_computed_response(strand)
+    else:
+        strand = responses.precomputed_strand(1, donor_loss=0.07)
+        strand.donor_loss.append(responses.spliceai2_site(0.87, gain=False, distance=140))
+        response = responses.spliceai2_precomputed_response(strand)
+    with pytest.raises(ValueError, match='does not list the sites of the donor loss strongest first'):
+        splice_tree.scores_from_spliceai2(response, strand=1)
+
+
+def test_a_precomputed_effect_with_four_sites_is_refused() -> None:
+    strand = responses.precomputed_strand(1, donor_loss=0.3)
+    strand.donor_loss.extend([responses.spliceai2_site(0.3, gain=False, distance=140)] * 3)
+    with pytest.raises(ValueError, match='lists 4 sites for the donor loss, more than 3'):
+        splice_tree.scores_from_spliceai2(responses.spliceai2_precomputed_response(strand), strand=1)
+
+
+def test_a_computed_effect_with_two_sites_is_refused() -> None:
+    response = responses.spliceai2_computed_response(responses.computed_strand(1, donor_loss=0.3))
+    del response.computed.strands[0].acceptor_gain[2]
+    with pytest.raises(ValueError, match='lists 2 sites for the acceptor gain, and a computed answer lists 3'):
+        splice_tree.scores_from_spliceai2(response, strand=1)
+
+
+def test_a_computed_effect_the_answer_does_not_state_is_refused() -> None:
+    # An effect without a site would read as below a cutoff, which a computed answer does not have.
+    response = responses.spliceai2_computed_response(responses.computed_strand(1, donor_loss=0.3))
+    response.computed.strands[0].ClearField('acceptor_loss')
+    with pytest.raises(ValueError, match='states no acceptor loss'):
+        splice_tree.scores_from_spliceai2(response, strand=1)
+
+
+def test_a_score_with_more_than_two_decimals_is_refused() -> None:
+    # 0.0496 is unlikely where the 0.05 it rounds to is indeterminate.
+    response = responses.spliceai2_computed_response(responses.computed_strand(1, donor_loss=0.0496))
+    with pytest.raises(ValueError, match='more than the two decimals'):
+        splice_tree.scores_from_spliceai2(response, strand=1)
+
+
+@pytest.mark.parametrize('score', [1.2, -0.3])
+def test_a_score_outside_zero_to_one_is_refused(score: float) -> None:
+    response = responses.spliceai2_computed_response(responses.computed_strand(1, donor_loss=score))
+    with pytest.raises(ValueError, match=r'outside the \[0, 1\]'):
+        splice_tree.scores_from_spliceai2(response, strand=1)
+
+
+@pytest.mark.parametrize(('strands', 'repeated'), [((1, 1), 'plus'), ((1, -1, -1), 'minus')])
+def test_an_answer_with_two_entries_for_one_strand_is_refused(strands: tuple[int, ...], repeated: str) -> None:
+    # Also where the repeated strand is not the one read: nothing says which of its entries holds.
+    response = responses.spliceai2_computed_response(
+        *(responses.computed_strand(strand, donor_loss=0.3) for strand in strands)
+    )
+    with pytest.raises(ValueError, match=f'more than one entry for the {repeated} strand'):
+        splice_tree.scores_from_spliceai2(response, strand=1)
+
+
+def test_an_entry_on_no_strand_is_refused() -> None:
+    response = responses.spliceai2_computed_response(
+        responses.computed_strand(1, donor_loss=0.3), responses.computed_strand(0, donor_loss=0.02)
+    )
+    with pytest.raises(ValueError, match='an entry for strand 0'):
+        splice_tree.scores_from_spliceai2(response, strand=1)
+
+
+def test_a_strand_other_than_plus_or_minus_is_refused() -> None:
+    response = responses.spliceai2_computed_response(responses.computed_strand(1, donor_loss=0.3))
+    with pytest.raises(ValueError, match=r'a strand is \+1 or -1, not 2'):
+        splice_tree.scores_from_spliceai2(response, strand=2)
+
+
+def test_a_response_holding_neither_kind_of_scores_is_refused() -> None:
+    response = responses.spliceai2_computed_response(responses.computed_strand(1, donor_loss=0.3))
+    response.ClearField('computed')
+    with pytest.raises(ValueError, match='neither precomputed nor computed'):
+        splice_tree.scores_from_spliceai2(response, strand=1)
+
+
+def test_an_answer_without_provenance_is_refused() -> None:
+    response = responses.spliceai2_computed_response(responses.computed_strand(1, donor_loss=0.3))
+    response.ClearField('provenance')
+    with pytest.raises(ValueError, match='carries no provenance'):
+        splice_tree.scores_from_spliceai2(response, strand=1)
+
+
+def test_scores_cannot_be_stated_for_a_strand_other_than_plus_or_minus() -> None:
+    with pytest.raises(ValueError, match=r'a strand is \+1 or -1, not 0'):
+        splice_tree.StrandScores(
+            strand=0,
+            cutoff=None,
+            donor_gain=D('0.3'),
+            donor_loss=D('0.03'),
+            acceptor_gain=D('0.01'),
+            acceptor_loss=D('0.02'),
+        )
+
+
+def test_scores_below_a_cutoff_cannot_be_stated_for_a_computed_answer() -> None:
+    with pytest.raises(ValueError, match='a computed answer has none'):
+        splice_tree.StrandScores(
+            strand=1,
+            cutoff=None,
+            donor_gain=splice_tree.BelowCutoff(),
+            donor_loss=D('0.3'),
+            acceptor_gain=D('0.01'),
+            acceptor_loss=D('0.02'),
+        )

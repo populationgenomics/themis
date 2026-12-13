@@ -41,6 +41,10 @@ statement.
   snapshot, the schema ``panelapp_australia`` does not exist. Where ``connect`` cannot make one of the two views, it
   raises ``PanelAppAustraliaTablesError``, which states the file, and leaves no engine open.
   ``connect(name_tables=False)`` has no view of the snapshot either.
+- Illumina's precomputed SpliceAI2 scores are the views ``spliceai2.snvs``, ``spliceai2.indels`` and
+  ``spliceai2.genes``, and ``/workspace/skills/reading-spliceai2-scores/SKILL.md`` says what a row and a missing
+  row mean. ``snvs`` and ``indels`` read one file for each chromosome, and a query that compares ``chrom`` with
+  constants reads those chromosomes' files alone.
 """
 
 # Guest-side: shipped into the guest rootfs as `themis.agent.sql`. Why the limits, the lock and the views are as they
@@ -66,7 +70,7 @@ from collections.abc import Collection, Mapping, Sequence
 import duckdb
 
 from themis.family_data import guest_paths
-from themis.reference_data import panelapp_australia_snapshot
+from themis.reference_data import panelapp_australia_snapshot, spliceai2_scores
 
 THREADS = 4
 # The engine reads both units as decimal: 2 * 10**9 bytes, reported as 1.8 GiB, and 10**9, reported as 953.6 MiB.
@@ -95,6 +99,8 @@ FILES_PORT = 7375
 # The schema that holds the views of the PanelApp Australia snapshot's tables. No set's schema has this name:
 # `schema_name` starts each of those with `family_`.
 PANELAPP_AUSTRALIA_SCHEMA = 'panelapp_australia'
+# The schema that holds the views of the SpliceAI2 score table's tables, which no set's schema is named either.
+SPLICEAI2_SCHEMA = 'spliceai2'
 
 _DATA_ROOT = pathlib.PurePosixPath(guest_paths.ROOT)
 # How long the channel may leave a read of the names or of a manifest without an answer.
@@ -136,6 +142,17 @@ class PanelAppAustraliaTablesError(Exception):
         )
 
 
+class SpliceAi2TablesError(Exception):
+    """``connect`` cannot name a table of the SpliceAI2 score table. The message states the table."""
+
+    def __init__(self, fault: str, *, base: str) -> None:
+        super().__init__(
+            f'{fault}. The fault lies in the table that the deployment holds and stays for this run. '
+            f'{_WITHOUT_NAMES} opens the engine with no table named, and a query there reads a file by its '
+            f"address, which is {base} followed by the file's name."
+        )
+
+
 class _AnswerTooLargeError(OSError):
     """The file channel holds more under a name than ``_CHANNEL_ANSWER_LIMIT_BYTES``. The message states the name."""
 
@@ -165,15 +182,16 @@ def connect(*, name_tables: bool = True) -> duckdb.DuckDBPyConnection:
     Args:
         name_tables: With ``False``, the database has the same limits and the same locked configuration, and
             ``connect`` reads no manifest and makes no view, which leaves a query to read a file by its address
-            after ``AnnotationTablesError`` or ``PanelAppAustraliaTablesError``. A process's database is opened
-            with the names or without them, so once it is open, a call that asks for the other raises
-            ``RuntimeError``.
+            after ``AnnotationTablesError``, ``PanelAppAustraliaTablesError`` or ``SpliceAi2TablesError``. A
+            process's database is opened with the names or without them, so once it is open, a call that asks
+            for the other raises ``RuntimeError``.
 
     Raises:
         OSError: ``SPILL_DIRECTORY`` cannot be created, emptied or written to, ``ENGINE_LOCK_DIRECTORY`` cannot
             be opened or locked, or the file channel does not give the names of the session's files or a set's
-            manifest, gives a list of names that is too large or is not ASCII text, or lists the file of one
-            table of the PanelApp Australia snapshot without the file of the other. No database is opened.
+            manifest, gives a list of names that is too large or is not ASCII text, lists the file of one
+            table of the PanelApp Australia snapshot without the file of the other, or lists some of the
+            Parquet files of the SpliceAI2 score table and not all of them. No database is opened.
         RuntimeError: Another process in the sandbox holds the engine, this process is a fork of the one that
             opened the database, or this process opened its database with the other value of ``name_tables``.
             No database is opened.
@@ -184,6 +202,8 @@ def connect(*, name_tables: bool = True) -> duckdb.DuckDBPyConnection:
             database stays open.
         PanelAppAustraliaTablesError: The engine cannot make a view over the file of a table of the PanelApp
             Australia snapshot, as over one that is not Parquet. No database stays open.
+        SpliceAi2TablesError: The engine cannot make a view over a table of the SpliceAI2 score table. No
+            database stays open.
         duckdb.IOException: The engine could not load the extension or read the file of a table. No database
             stays open.
     """
@@ -709,6 +729,83 @@ def _name_panelapp_australia(engine: duckdb.DuckDBPyConnection, base: str, files
             ) from error
 
 
+def _spliceai2_files(names: Collection[str]) -> dict[str, tuple[str, ...]]:
+    """The files of each table of the SpliceAI2 score table, by the table's name, where ``names`` hold them.
+
+    Returns:
+        The guest paths of the files of each of the three tables, a score table's in the order of its
+        chromosomes, or nothing for a session without the table.
+
+    Raises:
+        OSError: ``names`` hold some of the table's Parquet files and not all of them, where the worker serves a
+            table whole or not at all.
+    """
+    files = {
+        **{
+            table.name: tuple(spliceai2_scores.guest_path(file_name) for file_name in table.file_names())
+            for table in spliceai2_scores.SCORE_TABLES
+        },
+        spliceai2_scores.GENES: (spliceai2_scores.guest_path(spliceai2_scores.GENES_FILE_NAME),),
+    }
+    every = [file for of_a_table in files.values() for file in of_a_table]
+    missing = sorted(file for file in every if file not in names)
+    if len(missing) == len(every):
+        return {}
+    if missing:
+        raise OSError(
+            f'the file channel lists {len(every) - len(missing)} of the {len(every)} Parquet files of the SpliceAI2 '
+            f'score table and not {", ".join(missing)}, and a session has the whole table or none of it'
+        )
+    return files
+
+
+def _name_spliceai2(engine: duckdb.DuckDBPyConnection, base: str, files: Mapping[str, Sequence[str]]) -> None:
+    """Make each table of the SpliceAI2 score table a view over the addresses of its files, in the table's schema.
+
+    A score table's view reads one file for each chromosome. Its ``chrom`` is the chromosome in a file's name,
+    which every row of the file has, so the engine drops the files of other chromosomes before it opens them
+    where a query compares ``chrom`` with constants.
+
+    Args:
+        engine: The database's connection.
+        base: The address a file's name follows.
+        files: The guest paths of each table's files, by the table's name; nothing makes no schema.
+
+    Raises:
+        SpliceAi2TablesError: The engine cannot make a view over a table's files, as where the file it reads
+            for the columns, a table's first, is not Parquet.
+        duckdb.IOException: The engine could not read a table's file.
+    """
+    if not files:
+        return
+    engine.execute(f'CREATE SCHEMA {SPLICEAI2_SCHEMA}')
+    score_tables = {table.name for table in spliceai2_scores.SCORE_TABLES}
+    for table, of_the_table in files.items():
+        addresses = ', '.join("'" + f'{base}{file}'.replace("'", "''") + "'" for file in of_the_table)
+        columns, options = '*', ''
+        if table in score_tables:
+            # The engine drops a file by a condition on its name, and by one on a column only once it has read
+            # the file's footer.
+            columns = f'* EXCLUDE (filename) REPLACE (parse_filename(filename, true) AS {spliceai2_scores.CHROM})'
+            options = ', filename = true'
+        try:
+            # The engine reads the first file's footer for the columns, and each other file's when a query scans it.
+            engine.execute(
+                f'CREATE VIEW {SPLICEAI2_SCHEMA}.{table} AS '  # noqa: S608 - names of the table's own module
+                f'SELECT {columns} FROM read_parquet([{addresses}]{options})'
+            )
+        except duckdb.IOException:
+            raise
+        except duckdb.Error as error:
+            reason = str(error).splitlines()[0]
+            # The file whose footer the engine read: a table's first.
+            raise SpliceAi2TablesError(
+                f'table {table!r} of the SpliceAI2 score table has the file {of_the_table[0]}, over which the engine '
+                f'cannot make a view ({reason})',
+                base=base,
+            ) from error
+
+
 def _read_through_the_channel(engine: duckdb.DuckDBPyConnection) -> None:
     """Have ``engine`` read a file at an HTTP address, on no more connections than ``FILE_CHANNEL_CONNECTIONS``.
 
@@ -736,6 +833,7 @@ def _open(*, name_tables: bool) -> duckdb.DuckDBPyConnection:
     names = _session_file_names(channel) if name_tables else []
     table_sets = _session_table_sets(channel, names)
     snapshot_files = _panelapp_australia_files(frozenset(names))
+    score_table_files = _spliceai2_files(frozenset(names))
     SPILL_DIRECTORY.mkdir(parents=True, exist_ok=True)
     for left_behind in SPILL_DIRECTORY.iterdir():  # by a holder that was killed: one that exits removes its own
         if left_behind.is_dir() and not left_behind.is_symlink():
@@ -765,6 +863,7 @@ def _open(*, name_tables: bool) -> duckdb.DuckDBPyConnection:
         _read_through_the_channel(engine)
         _name_tables(engine, channel.base, table_sets)  # with the cache on: a view's making reads a footer
         _name_panelapp_australia(engine, channel.base, snapshot_files)
+        _name_spliceai2(engine, channel.base, score_table_files)
         engine.execute('SET lock_configuration = true')  # last: it refuses every later SET, these included
     except BaseException:
         engine.close()

@@ -222,23 +222,26 @@ const CODES: NonNullable<Code> = [
     status: AssessmentStatus.SCORED,
     points: "0",
     rawPoints: "0",
-    basis: "SpliceAI maximum delta 0.02, below 0.1: unlikely",
-    decision: "Splicing unlikely, the blue path: 0",
+    basis:
+      "SpliceAI2 strongest delta score 0.07, between 0.05 and 0.1: uncertain",
+    decision: "Splicing uncertain, the blue path: 0",
     pathFamily: "SPL",
     evidence: [
       {
-        statement: "SpliceAI's largest delta for the change is 0.02.",
+        statement:
+          "SpliceAI2's strongest delta score on FBN1's strand is 0.07.",
         source: {
           case: "retrieval",
           value: {
-            source: "SpliceAI",
-            datasetVersions: ["1.3.1"],
+            source: "SpliceAI2",
+            datasetVersions: ["2.0"],
             retrievedAt: RETRIEVED_AT,
           },
         },
       },
     ],
-    rationale: "A delta below 0.1 puts the splice path on its blue row at 0.",
+    rationale:
+      "A delta score between 0.05 and 0.1 puts the splice path on its blue row at 0.",
     confidence: Confidence.SETTLED,
   },
   {
@@ -339,7 +342,7 @@ export function fbn1Classification(
         selected: false,
         total: "0",
         multiplier: "1",
-        releases: [{ source: "SpliceAI", datasetVersion: "1.3.1" }],
+        releases: [{ source: "SpliceAI2", datasetVersion: "2.0" }],
       },
     ],
     tally: {

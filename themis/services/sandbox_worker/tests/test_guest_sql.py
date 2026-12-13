@@ -18,6 +18,11 @@ the extension's file (``conftest.require_httpfs_extension``), and a test that op
 
 A snapshot of PanelApp Australia is served as the refresh job writes one: its two Parquet files come from the job's
 own crawl of a stand-in for PanelApp's API and from the job's own writer, under the guest paths the worker serves.
+
+A SpliceAI2 score table is served as a copy in a resources bucket holds one: a file for every chromosome of each
+score table and the genes' file, written by the helper the copy tool's tests write a table with
+(``themis/testing/spliceai2_table_files.py``), under the guest paths the worker serves. Every row, gene and score in
+one is made up.
 """
 
 from __future__ import annotations
@@ -37,20 +42,21 @@ import struct
 import subprocess
 import sys
 import threading
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 
 import duckdb
 import httpx2
 import pytest
 
 from themis.family_data import guest_paths
-from themis.reference_data import panelapp_australia_snapshot
+from themis.reference_data import panelapp_australia_snapshot, spliceai2_scores
 from themis.rpc import sample_metadata_pb2
 from themis.services.evidence.gene_disease.refresh.panelapp_australia import crawl, publish, tables
 from themis.services.evidence.gene_disease.tests import fake_panelapp
 from themis.services.sandbox_worker import file_channel
 from themis.services.sandbox_worker.guest import sql
 from themis.services.sandbox_worker.tests import conftest, dataset_fakes, served_files
+from themis.testing import spliceai2_table_files
 
 _REPO_ROOT = pathlib.Path(__file__).resolve().parents[4]
 _GUEST_SPILL_DIRECTORY = sql.SPILL_DIRECTORY
@@ -1077,9 +1083,11 @@ def test_a_session_whose_channel_lists_the_reference_genome_alone_gets_a_connect
     served = session.serve()
     with sql.connect() as connection:
         assert _views(connection) == set()
-        assert sql.PANELAPP_AUSTRALIA_SCHEMA not in _schemas(connection)
+        assert _schemas(connection).isdisjoint({sql.PANELAPP_AUSTRALIA_SCHEMA, sql.SPLICEAI2_SCHEMA})
         with pytest.raises(duckdb.CatalogException):
             connection.execute(f'SELECT count(*) FROM {sql.PANELAPP_AUSTRALIA_SCHEMA}.panels')  # noqa: S608 - a constant
+        with pytest.raises(duckdb.CatalogException):
+            connection.execute(f'SELECT count(*) FROM {sql.SPLICEAI2_SCHEMA}.snvs')  # noqa: S608 - a constant
         assert connection.execute('SELECT 42').fetchone() == (42,)
     # The helper asked the channel for the names of the session's files, and read none of them.
     assert served.storage.media_requests() == []
@@ -1098,14 +1106,15 @@ def test_the_helpers_own_account_names_the_snapshots_views_as_it_makes_them() ->
 def test_the_reference_data_alone_gives_a_view_for_each_table_of_the_panelapp_snapshot(
     session: _Session, tmp_path: pathlib.Path
 ) -> None:
-    """The channel lists what the worker serves a session of the empty scope: the genome's files and the snapshot's."""
+    """The channel lists what the worker serves a session of the empty scope: the genome, the snapshot, the scores."""
     for guest_path in dataset_fakes.GENOME_GUEST_PATHS:
         session.files[guest_path] = b''
     _put_snapshot(session, tmp_path)
+    _put_score_table(session, tmp_path)
     assert set(session.files) == set(dataset_fakes.REFERENCE_GUEST_PATHS)
     served = session.serve()
     with sql.connect() as connection:
-        assert _views(connection) == _SNAPSHOT_VIEWS
+        assert _views(connection) == _SNAPSHOT_VIEWS | _SCORE_TABLE_VIEWS
         panels = connection.execute('SELECT id, name FROM panelapp_australia.panels').fetchall()
         entries = connection.execute(
             'SELECT entity_name, entity_type, confidence_level, panel_name FROM panelapp_australia.entries'
@@ -1235,6 +1244,356 @@ def test_a_snapshot_file_that_is_not_parquet_fails_the_connect_with_an_error_tha
         assert _views(connection) == set()
         other = panelapp_australia_snapshot.guest_path(panelapp_australia_snapshot.table_file_name(whole))
         assert connection.execute(f"SELECT count(*) FROM read_parquet('{served.base}{other}')").fetchall() == [(rows,)]  # noqa: S608 - a test's own address
+
+
+_SCORE_TABLE_VIEWS = {(sql.SPLICEAI2_SCHEMA, table) for table in ('snvs', 'indels', 'genes')}
+# Two invented genes of chr7 whose intervals overlap from 400 to 900, one on each strand, and no gene elsewhere.
+_GENE_ON_PLUS = spliceai2_table_files.gene(
+    'ENSG90000000001', 'chr7', 100, 900, '+', symbol='TSTONE', hgnc_id='HGNC:9000001'
+)
+_GENE_ON_MINUS = spliceai2_table_files.gene(
+    'ENSG90000000002', 'chr7', 400, 1200, '-', symbol='TSTTWO', hgnc_id='HGNC:9000002'
+)
+_INTERVALS_AT = (
+    "SELECT strand, symbol FROM spliceai2.genes WHERE chrom = 'chr7' AND {pos} BETWEEN gene_start AND gene_end "
+    'ORDER BY strand DESC'
+)
+
+
+def _put_score_table(
+    session: _Session,
+    scratch: pathlib.Path,
+    *,
+    snvs: Mapping[str, Sequence[Mapping[str, object]]] | None = None,
+    indels: Mapping[str, Sequence[Mapping[str, object]]] | None = None,
+    genes: Sequence[Mapping[str, object]] = (_GENE_ON_PLUS, _GENE_ON_MINUS),
+) -> pathlib.Path:
+    """Put a SpliceAI2 score table among the session's files, under the guest paths the worker serves.
+
+    The table has a file for every chromosome of each score table, as a copy in a resources bucket has, and a
+    file holds the rows a test gives for its chromosome, or none.
+
+    Args:
+        session: The session whose files the table joins.
+        scratch: An existing directory to write the table's folder into.
+        snvs: The rows of `snvs` for each chromosome that has any.
+        indels: The rows of `indels` for each chromosome that has any.
+        genes: The rows of `genes`.
+
+    Returns:
+        The table's folder, whose files a test may write again before it calls ``_take_score_table``.
+    """
+    folder = scratch / 'score-table'
+    spliceai2_table_files.write_table(folder, snvs=snvs, indels=indels, genes=genes)
+    _take_score_table(session, folder)
+    return folder
+
+
+def _take_score_table(session: _Session, folder: pathlib.Path) -> None:
+    """Put the files of the table in ``folder`` among the session's files, as they are now."""
+    for file_name in spliceai2_scores.guest_file_names():
+        session.files[spliceai2_scores.guest_path(file_name)] = (folder / file_name).read_bytes()
+
+
+def _score_files_asked_for(served: served_files.Served, table: spliceai2_scores.ScoreTable) -> set[str]:
+    """The chromosomes whose file of ``table`` the channel has asked storage for bytes of."""
+    return {
+        chromosome
+        for chromosome in table.chromosomes
+        if served.requests_for(spliceai2_scores.guest_path(table.file_name(chromosome)))
+    }
+
+
+def test_the_helpers_own_account_names_the_score_tables_views_as_it_makes_them() -> None:
+    """The agent reads the module's docstring for the names, and nothing else holds that text to the helper."""
+    assert sql.__doc__ is not None
+    for schema, table in _SCORE_TABLE_VIEWS:
+        assert f'``{schema}.{table}``' in sql.__doc__
+
+
+def test_the_score_table_gives_three_views_with_the_columns_the_contract_names(
+    session: _Session, tmp_path: pathlib.Path
+) -> None:
+    _put_score_table(session, tmp_path)
+    served = session.serve()
+    with sql.connect() as connection:
+        assert _views(connection) == _SCORE_TABLE_VIEWS
+        columns = {
+            table: connection.execute(
+                f'SELECT column_name, column_type FROM (DESCRIBE spliceai2.{table})'  # noqa: S608 - a test's own names
+            ).fetchall()
+            for table in ('snvs', 'indels', 'genes')
+        }
+        # No view has a plain name: a family's set may have a table called the same.
+        assert connection.execute('SHOW TABLES').fetchall() == []
+    assert columns['snvs'] == list(spliceai2_scores.SCORE_COLUMN_TYPES.items())
+    assert columns['indels'] == list(spliceai2_scores.SCORE_COLUMN_TYPES.items())
+    assert columns['genes'] == list(spliceai2_scores.GENE_COLUMN_TYPES.items())
+    # The helper reads no manifest of the table: the three tables have fixed names.
+    assert served.requests_for(spliceai2_scores.guest_path(spliceai2_scores.MANIFEST_FILE_NAME)) == 0
+
+
+def test_a_score_tables_view_reads_the_rows_of_every_chromosomes_file_each_under_its_chromosome(
+    session: _Session, tmp_path: pathlib.Path
+) -> None:
+    _put_score_table(
+        session,
+        tmp_path,
+        snvs={
+            'chr1': [
+                spliceai2_table_files.score(
+                    chrom='chr1',
+                    pos=150,
+                    ref='A',
+                    alt='C',
+                    strand='+',
+                    donor_gain=[(0.62, 3, 0.05, 0.67), (0.07, -210, 0.3, 0.37)],
+                )
+            ],
+            'chrY': [
+                spliceai2_table_files.score(
+                    chrom='chrY', pos=77, ref='G', alt='T', strand='-', acceptor_loss=[(0.09, -12, 0.4, 0.31)]
+                )
+            ],
+        },
+        indels={
+            'chr2': [spliceai2_table_files.score(chrom='chr2', pos=31, ref='C', alt='CAG', strand='+')],
+            'chrX': [spliceai2_table_files.score(chrom='chrX', pos=18, ref='TGA', alt='T', strand='-')],
+        },
+    )
+    session.serve()
+    with sql.connect() as connection:
+        snvs = connection.execute(
+            'SELECT chrom, pos, ref, alt, strand, donor_gain_delta_score_0, donor_gain_dist_0, donor_gain_ref_score_0, '
+            'donor_gain_alt_score_0, donor_gain_delta_score_1, donor_gain_dist_1, acceptor_loss_delta_score_0, '
+            'acceptor_loss_dist_0, acceptor_loss_ref_score_0, acceptor_loss_alt_score_0 '
+            'FROM spliceai2.snvs ORDER BY pos'
+        ).fetchall()
+        indels = connection.execute('SELECT chrom, pos, ref, alt, strand FROM spliceai2.indels ORDER BY pos').fetchall()
+        whole_row = connection.execute("SELECT * FROM spliceai2.snvs WHERE chrom = 'chr1'").fetchall()
+    assert snvs == [
+        ('chrY', 77, 'G', 'T', '-', None, None, None, None, None, None, 0.09, -12, 0.4, 0.31),
+        ('chr1', 150, 'A', 'C', '+', 0.62, 3, 0.05, 0.67, 0.07, -210, None, None, None, None),
+    ]
+    assert indels == [('chrX', 18, 'TGA', 'T', '-'), ('chr2', 31, 'C', 'CAG', '+')]
+    # Every column of a file, in the file's order, and no other: an effect's delta scores by rank, then its
+    # reference scores, its alternate scores and its distances.
+    assert whole_row == [
+        ('chr1', 150, 'A', 'C', '+', 0.62, 0.07, None, 0.05, 0.3, None, 0.67, 0.37, None, 3, -210, None, *[None] * 36)
+    ]
+
+
+def test_a_substitution_without_a_row_on_a_strand_whose_interval_holds_it_is_below_the_cut_on_that_strand(
+    session: _Session, tmp_path: pathlib.Path
+) -> None:
+    """Position 500 lies in an interval of each strand, and the table holds a row for one substitution on one."""
+    kept = spliceai2_table_files.score(
+        chrom='chr7', pos=500, ref='A', alt='C', strand='+', donor_loss=[(0.31, -2, 0.42, 0.11)]
+    )
+    _put_score_table(session, tmp_path, snvs={'chr7': [kept]})
+    session.serve()
+    with sql.connect() as connection:
+        strands_of = "SELECT strand FROM spliceai2.snvs WHERE chrom = 'chr7' AND pos = 500 AND ref = 'A' AND alt = '{}'"
+        to_c = connection.execute(strands_of.format('C')).fetchall()
+        to_g = connection.execute(strands_of.format('G')).fetchall()
+        intervals = connection.execute(_INTERVALS_AT.format(pos=500)).fetchall()
+    # Both strands were scored at the position. A>C has its row on the plus strand alone, and A>G has none.
+    assert intervals == [('-', 'TSTTWO'), ('+', 'TSTONE')]
+    assert to_c == [('+',)]
+    assert to_g == []
+
+
+def test_a_substitution_without_a_row_outside_every_interval_was_not_scored(
+    session: _Session, tmp_path: pathlib.Path
+) -> None:
+    """Position 5000 lies in no interval, and 1000 in the minus strand's alone: the views show which strand has none."""
+    _put_score_table(session, tmp_path)
+    session.serve()
+    with sql.connect() as connection:
+        rows = connection.execute("SELECT count(*) FROM spliceai2.snvs WHERE chrom = 'chr7' AND pos IN (1000, 5000)")
+        assert rows.fetchall() == [(0,)]
+        outside_every_interval = connection.execute(_INTERVALS_AT.format(pos=5000)).fetchall()
+        inside_the_minus_strands = connection.execute(_INTERVALS_AT.format(pos=1000)).fetchall()
+    assert outside_every_interval == []
+    assert inside_the_minus_strands == [('-', 'TSTTWO')]
+
+
+def test_an_insertion_without_a_row_is_not_in_the_table_where_one_below_the_cut_has_a_row_of_empty_effects(
+    session: _Session, tmp_path: pathlib.Path
+) -> None:
+    below_the_cut = spliceai2_table_files.score(chrom='chr7', pos=500, ref='A', alt='AT', strand='+')
+    _put_score_table(session, tmp_path, indels={'chr7': [below_the_cut]})
+    session.serve()
+    with sql.connect() as connection:
+        effects_of = (
+            'SELECT donor_gain_delta_score_0, donor_loss_delta_score_0, acceptor_gain_delta_score_0, '
+            "acceptor_loss_delta_score_0 FROM spliceai2.indels WHERE chrom = 'chr7' AND pos = 500 AND ref = 'A' "
+            "AND alt = '{}'"
+        )
+        held = connection.execute(effects_of.format('AT')).fetchall()
+        not_held = connection.execute(effects_of.format('ATT')).fetchall()
+    assert held == [(None, None, None, None)]
+    assert not_held == []
+
+
+def test_genes_states_a_gene_that_hgnc_does_not_have_without_a_symbol(
+    session: _Session, tmp_path: pathlib.Path
+) -> None:
+    _put_score_table(
+        session, tmp_path, genes=[_GENE_ON_PLUS, spliceai2_table_files.gene('ENSG90000000003', 'chrX', 50, 60, '-')]
+    )
+    session.serve()
+    with sql.connect() as connection:
+        genes = connection.execute('SELECT * FROM spliceai2.genes ORDER BY gene_id').fetchall()
+    assert genes == [
+        ('ENSG90000000001', 'chr7', 100, 900, '+', 'TSTONE', 'HGNC:9000001'),
+        ('ENSG90000000003', 'chrX', 50, 60, '-', None, None),
+    ]
+
+
+def test_a_query_that_compares_chrom_with_constants_reads_the_files_of_those_chromosomes_alone(
+    session: _Session, tmp_path: pathlib.Path
+) -> None:
+    """A lookup of one position asks the channel for one chromosome's file, and not for the 23 others."""
+    rows = {
+        chromosome: [spliceai2_table_files.score(chrom=chromosome, pos=500, ref='A', alt='C', strand='+')]
+        for chromosome in ('chr7', 'chr9', 'chr12')
+    }
+    _put_score_table(session, tmp_path, snvs=rows, indels=rows)
+    served = session.serve()
+    with sql.connect() as connection:
+        # Making a view reads the footer of the table's first file, for the columns.
+        assert _score_files_asked_for(served, spliceai2_scores.SNVS) == {'chr1'}
+        assert _score_files_asked_for(served, spliceai2_scores.INDELS) == {'chr1'}
+        one = connection.execute("SELECT chrom, pos FROM spliceai2.snvs WHERE chrom = 'chr7' AND pos = 500").fetchall()
+        assert _score_files_asked_for(served, spliceai2_scores.SNVS) == {'chr1', 'chr7'}
+        several = connection.execute(
+            "SELECT chrom FROM spliceai2.snvs WHERE chrom IN ('chr9', 'chr12') ORDER BY chrom"
+        ).fetchall()
+        assert _score_files_asked_for(served, spliceai2_scores.SNVS) == {'chr1', 'chr7', 'chr9', 'chr12'}
+        given = connection.execute('SELECT chrom FROM spliceai2.indels WHERE chrom = ?', ['chr9']).fetchall()
+        assert _score_files_asked_for(served, spliceai2_scores.INDELS) == {'chr1', 'chr9'}
+    assert one == [('chr7', 500)]
+    assert several == [('chr12',), ('chr9',)]
+    assert given == [('chr9',)]
+
+
+def test_a_query_that_states_no_chromosome_reads_every_file_of_the_table(
+    session: _Session, tmp_path: pathlib.Path
+) -> None:
+    row = spliceai2_table_files.score(chrom='chr7', pos=500, ref='A', alt='C', strand='+')
+    _put_score_table(session, tmp_path, snvs={'chr7': [row]})
+    served = session.serve()
+    with sql.connect() as connection:
+        assert connection.execute('SELECT chrom FROM spliceai2.snvs WHERE pos = 500').fetchall() == [('chr7',)]
+    assert _score_files_asked_for(served, spliceai2_scores.SNVS) == set(spliceai2_scores.SNVS.chromosomes)
+    assert _score_files_asked_for(served, spliceai2_scores.INDELS) == {'chr1'}
+
+
+@pytest.mark.parametrize('chrom', ['chrY', 'chrM', '7'], ids=['no file of the table', 'no chromosome', 'no prefix'])
+def test_a_query_for_a_chromosome_that_the_table_has_no_file_for_finds_no_row_and_reads_no_file(
+    session: _Session, tmp_path: pathlib.Path, chrom: str
+) -> None:
+    """The table has no insertions or deletions for chrY, and no file of any kind under another name."""
+    row = spliceai2_table_files.score(chrom='chr7', pos=500, ref='A', alt='AT', strand='+')
+    _put_score_table(session, tmp_path, indels={'chr7': [row]})
+    served = session.serve()
+    with sql.connect() as connection:
+        assert connection.execute('SELECT pos FROM spliceai2.indels WHERE chrom = ?', [chrom]).fetchall() == []
+    # The one file is the table's first, whose footer the making of the view read.
+    assert _score_files_asked_for(served, spliceai2_scores.INDELS) == {'chr1'}
+
+
+def test_a_condition_on_pos_leaves_the_row_groups_of_other_positions_unread_through_a_score_tables_view(
+    session: _Session, tmp_path: pathlib.Path
+) -> None:
+    """A file's rows are in the order of ``pos``, so a row group's statistics say whether it can hold a position."""
+    folder = _put_score_table(session, tmp_path)
+    rows = [
+        spliceai2_table_files.score(chrom='chr7', pos=100 + n, ref='A', alt='C', strand='+')
+        for n in range(5 * _ROW_GROUP_ROWS)
+    ]
+    spliceai2_table_files.write_parquet(
+        folder / spliceai2_scores.SNVS.file_name('chr7'),
+        rows,
+        spliceai2_scores.SCORE_COLUMN_TYPES,
+        row_group_rows=_ROW_GROUP_ROWS,
+    )
+    _take_score_table(session, folder)
+    session.serve()
+    with sql.connect() as connection:
+        scan = _scan(connection, "SELECT alt FROM spliceai2.snvs WHERE chrom = 'chr7' AND pos = 5000")
+    assert (scan['row_groups_scanned'], scan['row_groups']) == (1, 5)
+
+
+def test_the_score_tables_views_stand_beside_the_other_views_and_change_none_of_their_names(
+    session: _Session, tmp_path: pathlib.Path
+) -> None:
+    _put_set(session, 'f-7', '57')
+    _put_snapshot(session, tmp_path)
+    _put_score_table(session, tmp_path)
+    session.serve()
+    with sql.connect() as connection:
+        views = _views(connection)
+        plain = connection.execute('SHOW TABLES').fetchall()
+        assert connection.execute('SELECT count(*) FROM spliceai2.genes').fetchall() == [(2,)]
+        assert _whole(connection, 'variants') == _whole_table_of('f-7', '57', 'variants')
+    assert views >= _SCORE_TABLE_VIEWS | _SNAPSHOT_VIEWS
+    assert sorted(plain) == [('transcripts',), ('variants',)]
+
+
+def test_a_connection_without_names_has_no_view_of_the_score_table_either(
+    session: _Session, tmp_path: pathlib.Path
+) -> None:
+    _put_score_table(session, tmp_path)
+    served = session.serve()
+    with sql.connect(name_tables=False) as connection:
+        assert _views(connection) == set()
+        assert sql.SPLICEAI2_SCHEMA not in _schemas(connection)
+        genes = spliceai2_scores.guest_path(spliceai2_scores.GENES_FILE_NAME)
+        by_address = connection.execute(f"SELECT count(*) FROM read_parquet('{served.base}{genes}')").fetchall()  # noqa: S608 - a test's own address
+    assert by_address == [(2,)]
+
+
+@pytest.mark.parametrize('file_name', ['snv/chr1.parquet', 'indel/chrX.parquet', 'genes.parquet'])
+def test_part_of_a_score_table_among_the_files_fails_the_connect_and_leaves_no_engine(
+    session: _Session, tmp_path: pathlib.Path, file_name: str
+) -> None:
+    """The worker serves a table whole or not at all, so a list that lacks one of its files is not the worker's."""
+    _put_score_table(session, tmp_path)
+    missing = spliceai2_scores.guest_path(file_name)
+    del session.files[missing]
+    session.serve()
+    with pytest.raises(OSError, match=f'47 of the 48 Parquet files of the SpliceAI2 score table and not {missing}'):
+        sql.connect()
+    # A process has one engine, opened with the names or without: the failed attempt left none to refuse this one.
+    with sql.connect(name_tables=False) as connection:
+        assert _views(connection) == set()
+
+
+@pytest.mark.parametrize(
+    ('file_name', 'table'),
+    [('snv/chr1.parquet', 'snvs'), ('indel/chr1.parquet', 'indels'), ('genes.parquet', 'genes')],
+)
+def test_a_score_table_file_that_is_not_parquet_fails_the_connect_with_an_error_that_names_the_table_and_the_way_on(
+    session: _Session, tmp_path: pathlib.Path, file_name: str, table: str
+) -> None:
+    """The failed attempt leaves no database, and the call the error names opens one that reads another file."""
+    _put_score_table(session, tmp_path)
+    file = spliceai2_scores.guest_path(file_name)
+    session.files[file] = b'not a Parquet file, and longer than the footer a reader looks for'
+    served = session.serve()
+    with pytest.raises(sql.SpliceAi2TablesError) as caught:
+        sql.connect()
+    message = str(caught.value)
+    assert repr(table) in message
+    assert file in message
+    assert _WITHOUT_NAMES in message
+    assert f'{served.base} followed by' in message
+    with sql.connect(name_tables=False) as connection:
+        assert _views(connection) == set()
+        other = spliceai2_scores.guest_path('snv/chr7.parquet')
+        assert connection.execute(f"SELECT count(*) FROM read_parquet('{served.base}{other}')").fetchall() == [(0,)]  # noqa: S608 - a test's own address
 
 
 def test_a_launch_whose_channel_does_not_answer_fails_the_connect_at_its_first_read_and_leaves_no_engine(

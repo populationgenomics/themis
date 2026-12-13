@@ -1,7 +1,8 @@
 """Shared fixtures for the sandbox_worker tests.
 
 The bubblewrap platform gates, the gate on the SQL engine's HTTP extension, the gate on the socket type of a port
-forward's control socket, the guest channel's reset, and an Analysis repository served over real hatches — the
+forward's control socket, the guest channel's reset, the pinned build of the SpliceAI2 score table, and an
+Analysis repository served over real hatches — the
 mirror running, as the worker's does, over a `RemoteStore` to the sheaf servicer, here in-process over a local
 backend (the harness `themis/clients/sheaf/tests/conftest.py` holds).
 """
@@ -25,8 +26,10 @@ from themis import sheaf
 from themis.clients.auth.tests import fixture_session
 from themis.clients.sheaf import store as remote_mod
 from themis.clients.sheaf.tests import conftest as remote_conftest
+from themis.reference_data import spliceai2_scores
 from themis.services.sandbox_worker import git_hatches
 from themis.services.sandbox_worker.guest import channel
+from themis.services.sandbox_worker.tests import dataset_fakes
 from themis.sheaf.wire import bare
 
 # Names the unpacked file of the SQL engine's `httpfs` extension for the platform the tests run on.
@@ -46,6 +49,16 @@ def _fresh_hatch_channel() -> Iterator[None]:
     channel.to_hatch.cache_clear()
     yield
     channel.to_hatch.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def _a_pinned_score_table(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pin the build of the SpliceAI2 score table that `dataset_fakes.put_reference` puts, whatever the code pins.
+
+    Every start names the files of the pinned build, so a test of a start needs the pin to name a build its
+    storage holds. A test that is about the pin sets it in its own body.
+    """
+    monkeypatch.setattr(spliceai2_scores, 'PINNED_BUILD_ID', dataset_fakes.SCORE_TABLE_BUILD_ID)
 
 
 @pytest.fixture(scope='session')

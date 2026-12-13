@@ -89,6 +89,7 @@ config:
     classifying-sequence-variants: skill_01MYJGLbkKRETy17gFiZAfPW
     diagnosing-family-cases: skill_01K339Q5hxgmxv4exJF2tXEG
     reading-panelapp-australia: skill_01W5LnrGu44KmSXiRZTgwvSd
+    reading-spliceai2-scores: skill_01JkUWCNjyAu2xP5xaptw5DN
   # Anthropic Managed-Agents WIF (Path B) identifiers — plaintext, not credentials
   # (docs/runbooks/claude-api-wif.md).
   themis:anthropicFederationRuleId: fdrl_019dmRVVbye6txjip13uQTaj

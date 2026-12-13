@@ -168,28 +168,82 @@ def vep_response(transcripts: Sequence[VepTranscript] = VEP_TRANSCRIPTS) -> vep_
     )
 
 
-def splice_deltas_response(
-    *,
-    spliceai: tuple[float, float] | None = (0.02, 0.87),
-    pangolin: tuple[float, float] | None = (0.01, 0.79),
-) -> splice_pb2.PredictDeltasResponse:
-    """A `Splice.PredictDeltas` answer: each predictor's (gain, loss) pair, or None where it scored none.
-
-    The rpc has already reduced each host's per-transcript deltas onto one gain and one loss on a
-    shared orientation, so `pangolin_loss` is the positive magnitude of a `DS_SL` the host signs
-    negative.
-    """
-    response = splice_pb2.PredictDeltasResponse(
-        provenance=[
-            provenance('Broad SpliceAI', 'SpliceAI 1.3.1'),
-            provenance('Broad Pangolin', 'Pangolin 1.0.2'),
-        ]
+def spliceai2_site(delta_score: float, *, gain: bool, distance: int = -2) -> splice_pb2.SpliceAi2Site:
+    """One site at `delta_score`: scored 0 with one allele and `delta_score` with the other."""
+    reference_score, alternate_score = (0.0, delta_score) if gain else (delta_score, 0.0)
+    return splice_pb2.SpliceAi2Site(
+        delta_score=delta_score, distance=distance, reference_score=reference_score, alternate_score=alternate_score
     )
-    if spliceai is not None:
-        response.spliceai_gain, response.spliceai_loss = spliceai
-    if pangolin is not None:
-        response.pangolin_gain, response.pangolin_loss = pangolin
-    return response
+
+
+def _precomputed_sites(delta_score: float | None, *, gain: bool) -> list[splice_pb2.SpliceAi2Site]:
+    return [] if delta_score is None else [spliceai2_site(delta_score, gain=gain)]
+
+
+def _computed_sites(delta_score: float, *, gain: bool) -> list[splice_pb2.SpliceAi2Site]:
+    """An effect's three sites: the strongest at `delta_score`, and two at 0, or at `delta_score` if that is lower."""
+    weaker = min(delta_score, 0.0)
+    return [
+        spliceai2_site(delta_score, gain=gain),
+        spliceai2_site(weaker, gain=gain, distance=0),
+        spliceai2_site(weaker, gain=gain, distance=-1),
+    ]
+
+
+def precomputed_strand(
+    strand: int,
+    *,
+    donor_gain: float | None = None,
+    donor_loss: float | None = None,
+    acceptor_gain: float | None = None,
+    acceptor_loss: float | None = None,
+) -> splice_pb2.PrecomputedStrand:
+    """One strand of a precomputed SpliceAI2 answer: one site for an effect, or none for an effect left None."""
+    return splice_pb2.PrecomputedStrand(
+        strand=strand,
+        genes=[splice_pb2.SpliceAi2Gene(symbol='GENEX', hgnc_id='HGNC:99999', ensembl_gene_id='ENSG00000999999')],
+        donor_gain=_precomputed_sites(donor_gain, gain=True),
+        donor_loss=_precomputed_sites(donor_loss, gain=False),
+        acceptor_gain=_precomputed_sites(acceptor_gain, gain=True),
+        acceptor_loss=_precomputed_sites(acceptor_loss, gain=False),
+    )
+
+
+def spliceai2_precomputed_response(
+    *strands: splice_pb2.PrecomputedStrand, score_cutoff: float = 0.05
+) -> splice_pb2.PredictSpliceAi2Response:
+    """A `Splice.PredictSpliceAi2` answer from Illumina's precomputed scores, one entry per strand."""
+    return splice_pb2.PredictSpliceAi2Response(
+        precomputed=splice_pb2.PrecomputedScores(strands=strands, score_cutoff=score_cutoff),
+        provenance=[provenance('Illumina SpliceAI2 precomputed scores', 'SpliceAI2 2.0')],
+    )
+
+
+def computed_strand(
+    strand: int,
+    *,
+    donor_gain: float = 0.0,
+    donor_loss: float = 0.0,
+    acceptor_gain: float = 0.0,
+    acceptor_loss: float = 0.0,
+) -> splice_pb2.ComputedStrand:
+    """One strand of a computed SpliceAI2 answer: each effect's strongest site at the score given, and two weaker."""
+    return splice_pb2.ComputedStrand(
+        strand=strand,
+        genes=[splice_pb2.SpliceAi2Gene(symbol='GENEX', hgnc_id='HGNC:99999')],
+        donor_gain=_computed_sites(donor_gain, gain=True),
+        donor_loss=_computed_sites(donor_loss, gain=False),
+        acceptor_gain=_computed_sites(acceptor_gain, gain=True),
+        acceptor_loss=_computed_sites(acceptor_loss, gain=False),
+    )
+
+
+def spliceai2_computed_response(*strands: splice_pb2.ComputedStrand) -> splice_pb2.PredictSpliceAi2Response:
+    """A `Splice.PredictSpliceAi2` answer from a run of the model, one entry per strand."""
+    return splice_pb2.PredictSpliceAi2Response(
+        computed=splice_pb2.ComputedScores(strands=strands),
+        provenance=[provenance('Illumina SpliceAI2 model', 'SpliceAI2 2.0')],
+    )
 
 
 def transcript_structure(

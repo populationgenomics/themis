@@ -179,7 +179,7 @@ yourself, per MDE, or say it cannot be decided.
    ClinVar ingest. Read `review_status`, `submissions[]` (`assertion_method`, `comment`, `observations[]`,
    `pubmed_ids[]`) and the pool census. Whether two agreeing labs are independent depends on what each applied and
    observed. Re-issue with a neighbouring variant's own accession to weigh it.
-1. **Position.** `Transcript.GetStructure` at the c. position. `Splice.PredictDeltas` for every variant type, and `Splice.PredictSkipOutcome` for the product where a
+1. **Position.** `Transcript.GetStructure` at the c. position. `Splice.PredictSpliceAi2` for every variant type, and `Splice.PredictSkipOutcome` for the product where a
    splice effect is plausible.
 1. **The rest**, in separate `shell` calls: `Vep.Annotate` (through `annotate_request`), `Gnomad.DescribeVariant`,
    `Transcript.AssessExonRelevance`, `MaveDb.DescribeVariant`, `Cspec.ListSpecifications`, `ClinVar.SearchCodingSpan`

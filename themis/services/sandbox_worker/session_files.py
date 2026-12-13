@@ -45,14 +45,20 @@ from themis.services.sandbox_worker import (
     reference_data,
     reference_genome,
     session_scope,
+    spliceai2_score_table,
     tool_tracing,
 )
 
 # The reference data the worker serves, to every session: a resource joins by being listed here. One genome is
 # served, whatever the Project. A CRAM written against another assembly is served all the same, and fails when it
 # is read, with the reader's own error that a sequence's checksum does not match. Of PanelApp Australia an
-# execution reads one snapshot: the newest that the bucket holds at its start.
-REFERENCE_DATA: Sequence[reference_data.Resource] = (reference_genome.BROAD_HG38, panelapp_australia.SNAPSHOT)
+# execution reads one snapshot: the newest that the bucket holds at its start. Of the SpliceAI2 score table it
+# reads the one build the code pins.
+REFERENCE_DATA: Sequence[reference_data.Resource] = (
+    reference_genome.BROAD_HG38,
+    panelapp_australia.SNAPSHOT,
+    spliceai2_score_table.PINNED,
+)
 
 # How long a call may wait for a service that has scaled to zero: the budget of the startup probe every service is
 # deployed with, past which the platform gives the new instance up (`infra/themis_infra/cloud_run.py`).
@@ -82,8 +88,8 @@ _RUNNING_SERVICE_ANSWER_S = REGISTRY_REQUEST_S + _ANSWER_MARGIN_S
 # account's token and for the first connection.
 STORAGE_TIMEOUT_S = 30.0
 CHECKS_TIMEOUT_S = 60.0
-# The reference data is one listing and a few files, where a session's dataset files may be two thousand. The
-# resources bucket has answered a request by then, so no check waits for a token.
+# The reference data is one listing and some fifty files, where a session's dataset files may be two thousand.
+# The resources bucket has answered a request by then, so no check waits for a token.
 REFERENCE_CHECKS_TIMEOUT_S = 10.0
 # What the start may take as a whole: 300 s, of which a scope that lists no family can use 110 s. A request to
 # storage that is under way at a step's deadline is not interrupted and ends at its own bound, so the caller bounds

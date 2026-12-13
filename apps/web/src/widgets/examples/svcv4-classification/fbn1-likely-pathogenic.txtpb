@@ -222,20 +222,20 @@ codes {
   status: ASSESSMENT_STATUS_SCORED
   points: "0"
   raw_points: "0"
-  basis: "SpliceAI maximum delta 0.02, below 0.1: unlikely"
+  basis: "SpliceAI2 strongest delta score 0.07, between 0.05 and 0.1: uncertain"
   path_family: "SPL"
-  decision: "Splicing unlikely, the blue path: 0"
+  decision: "Splicing uncertain, the blue path: 0"
   evidence {
-    statement: "SpliceAI\'s largest delta for the change is 0.02."
+    statement: "SpliceAI2\'s strongest delta score on FBN1\'s strand is 0.07."
     retrieval {
-      source: "SpliceAI"
-      dataset_versions: "1.3.1"
+      source: "SpliceAI2"
+      dataset_versions: "2.0"
       retrieved_at {
         seconds: 1790219520
       }
     }
   }
-  rationale: "A delta below 0.1 puts the splice path on its blue row at 0."
+  rationale: "A delta score between 0.05 and 0.1 puts the splice path on its blue row at 0."
   confidence: CONFIDENCE_SETTLED
 }
 codes {
@@ -278,8 +278,8 @@ paths {
   total: "0"
   multiplier: "1"
   releases {
-    source: "SpliceAI"
-    dataset_version: "1.3.1"
+    source: "SpliceAI2"
+    dataset_version: "2.0"
   }
 }
 tally {
