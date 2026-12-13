@@ -49,16 +49,16 @@ class VepStub:
     @_typing.overload
     def __new__(cls, channel: _aio.Channel) -> VepAsyncStub: ...
     Annotate: _grpc.UnaryUnaryMultiCallable[_vep_pb2.AnnotateRequest, _vep_pb2.AnnotateResponse]
-    """Ensembl VEP: routing consequence + the policy's predictor score (MIS_PRD) + SpliceAI (SPL_PRD)
-    deltas + a ClinVar/gnomAD snapshot (context only). See AnnotateResponse.
+    """Ensembl VEP: routing consequence + the policy's predictor score (MIS_PRD) + SpliceAI 1.x deltas
+    and a ClinVar/gnomAD snapshot (both context only). See AnnotateResponse.
     """
 
 @_typing.type_check_only
 class VepAsyncStub(VepStub):
     def __init__(self, channel: _aio.Channel) -> None: ...
     Annotate: _aio.UnaryUnaryMultiCallable[_vep_pb2.AnnotateRequest, _vep_pb2.AnnotateResponse]  # type: ignore[assignment]
-    """Ensembl VEP: routing consequence + the policy's predictor score (MIS_PRD) + SpliceAI (SPL_PRD)
-    deltas + a ClinVar/gnomAD snapshot (context only). See AnnotateResponse.
+    """Ensembl VEP: routing consequence + the policy's predictor score (MIS_PRD) + SpliceAI 1.x deltas
+    and a ClinVar/gnomAD snapshot (both context only). See AnnotateResponse.
     """
 
 class VepServicer(metaclass=_abc_1.ABCMeta):
@@ -68,8 +68,8 @@ class VepServicer(metaclass=_abc_1.ABCMeta):
         request: _vep_pb2.AnnotateRequest,
         context: _ServicerContext,
     ) -> _typing.Union[_vep_pb2.AnnotateResponse, _abc.Awaitable[_vep_pb2.AnnotateResponse]]:
-        """Ensembl VEP: routing consequence + the policy's predictor score (MIS_PRD) + SpliceAI (SPL_PRD)
-        deltas + a ClinVar/gnomAD snapshot (context only). See AnnotateResponse.
+        """Ensembl VEP: routing consequence + the policy's predictor score (MIS_PRD) + SpliceAI 1.x deltas
+        and a ClinVar/gnomAD snapshot (both context only). See AnnotateResponse.
         """
 
 def add_VepServicer_to_server(servicer: VepServicer, server: _typing.Union[_grpc.Server, _aio.Server]) -> None: ...

@@ -58,6 +58,10 @@ enum Caller {
   // the callee it is not forwarding. An rpc naming this and not `CALLER_AGENT` is host-only: the worker
   // reaches it and the guest never does.
   CALLER_SANDBOX_WORKER = 4 [(themis.rpc.account_id) = "themis-sandbox-job", (themis.rpc.calling_as) = CALLING_AS_WORKER_SESSION];
+  // The evidence service's runtime account, calling a service it reads from. It calls for the request
+  // it is serving and not for that request's caller: it presents no session, and the callee learns
+  // nothing of who asked the evidence service.
+  CALLER_EVIDENCE = 5 [(themis.rpc.account_id) = "themis-evidence", (themis.rpc.calling_as) = CALLING_AS_SELF];
 }
 
 extend google.protobuf.MethodOptions {

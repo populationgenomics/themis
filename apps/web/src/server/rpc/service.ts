@@ -145,6 +145,13 @@ export const workbenchService: ServiceImpl<typeof Workbench> = {
       ctx.signal,
     );
   },
+
+  // The web tier holds no adapter for the evidence service's Splice interface, so the call fails,
+  // masked like any unhandled failure.
+  async predictSpliceAi2(_request, ctx) {
+    requireUserContext(ctx);
+    throw new Error("PredictSpliceAi2 has no adapter to the evidence service");
+  },
 };
 
 type CreateReply = MessageInitShape<typeof CreateAnalysisResponseSchema>;

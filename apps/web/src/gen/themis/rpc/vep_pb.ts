@@ -49,7 +49,8 @@ export const file_themis_rpc_vep: GenFile = /*@__PURE__*/
  *                            calibrated predictor per gene — do NOT tool-shop here. A second one
  *                            requested rides alongside as what a policy revision would be argued
  *                            from, never a per-variant pick.
- *   SpliceAI deltas       -> SPL_PRD (every variant type checks a splice effect)
+ *   SpliceAI deltas       -> context ONLY: SpliceAI 1.x's scores, which are not on the scale of
+ *                            Splice.PredictSpliceAi2's
  *   colocated ClinVar     -> context ONLY — an Ensembl-release snapshot, not live; use clinvar for
  *                            the informative-variant pool at a stated review-status floor
  *   colocated gnomAD      -> context ONLY — a snapshot; use Gnomad for FAF/homozygotes
@@ -231,8 +232,8 @@ export const AnnotateResponseSchema: GenMessage<AnnotateResponse> = /*@__PURE__*
  */
 export const Vep: GenService<{
   /**
-   * Ensembl VEP: routing consequence + the policy's predictor score (MIS_PRD) + SpliceAI (SPL_PRD)
-   * deltas + a ClinVar/gnomAD snapshot (context only). See AnnotateResponse.
+   * Ensembl VEP: routing consequence + the policy's predictor score (MIS_PRD) + SpliceAI 1.x deltas
+   * and a ClinVar/gnomAD snapshot (both context only). See AnnotateResponse.
    *
    * @generated from rpc themis.rpc.vep.Vep.Annotate
    */

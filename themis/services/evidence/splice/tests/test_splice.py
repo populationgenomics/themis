@@ -28,7 +28,8 @@ def _backend(
 @contextlib.asynccontextmanager
 async def _serving(backend: splice_backend.SpliceBackend) -> AsyncIterator[splice_pb2_grpc.SpliceAsyncStub]:
     def register(server: grpc.aio.Server) -> None:
-        splice_pb2_grpc.add_SpliceServicer_to_server(servicer_mod.Servicer(backend), server)
+        servicer = servicer_mod.Servicer(backend)  # pyright: ignore[reportAbstractUsage]
+        splice_pb2_grpc.add_SpliceServicer_to_server(servicer, server)
 
     async with authz.gated(register) as channel:
         yield splice_pb2_grpc.SpliceStub(channel)

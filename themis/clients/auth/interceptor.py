@@ -179,7 +179,11 @@ def authorizer_from_env(*, fixture_contexts_var: str, fixture_callers_var: str) 
 def authorizer_resolving_through(
     session_resolver: session_mod.SessionResolver, *, fixture_callers_var: str
 ) -> Authorizer:
-    """The ``Authorizer`` of the auth service itself, which resolves sessions in-process, or ``SystemExit``.
+    """The ``Authorizer`` of a service that brings its own session resolver, or ``SystemExit``.
+
+    Two kinds of service bring one. The auth service resolves sessions in-process. A service whose rpcs
+    admit only callers that call as themselves passes a resolver that resolves no token: it holds no
+    address of the auth service, and a call that presents a session token is denied.
 
     Read from the environment as :func:`authorizer_from_env` reads it, less the session resolver's inputs:
     ``THEMIS_AUTHORIZER_BACKEND`` selects how callers are verified, ``THEMIS_ID_TOKEN_AUDIENCE`` is the

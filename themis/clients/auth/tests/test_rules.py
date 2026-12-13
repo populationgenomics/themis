@@ -7,15 +7,17 @@ from google.protobuf import descriptor_pb2, descriptor_pool
 
 from themis.clients.auth import context as auth_context
 from themis.clients.auth import rules
-from themis.rpc import auth_pb2, literature_pb2, sandbox_options_pb2, sheaf_pb2
+from themis.rpc import auth_pb2, literature_pb2, sandbox_options_pb2, sheaf_pb2, spliceai2_model_pb2
 
 _PROJECT = 'x'
 _WEB = rules.account_email('themis-web', _PROJECT)
 _JOB = rules.account_email('themis-sandbox-job', _PROJECT)
 _CLU = rules.account_email('themis-clu', _PROJECT)
+_EVIDENCE = rules.account_email('themis-evidence', _PROJECT)
 _SESSION = auth_pb2.SessionContext(analysis_id='a', project=auth_pb2.ProjectGrant(id='p'))
 _LITERATURE = literature_pb2.DESCRIPTOR.services_by_name['Literature']
 _SHEAF = sheaf_pb2.DESCRIPTOR.services_by_name['Sheaf']
+_SPLICEAI2_MODEL = spliceai2_model_pb2.DESCRIPTOR.services_by_name['SpliceAi2Model']
 
 _SELF = sandbox_options_pb2.CALLING_AS_SELF
 _AGENT_SESSION = sandbox_options_pb2.CALLING_AS_AGENT_SESSION
@@ -69,6 +71,33 @@ def test_the_job_account_never_calling_as_itself_and_is_named() -> None:
     assert not rules.calling_as_self(_JOB, project=_PROJECT)
     assert rules.calling_as_self(_WEB, project=_PROJECT)
     assert not rules.is_named(rules.account_email('themis-nobody', _PROJECT), project=_PROJECT)
+
+
+def test_the_evidence_account_calls_as_itself() -> None:
+    assert rules.is_named(_EVIDENCE, project=_PROJECT)
+    assert rules.calling_as_self(_EVIDENCE, project=_PROJECT)
+
+
+@pytest.mark.parametrize('method', ['Validate', 'DescribePaper'])
+def test_the_evidence_account_is_admitted_to_no_rpc_that_does_not_name_it(method: str) -> None:
+    assert not _rule(_LITERATURE, method).admits(_auth(_EVIDENCE, _SELF, None), project=_PROJECT)
+
+
+def test_an_rpc_naming_the_evidence_service_admits_it_without_a_session() -> None:
+    assert _rule(_SPLICEAI2_MODEL, 'ScoreVariant').admits(_auth(_EVIDENCE, _SELF, None), project=_PROJECT)
+
+
+@pytest.mark.parametrize(
+    'auth',
+    [
+        _auth(_WEB, _SELF, None),
+        _auth(_JOB, _AGENT_SESSION, _SESSION),
+        _auth(_EVIDENCE, _AGENT_SESSION, _SESSION),
+    ],
+    ids=['the-web-tier', 'the-agent', 'the-evidence-account-claiming-an-agent-session'],
+)
+def test_an_rpc_naming_only_the_evidence_service_admits_no_other_principal(auth: auth_context.AuthContext) -> None:
+    assert not _rule(_SPLICEAI2_MODEL, 'ScoreVariant').admits(auth, project=_PROJECT)
 
 
 def test_admitting_the_unspecified_member_is_refused() -> None:

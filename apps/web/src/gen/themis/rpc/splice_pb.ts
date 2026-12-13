@@ -1,7 +1,10 @@
-// splice: whether a splice site is lost (SpliceAI + Pangolin deltas), and what the transcript
-// becomes when one is. Design: docs/design/evidence-interfaces.md.
+// splice: whether a splice site is lost (SpliceAI2's scores; SpliceAI + Pangolin deltas), and what
+// the transcript becomes when one is. Design: docs/design/evidence-interfaces.md.
 //
 // Modelled from:
+//   Illumina SpliceAI2, release 2.0 (the `spliceai2` package and the published file of precomputed
+//     scores): the `PredictSpliceAi2` messages keep its terms, with `ref_score`, `alt_score` and
+//     `dist` spelled out.
 //   Broad SpliceAI + Pangolin lookup service: `PredictDeltasResponse.raw` carries both hosts'
 //     per-position deltas; the four typed scalars are those deltas reduced onto one orientation.
 //   SVCv4 SM8 (NMD, the 50-nt rule) and SM16 (NSD / stop-lost): `SpliceProduct`, and
@@ -33,22 +36,19 @@ import type { JsonObject, Message } from "@bufbuild/protobuf";
  * Describes the file themis/rpc/splice.proto.
  */
 export const file_themis_rpc_splice: GenFile = /*@__PURE__*/
-  fileDesc("Chd0aGVtaXMvcnBjL3NwbGljZS5wcm90bxIRdGhlbWlzLnJwYy5zcGxpY2UiJwoUUHJlZGljdERlbHRhc1JlcXVlc3QSDwoHdmFyaWFudBgBIAEoCSKtAgoVUHJlZGljdERlbHRhc1Jlc3BvbnNlEhoKDXNwbGljZWFpX2dhaW4YASABKAFIAIgBARIaCg1zcGxpY2VhaV9sb3NzGAIgASgBSAGIAQESGgoNcGFuZ29saW5fZ2FpbhgDIAEoAUgCiAEBEhoKDXBhbmdvbGluX2xvc3MYBCABKAFIA4gBARIkCgNyYXcYDyABKAsyFy5nb29nbGUucHJvdG9idWYuU3RydWN0EjYKCnByb3ZlbmFuY2UYECADKAsyIi50aGVtaXMuZXZpZGVuY2UubW9kZWxzLlByb3ZlbmFuY2VCEAoOX3NwbGljZWFpX2dhaW5CEAoOX3NwbGljZWFpX2xvc3NCEAoOX3BhbmdvbGluX2dhaW5CEAoOX3BhbmdvbGluX2xvc3MieQoZUHJlZGljdFNraXBPdXRjb21lUmVxdWVzdBISCgp0cmFuc2NyaXB0GAEgASgJEhQKDGdlbm9tZV9idWlsZBgCIAEoCRIOCgRleG9uGAMgASgFSAASFgoMY2RzX3Bvc2l0aW9uGAQgASgFSABCCgoIYWZmZWN0ZWQixgIKDVByZWRpY3RlZFNraXASFQoNc2tpcHBlZF9leG9ucxgBIAMoBRIZChFjb2RpbmdfbnRfcmVtb3ZlZBgCIAEoBRITCgtmcmFtZV9zaGlmdBgDIAEoBRIxCgdwcm9kdWN0GAQgASgOMiAudGhlbWlzLnJwYy5zcGxpY2UuU3BsaWNlUHJvZHVjdBIdChBwdGNfY2RzX3Bvc2l0aW9uGAUgASgFSACIAQESFgoJcHRjX2NvZG9uGAYgASgFSAGIAQESKQocbnRfdXBzdHJlYW1fb2ZfbGFzdF9qdW5jdGlvbhgHIAEoBUgCiAEBEhUKDW5tZF9wcmVkaWN0ZWQYCCABKAhCEwoRX3B0Y19jZHNfcG9zaXRpb25CDAoKX3B0Y19jb2RvbkIfCh1fbnRfdXBzdHJlYW1fb2ZfbGFzdF9qdW5jdGlvbiL6AQoaUHJlZGljdFNraXBPdXRjb21lUmVzcG9uc2USEgoKdHJhbnNjcmlwdBgBIAEoCRIVCg1hZmZlY3RlZF9leG9uGAIgASgFEgwKBGdlbmUYBCABKAkSFAoMZ2Vub21lX2J1aWxkGAUgASgJEi8KBXNraXBzGAMgAygLMiAudGhlbWlzLnJwYy5zcGxpY2UuUHJlZGljdGVkU2tpcBIkCgNyYXcYDyABKAsyFy5nb29nbGUucHJvdG9idWYuU3RydWN0EjYKCnByb3ZlbmFuY2UYECADKAsyIi50aGVtaXMuZXZpZGVuY2UubW9kZWxzLlByb3ZlbmFuY2Uq4gEKDVNwbGljZVByb2R1Y3QSHgoaU1BMSUNFX1BST0RVQ1RfVU5TUEVDSUZJRUQQABIjCh9TUExJQ0VfUFJPRFVDVF9JTkZSQU1FX0RFTEVUSU9OEAESIQodU1BMSUNFX1BST0RVQ1RfUFJFTUFUVVJFX1NUT1AQAhInCiNTUExJQ0VfUFJPRFVDVF9FWFRFTkRFRF9URVJNSU5BVElPThADEiEKHVNQTElDRV9QUk9EVUNUX05PX1RFUk1JTkFUSU9OEAQSHQoZU1BMSUNFX1BST0RVQ1RfU1RBUlRfTE9TVBAFMu0BCgZTcGxpY2USaQoNUHJlZGljdERlbHRhcxInLnRoZW1pcy5ycGMuc3BsaWNlLlByZWRpY3REZWx0YXNSZXF1ZXN0GigudGhlbWlzLnJwYy5zcGxpY2UuUHJlZGljdERlbHRhc1Jlc3BvbnNlIgWitRgBAxJ4ChJQcmVkaWN0U2tpcE91dGNvbWUSLC50aGVtaXMucnBjLnNwbGljZS5QcmVkaWN0U2tpcE91dGNvbWVSZXF1ZXN0Gi0udGhlbWlzLnJwYy5zcGxpY2UuUHJlZGljdFNraXBPdXRjb21lUmVzcG9uc2UiBaK1GAEDYgZwcm90bzM", [file_google_protobuf_struct, file_themis_evidence_models_evidence, file_themis_rpc_sandbox_options]);
+  fileDesc("Chd0aGVtaXMvcnBjL3NwbGljZS5wcm90bxIRdGhlbWlzLnJwYy5zcGxpY2UiJwoUUHJlZGljdERlbHRhc1JlcXVlc3QSDwoHdmFyaWFudBgBIAEoCSKtAgoVUHJlZGljdERlbHRhc1Jlc3BvbnNlEhoKDXNwbGljZWFpX2dhaW4YASABKAFIAIgBARIaCg1zcGxpY2VhaV9sb3NzGAIgASgBSAGIAQESGgoNcGFuZ29saW5fZ2FpbhgDIAEoAUgCiAEBEhoKDXBhbmdvbGluX2xvc3MYBCABKAFIA4gBARIkCgNyYXcYDyABKAsyFy5nb29nbGUucHJvdG9idWYuU3RydWN0EjYKCnByb3ZlbmFuY2UYECADKAsyIi50aGVtaXMuZXZpZGVuY2UubW9kZWxzLlByb3ZlbmFuY2VCEAoOX3NwbGljZWFpX2dhaW5CEAoOX3NwbGljZWFpX2xvc3NCEAoOX3BhbmdvbGluX2dhaW5CEAoOX3BhbmdvbGluX2xvc3MiKgoXUHJlZGljdFNwbGljZUFpMlJlcXVlc3QSDwoHdmFyaWFudBgBIAEoCSJoCg1TcGxpY2VBaTJTaXRlEhMKC2RlbHRhX3Njb3JlGAEgASgBEhAKCGRpc3RhbmNlGAIgASgFEhcKD3JlZmVyZW5jZV9zY29yZRgDIAEoARIXCg9hbHRlcm5hdGVfc2NvcmUYBCABKAEiSQoNU3BsaWNlQWkyR2VuZRIOCgZzeW1ib2wYASABKAkSDwoHaGduY19pZBgCIAEoCRIXCg9lbnNlbWJsX2dlbmVfaWQYAyABKAkisgIKEVByZWNvbXB1dGVkU3RyYW5kEg4KBnN0cmFuZBgBIAEoBRIvCgVnZW5lcxgCIAMoCzIgLnRoZW1pcy5ycGMuc3BsaWNlLlNwbGljZUFpMkdlbmUSNAoKZG9ub3JfZ2FpbhgDIAMoCzIgLnRoZW1pcy5ycGMuc3BsaWNlLlNwbGljZUFpMlNpdGUSNAoKZG9ub3JfbG9zcxgEIAMoCzIgLnRoZW1pcy5ycGMuc3BsaWNlLlNwbGljZUFpMlNpdGUSNwoNYWNjZXB0b3JfZ2FpbhgFIAMoCzIgLnRoZW1pcy5ycGMuc3BsaWNlLlNwbGljZUFpMlNpdGUSNwoNYWNjZXB0b3JfbG9zcxgGIAMoCzIgLnRoZW1pcy5ycGMuc3BsaWNlLlNwbGljZUFpMlNpdGUiYAoRUHJlY29tcHV0ZWRTY29yZXMSNQoHc3RyYW5kcxgBIAMoCzIkLnRoZW1pcy5ycGMuc3BsaWNlLlByZWNvbXB1dGVkU3RyYW5kEhQKDHNjb3JlX2N1dG9mZhgCIAEoASKvAgoOQ29tcHV0ZWRTdHJhbmQSDgoGc3RyYW5kGAEgASgFEi8KBWdlbmVzGAIgAygLMiAudGhlbWlzLnJwYy5zcGxpY2UuU3BsaWNlQWkyR2VuZRI0Cgpkb25vcl9nYWluGAMgAygLMiAudGhlbWlzLnJwYy5zcGxpY2UuU3BsaWNlQWkyU2l0ZRI0Cgpkb25vcl9sb3NzGAQgAygLMiAudGhlbWlzLnJwYy5zcGxpY2UuU3BsaWNlQWkyU2l0ZRI3Cg1hY2NlcHRvcl9nYWluGAUgAygLMiAudGhlbWlzLnJwYy5zcGxpY2UuU3BsaWNlQWkyU2l0ZRI3Cg1hY2NlcHRvcl9sb3NzGAYgAygLMiAudGhlbWlzLnJwYy5zcGxpY2UuU3BsaWNlQWkyU2l0ZSJECg5Db21wdXRlZFNjb3JlcxIyCgdzdHJhbmRzGAEgAygLMiEudGhlbWlzLnJwYy5zcGxpY2UuQ29tcHV0ZWRTdHJhbmQi6wEKGFByZWRpY3RTcGxpY2VBaTJSZXNwb25zZRI7CgtwcmVjb21wdXRlZBgBIAEoCzIkLnRoZW1pcy5ycGMuc3BsaWNlLlByZWNvbXB1dGVkU2NvcmVzSAASNQoIY29tcHV0ZWQYAiABKAsyIS50aGVtaXMucnBjLnNwbGljZS5Db21wdXRlZFNjb3Jlc0gAEhkKEXNwbGljZWFpMl9yZWxlYXNlGAMgASgJEjYKCnByb3ZlbmFuY2UYECADKAsyIi50aGVtaXMuZXZpZGVuY2UubW9kZWxzLlByb3ZlbmFuY2VCCAoGYW5zd2VyInkKGVByZWRpY3RTa2lwT3V0Y29tZVJlcXVlc3QSEgoKdHJhbnNjcmlwdBgBIAEoCRIUCgxnZW5vbWVfYnVpbGQYAiABKAkSDgoEZXhvbhgDIAEoBUgAEhYKDGNkc19wb3NpdGlvbhgEIAEoBUgAQgoKCGFmZmVjdGVkIsYCCg1QcmVkaWN0ZWRTa2lwEhUKDXNraXBwZWRfZXhvbnMYASADKAUSGQoRY29kaW5nX250X3JlbW92ZWQYAiABKAUSEwoLZnJhbWVfc2hpZnQYAyABKAUSMQoHcHJvZHVjdBgEIAEoDjIgLnRoZW1pcy5ycGMuc3BsaWNlLlNwbGljZVByb2R1Y3QSHQoQcHRjX2Nkc19wb3NpdGlvbhgFIAEoBUgAiAEBEhYKCXB0Y19jb2RvbhgGIAEoBUgBiAEBEikKHG50X3Vwc3RyZWFtX29mX2xhc3RfanVuY3Rpb24YByABKAVIAogBARIVCg1ubWRfcHJlZGljdGVkGAggASgIQhMKEV9wdGNfY2RzX3Bvc2l0aW9uQgwKCl9wdGNfY29kb25CHwodX250X3Vwc3RyZWFtX29mX2xhc3RfanVuY3Rpb24i+gEKGlByZWRpY3RTa2lwT3V0Y29tZVJlc3BvbnNlEhIKCnRyYW5zY3JpcHQYASABKAkSFQoNYWZmZWN0ZWRfZXhvbhgCIAEoBRIMCgRnZW5lGAQgASgJEhQKDGdlbm9tZV9idWlsZBgFIAEoCRIvCgVza2lwcxgDIAMoCzIgLnRoZW1pcy5ycGMuc3BsaWNlLlByZWRpY3RlZFNraXASJAoDcmF3GA8gASgLMhcuZ29vZ2xlLnByb3RvYnVmLlN0cnVjdBI2Cgpwcm92ZW5hbmNlGBAgAygLMiIudGhlbWlzLmV2aWRlbmNlLm1vZGVscy5Qcm92ZW5hbmNlKuIBCg1TcGxpY2VQcm9kdWN0Eh4KGlNQTElDRV9QUk9EVUNUX1VOU1BFQ0lGSUVEEAASIwofU1BMSUNFX1BST0RVQ1RfSU5GUkFNRV9ERUxFVElPThABEiEKHVNQTElDRV9QUk9EVUNUX1BSRU1BVFVSRV9TVE9QEAISJwojU1BMSUNFX1BST0RVQ1RfRVhURU5ERURfVEVSTUlOQVRJT04QAxIhCh1TUExJQ0VfUFJPRFVDVF9OT19URVJNSU5BVElPThAEEh0KGVNQTElDRV9QUk9EVUNUX1NUQVJUX0xPU1QQBTLiAgoGU3BsaWNlEmkKDVByZWRpY3REZWx0YXMSJy50aGVtaXMucnBjLnNwbGljZS5QcmVkaWN0RGVsdGFzUmVxdWVzdBooLnRoZW1pcy5ycGMuc3BsaWNlLlByZWRpY3REZWx0YXNSZXNwb25zZSIForUYAQMScwoQUHJlZGljdFNwbGljZUFpMhIqLnRoZW1pcy5ycGMuc3BsaWNlLlByZWRpY3RTcGxpY2VBaTJSZXF1ZXN0GisudGhlbWlzLnJwYy5zcGxpY2UuUHJlZGljdFNwbGljZUFpMlJlc3BvbnNlIgaitRgCAwESeAoSUHJlZGljdFNraXBPdXRjb21lEiwudGhlbWlzLnJwYy5zcGxpY2UuUHJlZGljdFNraXBPdXRjb21lUmVxdWVzdBotLnRoZW1pcy5ycGMuc3BsaWNlLlByZWRpY3RTa2lwT3V0Y29tZVJlc3BvbnNlIgWitRgBA2IGcHJvdG8z", [file_google_protobuf_struct, file_themis_evidence_models_evidence, file_themis_rpc_sandbox_options]);
 
 /**
- * ---- PredictDeltas: SpliceAI + Pangolin deltas for SPL_PRD -------------------------------------
- * Every variant type checks a splice effect. Each predictor reports gain apart from loss, because
- * the two do NOT share a sign convention in `raw`: SpliceAI's four deltas are magnitudes (all >= 0),
- * Pangolin signs a loss negative (DS_SL <= 0) — so one predictor's max over its own deltas is not
- * comparable with the other's, and a loss is invisible next to a co-reported gain. Doc maps fields
- * to codes:
+ * ---- PredictDeltas: SpliceAI 1.x + Pangolin deltas from the Broad Institute's services ---------
+ * Deprecated, and context ONLY: SPL_PRD reads SpliceAI2's scores from PredictSpliceAi2, and neither
+ * predictor here is on SpliceAI2's scale.
+ *
+ * Each predictor reports gain apart from loss, because the two do NOT share a sign convention in
+ * `raw`: SpliceAI's four deltas are magnitudes (all >= 0), Pangolin signs a loss negative
+ * (DS_SL <= 0) — so one predictor's max over its own deltas is not comparable with the other's, and
+ * a loss is invisible next to a co-reported gain.
  * Each typed delta is a max over the SCORED TRANSCRIPTS as well as over its own delta pair, so it is
  * the predictor's strongest effect of that kind anywhere on the variant, not one transcript's.
- *   spliceai_gain / spliceai_loss -> the SPL_PRD input: max(DS_AG, DS_DG) and max(DS_AL, DS_DL);
- *                       SPL_PRD reads the stronger of the two. The library bins the trichotomy,
- *                       this rpc does not.
- *   pangolin_gain / pangolin_loss -> the second predictor's pair, the SPL_PRD concordance
- *                       cross-check: compare gain against gain and loss against loss.
  * All four are oriented the same way — a larger number is a stronger predicted effect of that kind
  * — so pangolin_loss is -DS_SL (0.71 where `raw` carries -0.71).
  * The predicted splice PRODUCT's consequence (exon skip vs intron retention -> in-frame vs NMD) and
@@ -61,8 +61,8 @@ export type PredictDeltasRequest = Message<"themis.rpc.splice.PredictDeltasReque
   /**
    * A GRCh38 genomic locus (chr-pos-ref-alt) / gnomAD id; the Broad service rejects HGVS. Held to
    * that shape here because the service reports an id it cannot parse INSIDE a 200 ("unable to
-   * parse variant"), which reads back as "the position is unscorable" — the SPL_PRD finding — so an
-   * unchecked field would turn a typo into evidence.
+   * parse variant"), which reads back as "the position is unscorable", so an unchecked field would
+   * turn a typo into evidence.
    *
    * A large indel spells a long id, and length is refused SEPARATELY from shape, with a message that
    * says which: the Broad services carry the id in a GET request line and their hosts answer a
@@ -139,6 +139,313 @@ export const PredictDeltasResponseSchema: GenMessage<PredictDeltasResponse> = /*
   messageDesc(file_themis_rpc_splice, 1);
 
 /**
+ * ---- PredictSpliceAi2: SpliceAI2's scores for one variant --------------------------------------
+ * For each strand and each of the four effects, the answer lists the positions whose score the
+ * variant changes most: at most three, strongest first. An effect with three may have further
+ * positions, none stronger than the third.
+ *
+ * Scores belong to a strand, not to a transcript or a gene: every gene on a strand has that
+ * strand's scores, and a position with genes on both strands has two sets.
+ *
+ * The scale is not SpliceAI 1.x's. Illumina's equivalences for a variant's strongest delta score:
+ * SpliceAI 0.2, 0.5 and 0.8 are SpliceAI2 0.1, 0.25 and 0.5.
+ *
+ * Illumina's file of precomputed scores covers the protein-coding genes of GENCODE v48, each on
+ * its own strand: every single-nucleotide variant, and the insertions and deletions observed in
+ * human populations, left-aligned. A variant is looked up as the request writes it. Any other
+ * variant is computed by a run of the model: one outside those genes, a substitution of several
+ * bases, or an insertion or deletion that the file lacks or writes another way.
+ *
+ * Scores are rounded to two decimals.
+ *
+ * @generated from message themis.rpc.splice.PredictSpliceAi2Request
+ */
+export type PredictSpliceAi2Request = Message<"themis.rpc.splice.PredictSpliceAi2Request"> & {
+  /**
+   * GRCh38 `chrom-pos-ref-alt` as in a gnomAD id, e.g. 17-43093464-A-G; an insertion or deletion
+   * includes its anchor base. INVALID_ARGUMENT also for an allele with a letter other than A, C, G
+   * and T or with more than 10,000 bases, and for a `ref` that differs from the reference genome
+   * at `pos`.
+   *
+   * @generated from field: string variant = 1;
+   */
+  variant: string;
+};
+
+/**
+ * Describes the message themis.rpc.splice.PredictSpliceAi2Request.
+ * Use `create(PredictSpliceAi2RequestSchema)` to create a new message.
+ */
+export const PredictSpliceAi2RequestSchema: GenMessage<PredictSpliceAi2Request> = /*@__PURE__*/
+  messageDesc(file_themis_rpc_splice, 2);
+
+/**
+ * @generated from message themis.rpc.splice.SpliceAi2Site
+ */
+export type SpliceAi2Site = Message<"themis.rpc.splice.SpliceAi2Site"> & {
+  /**
+   * Rounded on its own, so it can differ by 0.01 from the difference of the two scores.
+   *
+   * @generated from field: double delta_score = 1;
+   */
+  deltaScore: number;
+
+  /**
+   * The position's coordinate minus `pos`, on the forward strand for either strand: a negative
+   * distance is upstream in a plus-strand gene and downstream in a minus-strand gene. From -32,768
+   * to 32,767; no caller sets a window. A position inside an insertion counts as the last base of
+   * `ref`.
+   *
+   * @generated from field: int32 distance = 2;
+   */
+  distance: number;
+
+  /**
+   * 0 for a position inside an insertion
+   *
+   * @generated from field: double reference_score = 3;
+   */
+  referenceScore: number;
+
+  /**
+   * 0 for a deleted position
+   *
+   * @generated from field: double alternate_score = 4;
+   */
+  alternateScore: number;
+};
+
+/**
+ * Describes the message themis.rpc.splice.SpliceAi2Site.
+ * Use `create(SpliceAi2SiteSchema)` to create a new message.
+ */
+export const SpliceAi2SiteSchema: GenMessage<SpliceAi2Site> = /*@__PURE__*/
+  messageDesc(file_themis_rpc_splice, 3);
+
+/**
+ * A field is empty where the gene's source has no such name for it.
+ *
+ * @generated from message themis.rpc.splice.SpliceAi2Gene
+ */
+export type SpliceAi2Gene = Message<"themis.rpc.splice.SpliceAi2Gene"> & {
+  /**
+   * @generated from field: string symbol = 1;
+   */
+  symbol: string;
+
+  /**
+   * "HGNC:1100"
+   *
+   * @generated from field: string hgnc_id = 2;
+   */
+  hgncId: string;
+
+  /**
+   * "ENSG00000012048", without a version
+   *
+   * @generated from field: string ensembl_gene_id = 3;
+   */
+  ensemblGeneId: string;
+};
+
+/**
+ * Describes the message themis.rpc.splice.SpliceAi2Gene.
+ * Use `create(SpliceAi2GeneSchema)` to create a new message.
+ */
+export const SpliceAi2GeneSchema: GenMessage<SpliceAi2Gene> = /*@__PURE__*/
+  messageDesc(file_themis_rpc_splice, 4);
+
+/**
+ * @generated from message themis.rpc.splice.PrecomputedStrand
+ */
+export type PrecomputedStrand = Message<"themis.rpc.splice.PrecomputedStrand"> & {
+  /**
+   * +1 | -1
+   *
+   * @generated from field: int32 strand = 1;
+   */
+  strand: number;
+
+  /**
+   * The genes of Illumina's set on this strand whose span holds `pos`.
+   *
+   * @generated from field: repeated themis.rpc.splice.SpliceAi2Gene genes = 2;
+   */
+  genes: SpliceAi2Gene[];
+
+  /**
+   * Each effect lists its positions at or above `score_cutoff`. Where a list is empty, Illumina
+   * scored every position of the effect below the cutoff. Themis's copy of the file keeps neither
+   * the numbers below it nor their positions.
+   *
+   * @generated from field: repeated themis.rpc.splice.SpliceAi2Site donor_gain = 3;
+   */
+  donorGain: SpliceAi2Site[];
+
+  /**
+   * @generated from field: repeated themis.rpc.splice.SpliceAi2Site donor_loss = 4;
+   */
+  donorLoss: SpliceAi2Site[];
+
+  /**
+   * @generated from field: repeated themis.rpc.splice.SpliceAi2Site acceptor_gain = 5;
+   */
+  acceptorGain: SpliceAi2Site[];
+
+  /**
+   * @generated from field: repeated themis.rpc.splice.SpliceAi2Site acceptor_loss = 6;
+   */
+  acceptorLoss: SpliceAi2Site[];
+};
+
+/**
+ * Describes the message themis.rpc.splice.PrecomputedStrand.
+ * Use `create(PrecomputedStrandSchema)` to create a new message.
+ */
+export const PrecomputedStrandSchema: GenMessage<PrecomputedStrand> = /*@__PURE__*/
+  messageDesc(file_themis_rpc_splice, 5);
+
+/**
+ * @generated from message themis.rpc.splice.PrecomputedScores
+ */
+export type PrecomputedScores = Message<"themis.rpc.splice.PrecomputedScores"> & {
+  /**
+   * One entry for each strand Illumina scored the variant on. A gene outside Illumina's set on
+   * the opposite strand adds no entry.
+   *
+   * @generated from field: repeated themis.rpc.splice.PrecomputedStrand strands = 1;
+   */
+  strands: PrecomputedStrand[];
+
+  /**
+   * @generated from field: double score_cutoff = 2;
+   */
+  scoreCutoff: number;
+};
+
+/**
+ * Describes the message themis.rpc.splice.PrecomputedScores.
+ * Use `create(PrecomputedScoresSchema)` to create a new message.
+ */
+export const PrecomputedScoresSchema: GenMessage<PrecomputedScores> = /*@__PURE__*/
+  messageDesc(file_themis_rpc_splice, 6);
+
+/**
+ * @generated from message themis.rpc.splice.ComputedStrand
+ */
+export type ComputedStrand = Message<"themis.rpc.splice.ComputedStrand"> & {
+  /**
+   * +1 | -1
+   *
+   * @generated from field: int32 strand = 1;
+   */
+  strand: number;
+
+  /**
+   * The RefSeq genes of any kind on this strand whose span holds `pos`.
+   *
+   * @generated from field: repeated themis.rpc.splice.SpliceAi2Gene genes = 2;
+   */
+  genes: SpliceAi2Gene[];
+
+  /**
+   * Each effect lists three positions, whatever their scores.
+   *
+   * @generated from field: repeated themis.rpc.splice.SpliceAi2Site donor_gain = 3;
+   */
+  donorGain: SpliceAi2Site[];
+
+  /**
+   * @generated from field: repeated themis.rpc.splice.SpliceAi2Site donor_loss = 4;
+   */
+  donorLoss: SpliceAi2Site[];
+
+  /**
+   * @generated from field: repeated themis.rpc.splice.SpliceAi2Site acceptor_gain = 5;
+   */
+  acceptorGain: SpliceAi2Site[];
+
+  /**
+   * @generated from field: repeated themis.rpc.splice.SpliceAi2Site acceptor_loss = 6;
+   */
+  acceptorLoss: SpliceAi2Site[];
+};
+
+/**
+ * Describes the message themis.rpc.splice.ComputedStrand.
+ * Use `create(ComputedStrandSchema)` to create a new message.
+ */
+export const ComputedStrandSchema: GenMessage<ComputedStrand> = /*@__PURE__*/
+  messageDesc(file_themis_rpc_splice, 7);
+
+/**
+ * No cutoff applies: a computed score can be as low as 0.
+ *
+ * @generated from message themis.rpc.splice.ComputedScores
+ */
+export type ComputedScores = Message<"themis.rpc.splice.ComputedScores"> & {
+  /**
+   * One entry for each strand with a gene at the position, or both strands where neither has one.
+   *
+   * @generated from field: repeated themis.rpc.splice.ComputedStrand strands = 1;
+   */
+  strands: ComputedStrand[];
+};
+
+/**
+ * Describes the message themis.rpc.splice.ComputedScores.
+ * Use `create(ComputedScoresSchema)` to create a new message.
+ */
+export const ComputedScoresSchema: GenMessage<ComputedScores> = /*@__PURE__*/
+  messageDesc(file_themis_rpc_splice, 8);
+
+/**
+ * @generated from message themis.rpc.splice.PredictSpliceAi2Response
+ */
+export type PredictSpliceAi2Response = Message<"themis.rpc.splice.PredictSpliceAi2Response"> & {
+  /**
+   * @generated from oneof themis.rpc.splice.PredictSpliceAi2Response.answer
+   */
+  answer: {
+    /**
+     * @generated from field: themis.rpc.splice.PrecomputedScores precomputed = 1;
+     */
+    value: PrecomputedScores;
+    case: "precomputed";
+  } | {
+    /**
+     * @generated from field: themis.rpc.splice.ComputedScores computed = 2;
+     */
+    value: ComputedScores;
+    case: "computed";
+  } | { case: undefined; value?: undefined };
+
+  /**
+   * Illumina's release of the precomputed scores, or of the model that ran, such as "2.0".
+   *
+   * @generated from field: string spliceai2_release = 3;
+   */
+  spliceai2Release: string;
+
+  /**
+   * Precomputed: Themis's pinned copy of Illumina's release. Computed: the model's run (its
+   * release, each checkpoint file's SHA-256, the reference file it read), then the RefSeq release
+   * that the strands' genes come from. Every entry has a `retrieved_at`, the time of the read or
+   * of the run.
+   *
+   * @generated from field: repeated themis.evidence.models.Provenance provenance = 16;
+   */
+  provenance: Provenance[];
+};
+
+/**
+ * Describes the message themis.rpc.splice.PredictSpliceAi2Response.
+ * Use `create(PredictSpliceAi2ResponseSchema)` to create a new message.
+ */
+export const PredictSpliceAi2ResponseSchema: GenMessage<PredictSpliceAi2Response> = /*@__PURE__*/
+  messageDesc(file_themis_rpc_splice, 9);
+
+/**
  * The transcript and the exon whose splice site is lost — the defect is given, not predicted here.
  *
  * @generated from message themis.rpc.splice.PredictSkipOutcomeRequest
@@ -187,7 +494,7 @@ export type PredictSkipOutcomeRequest = Message<"themis.rpc.splice.PredictSkipOu
  * Use `create(PredictSkipOutcomeRequestSchema)` to create a new message.
  */
 export const PredictSkipOutcomeRequestSchema: GenMessage<PredictSkipOutcomeRequest> = /*@__PURE__*/
-  messageDesc(file_themis_rpc_splice, 2);
+  messageDesc(file_themis_rpc_splice, 10);
 
 /**
  * One skip the lost site could produce, and what the mature transcript becomes under it.
@@ -257,7 +564,7 @@ export type PredictedSkip = Message<"themis.rpc.splice.PredictedSkip"> & {
  * Use `create(PredictedSkipSchema)` to create a new message.
  */
 export const PredictedSkipSchema: GenMessage<PredictedSkip> = /*@__PURE__*/
-  messageDesc(file_themis_rpc_splice, 3);
+  messageDesc(file_themis_rpc_splice, 11);
 
 /**
  * The skips a lost site at the affected exon produces, over the transcript's own exon table.
@@ -318,15 +625,15 @@ export type PredictSkipOutcomeResponse = Message<"themis.rpc.splice.PredictSkipO
  * Use `create(PredictSkipOutcomeResponseSchema)` to create a new message.
  */
 export const PredictSkipOutcomeResponseSchema: GenMessage<PredictSkipOutcomeResponse> = /*@__PURE__*/
-  messageDesc(file_themis_rpc_splice, 4);
+  messageDesc(file_themis_rpc_splice, 12);
 
 /**
  * ---- PredictSkipOutcome: the structural consequence of a GIVEN splice defect -------------------
  * What the transcript becomes IF the named exon's donor or acceptor is lost. Scope, stated so it is
- * not over-read: this rpc does NOT predict whether the defect occurs — that is PredictDeltas (the
- * SpliceAI/Pangolin deltas feeding SPL_PRD) — and does not decide whether the aberrant product is
- * clinically relevant (SM11/SM18, the model's call). Intron retention is out of scope: the retained
- * intron is not part of the transcript this rpc splices. Doc maps fields to codes:
+ * not over-read: this rpc does NOT predict whether the defect occurs — PredictSpliceAi2 gives
+ * SpliceAI2's scores for that — and does not decide whether the aberrant product is clinically
+ * relevant (SM11/SM18, the model's call). Intron retention is out of scope: the retained intron is
+ * not part of the transcript this rpc splices. Doc maps fields to codes:
  *   frame_shift    -> in-frame vs out-of-frame skipping: the NUL_ (null) vs CDS_ (coding) path fork
  *   product        -> which decision tree the aberrant transcript routes to
  *   ptc_cds_position / ptc_codon -> where the premature termination codon lands in the aberrant
@@ -394,9 +701,9 @@ export const SpliceProductSchema: GenEnum<SpliceProduct> = /*@__PURE__*/
  */
 export const Splice: GenService<{
   /**
-   * Broad SpliceAI + Pangolin: each predictor's per-transcript deltas reduced to one gain and
-   * one loss on a shared orientation -> SPL_PRD input; the product-consequence call is the model's
-   * (SM11/SM18). See PredictDeltasResponse.
+   * Deprecated. Broad SpliceAI 1.x + Pangolin: each predictor's per-transcript deltas reduced to
+   * one gain and one loss on a shared orientation. Context ONLY, on another scale than
+   * PredictSpliceAi2's scores, which SPL_PRD reads. See PredictDeltasResponse.
    *
    * @generated from rpc themis.rpc.splice.Splice.PredictDeltas
    */
@@ -406,9 +713,26 @@ export const Splice: GenService<{
     output: typeof PredictDeltasResponseSchema;
   },
   /**
+   * SpliceAI2's scores for one GRCh38 variant: Illumina's precomputed scores where they hold the
+   * variant, else a run of the model. A computed answer takes seconds, and longer after a time
+   * without calls, when the model's service starts first. The model computes one answer at a time.
+   *   UNAVAILABLE: the call's turn at the model did not come in time, and nothing was computed.
+   *   FAILED_PRECONDITION: a chrY position inside a pseudoautosomal region, whose sequence is
+   *     chrX's. The message states the chrX position of the same base.
+   *   NOT_FOUND: a variant the file does not hold, within about 98,304 bases of an end of its
+   *     chromosome: the model reads that many bases on each side.
+   *
+   * @generated from rpc themis.rpc.splice.Splice.PredictSpliceAi2
+   */
+  predictSpliceAi2: {
+    methodKind: "unary";
+    input: typeof PredictSpliceAi2RequestSchema;
+    output: typeof PredictSpliceAi2ResponseSchema;
+  },
+  /**
    * The exon table (VariantValidator) + the RefSeq transcript sequence (NCBI Nucleotide): given a
    * lost splice site, the skipped transcript's frame, PTC and NMD prediction — NOT whether the site
-   * is lost (that is PredictDeltas). See PredictSkipOutcomeResponse.
+   * is lost (PredictSpliceAi2 gives SpliceAI2's scores for that). See PredictSkipOutcomeResponse.
    *
    * @generated from rpc themis.rpc.splice.Splice.PredictSkipOutcome
    */

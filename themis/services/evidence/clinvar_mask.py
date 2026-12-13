@@ -49,6 +49,7 @@ NOT_COVERED: Mapping[str, str] = {
     'themis.rpc.mavedb.MaveDb.DescribeVariant': "its adapter leaves ClinVar's data out of every answer",
     'themis.rpc.splice.Splice.PredictDeltas': 'a splice prediction holds nothing of ClinVar',
     'themis.rpc.splice.Splice.PredictSkipOutcome': 'a splice prediction holds nothing of ClinVar',
+    'themis.rpc.splice.Splice.PredictSpliceAi2': 'a splice prediction holds nothing of ClinVar',
     'themis.rpc.transcript.Transcript.AssessExonRelevance': (
         'its ClinVar content is a gene-wide count of pathogenic records, which one position moves by a few at most'
     ),

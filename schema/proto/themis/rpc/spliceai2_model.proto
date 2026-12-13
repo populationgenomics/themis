@@ -1,0 +1,164 @@
+// The `spliceai2_model` service: Illumina's SpliceAI2 model, run for one variant at a time.
+//
+// A request states a variant and the strands to score. The service reads the reference sequence
+// around the variant itself, from the GRCh38 FASTA file it is configured with, and builds the
+// model's input from it. It holds no gene annotation, so its caller chooses the strands. The
+// evidence service is that caller, for the variants `Splice.PredictSpliceAi2`
+// (themis/rpc/splice.proto) does not answer from Illumina's precomputed scores.
+//
+// What the numbers are is fixed by Illumina's `spliceai2` package, release 2.0. Its
+// `VariantDataset` builds the model's input from the reference, and its `VariantAnnotator` reads
+// the scores off the model's output:
+//   - The model reads 196,608 bases around the variant and scores the middle 65,536 of them: every
+//     position from 32,768 bases below the variant's position to 32,767 above it.
+//   - It reads one strand at a time. For the minus strand it reads the reverse complement of the
+//     same bases, and positions are still counted along the forward strand.
+//   - Each scored position gets two numbers between 0 and 1 with each allele, its use as a splice
+//     donor and its use as a splice acceptor (Illumina's "splicing probability"). Each is the mean
+//     over the checkpoints, held in 32 bits.
+//   - An N of the reference is read as an A.
+//
+// Broad's hg38 file, which Themis mirrors, writes N for the pseudoautosomal regions of chrY, so no
+// variant there has a reference allele that matches it.
+syntax = "proto3";
+
+package themis.rpc.spliceai2_model;
+
+import "buf/validate/validate.proto";
+import "themis/rpc/sandbox_options.proto";
+
+// One variant on GRCh38, as a VCF file writes it, and the strands to score it on.
+message ScoreVariantRequest {
+  // `chr1` to `chr22`, `chrX`, `chrY` or `chrM`.
+  string chromosome = 1 [(buf.validate.field).string.pattern = "^chr([1-9]|1[0-9]|2[0-2]|X|Y|M)$"];
+  // The position of the first base of `reference_allele`, counted from 1.
+  int64 position = 2 [(buf.validate.field).int64.gte = 1];
+  // The reference allele, anchor base included, at most 10,000 bases.
+  string reference_allele = 3 [(buf.validate.field).string = {
+    pattern: "^[ACGT]+$"
+    max_len: 10000
+  }];
+  // The alternate allele, anchor base included, at most 10,000 bases.
+  string alternate_allele = 4 [(buf.validate.field).string = {
+    pattern: "^[ACGT]+$"
+    max_len: 10000
+  }];
+  // The strands to score, +1 or -1, each at most once. A strand costs one pass of the model with
+  // each allele.
+  repeated int32 strands = 5 [(buf.validate.field).repeated = {
+    min_items: 1
+    max_items: 2
+    unique: true
+    items: {
+      int32: {
+        in: [
+          1,
+          -1
+        ]
+      }
+    }
+  }];
+}
+
+// One site of one effect on one strand: a scored position, and how far the variant moves its score
+// in the effect's direction.
+message Site {
+  // How far the score moves: `alternate_score - reference_score` for a gain, and
+  // `reference_score - alternate_score` for a loss. Not rounded, and the two scores are not either,
+  // so the equation holds to the precision of 32 bits. A listed site has a negative one only where
+  // fewer than three scored positions have one of 0 or more.
+  float delta_score = 1 [(buf.validate.field).float = {
+    gte: -1
+    lte: 1
+  }];
+  // The scored position, as its coordinate on the forward strand of the reference minus the
+  // request's `position`. It is counted the same way on both strands, so a negative distance is
+  // upstream in a plus-strand gene and downstream in a minus-strand gene. A position after a
+  // deletion or an insertion is counted on the reference, and an inserted base counts as the last
+  // base of `reference_allele`.
+  int32 distance = 2 [(buf.validate.field).int32 = {
+    gte: -32768
+    lte: 32767
+  }];
+  // The position's score with the reference allele. 0 for an inserted base, which the reference
+  // does not have.
+  float reference_score = 3 [(buf.validate.field).float = {
+    gte: 0
+    lte: 1
+  }];
+  // The position's score with the alternate allele. 0 for a deleted base.
+  float alternate_score = 4 [(buf.validate.field).float = {
+    gte: 0
+    lte: 1
+  }];
+}
+
+// One strand's three strongest sites of each of the four effects, strongest first. A gain is a site
+// whose score the variant raises, a loss one whose score it lowers. The three are picked as
+// Illumina's `VariantAnnotator` picks its first three: the positions with the largest
+// `delta_score`, each inserted base counted as a position of its own, so two sites of an effect can
+// share a `distance`. Of positions with equal `delta_score`, the one nearer the variant comes
+// first.
+message StrandScores {
+  // +1 or -1, as the request named it.
+  int32 strand = 1 [(buf.validate.field).int32 = {
+    in: [
+      1,
+      -1
+    ]
+  }];
+  repeated Site donor_gain = 2 [(buf.validate.field).repeated = {
+    min_items: 3
+    max_items: 3
+  }];
+  repeated Site donor_loss = 3 [(buf.validate.field).repeated = {
+    min_items: 3
+    max_items: 3
+  }];
+  repeated Site acceptor_gain = 4 [(buf.validate.field).repeated = {
+    min_items: 3
+    max_items: 3
+  }];
+  repeated Site acceptor_loss = 5 [(buf.validate.field).repeated = {
+    min_items: 3
+    max_items: 3
+  }];
+}
+
+// The scores of ScoreVariant, and what produced them. The service answers with no message that
+// breaks a rule stated here or in the messages below it.
+message ScoreVariantResponse {
+  // One entry for each strand of the request, in the request's order.
+  repeated StrandScores strands = 1 [(buf.validate.field).repeated = {
+    min_items: 1
+    max_items: 2
+  }];
+  // Illumina's release of the model whose checkpoints the service holds, such as "2.0".
+  string model_version = 2 [(buf.validate.field).string.min_len = 1];
+  // The SHA-256 of each checkpoint file the scores are the mean over, in lower-case hexadecimal.
+  repeated string checkpoint_sha256 = 3 [(buf.validate.field).repeated = {
+    min_items: 1
+    items: {
+      string: {pattern: "^[0-9a-f]{64}$"}
+    }
+  }];
+  // The address of the FASTA file the reference sequence was read from, such as a `gs://` URI.
+  string reference_fasta_uri = 4 [(buf.validate.field).string.min_len = 1];
+}
+
+service SpliceAi2Model {
+  // Score one variant on the named strands. The numbers are the model's own and nothing is
+  // filtered or rounded. The service runs one request at a time.
+  //
+  // In place of an answer the call fails with one of three codes, each marked as the service's own
+  // (themis/common/authored_status.py). The same code without the mark comes from what lies
+  // between the caller and the service, and says nothing about the variant.
+  //   INVALID_ARGUMENT: the request breaks a rule ScoreVariantRequest states.
+  //   FAILED_PRECONDITION: `reference_allele` is not what the reference sequence holds at
+  //     `position`.
+  //   NOT_FOUND: the model has no score for the variant, because the bases it reads around
+  //     `position` reach past an end of the chromosome.
+  rpc ScoreVariant(ScoreVariantRequest) returns (ScoreVariantResponse) {
+    option (themis.rpc.admits_caller) = CALLER_EVIDENCE;
+  }
+}

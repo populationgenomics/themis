@@ -22,7 +22,7 @@ import { file_google_protobuf_descriptor } from "@bufbuild/protobuf/wkt";
  * Describes the file themis/rpc/sandbox_options.proto.
  */
 export const file_themis_rpc_sandbox_options: GenFile = /*@__PURE__*/
-  fileDesc("CiB0aGVtaXMvcnBjL3NhbmRib3hfb3B0aW9ucy5wcm90bxIKdGhlbWlzLnJwYyp5CglDYWxsaW5nQXMSGgoWQ0FMTElOR19BU19VTlNQRUNJRklFRBAAEhMKD0NBTExJTkdfQVNfU0VMRhABEhwKGENBTExJTkdfQVNfQUdFTlRfU0VTU0lPThACEh0KGUNBTExJTkdfQVNfV09SS0VSX1NFU1NJT04QAyrNAQoGQ2FsbGVyEhYKEkNBTExFUl9VTlNQRUNJRklFRBAAEiIKCkNBTExFUl9XRUIQARoS0rUYCnRoZW1pcy13ZWLYtRgBEiIKCkNBTExFUl9DTFUQAhoS0rUYCnRoZW1pcy1jbHXYtRgBEiwKDENBTExFUl9BR0VOVBADGhrStRgSdGhlbWlzLXNhbmRib3gtam9i2LUYAhI1ChVDQUxMRVJfU0FOREJPWF9XT1JLRVIQBBoa0rUYEnRoZW1pcy1zYW5kYm94LWpvYti1GAM6QgoKYWNjb3VudF9pZBIhLmdvb2dsZS5wcm90b2J1Zi5FbnVtVmFsdWVPcHRpb25zGNqGAyABKAlSCWFjY291bnRJZDpZCgpjYWxsaW5nX2FzEiEuZ29vZ2xlLnByb3RvYnVmLkVudW1WYWx1ZU9wdGlvbnMY24YDIAEoDjIVLnRoZW1pcy5ycGMuQ2FsbGluZ0FzUgljYWxsaW5nQXM6WQoNYWRtaXRzX2NhbGxlchIeLmdvb2dsZS5wcm90b2J1Zi5NZXRob2RPcHRpb25zGNSGAyADKA4yEi50aGVtaXMucnBjLkNhbGxlclIMYWRtaXRzQ2FsbGVyYgZwcm90bzM", [file_google_protobuf_descriptor]);
+  fileDesc("CiB0aGVtaXMvcnBjL3NhbmRib3hfb3B0aW9ucy5wcm90bxIKdGhlbWlzLnJwYyp5CglDYWxsaW5nQXMSGgoWQ0FMTElOR19BU19VTlNQRUNJRklFRBAAEhMKD0NBTExJTkdfQVNfU0VMRhABEhwKGENBTExJTkdfQVNfQUdFTlRfU0VTU0lPThACEh0KGUNBTExJTkdfQVNfV09SS0VSX1NFU1NJT04QAyr7AQoGQ2FsbGVyEhYKEkNBTExFUl9VTlNQRUNJRklFRBAAEiIKCkNBTExFUl9XRUIQARoS0rUYCnRoZW1pcy13ZWLYtRgBEiIKCkNBTExFUl9DTFUQAhoS0rUYCnRoZW1pcy1jbHXYtRgBEiwKDENBTExFUl9BR0VOVBADGhrStRgSdGhlbWlzLXNhbmRib3gtam9i2LUYAhI1ChVDQUxMRVJfU0FOREJPWF9XT1JLRVIQBBoa0rUYEnRoZW1pcy1zYW5kYm94LWpvYti1GAMSLAoPQ0FMTEVSX0VWSURFTkNFEAUaF9K1GA90aGVtaXMtZXZpZGVuY2XYtRgBOkIKCmFjY291bnRfaWQSIS5nb29nbGUucHJvdG9idWYuRW51bVZhbHVlT3B0aW9ucxjahgMgASgJUglhY2NvdW50SWQ6WQoKY2FsbGluZ19hcxIhLmdvb2dsZS5wcm90b2J1Zi5FbnVtVmFsdWVPcHRpb25zGNuGAyABKA4yFS50aGVtaXMucnBjLkNhbGxpbmdBc1IJY2FsbGluZ0FzOlkKDWFkbWl0c19jYWxsZXISHi5nb29nbGUucHJvdG9idWYuTWV0aG9kT3B0aW9ucxjUhgMgAygOMhIudGhlbWlzLnJwYy5DYWxsZXJSDGFkbWl0c0NhbGxlcmIGcHJvdG8z", [file_google_protobuf_descriptor]);
 
 /**
  * What a call says its caller is calling as. The claim rides as metadata the caller sets; the callee
@@ -114,6 +114,15 @@ export enum Caller {
    * @generated from enum value: CALLER_SANDBOX_WORKER = 4;
    */
   SANDBOX_WORKER = 4,
+
+  /**
+   * The evidence service's runtime account, calling a service it reads from. It calls for the request
+   * it is serving and not for that request's caller: it presents no session, and the callee learns
+   * nothing of who asked the evidence service.
+   *
+   * @generated from enum value: CALLER_EVIDENCE = 5;
+   */
+  EVIDENCE = 5,
 }
 
 /**

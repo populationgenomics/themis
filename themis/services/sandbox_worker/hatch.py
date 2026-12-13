@@ -319,6 +319,12 @@ class SpliceForwarder(_Forwarder[splice_pb2_grpc.SpliceStub], splice_pb2_grpc.Sp
         return _forward(self._stub.PredictDeltas, request, self._metadata, context)
 
     @override
+    def PredictSpliceAi2(
+        self, request: splice_pb2.PredictSpliceAi2Request, context: grpc.ServicerContext
+    ) -> splice_pb2.PredictSpliceAi2Response:
+        return _forward(self._stub.PredictSpliceAi2, request, self._metadata, context)
+
+    @override
     def PredictSkipOutcome(
         self, request: splice_pb2.PredictSkipOutcomeRequest, context: grpc.ServicerContext
     ) -> splice_pb2.PredictSkipOutcomeResponse:

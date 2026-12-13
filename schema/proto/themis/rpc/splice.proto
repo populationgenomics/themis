@@ -1,7 +1,10 @@
-// splice: whether a splice site is lost (SpliceAI + Pangolin deltas), and what the transcript
-// becomes when one is. Design: docs/design/evidence-interfaces.md.
+// splice: whether a splice site is lost (SpliceAI2's scores; SpliceAI + Pangolin deltas), and what
+// the transcript becomes when one is. Design: docs/design/evidence-interfaces.md.
 //
 // Modelled from:
+//   Illumina SpliceAI2, release 2.0 (the `spliceai2` package and the published file of precomputed
+//     scores): the `PredictSpliceAi2` messages keep its terms, with `ref_score`, `alt_score` and
+//     `dist` spelled out.
 //   Broad SpliceAI + Pangolin lookup service: `PredictDeltasResponse.raw` carries both hosts'
 //     per-position deltas; the four typed scalars are those deltas reduced onto one orientation.
 //   SVCv4 SM8 (NMD, the 50-nt rule) and SM16 (NSD / stop-lost): `SpliceProduct`, and
@@ -25,19 +28,16 @@ import "google/protobuf/struct.proto";
 import "themis/evidence/models/evidence.proto";
 import "themis/rpc/sandbox_options.proto";
 
-// ---- PredictDeltas: SpliceAI + Pangolin deltas for SPL_PRD -------------------------------------
-// Every variant type checks a splice effect. Each predictor reports gain apart from loss, because
-// the two do NOT share a sign convention in `raw`: SpliceAI's four deltas are magnitudes (all >= 0),
-// Pangolin signs a loss negative (DS_SL <= 0) — so one predictor's max over its own deltas is not
-// comparable with the other's, and a loss is invisible next to a co-reported gain. Doc maps fields
-// to codes:
+// ---- PredictDeltas: SpliceAI 1.x + Pangolin deltas from the Broad Institute's services ---------
+// Deprecated, and context ONLY: SPL_PRD reads SpliceAI2's scores from PredictSpliceAi2, and neither
+// predictor here is on SpliceAI2's scale.
+//
+// Each predictor reports gain apart from loss, because the two do NOT share a sign convention in
+// `raw`: SpliceAI's four deltas are magnitudes (all >= 0), Pangolin signs a loss negative
+// (DS_SL <= 0) — so one predictor's max over its own deltas is not comparable with the other's, and
+// a loss is invisible next to a co-reported gain.
 // Each typed delta is a max over the SCORED TRANSCRIPTS as well as over its own delta pair, so it is
 // the predictor's strongest effect of that kind anywhere on the variant, not one transcript's.
-//   spliceai_gain / spliceai_loss -> the SPL_PRD input: max(DS_AG, DS_DG) and max(DS_AL, DS_DL);
-//                       SPL_PRD reads the stronger of the two. The library bins the trichotomy,
-//                       this rpc does not.
-//   pangolin_gain / pangolin_loss -> the second predictor's pair, the SPL_PRD concordance
-//                       cross-check: compare gain against gain and loss against loss.
 // All four are oriented the same way — a larger number is a stronger predicted effect of that kind
 // — so pangolin_loss is -DS_SL (0.71 where `raw` carries -0.71).
 // The predicted splice PRODUCT's consequence (exon skip vs intron retention -> in-frame vs NMD) and
@@ -46,8 +46,8 @@ import "themis/rpc/sandbox_options.proto";
 message PredictDeltasRequest {
   // A GRCh38 genomic locus (chr-pos-ref-alt) / gnomAD id; the Broad service rejects HGVS. Held to
   // that shape here because the service reports an id it cannot parse INSIDE a 200 ("unable to
-  // parse variant"), which reads back as "the position is unscorable" — the SPL_PRD finding — so an
-  // unchecked field would turn a typo into evidence.
+  // parse variant"), which reads back as "the position is unscorable", so an unchecked field would
+  // turn a typo into evidence.
   //
   // A large indel spells a long id, and length is refused SEPARATELY from shape, with a message that
   // says which: the Broad services carry the id in a GET request line and their hosts answer a
@@ -66,12 +66,101 @@ message PredictDeltasResponse {
   repeated themis.evidence.models.Provenance provenance = 16;  // SpliceAI and Pangolin stamped separately
 }
 
+// ---- PredictSpliceAi2: SpliceAI2's scores for one variant --------------------------------------
+// For each strand and each of the four effects, the answer lists the positions whose score the
+// variant changes most: at most three, strongest first. An effect with three may have further
+// positions, none stronger than the third.
+//
+// Scores belong to a strand, not to a transcript or a gene: every gene on a strand has that
+// strand's scores, and a position with genes on both strands has two sets.
+//
+// The scale is not SpliceAI 1.x's. Illumina's equivalences for a variant's strongest delta score:
+// SpliceAI 0.2, 0.5 and 0.8 are SpliceAI2 0.1, 0.25 and 0.5.
+//
+// Illumina's file of precomputed scores covers the protein-coding genes of GENCODE v48, each on
+// its own strand: every single-nucleotide variant, and the insertions and deletions observed in
+// human populations, left-aligned. A variant is looked up as the request writes it. Any other
+// variant is computed by a run of the model: one outside those genes, a substitution of several
+// bases, or an insertion or deletion that the file lacks or writes another way.
+//
+// Scores are rounded to two decimals.
+message PredictSpliceAi2Request {
+  // GRCh38 `chrom-pos-ref-alt` as in a gnomAD id, e.g. 17-43093464-A-G; an insertion or deletion
+  // includes its anchor base. INVALID_ARGUMENT also for an allele with a letter other than A, C, G
+  // and T or with more than 10,000 bases, and for a `ref` that differs from the reference genome
+  // at `pos`.
+  string variant = 1;
+}
+message SpliceAi2Site {
+  // Rounded on its own, so it can differ by 0.01 from the difference of the two scores.
+  double delta_score = 1;
+  // The position's coordinate minus `pos`, on the forward strand for either strand: a negative
+  // distance is upstream in a plus-strand gene and downstream in a minus-strand gene. From -32,768
+  // to 32,767; no caller sets a window. A position inside an insertion counts as the last base of
+  // `ref`.
+  int32 distance = 2;
+  double reference_score = 3;  // 0 for a position inside an insertion
+  double alternate_score = 4;  // 0 for a deleted position
+}
+// A field is empty where the gene's source has no such name for it.
+message SpliceAi2Gene {
+  string symbol = 1;
+  string hgnc_id = 2;          // "HGNC:1100"
+  string ensembl_gene_id = 3;  // "ENSG00000012048", without a version
+}
+message PrecomputedStrand {
+  int32 strand = 1;  // +1 | -1
+  // The genes of Illumina's set on this strand whose span holds `pos`.
+  repeated SpliceAi2Gene genes = 2;
+  // Each effect lists its positions at or above `score_cutoff`. Where a list is empty, Illumina
+  // scored every position of the effect below the cutoff. Themis's copy of the file keeps neither
+  // the numbers below it nor their positions.
+  repeated SpliceAi2Site donor_gain = 3;
+  repeated SpliceAi2Site donor_loss = 4;
+  repeated SpliceAi2Site acceptor_gain = 5;
+  repeated SpliceAi2Site acceptor_loss = 6;
+}
+message PrecomputedScores {
+  // One entry for each strand Illumina scored the variant on. A gene outside Illumina's set on
+  // the opposite strand adds no entry.
+  repeated PrecomputedStrand strands = 1;
+  double score_cutoff = 2;
+}
+message ComputedStrand {
+  int32 strand = 1;  // +1 | -1
+  // The RefSeq genes of any kind on this strand whose span holds `pos`.
+  repeated SpliceAi2Gene genes = 2;
+  // Each effect lists three positions, whatever their scores.
+  repeated SpliceAi2Site donor_gain = 3;
+  repeated SpliceAi2Site donor_loss = 4;
+  repeated SpliceAi2Site acceptor_gain = 5;
+  repeated SpliceAi2Site acceptor_loss = 6;
+}
+// No cutoff applies: a computed score can be as low as 0.
+message ComputedScores {
+  // One entry for each strand with a gene at the position, or both strands where neither has one.
+  repeated ComputedStrand strands = 1;
+}
+message PredictSpliceAi2Response {
+  oneof answer {
+    PrecomputedScores precomputed = 1;
+    ComputedScores computed = 2;
+  }
+  // Illumina's release of the precomputed scores, or of the model that ran, such as "2.0".
+  string spliceai2_release = 3;
+  // Precomputed: Themis's pinned copy of Illumina's release. Computed: the model's run (its
+  // release, each checkpoint file's SHA-256, the reference file it read), then the RefSeq release
+  // that the strands' genes come from. Every entry has a `retrieved_at`, the time of the read or
+  // of the run.
+  repeated themis.evidence.models.Provenance provenance = 16;
+}
+
 // ---- PredictSkipOutcome: the structural consequence of a GIVEN splice defect -------------------
 // What the transcript becomes IF the named exon's donor or acceptor is lost. Scope, stated so it is
-// not over-read: this rpc does NOT predict whether the defect occurs — that is PredictDeltas (the
-// SpliceAI/Pangolin deltas feeding SPL_PRD) — and does not decide whether the aberrant product is
-// clinically relevant (SM11/SM18, the model's call). Intron retention is out of scope: the retained
-// intron is not part of the transcript this rpc splices. Doc maps fields to codes:
+// not over-read: this rpc does NOT predict whether the defect occurs — PredictSpliceAi2 gives
+// SpliceAI2's scores for that — and does not decide whether the aberrant product is clinically
+// relevant (SM11/SM18, the model's call). Intron retention is out of scope: the retained intron is
+// not part of the transcript this rpc splices. Doc maps fields to codes:
 //   frame_shift    -> in-frame vs out-of-frame skipping: the NUL_ (null) vs CDS_ (coding) path fork
 //   product        -> which decision tree the aberrant transcript routes to
 //   ptc_cds_position / ptc_codon -> where the premature termination codon lands in the aberrant
@@ -142,15 +231,27 @@ message PredictSkipOutcomeResponse {
 }
 
 service Splice {
-  // Broad SpliceAI + Pangolin: each predictor's per-transcript deltas reduced to one gain and
-  // one loss on a shared orientation -> SPL_PRD input; the product-consequence call is the model's
-  // (SM11/SM18). See PredictDeltasResponse.
+  // Deprecated. Broad SpliceAI 1.x + Pangolin: each predictor's per-transcript deltas reduced to
+  // one gain and one loss on a shared orientation. Context ONLY, on another scale than
+  // PredictSpliceAi2's scores, which SPL_PRD reads. See PredictDeltasResponse.
   rpc PredictDeltas(PredictDeltasRequest) returns (PredictDeltasResponse) {
     option (themis.rpc.admits_caller) = CALLER_AGENT;
   }
+  // SpliceAI2's scores for one GRCh38 variant: Illumina's precomputed scores where they hold the
+  // variant, else a run of the model. A computed answer takes seconds, and longer after a time
+  // without calls, when the model's service starts first. The model computes one answer at a time.
+  //   UNAVAILABLE: the call's turn at the model did not come in time, and nothing was computed.
+  //   FAILED_PRECONDITION: a chrY position inside a pseudoautosomal region, whose sequence is
+  //     chrX's. The message states the chrX position of the same base.
+  //   NOT_FOUND: a variant the file does not hold, within about 98,304 bases of an end of its
+  //     chromosome: the model reads that many bases on each side.
+  rpc PredictSpliceAi2(PredictSpliceAi2Request) returns (PredictSpliceAi2Response) {
+    option (themis.rpc.admits_caller) = CALLER_AGENT;
+    option (themis.rpc.admits_caller) = CALLER_WEB;
+  }
   // The exon table (VariantValidator) + the RefSeq transcript sequence (NCBI Nucleotide): given a
   // lost splice site, the skipped transcript's frame, PTC and NMD prediction — NOT whether the site
-  // is lost (that is PredictDeltas). See PredictSkipOutcomeResponse.
+  // is lost (PredictSpliceAi2 gives SpliceAI2's scores for that). See PredictSkipOutcomeResponse.
   rpc PredictSkipOutcome(PredictSkipOutcomeRequest) returns (PredictSkipOutcomeResponse) {
     option (themis.rpc.admits_caller) = CALLER_AGENT;
   }

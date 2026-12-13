@@ -45,8 +45,8 @@ class VepServicer:
     """Missing associated documentation comment in .proto file."""
 
     def Annotate(self, request, context):
-        """Ensembl VEP: routing consequence + the policy's predictor score (MIS_PRD) + SpliceAI (SPL_PRD)
-        deltas + a ClinVar/gnomAD snapshot (context only). See AnnotateResponse.
+        """Ensembl VEP: routing consequence + the policy's predictor score (MIS_PRD) + SpliceAI 1.x deltas
+        and a ClinVar/gnomAD snapshot (both context only). See AnnotateResponse.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')

@@ -74,9 +74,9 @@ def _register_gnomad(server: grpc.aio.Server) -> None:
 
 
 def _register_splice(server: grpc.aio.Server) -> None:
-    splice_pb2_grpc.add_SpliceServicer_to_server(
-        splice_servicer.Servicer(splice_backend.FixtureBackend({}, {})), server
-    )
+    backend = splice_backend.FixtureBackend({}, {})
+    servicer = splice_servicer.Servicer(backend)  # pyright: ignore[reportAbstractUsage]
+    splice_pb2_grpc.add_SpliceServicer_to_server(servicer, server)
 
 
 def _register_transcript(server: grpc.aio.Server) -> None:

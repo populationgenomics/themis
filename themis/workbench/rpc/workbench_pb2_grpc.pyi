@@ -12,7 +12,8 @@ service and the compat gate forbids moving them. The workspace-repository reques
 here instead, because this file's messages may be deleted when their rpcs retire and the models
 file's may not. The paper read methods reuse the literature proto's messages directly, and the
 workspace-repository methods reuse the sheaf proto's replies: each of those surfaces is itself the
-BFF↔frontend view model, so there is no second envelope to define.
+BFF↔frontend view model, so there is no second envelope to define. The SpliceAI2 look-up reuses
+the splice proto's request and answer, and declares the one envelope it needs here.
 """
 
 from collections import abc as _abc
@@ -20,6 +21,7 @@ from grpc import aio as _aio
 from themis.rpc import literature_pb2 as _literature_pb2
 from themis.rpc import sample_metadata_pb2 as _sample_metadata_pb2
 from themis.rpc import sheaf_pb2 as _sheaf_pb2
+from themis.rpc import splice_pb2 as _splice_pb2
 from themis.workbench.models import workbench_pb2 as _workbench_pb2
 from themis.workbench.rpc import workbench_pb2 as _workbench_pb2_1
 import abc as _abc_1
@@ -142,6 +144,18 @@ class WorkbenchStub:
       INVALID_ARGUMENT: the request breaks the rule that the request message carries, by naming
         the family by an id that is not path-safe.
     """
+    PredictSpliceAi2: _grpc.UnaryUnaryMultiCallable[_splice_pb2.PredictSpliceAi2Request, _workbench_pb2_1.SpliceAi2Outcome]
+    """SpliceAI2's scores for one GRCh38 variant, for the splice look-up page. Relays the evidence
+    service's Splice.PredictSpliceAi2; the request is that rpc's own, and the answer carries that
+    rpc's answer whole. IAP-only: the scores are of a variant anyone may name and belong to no
+    Project. Three of the service's statuses are statements about the variant and reach the caller
+    inside the answer, as `not_scored`. Two failures reach the caller under their own codes, and
+    every other one is masked as INTERNAL:
+      UNAVAILABLE: the model's service was busy with other variants for too long; asking again
+        later may succeed.
+      DEADLINE_EXCEEDED: the evidence service gave up at its deadline, as it does when the model's
+        service takes too long to start; asking again may succeed.
+    """
 
 @_typing.type_check_only
 class WorkbenchAsyncStub(WorkbenchStub):
@@ -240,6 +254,18 @@ class WorkbenchAsyncStub(WorkbenchStub):
     the Project's dataset does not hold. A fourth answer reaches the caller under its own code:
       INVALID_ARGUMENT: the request breaks the rule that the request message carries, by naming
         the family by an id that is not path-safe.
+    """
+    PredictSpliceAi2: _aio.UnaryUnaryMultiCallable[_splice_pb2.PredictSpliceAi2Request, _workbench_pb2_1.SpliceAi2Outcome]  # type: ignore[assignment]
+    """SpliceAI2's scores for one GRCh38 variant, for the splice look-up page. Relays the evidence
+    service's Splice.PredictSpliceAi2; the request is that rpc's own, and the answer carries that
+    rpc's answer whole. IAP-only: the scores are of a variant anyone may name and belong to no
+    Project. Three of the service's statuses are statements about the variant and reach the caller
+    inside the answer, as `not_scored`. Two failures reach the caller under their own codes, and
+    every other one is masked as INTERNAL:
+      UNAVAILABLE: the model's service was busy with other variants for too long; asking again
+        later may succeed.
+      DEADLINE_EXCEEDED: the evidence service gave up at its deadline, as it does when the model's
+        service takes too long to start; asking again may succeed.
     """
 
 class WorkbenchServicer(metaclass=_abc_1.ABCMeta):
@@ -420,6 +446,24 @@ class WorkbenchServicer(metaclass=_abc_1.ABCMeta):
         the Project's dataset does not hold. A fourth answer reaches the caller under its own code:
           INVALID_ARGUMENT: the request breaks the rule that the request message carries, by naming
             the family by an id that is not path-safe.
+        """
+
+    @_abc_1.abstractmethod
+    def PredictSpliceAi2(
+        self,
+        request: _splice_pb2.PredictSpliceAi2Request,
+        context: _ServicerContext,
+    ) -> _typing.Union[_workbench_pb2_1.SpliceAi2Outcome, _abc.Awaitable[_workbench_pb2_1.SpliceAi2Outcome]]:
+        """SpliceAI2's scores for one GRCh38 variant, for the splice look-up page. Relays the evidence
+        service's Splice.PredictSpliceAi2; the request is that rpc's own, and the answer carries that
+        rpc's answer whole. IAP-only: the scores are of a variant anyone may name and belong to no
+        Project. Three of the service's statuses are statements about the variant and reach the caller
+        inside the answer, as `not_scored`. Two failures reach the caller under their own codes, and
+        every other one is masked as INTERNAL:
+          UNAVAILABLE: the model's service was busy with other variants for too long; asking again
+            later may succeed.
+          DEADLINE_EXCEEDED: the evidence service gave up at its deadline, as it does when the model's
+            service takes too long to start; asking again may succeed.
         """
 
 def add_WorkbenchServicer_to_server(servicer: WorkbenchServicer, server: _typing.Union[_grpc.Server, _aio.Server]) -> None: ...

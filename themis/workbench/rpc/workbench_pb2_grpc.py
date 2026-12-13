@@ -6,6 +6,7 @@ import warnings
 from themis.rpc import literature_pb2 as themis_dot_rpc_dot_literature__pb2
 from themis.rpc import sample_metadata_pb2 as themis_dot_rpc_dot_sample__metadata__pb2
 from themis.rpc import sheaf_pb2 as themis_dot_rpc_dot_sheaf__pb2
+from themis.rpc import splice_pb2 as themis_dot_rpc_dot_splice__pb2
 from themis.workbench.models import workbench_pb2 as themis_dot_workbench_dot_models_dot_workbench__pb2
 from themis.workbench.rpc import workbench_pb2 as themis_dot_workbench_dot_rpc_dot_workbench__pb2
 
@@ -114,6 +115,11 @@ class WorkbenchStub:
                 '/themis.workbench.rpc.Workbench/DescribeProjectFamily',
                 request_serializer=themis_dot_rpc_dot_sample__metadata__pb2.DescribeProjectFamilyRequest.SerializeToString,
                 response_deserializer=themis_dot_rpc_dot_sample__metadata__pb2.DescribeProjectFamilyResponse.FromString,
+                _registered_method=True)
+        self.PredictSpliceAi2 = channel.unary_unary(
+                '/themis.workbench.rpc.Workbench/PredictSpliceAi2',
+                request_serializer=themis_dot_rpc_dot_splice__pb2.PredictSpliceAi2Request.SerializeToString,
+                response_deserializer=themis_dot_workbench_dot_rpc_dot_workbench__pb2.SpliceAi2Outcome.FromString,
                 _registered_method=True)
 
 
@@ -271,6 +277,22 @@ class WorkbenchServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def PredictSpliceAi2(self, request, context):
+        """SpliceAI2's scores for one GRCh38 variant, for the splice look-up page. Relays the evidence
+        service's Splice.PredictSpliceAi2; the request is that rpc's own, and the answer carries that
+        rpc's answer whole. IAP-only: the scores are of a variant anyone may name and belong to no
+        Project. Three of the service's statuses are statements about the variant and reach the caller
+        inside the answer, as `not_scored`. Two failures reach the caller under their own codes, and
+        every other one is masked as INTERNAL:
+        UNAVAILABLE: the model's service was busy with other variants for too long; asking again
+        later may succeed.
+        DEADLINE_EXCEEDED: the evidence service gave up at its deadline, as it does when the model's
+        service takes too long to start; asking again may succeed.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_WorkbenchServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -343,6 +365,11 @@ def add_WorkbenchServicer_to_server(servicer, server):
                     servicer.DescribeProjectFamily,
                     request_deserializer=themis_dot_rpc_dot_sample__metadata__pb2.DescribeProjectFamilyRequest.FromString,
                     response_serializer=themis_dot_rpc_dot_sample__metadata__pb2.DescribeProjectFamilyResponse.SerializeToString,
+            ),
+            'PredictSpliceAi2': grpc.unary_unary_rpc_method_handler(
+                    servicer.PredictSpliceAi2,
+                    request_deserializer=themis_dot_rpc_dot_splice__pb2.PredictSpliceAi2Request.FromString,
+                    response_serializer=themis_dot_workbench_dot_rpc_dot_workbench__pb2.SpliceAi2Outcome.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -730,6 +757,33 @@ class Workbench:
             '/themis.workbench.rpc.Workbench/DescribeProjectFamily',
             themis_dot_rpc_dot_sample__metadata__pb2.DescribeProjectFamilyRequest.SerializeToString,
             themis_dot_rpc_dot_sample__metadata__pb2.DescribeProjectFamilyResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def PredictSpliceAi2(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/themis.workbench.rpc.Workbench/PredictSpliceAi2',
+            themis_dot_rpc_dot_splice__pb2.PredictSpliceAi2Request.SerializeToString,
+            themis_dot_workbench_dot_rpc_dot_workbench__pb2.SpliceAi2Outcome.FromString,
             options,
             channel_credentials,
             insecure,
