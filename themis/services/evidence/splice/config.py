@@ -1,8 +1,8 @@
 """The splice interface's environment contract: `THEMIS_SPLICE_*` to a backend.
 
 `THEMIS_SPLICE_BACKEND` selects the adapter (required — no silent default): `fixture` (in-memory,
-seeded from `THEMIS_SPLICE_FIXTURE`) or `live`. The live adapter reaches the Broad SpliceAI/Pangolin services and
-NCBI Nucleotide over the image's shared HTTP client. For SpliceAI2 it reads the pinned RefSeq release and the
+seeded from `THEMIS_SPLICE_FIXTURE`) or `live`. The live adapter reaches VariantValidator and NCBI Nucleotide
+over the image's shared HTTP client. For SpliceAI2 it reads the pinned RefSeq release and the
 pinned table of precomputed scores from the image's resources bucket (`THEMIS_RESOURCES_BUCKET`), and calls the
 SpliceAI2 model service at `THEMIS_SPLICEAI2_MODEL_URL`.
 """

@@ -34,11 +34,6 @@ class SpliceStub:
         Args:
             channel: A grpc.Channel.
         """
-        self.PredictDeltas = channel.unary_unary(
-                '/themis.rpc.splice.Splice/PredictDeltas',
-                request_serializer=themis_dot_rpc_dot_splice__pb2.PredictDeltasRequest.SerializeToString,
-                response_deserializer=themis_dot_rpc_dot_splice__pb2.PredictDeltasResponse.FromString,
-                _registered_method=True)
         self.PredictSpliceAi2 = channel.unary_unary(
                 '/themis.rpc.splice.Splice/PredictSpliceAi2',
                 request_serializer=themis_dot_rpc_dot_splice__pb2.PredictSpliceAi2Request.SerializeToString,
@@ -53,15 +48,6 @@ class SpliceStub:
 
 class SpliceServicer:
     """Missing associated documentation comment in .proto file."""
-
-    def PredictDeltas(self, request, context):
-        """Deprecated. Broad SpliceAI 1.x + Pangolin: each predictor's per-transcript deltas reduced to
-        one gain and one loss on a shared orientation. Context ONLY, on another scale than
-        PredictSpliceAi2's scores, which SPL_PRD reads. See PredictDeltasResponse.
-        """
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
 
     def PredictSpliceAi2(self, request, context):
         """SpliceAI2's scores for one GRCh38 variant: Illumina's precomputed scores where they hold the
@@ -89,11 +75,6 @@ class SpliceServicer:
 
 def add_SpliceServicer_to_server(servicer, server):
     rpc_method_handlers = {
-            'PredictDeltas': grpc.unary_unary_rpc_method_handler(
-                    servicer.PredictDeltas,
-                    request_deserializer=themis_dot_rpc_dot_splice__pb2.PredictDeltasRequest.FromString,
-                    response_serializer=themis_dot_rpc_dot_splice__pb2.PredictDeltasResponse.SerializeToString,
-            ),
             'PredictSpliceAi2': grpc.unary_unary_rpc_method_handler(
                     servicer.PredictSpliceAi2,
                     request_deserializer=themis_dot_rpc_dot_splice__pb2.PredictSpliceAi2Request.FromString,
@@ -114,33 +95,6 @@ def add_SpliceServicer_to_server(servicer, server):
  # This class is part of an EXPERIMENTAL API.
 class Splice:
     """Missing associated documentation comment in .proto file."""
-
-    @staticmethod
-    def PredictDeltas(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/themis.rpc.splice.Splice/PredictDeltas',
-            themis_dot_rpc_dot_splice__pb2.PredictDeltasRequest.SerializeToString,
-            themis_dot_rpc_dot_splice__pb2.PredictDeltasResponse.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
 
     @staticmethod
     def PredictSpliceAi2(request,

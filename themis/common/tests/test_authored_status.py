@@ -46,9 +46,9 @@ def _wire_cost(text: str) -> int:
 
 
 def test_a_marked_failure_carries_its_details_and_the_mark() -> None:
-    failure = _refused('PredictDeltas takes variant as chrom-pos-ref-alt')
+    failure = _refused('PredictSpliceAi2 takes variant as chrom-pos-ref-alt')
     assert failure.code() is grpc.StatusCode.INVALID_ARGUMENT
-    assert failure.details() == 'PredictDeltas takes variant as chrom-pos-ref-alt'
+    assert failure.details() == 'PredictSpliceAi2 takes variant as chrom-pos-ref-alt'
     assert authored_status.authored(failure)
 
 

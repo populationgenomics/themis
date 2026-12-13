@@ -24,8 +24,7 @@ carved out of its adapter's bucket in ``_ANSWERED_4XX``, and asserted to return 
 reading it as a refusal would report a symbol the registry simply does not carry as a bad request.
 
 An upstream that reports a variant-level verdict inside a 200 is not covered here at all — that is a
-payload question, and it lives with the adapter that reads the payload (``test_gnomad``,
-``test_spliceai``).
+payload question, and it lives with the adapter that reads the payload (``test_gnomad``).
 """
 
 from __future__ import annotations
@@ -52,7 +51,6 @@ from themis.services.evidence.upstreams import (
     litvar,
     mavedb,
     pubmed,
-    spliceai,
     transcript_sequence,
     transcript_structure,
     variant_validator,
@@ -95,7 +93,6 @@ _ENTRY_POINTS: dict[str, Callable[[httpx2.AsyncClient], Awaitable[object]]] = {
     'litvar.search_pmids': lambda c: litvar.search_pmids('litvar@rs2229707##', 10, http_client=c),
     'litvar.gene_entities': lambda c: litvar.gene_entities('NF1', http_client=c),
     'mavedb.fetch_mavedb': lambda c: mavedb.fetch_mavedb(['CA398989536'], http_client=c),
-    'spliceai.fetch_splice': lambda c: spliceai.fetch_splice(_GNOMAD_ID, 'GRCh38', http_client=c),
     'transcript_sequence.fetch_transcript_sequence': lambda c: transcript_sequence.fetch_transcript_sequence(
         _TRANSCRIPT, http_client=c
     ),
@@ -167,7 +164,6 @@ _ANSWERED_4XX: dict[str, dict[int, Callable[[object], bool]]] = {
 _EXEMPT = (
     'gnomad.fetch_gnomad',
     'gnomad.fetch_gnomad_gene',
-    'spliceai.fetch_splice',
     'vep.fetch_transcript_consequences',
 )
 
@@ -304,8 +300,9 @@ def test_a_transient_failure_stays_retryable(entry_point: str, status: int) -> N
 def test_an_exempt_transport_keeps_every_4xx_retryable(entry_point: str, status: int) -> None:
     """Mapping these would be worse than the defect the mapping fixes.
 
-    gnomAD's 400 covers its rate limiter, which is precisely the failure a retry clears; the Broad
-    hosts' would name the caller's variant for a fault in a hard-coded URL, on every call, forever.
+    gnomAD's 400 covers its rate limiter, which is precisely the failure a retry clears; VEP's
+    consequence lookup carries no text of the caller's, so a 4xx there would name the caller's
+    variant for a fault of ours.
     """
     with pytest.raises(httpx2.HTTPStatusError):
         _call(entry_point, status)

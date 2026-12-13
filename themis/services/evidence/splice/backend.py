@@ -3,27 +3,19 @@
 from __future__ import annotations
 
 import abc
-import datetime
 from typing import override
 
 import httpx2
 
-from themis.evidence.models import evidence_pb2
 from themis.rpc import splice_pb2
 from themis.services.evidence import provenance
 from themis.services.evidence.splice import outcome as splice_outcome
 from themis.services.evidence.splice import spliceai2 as spliceai2_mod
-from themis.services.evidence.upstreams import spliceai, transcript_sequence, transcript_structure
-
-# PredictDeltas carries no genome build: the Broad SpliceAI/Pangolin assay is GRCh38-only.
-_GRCH38 = 'GRCh38'
+from themis.services.evidence.upstreams import transcript_sequence, transcript_structure
 
 
 class SpliceBackend(abc.ABC):
     """The splice port: the seeded or fetched predictions, or `errors.UnknownVariantError`."""
-
-    @abc.abstractmethod
-    async def predict_deltas(self, request: splice_pb2.PredictDeltasRequest) -> splice_pb2.PredictDeltasResponse: ...
 
     @abc.abstractmethod
     async def predict_spliceai2(
@@ -45,28 +37,11 @@ class SpliceBackend(abc.ABC):
 
 
 class LiveBackend(SpliceBackend):
-    """The deployed backend, over the Broad splice services, SpliceAI2's two sources and NCBI Nucleotide."""
+    """The deployed backend, over SpliceAI2's two sources, VariantValidator and NCBI Nucleotide."""
 
     def __init__(self, http_client: httpx2.AsyncClient, spliceai2: spliceai2_mod.SpliceAi2) -> None:
         self._http_client = http_client
         self._spliceai2 = spliceai2
-
-    @override
-    async def predict_deltas(self, request: splice_pb2.PredictDeltasRequest) -> splice_pb2.PredictDeltasResponse:
-        at = provenance.utcnow()
-        result = await spliceai.fetch_splice(request.variant, _GRCH38, http_client=self._http_client)
-        response = splice_pb2.PredictDeltasResponse(
-            raw=provenance.struct(result.raw), provenance=_splice_provenance(result, at)
-        )
-        if result.spliceai_gain is not None:
-            response.spliceai_gain = result.spliceai_gain
-        if result.spliceai_loss is not None:
-            response.spliceai_loss = result.spliceai_loss
-        if result.pangolin_gain is not None:
-            response.pangolin_gain = result.pangolin_gain
-        if result.pangolin_loss is not None:
-            response.pangolin_loss = result.pangolin_loss
-        return response
 
     @override
     async def predict_spliceai2(
@@ -106,26 +81,6 @@ class LiveBackend(SpliceBackend):
             ),
             provenance=[provenance.provenance(structure, at), provenance.provenance(sequence, at)],
         )
-
-
-def _splice_provenance(result: spliceai.SpliceResult, at: datetime.datetime) -> list[evidence_pb2.Provenance]:
-    """Split the adapter's one combined `SpliceAI-url | Pangolin-url` query into two Provenance."""
-    spliceai_query, _, pangolin_query = result.query.partition(' | ')
-    stamp = provenance.provenance(result, at).retrieved_at
-    return [
-        evidence_pb2.Provenance(
-            source='Broad SpliceAI',
-            dataset_versions=result.dataset_versions,
-            query=spliceai_query,
-            retrieved_at=stamp,
-        ),
-        evidence_pb2.Provenance(
-            source='Broad Pangolin',
-            dataset_versions=result.dataset_versions,
-            query=pangolin_query or result.query,
-            retrieved_at=stamp,
-        ),
-    ]
 
 
 def _affected_exon(

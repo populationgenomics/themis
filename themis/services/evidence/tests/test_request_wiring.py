@@ -3,9 +3,9 @@
 `requests` holds the checks and `test_requests` holds each to its rule; neither says an rpc runs one.
 A validator serving a single rpc is covered by that interface's own suite, but one serving several is
 covered nowhere unless every rpc that takes it is driven — and these interfaces are exactly where an
-unwired check is silent rather than loud: the upstreams answer a field they cannot parse with a
-success carrying an absence, which the adapters report as NOT_FOUND and the caller scores as a
-finding about a variant nobody asked about.
+unwired check is silent rather than loud: some of their sources answer a field they cannot parse
+with a success carrying an absence, which the caller scores as a finding about a variant nobody
+asked about.
 
 One rejected value per validator, not the set: which values a check refuses is `test_requests`'s
 question, and what is under test here is that the rpc asks at all. Each request is otherwise
@@ -63,7 +63,7 @@ _POOL_RECORDS = 500
 _SPAN_RECORDS = 50
 
 # And the value each check refuses.
-_COLON_SEPARATED_ID = '17:31232881:G:C'  # neither positional upstream parses it
+_COLON_SEPARATED_ID = '17:31232881:G:C'  # the id's fields, not in the spelling either positional rpc takes
 _UNVERSIONED_TRANSCRIPT = 'NM_001042492'  # names an exon structure the caller cannot reproduce
 _UNALIGNED_GENOME_BUILD = 'hg38'
 _ABSENT_GENE = ' '
@@ -75,7 +75,7 @@ def _register_gnomad(server: grpc.aio.Server) -> None:
 
 def _register_splice(server: grpc.aio.Server) -> None:
     splice_pb2_grpc.add_SpliceServicer_to_server(
-        splice_servicer.Servicer(splice_fixture.FixtureBackend({}, {}, {})), server
+        splice_servicer.Servicer(splice_fixture.FixtureBackend({}, {})), server
     )
 
 
@@ -108,11 +108,6 @@ async def _gnomad_describe_variant(*, gnomad_id: str = _POSITIONAL_ID, cooccurre
                 gnomad_id=gnomad_id, dataset=_DATASET, cooccurrence_with=cooccurrence_with
             ),
         )
-
-
-async def _splice_predict_deltas(*, variant: str = _POSITIONAL_ID) -> None:
-    async with authz.gated(_register_splice) as channel:
-        await splice_pb2_grpc.SpliceStub(channel).PredictDeltas(splice_pb2.PredictDeltasRequest(variant=variant))
 
 
 async def _splice_predict_spliceai2(*, variant: str = _POSITIONAL_ID) -> None:
@@ -207,29 +202,19 @@ def _refused(call: Callable[[], Awaitable[None]]) -> str:
 
 
 @pytest.mark.parametrize(
-    ('rpc', 'field', 'call'),
+    ('field', 'call'),
     [
-        ('DescribeVariant', 'gnomad_id', lambda: _gnomad_describe_variant(gnomad_id=_COLON_SEPARATED_ID)),
-        (
-            'DescribeVariant',
-            'cooccurrence_with',
-            lambda: _gnomad_describe_variant(cooccurrence_with=_COLON_SEPARATED_ID),
-        ),
-        ('PredictDeltas', 'variant', lambda: _splice_predict_deltas(variant=_COLON_SEPARATED_ID)),
+        ('gnomad_id', lambda: _gnomad_describe_variant(gnomad_id=_COLON_SEPARATED_ID)),
+        ('cooccurrence_with', lambda: _gnomad_describe_variant(cooccurrence_with=_COLON_SEPARATED_ID)),
     ],
-    ids=['gnomad.gnomad_id', 'gnomad.cooccurrence_with', 'splice.variant'],
+    ids=['gnomad.gnomad_id', 'gnomad.cooccurrence_with'],
 )
-def test_every_positional_field_is_refused_where_its_upstream_would_score_it_as_absent(
-    rpc: str, field: str, call: Callable[[], Awaitable[None]]
+def test_every_positional_field_of_gnomad_is_held_to_the_positional_spelling(
+    field: str, call: Callable[[], Awaitable[None]]
 ) -> None:
-    """Both upstreams answer an id they cannot parse with an absence, not with an error.
-
-    For these rpcs the absence IS the evidence — rarity, and an unscorable position — so an unwired
-    check turns a caller's typo into a POP_FRQ or SPL_PRD finding, and nothing retries it.
-    """
     details = _refused(call)
     assert 'chrom-pos-ref-alt' in details
-    assert rpc in details
+    assert 'DescribeVariant' in details
     assert field in details
 
 

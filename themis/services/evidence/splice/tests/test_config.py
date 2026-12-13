@@ -7,7 +7,6 @@ import contextlib
 import dataclasses
 import functools
 import json
-import pathlib
 from collections.abc import AsyncIterator, Awaitable, Callable
 
 import grpc
@@ -26,11 +25,8 @@ from themis.services.evidence.splice.tests import fake_spliceai2_model, spliceai
 from themis.services.evidence.tests import authz
 from themis.testing import in_process_grpc, reference_release, spliceai2_table_files
 
-_FIXTURES = pathlib.Path(__file__).resolve().parents[2] / 'upstreams' / 'tests' / 'fixtures'
-_SPLICE_FIXTURE = json.loads((_FIXTURES / 'spliceai.json').read_bytes())
 _SEED = json.dumps(
     {
-        'predict_deltas': {'13-32332343-A-G': {'spliceai_loss': 0.5}},
         'predict_spliceai2': {'13-32332343-A-G': {'precomputed': {'score_cutoff': 0.05}, 'spliceai2_release': '2.0'}},
         'predict_skip_outcome': {'NM_000059.4:GRCh38:exon:11': {'gene': 'BRCA2'}},
     }
@@ -43,20 +39,16 @@ def _no_network(request: httpx2.Request) -> httpx2.Response:
 
 @contextlib.asynccontextmanager
 async def _deps_context(
-    http_client: httpx2.AsyncClient | None = None,
     *,
     open_resources: Callable[[], resources_mod.Resources] = reference_release.unused_resources,
     open_release: Callable[[], release_mod.Release] = reference_release.unused,
 ) -> AsyncIterator[deps_mod.Deps]:
     async with contextlib.AsyncExitStack() as stack:
-        client = (
-            http_client
-            if http_client is not None
-            else await stack.enter_async_context(httpx2.AsyncClient(transport=httpx2.MockTransport(_no_network)))
-        )
         yield deps_mod.Deps(
             authorizer=authz.authorizer(),
-            http_client=client,
+            http_client=await stack.enter_async_context(
+                httpx2.AsyncClient(transport=httpx2.MockTransport(_no_network))
+            ),
             stack=stack,
             open_resources=open_resources,
             open_release=open_release,
@@ -65,12 +57,11 @@ async def _deps_context(
 
 @contextlib.asynccontextmanager
 async def _serving(
-    http_client: httpx2.AsyncClient | None = None,
     *,
     open_resources: Callable[[], resources_mod.Resources] = reference_release.unused_resources,
     open_release: Callable[[], release_mod.Release] = reference_release.unused,
 ) -> AsyncIterator[splice_pb2_grpc.SpliceAsyncStub]:
-    async with _deps_context(http_client, open_resources=open_resources, open_release=open_release) as deps:
+    async with _deps_context(open_resources=open_resources, open_release=open_release) as deps:
         register = functools.partial(interface.register, deps=deps)
         async with authz.gated(register) as channel:
             yield splice_pb2_grpc.SpliceStub(channel)
@@ -101,17 +92,6 @@ def test_fixture_seed_is_required(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv('THEMIS_SPLICE_FIXTURE', raising=False)
     with pytest.raises(SystemExit, match='THEMIS_SPLICE_FIXTURE'):
         _start_server()
-
-
-def test_fixture_selector_serves_seeded_predict_deltas(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv('THEMIS_SPLICE_BACKEND', 'fixture')
-    monkeypatch.setenv('THEMIS_SPLICE_FIXTURE', _SEED)
-
-    async def run() -> splice_pb2.PredictDeltasResponse:
-        async with _serving() as stub:
-            return await stub.PredictDeltas(splice_pb2.PredictDeltasRequest(variant='13-32332343-A-G'))
-
-    assert asyncio.run(run()).spliceai_loss == 0.5
 
 
 def test_fixture_selector_serves_seeded_predict_spliceai2(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -159,10 +139,6 @@ def test_fixture_selector_serves_seeded_predict_skip_outcome(monkeypatch: pytest
     'call',
     [
         pytest.param(
-            lambda s: s.PredictDeltas(splice_pb2.PredictDeltasRequest(variant='13-32332343-A-T')),
-            id='predict_deltas',
-        ),
-        pytest.param(
             lambda s: s.PredictSpliceAi2(splice_pb2.PredictSpliceAi2Request(variant='13-32332343-A-T')),
             id='predict_spliceai2',
         ),
@@ -192,25 +168,7 @@ def test_fixture_selector_reports_unseeded_keys_as_not_found(
     assert 'seeded' in (unseeded.value.details() or '')
 
 
-@pytest.mark.parametrize(
-    'call',
-    [
-        pytest.param(
-            lambda s: s.PredictDeltas(splice_pb2.PredictDeltasRequest(variant='13-32332343-A-G')),
-            id='predict_deltas',
-        ),
-        pytest.param(
-            lambda s: s.PredictSkipOutcome(
-                splice_pb2.PredictSkipOutcomeRequest(transcript='NM_000059.4', genome_build='GRCh38', exon=11)
-            ),
-            id='predict_skip_outcome',
-        ),
-    ],
-)
-def test_register_denies_an_unadmitted_caller(
-    monkeypatch: pytest.MonkeyPatch,
-    call: Callable[[splice_pb2_grpc.SpliceAsyncStub], Awaitable[object]],
-) -> None:
+def test_register_denies_an_unadmitted_caller(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv('THEMIS_SPLICE_BACKEND', 'fixture')
     monkeypatch.setenv('THEMIS_SPLICE_FIXTURE', _SEED)
 
@@ -223,32 +181,13 @@ def test_register_denies_an_unadmitted_caller(
                 server_interceptors=authz.server_interceptors(),
             ) as channel,
         ):
-            await call(splice_pb2_grpc.SpliceStub(channel))
+            await splice_pb2_grpc.SpliceStub(channel).PredictSkipOutcome(
+                splice_pb2.PredictSkipOutcomeRequest(transcript='NM_000059.4', genome_build='GRCh38', exon=11)
+            )
 
     with pytest.raises(grpc.aio.AioRpcError) as caught:
         asyncio.run(run())
     assert caught.value.code() is grpc.StatusCode.PERMISSION_DENIED
-
-
-def test_live_selector_serves_over_the_shared_client(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv('THEMIS_SPLICE_BACKEND', 'live')
-
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        if '/spliceai/' in request.url.path:
-            return httpx2.Response(200, json=_SPLICE_FIXTURE['spliceai'])
-        return httpx2.Response(200, json=_SPLICE_FIXTURE['pangolin'])
-
-    async def run(sources: spliceai2_sources.LiveSources) -> splice_pb2.PredictDeltasResponse:
-        async with (
-            httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as http_client,
-            _serving(http_client, open_resources=sources.open_resources, open_release=sources.open_release) as stub,
-        ):
-            return await stub.PredictDeltas(splice_pb2.PredictDeltasRequest(variant='8-140300616-T-G'))
-
-    with spliceai2_sources.live_sources(monkeypatch) as sources:
-        reply = asyncio.run(run(sources))
-    assert reply.spliceai_loss == 0.83
-    assert reply.pangolin_loss == 0.85
 
 
 def _start_live_server(sources: spliceai2_sources.LiveSources) -> None:

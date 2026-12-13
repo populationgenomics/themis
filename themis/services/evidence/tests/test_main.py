@@ -38,7 +38,7 @@ _FIXTURE_INTERFACES: dict[str, tuple[str, dict[str, object]]] = {
     'THEMIS_CLINVAR_BACKEND': ('THEMIS_CLINVAR_FIXTURE', {'describe_variant': {}, 'search_coding_span': {}}),
     'THEMIS_GENE_DISEASE_BACKEND': ('THEMIS_GENE_DISEASE_FIXTURE', {'describe_gene': {}}),
     'THEMIS_TRANSCRIPT_BACKEND': ('THEMIS_TRANSCRIPT_FIXTURE', {'get_structure': {}, 'assess_exon_relevance': {}}),
-    'THEMIS_SPLICE_BACKEND': ('THEMIS_SPLICE_FIXTURE', {'predict_deltas': {}, 'predict_skip_outcome': {}}),
+    'THEMIS_SPLICE_BACKEND': ('THEMIS_SPLICE_FIXTURE', {'predict_spliceai2': {}, 'predict_skip_outcome': {}}),
     'THEMIS_MAVEDB_BACKEND': ('THEMIS_MAVEDB_FIXTURE', {'describe_variant': {}}),
     'THEMIS_CSPEC_BACKEND': ('THEMIS_CSPEC_FIXTURE', {'list_specifications': {}}),
 }

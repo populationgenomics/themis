@@ -1,9 +1,11 @@
 """Request preconditions the evidence interfaces hold their callers to, shared across interfaces.
 
 They live beside the interfaces rather than inside a backend so they bind the fixture and live
-adapters alike — the protos state them unconditionally. `gnomad` and `splice` need theirs most:
-their upstreams answer an unparsable id with a *success* carrying an absence, and for those two an
-absence is the evidence, so an unchecked field turns a caller's typo into a finding.
+adapters alike — the protos state them unconditionally. `gnomad` and `splice` need theirs most,
+because for those two an absence is the evidence. gnomAD reports an id it cannot parse in the same
+*success* carrying no variant as an id it does not hold, told apart only by a message, and the
+precomputed SpliceAI2 scores have no row for a variant that scores below their cutoff. The checks
+here refuse a malformed field before either source is asked.
 
 Each takes the rpc's name for the message, since one function serves several rpcs.
 """
@@ -30,29 +32,18 @@ _VCV_ACCESSION = re.compile(r'VCV\d{9}')
 # No leading zero: the tables key on the number as HGNC writes it, so `HGNC:01100` would key nothing.
 _HGNC_ID = re.compile(r'HGNC:[1-9][0-9]{0,6}', re.IGNORECASE)
 
-# A gnomAD/VCF positional id, `chrom-pos-ref-alt`, in the one casing both upstreams take — which is
-# also what `Resolve` emits. Deliberately NOT case-insensitive: gnomAD tolerates `CHR1-…-g-a` where
-# the Broad services parse none of it, so a tolerant check would pass `Splice` a variant that comes
-# back "unscorable". The chromosome is the real set rather than any one or two digits, because the
-# Broad services answer a contig that does not exist ("chr0", "chr23", "chr99") with the same "did
-# not return any scores" they use for a position they genuinely cannot score — so a nonexistent
-# contig would otherwise read as an SPL_PRD finding. The allele runs are unbounded here: a large
-# indel spells a long id and that is a well-formed allele, not a malformed field.
+# A gnomAD/VCF positional id, `chrom-pos-ref-alt`, in the one spelling `Variant.Normalize` emits.
+# Stricter than gnomAD, which also reads `CHR1:…:g:a` and refuses a contig that does not exist ("0",
+# "23", "99") itself (measured 2026-12-11). The allele runs are unbounded here: a large indel spells
+# a long id and that is a well-formed allele, not a malformed field.
 #
-# `M`/`MT` are in the set and are real, and gnomAD answers them. The Broad hosts answer them too,
-# inside a 200 (measured 2026-09-29): SpliceAI scores an `M` or `MT` id against the mitochondrial tRNA
-# or rRNA it falls in, and Pangolin scores `chrM` on GRCh38 and reports the others as unscorable.
-# Whether a splice score means anything there is the routing's question, not this check's.
+# `M`/`MT` are in the set and are real, and gnomAD answers them.
 _POSITIONAL_ID = re.compile(r'(?:chr)?(?:[1-9]|1\d|2[0-2]|MT|[XYM])-\d{1,12}-[ACGTN]+-[ACGTN]+')
 
-# The longest positional id these rpcs carry. A TRANSPORT bound, not a shape one: the Broad splice
-# services take the variant in a GET query string, and their hosts answer a request line past ~8 kB
-# with a bare 400 that names nothing. Measured against them: a 4103-character URL is scored, an
-# 8003-character one is refused. Nothing under this is refused for its length — a 1 kb deletion's
-# 1019-character id is well-formed, gnomAD answers it and SpliceAI scores it — and the two refusals
-# are separate messages, because "not that shape" sends a caller looking for a typo in an id that has
-# none. gnomAD carries its id in a POST body and has no such limit; one bound serves both rpcs
-# because no allele gnomAD's short-variant callset holds comes near it.
+# The longest positional id `Gnomad.DescribeVariant` takes: the rpc's own cap on the text one call
+# sends to gnomAD, and no limit of gnomAD's, which takes the id in a POST body. No allele of gnomAD's
+# short-variant callsets comes near it, and a 1 kb deletion's 1019-character id is under it. An id
+# of 100 kB gnomAD answered with a 200 carrying the data of a query nobody sent (measured 2026-12-11).
 _MAX_POSITIONAL_ID = 4000
 
 # A variant SpliceAI2 is asked about: a positional id whose alleles are runs of the four bases.
@@ -135,22 +126,22 @@ def require_transcript(rpc: str, transcript: str) -> None:
 
 
 def require_positional_id(rpc: str, field: str, variant: str) -> None:
-    """Hold a `chrom-pos-ref-alt` field to that shape, and to what the transport can carry.
+    """Hold a `chrom-pos-ref-alt` field to that shape, and to the length `Gnomad.DescribeVariant` takes.
 
-    Both upstreams behind these rpcs answer a malformed id with a *success* carrying an absence —
-    gnomAD with a null variant, the Broad services with an unscored payload — which the adapters
-    then report as NOT_FOUND. For `Gnomad` and `Splice` that absence IS the evidence (PRODUCT §6:
-    rarity, and an unscorable position), so a typo would otherwise be scored as a finding about the
-    variant. The shape check is what keeps a caller's mistake from becoming evidence.
+    gnomAD answers a malformed id with a *success* carrying a null variant, as it answers an id it
+    does not hold, and only the message beside it tells the two apart (`upstreams.gnomad`). For
+    `Gnomad` the absence IS the evidence (PRODUCT §6: rarity), so a typo read as one would be scored
+    as a finding about the variant. The shape check keeps a caller's mistake from resting on the
+    wording of that message.
 
     Length is judged apart from shape and says so, because the two are different faults with
-    different remedies: a well-formed id of a large indel is the service's own `Resolve` output, and
+    different remedies: a well-formed id of a large indel is `Variant.Normalize`'s own output, and
     reporting it as the wrong *kind* of identifier sends the caller to look for a typo that is not
     there.
 
     Raises:
-        errors.InvalidRequestError: If `variant` is not `chrom-pos-ref-alt`, or is longer than the
-            Broad hosts' request line carries.
+        errors.InvalidRequestError: If `variant` is not `chrom-pos-ref-alt`, or is longer than
+            `_MAX_POSITIONAL_ID` characters.
     """
     echoed = trailer.clipped(variant, _ECHOED_ID)
     if _POSITIONAL_ID.fullmatch(variant) is None:
@@ -160,11 +151,9 @@ def require_positional_id(rpc: str, field: str, variant: str) -> None:
     if len(variant) > _MAX_POSITIONAL_ID:
         raise errors.InvalidRequestError(
             f'{rpc} takes {field} as an id of at most {_MAX_POSITIONAL_ID} characters, and this is a '
-            f'well-formed id of {len(variant)} characters ({echoed!r}). The bound is the shorter of what the '
-            'two positional rpcs can carry, so one id serves either: the Broad splice hosts cut off a GET '
-            'request line past ~8 kB. The allele is a multi-kilobase indel, which neither rpc reaches — the '
-            'splice predictors cannot be handed the sequence, and gnomAD holds an allele that size in its '
-            'structural-variant release rather than in the short-variant callset these frequencies come from.'
+            f'well-formed id of {len(variant)} characters ({echoed!r}). The allele is a multi-kilobase indel, '
+            'and gnomAD holds an allele that size in its structural-variant release rather than in the '
+            'short-variant callsets these frequencies come from.'
         )
 
 

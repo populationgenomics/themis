@@ -313,12 +313,6 @@ class SpliceForwarder(_Forwarder[splice_pb2_grpc.SpliceStub], splice_pb2_grpc.Sp
         super().__init__(splice_pb2_grpc.SpliceStub, channel, session_token=session_token)
 
     @override
-    def PredictDeltas(
-        self, request: splice_pb2.PredictDeltasRequest, context: grpc.ServicerContext
-    ) -> splice_pb2.PredictDeltasResponse:
-        return _forward(self._stub.PredictDeltas, request, self._metadata, context)
-
-    @override
     def PredictSpliceAi2(
         self, request: splice_pb2.PredictSpliceAi2Request, context: grpc.ServicerContext
     ) -> splice_pb2.PredictSpliceAi2Response:

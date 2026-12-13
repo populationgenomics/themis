@@ -36,8 +36,9 @@ class _TrailerSafeError(Exception):
 class UnknownVariantError(_TrailerSafeError):
     """The source holds no record of the queried variant/gene, and said so.
 
-    A settled answer, not a fault: absence from gnomAD is the POP_FRQ rarity input, and absence from
-    MaveDB/SpliceAI means no assay or no score exists. The servicer maps it to gRPC ``NOT_FOUND`` so a
+    A settled answer, not a fault: absence from gnomAD is the POP_FRQ rarity input, absence from
+    MaveDB means no assay exists, and SpliceAI2 has no score for a variant that neither its
+    precomputed scores nor its model covers. The servicer maps it to gRPC ``NOT_FOUND`` so a
     caller can tell it from an upstream that is down and stop retrying a question already answered.
     Distinct from a malformed payload, which stays a ``ValueError``.
 

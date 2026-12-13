@@ -16,12 +16,6 @@ class Servicer(splice_pb2_grpc.SpliceServicer, serving.EvidenceServicer):
         self._backend = backend
 
     @override
-    async def PredictDeltas(
-        self, request: splice_pb2.PredictDeltasRequest, context: grpc.aio.ServicerContext
-    ) -> splice_pb2.PredictDeltasResponse:
-        return await self._response_or_abort(context, 'PredictDeltas', self._predict_deltas(request))
-
-    @override
     async def PredictSpliceAi2(
         self, request: splice_pb2.PredictSpliceAi2Request, context: grpc.aio.ServicerContext
     ) -> splice_pb2.PredictSpliceAi2Response:
@@ -32,11 +26,6 @@ class Servicer(splice_pb2_grpc.SpliceServicer, serving.EvidenceServicer):
         self, request: splice_pb2.PredictSkipOutcomeRequest, context: grpc.aio.ServicerContext
     ) -> splice_pb2.PredictSkipOutcomeResponse:
         return await self._response_or_abort(context, 'PredictSkipOutcome', self._predict_skip_outcome(request))
-
-    async def _predict_deltas(self, request: splice_pb2.PredictDeltasRequest) -> splice_pb2.PredictDeltasResponse:
-        """PredictDeltas on the accepted request: the Broad services score an id they cannot parse as absent."""
-        requests.require_positional_id('PredictDeltas', 'variant', request.variant)
-        return await self._backend.predict_deltas(request)
 
     async def _predict_spliceai2(
         self, request: splice_pb2.PredictSpliceAi2Request

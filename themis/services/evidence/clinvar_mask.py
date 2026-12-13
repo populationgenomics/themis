@@ -47,7 +47,6 @@ NOT_COVERED: Mapping[str, str] = {
     'themis.rpc.literature.Literature.SearchLitVar': 'the literature is outside the mask',
     'themis.rpc.literature.Literature.Validate': 'the literature is outside the mask',
     'themis.rpc.mavedb.MaveDb.DescribeVariant': "its adapter leaves ClinVar's data out of every answer",
-    'themis.rpc.splice.Splice.PredictDeltas': 'a splice prediction holds nothing of ClinVar',
     'themis.rpc.splice.Splice.PredictSkipOutcome': 'a splice prediction holds nothing of ClinVar',
     'themis.rpc.splice.Splice.PredictSpliceAi2': 'a splice prediction holds nothing of ClinVar',
     'themis.rpc.transcript.Transcript.AssessExonRelevance': (

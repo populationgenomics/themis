@@ -51,22 +51,6 @@ _ADMITTED: Mapping[str, str] = {
     'grch37.rest.ensembl.org': 'Ensembl REST (GRCh37). Annotation lookups; the REST API is read-only.',
     'rest.ensembl.org': 'Ensembl REST (GRCh38). Annotation lookups; the REST API is read-only.',
     'gtexportal.org': 'GTEx portal API. Median expression and reference-gene reads; no write surface.',
-    'pangolin-37-xwkwwwxdwq-uc.a.run.app': (
-        'Broad Pangolin (GRCh37). Scores one variant per call and stores nothing. The host is an '
-        'auto-generated Cloud Run address, so it names no operator on its face the way the others do.'
-    ),
-    'pangolin-38-xwkwwwxdwq-uc.a.run.app': (
-        'Broad Pangolin (GRCh38). Scores one variant per call and stores nothing. The host is an '
-        'auto-generated Cloud Run address, so it names no operator on its face the way the others do.'
-    ),
-    'spliceai-37-xwkwwwxdwq-uc.a.run.app': (
-        'Broad SpliceAI (GRCh37). Scores one variant per call and stores nothing. The host is an '
-        'auto-generated Cloud Run address, so it names no operator on its face the way the others do.'
-    ),
-    'spliceai-38-xwkwwwxdwq-uc.a.run.app': (
-        'Broad SpliceAI (GRCh38). Scores one variant per call and stores nothing. The host is an '
-        'auto-generated Cloud Run address, so it names no operator on its face the way the others do.'
-    ),
     'reg.clinicalgenome.org': (
         'ClinGen Allele Registry. Resolves an HGVS descriptor to a canonical allele; registering an '
         'allele is a PUT we never issue and would need a credential we do not hold.'

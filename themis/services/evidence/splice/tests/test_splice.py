@@ -32,12 +32,10 @@ _FLAT = (
 
 
 def _backend(
-    predict_deltas: Mapping[str, splice_pb2.PredictDeltasResponse] | None = None,
     predict_spliceai2: Mapping[str, splice_pb2.PredictSpliceAi2Response] | None = None,
     predict_skip_outcome: Mapping[str, splice_pb2.PredictSkipOutcomeResponse] | None = None,
 ) -> fixture.FixtureBackend:
     return fixture.FixtureBackend(
-        {} if predict_deltas is None else predict_deltas,
         {} if predict_spliceai2 is None else predict_spliceai2,
         {} if predict_skip_outcome is None else predict_skip_outcome,
     )
@@ -122,18 +120,6 @@ def test_splice_outcome_requires_a_real_affected_exon(request_kwargs: dict[str, 
         asyncio.run(run())
     assert caught.value.code() == grpc.StatusCode.INVALID_ARGUMENT
     assert detail in (caught.value.details() or '')
-
-
-def test_splice_is_keyed_by_genomic_locus() -> None:
-    tables = _backend(predict_deltas={'17-43093464-A-G': splice_pb2.PredictDeltasResponse(spliceai_loss=0.83)})
-
-    async def run() -> splice_pb2.PredictDeltasResponse:
-        async with _serving(tables) as stub:
-            return await stub.PredictDeltas(splice_pb2.PredictDeltasRequest(variant='17-43093464-A-G'))
-
-    resp = asyncio.run(run())
-    assert resp.HasField('spliceai_loss')
-    assert resp.spliceai_loss == 0.83
 
 
 def _precomputed(strand: splice_pb2.PrecomputedStrand) -> splice_pb2.PredictSpliceAi2Response:

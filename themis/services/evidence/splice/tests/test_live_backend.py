@@ -23,8 +23,6 @@ _FIXTURES = pathlib.Path(__file__).resolve().parents[2] / 'upstreams' / 'tests' 
 _NF1_TRANSCRIPT = 'NM_001042492.3'
 _NF1_STRUCTURE = json.loads((_FIXTURES / 'transcript_structure.json').read_bytes())
 _NF1_FASTA = (_FIXTURES / 'transcript_sequence.fasta').read_text('utf-8')
-_SPLICE_FIXTURE = json.loads((_FIXTURES / 'spliceai.json').read_bytes())
-_VARIANT = '8-140300616-T-G'
 _VV_METADATA = {
     'metadata': {
         'variantvalidator_version': '4.0.1.dev7+gbdab9c72f',
@@ -58,7 +56,7 @@ def _run[T](
             async with authz.gated(functools.partial(interface.register, deps=deps)) as channel:
                 return await call(splice_pb2_grpc.SpliceStub(channel))
 
-    # The live backend starts over SpliceAI2's sources too, which these rpcs do not read.
+    # The live backend starts over SpliceAI2's sources too, which PredictSkipOutcome does not read.
     with spliceai2_sources.live_sources(monkeypatch) as sources:
         return asyncio.run(run(sources))
 
@@ -94,41 +92,3 @@ def test_predict_skip_outcome_takes_the_exon_from_a_cds_position(monkeypatch: py
     sequence_record = resp.raw.fields['transcript_sequence'].struct_value
     assert sequence_record.fields['length'].number_value == 12373
     assert 'transcript_structure' in resp.raw
-
-
-def test_predict_deltas_emits_dual_provenance(monkeypatch: pytest.MonkeyPatch) -> None:
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        assert request.url.params.get('variant') == f'chr{_VARIANT}'
-        if '/spliceai/' in request.url.path:
-            return httpx2.Response(200, json=_SPLICE_FIXTURE['spliceai'])
-        assert '/pangolin/' in request.url.path
-        return httpx2.Response(200, json=_SPLICE_FIXTURE['pangolin'])
-
-    resp = _run(
-        monkeypatch,
-        handler,
-        lambda stub: stub.PredictDeltas(splice_pb2.PredictDeltasRequest(variant=_VARIANT)),
-    )
-    assert resp.spliceai_gain == 0.04
-    assert resp.spliceai_loss == 0.83
-    assert resp.pangolin_gain == 0.29
-    assert resp.pangolin_loss == 0.85
-    assert [p.source for p in resp.provenance] == ['Broad SpliceAI', 'Broad Pangolin']
-    assert 'spliceai-38' in resp.provenance[0].query
-    assert 'pangolin-38' in resp.provenance[1].query
-
-
-def test_predict_deltas_leaves_scores_absent_when_unscored(monkeypatch: pytest.MonkeyPatch) -> None:
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        assert request.url.params.get('variant') == f'chr{_VARIANT}'
-        assert '/spliceai/' in request.url.path or '/pangolin/' in request.url.path
-        return httpx2.Response(200, json={'scores': []})
-
-    resp = _run(
-        monkeypatch,
-        handler,
-        lambda stub: stub.PredictDeltas(splice_pb2.PredictDeltasRequest(variant=_VARIANT)),
-    )
-    for field in ('spliceai_gain', 'spliceai_loss', 'pangolin_gain', 'pangolin_loss'):
-        assert not resp.HasField(field)
-    assert [p.source for p in resp.provenance] == ['Broad SpliceAI', 'Broad Pangolin']

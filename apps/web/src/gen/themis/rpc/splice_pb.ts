@@ -1,16 +1,14 @@
-// splice: whether a splice site is lost (SpliceAI2's scores; SpliceAI + Pangolin deltas), and what
-// the transcript becomes when one is. Design: docs/design/evidence-interfaces.md.
+// splice: SpliceAI2's scores for a variant's effect on splice sites, and what the transcript
+// becomes when a splice site is lost. Design: docs/design/evidence-interfaces.md.
 //
 // Modelled from:
 //   Illumina SpliceAI2, release 2.0 (the `spliceai2` package and the published file of precomputed
 //     scores): the `PredictSpliceAi2` messages keep its terms, with `ref_score`, `alt_score` and
 //     `dist` spelled out.
-//   Broad SpliceAI + Pangolin lookup service: `PredictDeltasResponse.raw` carries both hosts'
-//     per-position deltas; the four typed scalars are those deltas reduced onto one orientation.
 //   SVCv4 SM8 (NMD, the 50-nt rule) and SM16 (NSD / stop-lost): `SpliceProduct`, and
 //     `PredictedSkip.nmd_predicted` / `nt_upstream_of_last_junction`, model the null-vs-coding fork
 //     the workflows route on.
-//   This interface's own design: both request messages, `PredictedSkip` and
+//   This interface's own design: `PredictSkipOutcomeRequest`, `PredictedSkip` and
 //     `PredictSkipOutcomeResponse` — the skipped transcript is composed here from VariantValidator's
 //     exon table and NCBI Nucleotide's sequence, and no upstream returns it.
 //
@@ -36,107 +34,7 @@ import type { JsonObject, Message } from "@bufbuild/protobuf";
  * Describes the file themis/rpc/splice.proto.
  */
 export const file_themis_rpc_splice: GenFile = /*@__PURE__*/
-  fileDesc("Chd0aGVtaXMvcnBjL3NwbGljZS5wcm90bxIRdGhlbWlzLnJwYy5zcGxpY2UiJwoUUHJlZGljdERlbHRhc1JlcXVlc3QSDwoHdmFyaWFudBgBIAEoCSKtAgoVUHJlZGljdERlbHRhc1Jlc3BvbnNlEhoKDXNwbGljZWFpX2dhaW4YASABKAFIAIgBARIaCg1zcGxpY2VhaV9sb3NzGAIgASgBSAGIAQESGgoNcGFuZ29saW5fZ2FpbhgDIAEoAUgCiAEBEhoKDXBhbmdvbGluX2xvc3MYBCABKAFIA4gBARIkCgNyYXcYDyABKAsyFy5nb29nbGUucHJvdG9idWYuU3RydWN0EjYKCnByb3ZlbmFuY2UYECADKAsyIi50aGVtaXMuZXZpZGVuY2UubW9kZWxzLlByb3ZlbmFuY2VCEAoOX3NwbGljZWFpX2dhaW5CEAoOX3NwbGljZWFpX2xvc3NCEAoOX3BhbmdvbGluX2dhaW5CEAoOX3BhbmdvbGluX2xvc3MiKgoXUHJlZGljdFNwbGljZUFpMlJlcXVlc3QSDwoHdmFyaWFudBgBIAEoCSJoCg1TcGxpY2VBaTJTaXRlEhMKC2RlbHRhX3Njb3JlGAEgASgBEhAKCGRpc3RhbmNlGAIgASgFEhcKD3JlZmVyZW5jZV9zY29yZRgDIAEoARIXCg9hbHRlcm5hdGVfc2NvcmUYBCABKAEiSQoNU3BsaWNlQWkyR2VuZRIOCgZzeW1ib2wYASABKAkSDwoHaGduY19pZBgCIAEoCRIXCg9lbnNlbWJsX2dlbmVfaWQYAyABKAkisgIKEVByZWNvbXB1dGVkU3RyYW5kEg4KBnN0cmFuZBgBIAEoBRIvCgVnZW5lcxgCIAMoCzIgLnRoZW1pcy5ycGMuc3BsaWNlLlNwbGljZUFpMkdlbmUSNAoKZG9ub3JfZ2FpbhgDIAMoCzIgLnRoZW1pcy5ycGMuc3BsaWNlLlNwbGljZUFpMlNpdGUSNAoKZG9ub3JfbG9zcxgEIAMoCzIgLnRoZW1pcy5ycGMuc3BsaWNlLlNwbGljZUFpMlNpdGUSNwoNYWNjZXB0b3JfZ2FpbhgFIAMoCzIgLnRoZW1pcy5ycGMuc3BsaWNlLlNwbGljZUFpMlNpdGUSNwoNYWNjZXB0b3JfbG9zcxgGIAMoCzIgLnRoZW1pcy5ycGMuc3BsaWNlLlNwbGljZUFpMlNpdGUiYAoRUHJlY29tcHV0ZWRTY29yZXMSNQoHc3RyYW5kcxgBIAMoCzIkLnRoZW1pcy5ycGMuc3BsaWNlLlByZWNvbXB1dGVkU3RyYW5kEhQKDHNjb3JlX2N1dG9mZhgCIAEoASKvAgoOQ29tcHV0ZWRTdHJhbmQSDgoGc3RyYW5kGAEgASgFEi8KBWdlbmVzGAIgAygLMiAudGhlbWlzLnJwYy5zcGxpY2UuU3BsaWNlQWkyR2VuZRI0Cgpkb25vcl9nYWluGAMgAygLMiAudGhlbWlzLnJwYy5zcGxpY2UuU3BsaWNlQWkyU2l0ZRI0Cgpkb25vcl9sb3NzGAQgAygLMiAudGhlbWlzLnJwYy5zcGxpY2UuU3BsaWNlQWkyU2l0ZRI3Cg1hY2NlcHRvcl9nYWluGAUgAygLMiAudGhlbWlzLnJwYy5zcGxpY2UuU3BsaWNlQWkyU2l0ZRI3Cg1hY2NlcHRvcl9sb3NzGAYgAygLMiAudGhlbWlzLnJwYy5zcGxpY2UuU3BsaWNlQWkyU2l0ZSJECg5Db21wdXRlZFNjb3JlcxIyCgdzdHJhbmRzGAEgAygLMiEudGhlbWlzLnJwYy5zcGxpY2UuQ29tcHV0ZWRTdHJhbmQi6wEKGFByZWRpY3RTcGxpY2VBaTJSZXNwb25zZRI7CgtwcmVjb21wdXRlZBgBIAEoCzIkLnRoZW1pcy5ycGMuc3BsaWNlLlByZWNvbXB1dGVkU2NvcmVzSAASNQoIY29tcHV0ZWQYAiABKAsyIS50aGVtaXMucnBjLnNwbGljZS5Db21wdXRlZFNjb3Jlc0gAEhkKEXNwbGljZWFpMl9yZWxlYXNlGAMgASgJEjYKCnByb3ZlbmFuY2UYECADKAsyIi50aGVtaXMuZXZpZGVuY2UubW9kZWxzLlByb3ZlbmFuY2VCCAoGYW5zd2VyInkKGVByZWRpY3RTa2lwT3V0Y29tZVJlcXVlc3QSEgoKdHJhbnNjcmlwdBgBIAEoCRIUCgxnZW5vbWVfYnVpbGQYAiABKAkSDgoEZXhvbhgDIAEoBUgAEhYKDGNkc19wb3NpdGlvbhgEIAEoBUgAQgoKCGFmZmVjdGVkIsYCCg1QcmVkaWN0ZWRTa2lwEhUKDXNraXBwZWRfZXhvbnMYASADKAUSGQoRY29kaW5nX250X3JlbW92ZWQYAiABKAUSEwoLZnJhbWVfc2hpZnQYAyABKAUSMQoHcHJvZHVjdBgEIAEoDjIgLnRoZW1pcy5ycGMuc3BsaWNlLlNwbGljZVByb2R1Y3QSHQoQcHRjX2Nkc19wb3NpdGlvbhgFIAEoBUgAiAEBEhYKCXB0Y19jb2RvbhgGIAEoBUgBiAEBEikKHG50X3Vwc3RyZWFtX29mX2xhc3RfanVuY3Rpb24YByABKAVIAogBARIVCg1ubWRfcHJlZGljdGVkGAggASgIQhMKEV9wdGNfY2RzX3Bvc2l0aW9uQgwKCl9wdGNfY29kb25CHwodX250X3Vwc3RyZWFtX29mX2xhc3RfanVuY3Rpb24i+gEKGlByZWRpY3RTa2lwT3V0Y29tZVJlc3BvbnNlEhIKCnRyYW5zY3JpcHQYASABKAkSFQoNYWZmZWN0ZWRfZXhvbhgCIAEoBRIMCgRnZW5lGAQgASgJEhQKDGdlbm9tZV9idWlsZBgFIAEoCRIvCgVza2lwcxgDIAMoCzIgLnRoZW1pcy5ycGMuc3BsaWNlLlByZWRpY3RlZFNraXASJAoDcmF3GA8gASgLMhcuZ29vZ2xlLnByb3RvYnVmLlN0cnVjdBI2Cgpwcm92ZW5hbmNlGBAgAygLMiIudGhlbWlzLmV2aWRlbmNlLm1vZGVscy5Qcm92ZW5hbmNlKuIBCg1TcGxpY2VQcm9kdWN0Eh4KGlNQTElDRV9QUk9EVUNUX1VOU1BFQ0lGSUVEEAASIwofU1BMSUNFX1BST0RVQ1RfSU5GUkFNRV9ERUxFVElPThABEiEKHVNQTElDRV9QUk9EVUNUX1BSRU1BVFVSRV9TVE9QEAISJwojU1BMSUNFX1BST0RVQ1RfRVhURU5ERURfVEVSTUlOQVRJT04QAxIhCh1TUExJQ0VfUFJPRFVDVF9OT19URVJNSU5BVElPThAEEh0KGVNQTElDRV9QUk9EVUNUX1NUQVJUX0xPU1QQBTLiAgoGU3BsaWNlEmkKDVByZWRpY3REZWx0YXMSJy50aGVtaXMucnBjLnNwbGljZS5QcmVkaWN0RGVsdGFzUmVxdWVzdBooLnRoZW1pcy5ycGMuc3BsaWNlLlByZWRpY3REZWx0YXNSZXNwb25zZSIForUYAQMScwoQUHJlZGljdFNwbGljZUFpMhIqLnRoZW1pcy5ycGMuc3BsaWNlLlByZWRpY3RTcGxpY2VBaTJSZXF1ZXN0GisudGhlbWlzLnJwYy5zcGxpY2UuUHJlZGljdFNwbGljZUFpMlJlc3BvbnNlIgaitRgCAwESeAoSUHJlZGljdFNraXBPdXRjb21lEiwudGhlbWlzLnJwYy5zcGxpY2UuUHJlZGljdFNraXBPdXRjb21lUmVxdWVzdBotLnRoZW1pcy5ycGMuc3BsaWNlLlByZWRpY3RTa2lwT3V0Y29tZVJlc3BvbnNlIgWitRgBA2IGcHJvdG8z", [file_google_protobuf_struct, file_themis_evidence_models_evidence, file_themis_rpc_sandbox_options]);
-
-/**
- * ---- PredictDeltas: SpliceAI 1.x + Pangolin deltas from the Broad Institute's services ---------
- * Deprecated, and context ONLY: SPL_PRD reads SpliceAI2's scores from PredictSpliceAi2, and neither
- * predictor here is on SpliceAI2's scale.
- *
- * Each predictor reports gain apart from loss, because the two do NOT share a sign convention in
- * `raw`: SpliceAI's four deltas are magnitudes (all >= 0), Pangolin signs a loss negative
- * (DS_SL <= 0) — so one predictor's max over its own deltas is not comparable with the other's, and
- * a loss is invisible next to a co-reported gain.
- * Each typed delta is a max over the SCORED TRANSCRIPTS as well as over its own delta pair, so it is
- * the predictor's strongest effect of that kind anywhere on the variant, not one transcript's.
- * All four are oriented the same way — a larger number is a stronger predicted effect of that kind
- * — so pangolin_loss is -DS_SL (0.71 where `raw` carries -0.71).
- * The predicted splice PRODUCT's consequence (exon skip vs intron retention -> in-frame vs NMD) and
- * whether to re-evaluate it against exon relevance are the model's calls (SM11/SM18), not returned
- * typed here; the per-position deltas the model reasons over ride in `raw`.
- *
- * @generated from message themis.rpc.splice.PredictDeltasRequest
- */
-export type PredictDeltasRequest = Message<"themis.rpc.splice.PredictDeltasRequest"> & {
-  /**
-   * A GRCh38 genomic locus (chr-pos-ref-alt) / gnomAD id; the Broad service rejects HGVS. Held to
-   * that shape here because the service reports an id it cannot parse INSIDE a 200 ("unable to
-   * parse variant"), which reads back as "the position is unscorable", so an unchecked field would
-   * turn a typo into evidence.
-   *
-   * A large indel spells a long id, and length is refused SEPARATELY from shape, with a message that
-   * says which: the Broad services carry the id in a GET request line and their hosts answer a
-   * request line past ~8 kB with a bare 400, so an id too long to fit is refused here rather than
-   * reaching them as an uncharacterised fault. Nothing below that bound is refused for its length —
-   * a 1 kb deletion's 1019-character id is well-formed and is scored.
-   *
-   * @generated from field: string variant = 1;
-   */
-  variant: string;
-};
-
-/**
- * Describes the message themis.rpc.splice.PredictDeltasRequest.
- * Use `create(PredictDeltasRequestSchema)` to create a new message.
- */
-export const PredictDeltasRequestSchema: GenMessage<PredictDeltasRequest> = /*@__PURE__*/
-  messageDesc(file_themis_rpc_splice, 0);
-
-/**
- * Each predictor's per-transcript deltas reduced to one gain and one loss, on a shared orientation.
- *
- * @generated from message themis.rpc.splice.PredictDeltasResponse
- */
-export type PredictDeltasResponse = Message<"themis.rpc.splice.PredictDeltasResponse"> & {
-  /**
-   * max(DS_AG, DS_DG); absent if SpliceAI returned no score
-   *
-   * @generated from field: optional double spliceai_gain = 1;
-   */
-  spliceaiGain?: number | undefined;
-
-  /**
-   * max(DS_AL, DS_DL); absent if SpliceAI returned no score
-   *
-   * @generated from field: optional double spliceai_loss = 2;
-   */
-  spliceaiLoss?: number | undefined;
-
-  /**
-   * DS_SG; absent if Pangolin returned no score
-   *
-   * @generated from field: optional double pangolin_gain = 3;
-   */
-  pangolinGain?: number | undefined;
-
-  /**
-   * -DS_SL; absent if Pangolin returned no score
-   *
-   * @generated from field: optional double pangolin_loss = 4;
-   */
-  pangolinLoss?: number | undefined;
-
-  /**
-   * full SpliceAI + Pangolin per-position deltas
-   *
-   * @generated from field: google.protobuf.Struct raw = 15;
-   */
-  raw?: JsonObject | undefined;
-
-  /**
-   * SpliceAI and Pangolin stamped separately
-   *
-   * @generated from field: repeated themis.evidence.models.Provenance provenance = 16;
-   */
-  provenance: Provenance[];
-};
-
-/**
- * Describes the message themis.rpc.splice.PredictDeltasResponse.
- * Use `create(PredictDeltasResponseSchema)` to create a new message.
- */
-export const PredictDeltasResponseSchema: GenMessage<PredictDeltasResponse> = /*@__PURE__*/
-  messageDesc(file_themis_rpc_splice, 1);
+  fileDesc("Chd0aGVtaXMvcnBjL3NwbGljZS5wcm90bxIRdGhlbWlzLnJwYy5zcGxpY2UiKgoXUHJlZGljdFNwbGljZUFpMlJlcXVlc3QSDwoHdmFyaWFudBgBIAEoCSJoCg1TcGxpY2VBaTJTaXRlEhMKC2RlbHRhX3Njb3JlGAEgASgBEhAKCGRpc3RhbmNlGAIgASgFEhcKD3JlZmVyZW5jZV9zY29yZRgDIAEoARIXCg9hbHRlcm5hdGVfc2NvcmUYBCABKAEiSQoNU3BsaWNlQWkyR2VuZRIOCgZzeW1ib2wYASABKAkSDwoHaGduY19pZBgCIAEoCRIXCg9lbnNlbWJsX2dlbmVfaWQYAyABKAkisgIKEVByZWNvbXB1dGVkU3RyYW5kEg4KBnN0cmFuZBgBIAEoBRIvCgVnZW5lcxgCIAMoCzIgLnRoZW1pcy5ycGMuc3BsaWNlLlNwbGljZUFpMkdlbmUSNAoKZG9ub3JfZ2FpbhgDIAMoCzIgLnRoZW1pcy5ycGMuc3BsaWNlLlNwbGljZUFpMlNpdGUSNAoKZG9ub3JfbG9zcxgEIAMoCzIgLnRoZW1pcy5ycGMuc3BsaWNlLlNwbGljZUFpMlNpdGUSNwoNYWNjZXB0b3JfZ2FpbhgFIAMoCzIgLnRoZW1pcy5ycGMuc3BsaWNlLlNwbGljZUFpMlNpdGUSNwoNYWNjZXB0b3JfbG9zcxgGIAMoCzIgLnRoZW1pcy5ycGMuc3BsaWNlLlNwbGljZUFpMlNpdGUiYAoRUHJlY29tcHV0ZWRTY29yZXMSNQoHc3RyYW5kcxgBIAMoCzIkLnRoZW1pcy5ycGMuc3BsaWNlLlByZWNvbXB1dGVkU3RyYW5kEhQKDHNjb3JlX2N1dG9mZhgCIAEoASKvAgoOQ29tcHV0ZWRTdHJhbmQSDgoGc3RyYW5kGAEgASgFEi8KBWdlbmVzGAIgAygLMiAudGhlbWlzLnJwYy5zcGxpY2UuU3BsaWNlQWkyR2VuZRI0Cgpkb25vcl9nYWluGAMgAygLMiAudGhlbWlzLnJwYy5zcGxpY2UuU3BsaWNlQWkyU2l0ZRI0Cgpkb25vcl9sb3NzGAQgAygLMiAudGhlbWlzLnJwYy5zcGxpY2UuU3BsaWNlQWkyU2l0ZRI3Cg1hY2NlcHRvcl9nYWluGAUgAygLMiAudGhlbWlzLnJwYy5zcGxpY2UuU3BsaWNlQWkyU2l0ZRI3Cg1hY2NlcHRvcl9sb3NzGAYgAygLMiAudGhlbWlzLnJwYy5zcGxpY2UuU3BsaWNlQWkyU2l0ZSJECg5Db21wdXRlZFNjb3JlcxIyCgdzdHJhbmRzGAEgAygLMiEudGhlbWlzLnJwYy5zcGxpY2UuQ29tcHV0ZWRTdHJhbmQi6wEKGFByZWRpY3RTcGxpY2VBaTJSZXNwb25zZRI7CgtwcmVjb21wdXRlZBgBIAEoCzIkLnRoZW1pcy5ycGMuc3BsaWNlLlByZWNvbXB1dGVkU2NvcmVzSAASNQoIY29tcHV0ZWQYAiABKAsyIS50aGVtaXMucnBjLnNwbGljZS5Db21wdXRlZFNjb3Jlc0gAEhkKEXNwbGljZWFpMl9yZWxlYXNlGAMgASgJEjYKCnByb3ZlbmFuY2UYECADKAsyIi50aGVtaXMuZXZpZGVuY2UubW9kZWxzLlByb3ZlbmFuY2VCCAoGYW5zd2VyInkKGVByZWRpY3RTa2lwT3V0Y29tZVJlcXVlc3QSEgoKdHJhbnNjcmlwdBgBIAEoCRIUCgxnZW5vbWVfYnVpbGQYAiABKAkSDgoEZXhvbhgDIAEoBUgAEhYKDGNkc19wb3NpdGlvbhgEIAEoBUgAQgoKCGFmZmVjdGVkIsYCCg1QcmVkaWN0ZWRTa2lwEhUKDXNraXBwZWRfZXhvbnMYASADKAUSGQoRY29kaW5nX250X3JlbW92ZWQYAiABKAUSEwoLZnJhbWVfc2hpZnQYAyABKAUSMQoHcHJvZHVjdBgEIAEoDjIgLnRoZW1pcy5ycGMuc3BsaWNlLlNwbGljZVByb2R1Y3QSHQoQcHRjX2Nkc19wb3NpdGlvbhgFIAEoBUgAiAEBEhYKCXB0Y19jb2RvbhgGIAEoBUgBiAEBEikKHG50X3Vwc3RyZWFtX29mX2xhc3RfanVuY3Rpb24YByABKAVIAogBARIVCg1ubWRfcHJlZGljdGVkGAggASgIQhMKEV9wdGNfY2RzX3Bvc2l0aW9uQgwKCl9wdGNfY29kb25CHwodX250X3Vwc3RyZWFtX29mX2xhc3RfanVuY3Rpb24i+gEKGlByZWRpY3RTa2lwT3V0Y29tZVJlc3BvbnNlEhIKCnRyYW5zY3JpcHQYASABKAkSFQoNYWZmZWN0ZWRfZXhvbhgCIAEoBRIMCgRnZW5lGAQgASgJEhQKDGdlbm9tZV9idWlsZBgFIAEoCRIvCgVza2lwcxgDIAMoCzIgLnRoZW1pcy5ycGMuc3BsaWNlLlByZWRpY3RlZFNraXASJAoDcmF3GA8gASgLMhcuZ29vZ2xlLnByb3RvYnVmLlN0cnVjdBI2Cgpwcm92ZW5hbmNlGBAgAygLMiIudGhlbWlzLmV2aWRlbmNlLm1vZGVscy5Qcm92ZW5hbmNlKuIBCg1TcGxpY2VQcm9kdWN0Eh4KGlNQTElDRV9QUk9EVUNUX1VOU1BFQ0lGSUVEEAASIwofU1BMSUNFX1BST0RVQ1RfSU5GUkFNRV9ERUxFVElPThABEiEKHVNQTElDRV9QUk9EVUNUX1BSRU1BVFVSRV9TVE9QEAISJwojU1BMSUNFX1BST0RVQ1RfRVhURU5ERURfVEVSTUlOQVRJT04QAxIhCh1TUExJQ0VfUFJPRFVDVF9OT19URVJNSU5BVElPThAEEh0KGVNQTElDRV9QUk9EVUNUX1NUQVJUX0xPU1QQBTL3AQoGU3BsaWNlEnMKEFByZWRpY3RTcGxpY2VBaTISKi50aGVtaXMucnBjLnNwbGljZS5QcmVkaWN0U3BsaWNlQWkyUmVxdWVzdBorLnRoZW1pcy5ycGMuc3BsaWNlLlByZWRpY3RTcGxpY2VBaTJSZXNwb25zZSIGorUYAgMBEngKElByZWRpY3RTa2lwT3V0Y29tZRIsLnRoZW1pcy5ycGMuc3BsaWNlLlByZWRpY3RTa2lwT3V0Y29tZVJlcXVlc3QaLS50aGVtaXMucnBjLnNwbGljZS5QcmVkaWN0U2tpcE91dGNvbWVSZXNwb25zZSIForUYAQNiBnByb3RvMw", [file_google_protobuf_struct, file_themis_evidence_models_evidence, file_themis_rpc_sandbox_options]);
 
 /**
  * ---- PredictSpliceAi2: SpliceAI2's scores for one variant --------------------------------------
@@ -177,7 +75,7 @@ export type PredictSpliceAi2Request = Message<"themis.rpc.splice.PredictSpliceAi
  * Use `create(PredictSpliceAi2RequestSchema)` to create a new message.
  */
 export const PredictSpliceAi2RequestSchema: GenMessage<PredictSpliceAi2Request> = /*@__PURE__*/
-  messageDesc(file_themis_rpc_splice, 2);
+  messageDesc(file_themis_rpc_splice, 0);
 
 /**
  * @generated from message themis.rpc.splice.SpliceAi2Site
@@ -220,7 +118,7 @@ export type SpliceAi2Site = Message<"themis.rpc.splice.SpliceAi2Site"> & {
  * Use `create(SpliceAi2SiteSchema)` to create a new message.
  */
 export const SpliceAi2SiteSchema: GenMessage<SpliceAi2Site> = /*@__PURE__*/
-  messageDesc(file_themis_rpc_splice, 3);
+  messageDesc(file_themis_rpc_splice, 1);
 
 /**
  * A field is empty where the gene's source has no such name for it.
@@ -253,7 +151,7 @@ export type SpliceAi2Gene = Message<"themis.rpc.splice.SpliceAi2Gene"> & {
  * Use `create(SpliceAi2GeneSchema)` to create a new message.
  */
 export const SpliceAi2GeneSchema: GenMessage<SpliceAi2Gene> = /*@__PURE__*/
-  messageDesc(file_themis_rpc_splice, 4);
+  messageDesc(file_themis_rpc_splice, 2);
 
 /**
  * @generated from message themis.rpc.splice.PrecomputedStrand
@@ -303,7 +201,7 @@ export type PrecomputedStrand = Message<"themis.rpc.splice.PrecomputedStrand"> &
  * Use `create(PrecomputedStrandSchema)` to create a new message.
  */
 export const PrecomputedStrandSchema: GenMessage<PrecomputedStrand> = /*@__PURE__*/
-  messageDesc(file_themis_rpc_splice, 5);
+  messageDesc(file_themis_rpc_splice, 3);
 
 /**
  * @generated from message themis.rpc.splice.PrecomputedScores
@@ -328,7 +226,7 @@ export type PrecomputedScores = Message<"themis.rpc.splice.PrecomputedScores"> &
  * Use `create(PrecomputedScoresSchema)` to create a new message.
  */
 export const PrecomputedScoresSchema: GenMessage<PrecomputedScores> = /*@__PURE__*/
-  messageDesc(file_themis_rpc_splice, 6);
+  messageDesc(file_themis_rpc_splice, 4);
 
 /**
  * @generated from message themis.rpc.splice.ComputedStrand
@@ -376,7 +274,7 @@ export type ComputedStrand = Message<"themis.rpc.splice.ComputedStrand"> & {
  * Use `create(ComputedStrandSchema)` to create a new message.
  */
 export const ComputedStrandSchema: GenMessage<ComputedStrand> = /*@__PURE__*/
-  messageDesc(file_themis_rpc_splice, 7);
+  messageDesc(file_themis_rpc_splice, 5);
 
 /**
  * No cutoff applies: a computed score can be as low as 0.
@@ -397,7 +295,7 @@ export type ComputedScores = Message<"themis.rpc.splice.ComputedScores"> & {
  * Use `create(ComputedScoresSchema)` to create a new message.
  */
 export const ComputedScoresSchema: GenMessage<ComputedScores> = /*@__PURE__*/
-  messageDesc(file_themis_rpc_splice, 8);
+  messageDesc(file_themis_rpc_splice, 6);
 
 /**
  * @generated from message themis.rpc.splice.PredictSpliceAi2Response
@@ -443,7 +341,7 @@ export type PredictSpliceAi2Response = Message<"themis.rpc.splice.PredictSpliceA
  * Use `create(PredictSpliceAi2ResponseSchema)` to create a new message.
  */
 export const PredictSpliceAi2ResponseSchema: GenMessage<PredictSpliceAi2Response> = /*@__PURE__*/
-  messageDesc(file_themis_rpc_splice, 9);
+  messageDesc(file_themis_rpc_splice, 7);
 
 /**
  * The transcript and the exon whose splice site is lost — the defect is given, not predicted here.
@@ -494,7 +392,7 @@ export type PredictSkipOutcomeRequest = Message<"themis.rpc.splice.PredictSkipOu
  * Use `create(PredictSkipOutcomeRequestSchema)` to create a new message.
  */
 export const PredictSkipOutcomeRequestSchema: GenMessage<PredictSkipOutcomeRequest> = /*@__PURE__*/
-  messageDesc(file_themis_rpc_splice, 10);
+  messageDesc(file_themis_rpc_splice, 8);
 
 /**
  * One skip the lost site could produce, and what the mature transcript becomes under it.
@@ -564,7 +462,7 @@ export type PredictedSkip = Message<"themis.rpc.splice.PredictedSkip"> & {
  * Use `create(PredictedSkipSchema)` to create a new message.
  */
 export const PredictedSkipSchema: GenMessage<PredictedSkip> = /*@__PURE__*/
-  messageDesc(file_themis_rpc_splice, 11);
+  messageDesc(file_themis_rpc_splice, 9);
 
 /**
  * The skips a lost site at the affected exon produces, over the transcript's own exon table.
@@ -625,7 +523,7 @@ export type PredictSkipOutcomeResponse = Message<"themis.rpc.splice.PredictSkipO
  * Use `create(PredictSkipOutcomeResponseSchema)` to create a new message.
  */
 export const PredictSkipOutcomeResponseSchema: GenMessage<PredictSkipOutcomeResponse> = /*@__PURE__*/
-  messageDesc(file_themis_rpc_splice, 12);
+  messageDesc(file_themis_rpc_splice, 10);
 
 /**
  * ---- PredictSkipOutcome: the structural consequence of a GIVEN splice defect -------------------
@@ -700,18 +598,6 @@ export const SpliceProductSchema: GenEnum<SpliceProduct> = /*@__PURE__*/
  * @generated from service themis.rpc.splice.Splice
  */
 export const Splice: GenService<{
-  /**
-   * Deprecated. Broad SpliceAI 1.x + Pangolin: each predictor's per-transcript deltas reduced to
-   * one gain and one loss on a shared orientation. Context ONLY, on another scale than
-   * PredictSpliceAi2's scores, which SPL_PRD reads. See PredictDeltasResponse.
-   *
-   * @generated from rpc themis.rpc.splice.Splice.PredictDeltas
-   */
-  predictDeltas: {
-    methodKind: "unary";
-    input: typeof PredictDeltasRequestSchema;
-    output: typeof PredictDeltasResponseSchema;
-  },
   /**
    * SpliceAI2's scores for one GRCh38 variant: Illumina's precomputed scores where they hold the
    * variant, else a run of the model. A computed answer takes seconds, and longer after a time

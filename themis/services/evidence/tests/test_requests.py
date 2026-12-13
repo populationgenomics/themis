@@ -37,19 +37,15 @@ def test_the_positional_forms_the_variant_interface_hands_out_are_accepted(gnoma
         'NM_001042492.3:c.3496G>C',  # an HGVS, not a positional id
         'rs80357906',
         'CA123456',
-        '17:31232881:G:C',  # colon-separated, which neither upstream parses
-        '17-31232881-g-c',  # lowercase alleles: gnomAD tolerates them, the Broad services do not
+        '17:31232881:G:C',  # colon-separated: gnomAD reads it, and `Variant.Normalize` never emits it
+        '17-31232881-g-c',  # lowercase alleles, likewise
         '0-100-A-T',
-        '23-100-A-T',  # not a contig either upstream holds, though both answer it as unscorable
+        '23-100-A-T',  # not a contig
         '99-100-A-T',
     ],
 )
-def test_an_id_the_upstream_would_score_as_absent_is_refused(variant: str) -> None:
-    """Both upstreams answer an unparsable id with a 200 carrying an absence, not an error.
-
-    For the two positional rpcs that absence is the finding — rarity, and an unscorable position — so
-    without the check a caller's typo comes back as evidence about the variant, and is never retried.
-    """
+def test_an_id_that_is_not_in_the_one_positional_spelling_is_refused(variant: str) -> None:
+    """Each is refused before gnomAD is asked, the spellings that gnomAD itself reads included."""
     with pytest.raises(errors.InvalidRequestError, match='chrom-pos-ref-alt'):
         requests.require_positional_id('DescribeVariant', 'gnomad_id', variant)
 
@@ -58,11 +54,11 @@ def test_an_over_long_id_is_refused_for_its_length_and_not_for_its_shape() -> No
     """A well-formed id reported as the wrong KIND of identifier sends the caller after a typo.
 
     The two are separate faults with separate remedies, so they get separate messages: this one is a
-    real allele the transport cannot carry, not a malformed field.
+    real allele whose id is past the length the rpc takes, not a malformed field.
     """
     over_long = f'X-18657373-{"A" * 4100}-A'
     with pytest.raises(errors.InvalidRequestError) as caught:
-        requests.require_positional_id('PredictDeltas', 'variant', over_long)
+        requests.require_positional_id('DescribeVariant', 'gnomad_id', over_long)
     detail = str(caught.value)
     assert 'chrom-pos-ref-alt' not in detail
     assert str(len(over_long)) in detail
@@ -71,7 +67,7 @@ def test_an_over_long_id_is_refused_for_its_length_and_not_for_its_shape() -> No
 
 
 def test_a_kilobase_deletion_id_is_a_well_formed_allele() -> None:
-    """`Variant.Normalize` hands out this id; both upstreams answer it, so neither rpc may refuse it."""
+    """`Variant.Normalize` hands out this id and gnomAD answers it, so the rpc may not refuse it."""
     deletion = f'X-18657373-{"ACGT" * 251}-A'  # 1005 deleted bases: the RS1 case's own id length
     assert len(deletion) > 1000
     requests.require_positional_id('DescribeVariant', 'gnomad_id', deletion)

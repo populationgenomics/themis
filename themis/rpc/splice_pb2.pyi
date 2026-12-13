@@ -25,28 +25,6 @@ SPLICE_PRODUCT_EXTENDED_TERMINATION: SpliceProduct
 SPLICE_PRODUCT_NO_TERMINATION: SpliceProduct
 SPLICE_PRODUCT_START_LOST: SpliceProduct
 
-class PredictDeltasRequest(_message.Message):
-    __slots__ = ("variant",)
-    VARIANT_FIELD_NUMBER: _ClassVar[int]
-    variant: str
-    def __init__(self, variant: _Optional[str] = ...) -> None: ...
-
-class PredictDeltasResponse(_message.Message):
-    __slots__ = ("spliceai_gain", "spliceai_loss", "pangolin_gain", "pangolin_loss", "raw", "provenance")
-    SPLICEAI_GAIN_FIELD_NUMBER: _ClassVar[int]
-    SPLICEAI_LOSS_FIELD_NUMBER: _ClassVar[int]
-    PANGOLIN_GAIN_FIELD_NUMBER: _ClassVar[int]
-    PANGOLIN_LOSS_FIELD_NUMBER: _ClassVar[int]
-    RAW_FIELD_NUMBER: _ClassVar[int]
-    PROVENANCE_FIELD_NUMBER: _ClassVar[int]
-    spliceai_gain: float
-    spliceai_loss: float
-    pangolin_gain: float
-    pangolin_loss: float
-    raw: _struct_pb2.Struct
-    provenance: _containers.RepeatedCompositeFieldContainer[_evidence_pb2.Provenance]
-    def __init__(self, spliceai_gain: _Optional[float] = ..., spliceai_loss: _Optional[float] = ..., pangolin_gain: _Optional[float] = ..., pangolin_loss: _Optional[float] = ..., raw: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., provenance: _Optional[_Iterable[_Union[_evidence_pb2.Provenance, _Mapping]]] = ...) -> None: ...
-
 class PredictSpliceAi2Request(_message.Message):
     __slots__ = ("variant",)
     VARIANT_FIELD_NUMBER: _ClassVar[int]

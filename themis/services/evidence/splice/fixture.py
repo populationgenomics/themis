@@ -1,11 +1,10 @@
 """The splice interface's in-memory backend, and the seed document it is built from.
 
-The seed is a JSON object of three sections, one for each rpc: `predict_deltas` and
-`predict_spliceai2`, keyed by the request's variant, and `predict_skip_outcome`, keyed by
-`outcome_key`. Each entry is the rpc's response in its JSON form. A SpliceAI2 answer has to state its
-`spliceai2_release`, as the contract has every answer state one, and each effect's sites as the contract lists
-them. A provenance entry of a SpliceAI2 answer that the seed gives no `retrieved_at` is answered with the time of
-the call, as the contract states one for every entry.
+The seed is a JSON object of two sections, one for each rpc: `predict_spliceai2`, keyed by the request's variant,
+and `predict_skip_outcome`, keyed by `outcome_key`. Each entry is the rpc's response in its JSON form. A SpliceAI2
+answer has to state its `spliceai2_release`, as the contract has every answer state one, and each effect's sites as
+the contract lists them. A provenance entry of a SpliceAI2 answer that the seed gives no `retrieved_at` is answered
+with the time of the call, as the contract states one for every entry.
 """
 
 from __future__ import annotations
@@ -17,10 +16,9 @@ from themis.rpc import splice_pb2
 from themis.services.evidence import fixtures, provenance
 from themis.services.evidence.splice import backend as splice_backend
 
-_DELTAS_SECTION = 'predict_deltas'
 _SPLICEAI2_SECTION = 'predict_spliceai2'
 _OUTCOME_SECTION = 'predict_skip_outcome'
-SECTIONS = frozenset({_DELTAS_SECTION, _SPLICEAI2_SECTION, _OUTCOME_SECTION})
+SECTIONS = frozenset({_SPLICEAI2_SECTION, _OUTCOME_SECTION})
 # How many sites of an effect an answer lists at most, and a computed answer always.
 _SITES = 3
 
@@ -67,11 +65,10 @@ class FixtureBackend(splice_backend.SpliceBackend):
 
     def __init__(
         self,
-        predict_deltas: Mapping[str, splice_pb2.PredictDeltasResponse],
         predict_spliceai2: Mapping[str, splice_pb2.PredictSpliceAi2Response],
         predict_skip_outcome: Mapping[str, splice_pb2.PredictSkipOutcomeResponse],
     ) -> None:
-        """Hold the three tables.
+        """Hold the two tables.
 
         Raises:
             ValueError: A SpliceAI2 answer names neither of its two sources, states no release, or lists an
@@ -93,13 +90,8 @@ class FixtureBackend(splice_backend.SpliceBackend):
             misplaced = _misplaced_sites(answer)
             if misplaced is not None:
                 raise ValueError(f'the SpliceAI2 answer seeded for {key}: {misplaced}')
-        self._predict_deltas = predict_deltas
         self._predict_spliceai2 = predict_spliceai2
         self._predict_skip_outcome = predict_skip_outcome
-
-    @override
-    async def predict_deltas(self, request: splice_pb2.PredictDeltasRequest) -> splice_pb2.PredictDeltasResponse:
-        return fixtures.lookup(self._predict_deltas, request.variant, kind='splice')
 
     @override
     async def predict_spliceai2(
@@ -124,7 +116,6 @@ class FixtureBackend(splice_backend.SpliceBackend):
 def backend_from_json(raw: str | None, *, var_name: str) -> FixtureBackend:
     """Build the offline backend from its fixture var, or `SystemExit`."""
     seeds = fixtures.sections_from_json(raw, var_name=var_name, sections=SECTIONS)
-    predict_deltas = fixtures.table(seeds, _DELTAS_SECTION, splice_pb2.PredictDeltasResponse, var_name=var_name)
     predict_spliceai2 = fixtures.table(
         seeds, _SPLICEAI2_SECTION, splice_pb2.PredictSpliceAi2Response, var_name=var_name
     )
@@ -132,6 +123,6 @@ def backend_from_json(raw: str | None, *, var_name: str) -> FixtureBackend:
         seeds, _OUTCOME_SECTION, splice_pb2.PredictSkipOutcomeResponse, var_name=var_name
     )
     try:
-        return FixtureBackend(predict_deltas, predict_spliceai2, predict_skip_outcome)
+        return FixtureBackend(predict_spliceai2, predict_skip_outcome)
     except ValueError as e:
         raise SystemExit(f'{var_name} section {_SPLICEAI2_SECTION!r}: {e}') from e

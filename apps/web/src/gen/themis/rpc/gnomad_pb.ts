@@ -61,7 +61,7 @@ export type DescribeVariantRequest = Message<"themis.rpc.gnomad.DescribeVariantR
    * "not held" with — so an unchecked typo would come back NOT_FOUND, which for this rpc is the
    * POP_FRQ rarity finding rather than an error. An id gnomAD itself rejects is INVALID_ARGUMENT.
    * A large indel spells a long id and that is not a malformed one: the shape check carries no
-   * sequence-length limit, and the only bound is the transport one `Splice` states. But the SIZE of
+   * sequence-length limit, and the only bound is the id's own, 4,000 characters. But the SIZE of
    * such an allele bears on how its absence reads. These datasets are gnomAD's SHORT-VARIANT
    * callsets, and "Variant not found" is the same answer for an allele they surveyed and did not see
    * as for one they could never have called — a kilobase deletion is in gnomAD's structural-variant
