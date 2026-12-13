@@ -209,9 +209,9 @@ all it takes to lose the route. Making URL construction structural is tracked in
 
 Whenever an upstream dataset is published in bulk, we prefer mirroring it into our own storage on a schedule over
 querying the upstream live during an analysis. Mirroring eliminates the outbound hop altogether: the evidence service
-reads ClinGen validity and dosage tables and GenCC from our internal mirror bucket, so no caller text ever leaves our
-environment for those sources. Only sources that cannot be mirrored in bulk are queried live against the admitted host
-set.
+reads ClinGen validity and dosage tables, GenCC and Illumina's precomputed SpliceAI2 scores from our internal mirror
+bucket, so no caller text ever leaves our environment for those sources. Only sources that cannot be mirrored in bulk
+are queried live against the admitted host set.
 
 ### Ingress from the public internet
 
@@ -403,9 +403,10 @@ reaches the service's public front end, and Cloud Run rejects the request there 
 
 So every workload that calls an internal-ingress service attaches to one shared network, the services VPC
 ([`services_network.py`](../../infra/themis_infra/services_network.py)). These are the web tier, the sandbox job, and
-the data-plane services that ask the auth service to resolve a session. Attaching is not enough by itself. A workload
-also chooses which of its outbound calls enter the VPC, and a `run.app` host normally resolves to a public Google
-address.
+the data-plane services that ask the auth service to resolve a session. One of those, the evidence service, also calls
+the SpliceAI2 model service ([A callee in another region](#a-callee-in-another-region)). Attaching is not enough by
+itself. A workload also chooses which of its outbound calls enter the VPC, and a `run.app` host normally resolves to a
+public Google address.
 
 The obvious setting routes all of a workload's outbound traffic into the VPC. Every call to a `run.app` host then
 arrives over the VPC, whatever address the host resolves to. The setting breaks on the calls that are not internal. A
@@ -500,10 +501,9 @@ themis-web instance                    Direct VPC egress, private ranges only
     route    Cloud Run's own path to the internet; the packet never enters the VPC
 ```
 
-A `run.app` host that is not ours takes the second path too. The evidence service calls the Broad Institute's
-splice-prediction services, which are Cloud Run services of another project, at hosts under `a.run.app`. No zone of ours
-covers those hosts, so they keep their public answers, and the calls leave by the internet path like the call to
-Anthropic.
+A `run.app` host that is not ours takes the second path too. A Cloud Run service of another project has a host under
+`run.app` like ours, and no zone of ours covers it. It keeps its public answer, and a call to it leaves by the internet
+path like the call to Anthropic.
 
 This shape has a cost that a zone for a suffix does not have: every internal service that is dialled over the VPC needs
 a zone of its own. A service without one is not reachable by its callers. They receive the public answer and their calls
@@ -558,6 +558,31 @@ call, such as the hello service from the web tier. Cloud Run's IAM invoker bindi
 service admits. The sandbox guest is outside all of this, because it runs in an empty network namespace and only the
 trusted worker makes these calls.
 
+#### A callee in another region
+
+One internal service does not run in the environment's region. The SpliceAI2 model service needs a GPU, which Cloud Run
+offers in no Australian region, so it runs in `asia-southeast1`
+([One service runs outside Australia](#one-service-runs-outside-australia)). Its only caller is the evidence service, in
+`australia-southeast1`.
+
+The obvious arrangement gives the services VPC a second subnet in the model's region and attaches the model service to
+it. Neither part is needed. A subnet serves a workload that sends packets into the VPC, and Direct VPC egress takes a
+subnet in the sender's own region. The sender here is the evidence service, which already sends from the Sydney subnet.
+The model service calls no Themis service, so it sends nothing into the VPC and has no attachment at all. Its one read,
+of the reference genome in the resources bucket, goes to Google's storage API by the internet path.
+
+The evidence service therefore reaches the model service the way it reaches the auth service. The network component
+hands out the model service's URL, whose host carries the model's region, and creates the zone for that host. The zone's
+record answers with the `private.googleapis.com` addresses, the packet enters the VPC through the Sydney subnet, and
+Private Google Access delivers it to Cloud Run.
+
+Cloud Run counts that request as internal. Google states the criterion by network and by project: internal ingress
+admits requests from "VPC networks that are in the same project as your Cloud Run service or instance"
+([Restrict network endpoint ingress](https://docs.cloud.google.com/run/docs/securing/ingress)). Neither that page nor
+the page on private networking mentions a region, and a VPC network spans all regions, so a request from the Sydney
+subnet is internal for a service in Singapore. No page of Google's documentation states it for this case, and dev shows
+it: on 2026-12-11 the model service there logged the evidence service's calls.
+
 #### Calls to public hosts
 
 Public calls leave from an address pool that Google shares among its customers' Cloud Run workloads, where a NAT would
@@ -589,6 +614,207 @@ depends on the VPC at that moment too, because its name lookup goes to the VPC's
 workload. Whether a new instance can already resolve names and use the internet path while its VPC interface is still
 coming up is not documented ([Open questions](#open-questions)).
 
+### One service runs outside Australia
+
+Every service of Themis, and every store that Themis runs itself, is in `australia-southeast1`, with the database's
+backups in a second Australian region ([`infrastructure.md`](infrastructure.md)). The SpliceAI2 model service is the
+exception. It runs in `asia-southeast1`, in Singapore.
+
+The obvious place for it is the environment's own region. The service computes a SpliceAI2 score for a variant that
+Illumina's precomputed scores do not hold
+([`evidence-interfaces.md`](evidence-interfaces.md#goal-does-the-variant-disrupt-splicing-and-what-does-the-product-become)),
+and it has to answer inside the deadline of an evidence RPC, which is 75 seconds. In a trial on eight of Cloud Run's
+CPUs in Sydney, one variant took 42 to 44 seconds. On an NVIDIA L4 GPU the model's pass took about one second. Cloud Run
+offers the L4 in no Australian region
+([GPU support for services](https://docs.cloud.google.com/run/docs/configuring/services/gpu)). So the model's region is
+a setting of each stack, and both stacks name Singapore, which is the nearest to Sydney of the regions that have the L4.
+
+The cost of the arrangement is a second region in a design that otherwise has one. The time that the hop adds to a
+computed score has not been measured by itself. With the hop, a computed score on dev took under 2 seconds end to end
+while the model service was running
+([`evidence-interfaces.md`](evidence-interfaces.md#the-bounds-of-an-agent-callable-method)).
+
+#### The paths of a splice score
+
+The figure shows the paths that a SpliceAI2 score, or the data behind one, travels between the parts of a running
+deployment and to the third parties of the look-up page, and the side of the Australian border on which each end lies. A
+thick arrow is a call over the services network, the VPC in Sydney that carries the calls between Themis's services
+([Routing of a service's outbound calls](#routing-of-a-services-outbound-calls)). A thin arrow out of the resources
+bucket is a read, drawn in the direction in which the data moves. The dashed arrow goes to third parties. Each number is
+a row of the table under the figure.
+
+```mermaid
+flowchart LR
+  subgraph au["Inside Australia"]
+    browser["Curator's browser"]
+    subgraph sydney["The environment's project, australia-southeast1 (Sydney)"]
+      iap["Load balancer<br/>and IAP"]
+      web["Web tier"]
+      resources[("Resources bucket<br/>reference genome,<br/>SpliceAI2 score table")]
+      subgraph job["Sandbox worker job"]
+        worker["Worker<br/>hatch and file channel"]
+        guest["Agent's guest<br/>no network, no credential"]
+      end
+      evid["Evidence service"]
+    end
+  end
+  subgraph out["Outside Australia"]
+    public["Public services<br/>Broad's three, GeneBe,<br/>gnomAD, myvariant.info,<br/>Broad's bucket of tracks"]
+    model["SpliceAI2 model service<br/>asia-southeast1 (Singapore)<br/>one L4 GPU<br/>internal ingress<br/>one grant: read on<br/>the resources bucket"]
+  end
+  browser -->|"1: a variant,<br/>with the curator's sign-in"| iap
+  iap --> web
+  web ==>|"2: Splice.PredictSpliceAi2,<br/>as the web tier"| evid
+  guest -->|"3: the rpc,<br/>through the hatch"| worker
+  worker ==>|"3: Splice.PredictSpliceAi2,<br/>with the session"| evid
+  resources -->|"4: the score table"| evid
+  evid ==>|"5: one variant<br/>and the strands;<br/>scores come back"| model
+  resources -->|"6: the reference sequence<br/>around the variant"| model
+  resources -->|"7: the score table's files"| worker
+  worker -->|"7: through the<br/>file channel"| guest
+  browser -.->|"8: on the look-up page only:<br/>one variant,<br/>no credential of Themis"| public
+```
+
+The curator's browser is drawn inside Australia because curators work there. No control of Themis fixes where a
+workstation is. The figure ends at the agent's guest. A score that the agent reads goes on to the agent's model at
+Anthropic with every other result of a tool call
+([`infrastructure.md`](infrastructure.md#the-agent-runtime-and-the-sandbox-boundary)).
+
+| Path | From and to                                          | What travels                                                                                                                                 | Identity                                                                                            | What enforces the limit                                                                                                                                                     |
+| ---- | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1    | Browser to the web tier                              | The variant of a look-up, and SpliceAI2's answer for it                                                                                      | The curator's sign-in                                                                               | IAP, and the web tier's check that the curator is admitted to the deployment ([`splice-lookup.md`](splice-lookup.md#one-look-up-traced))                                    |
+| 2    | Web tier to the evidence service                     | The same variant and answer                                                                                                                  | The web tier's account, calling as itself, with no session                                          | The invoker binding on the evidence service, and the RPC's declaration of the web tier as a caller ([`rpc-authorization.md`](rpc-authorization.md))                         |
+| 3    | Agent's guest to the evidence service                | A variant that the agent asks about, and the answer                                                                                          | The sandbox job's account, with the session's token                                                 | The guest has no network of its own. The worker's hatch forwards the RPCs that are marked for the agent and no other ([`sandbox-rpc-exposure.md`](sandbox-rpc-exposure.md)) |
+| 4    | Resources bucket to the evidence service             | The rows of the score table that a look-up needs                                                                                             | The evidence service's account                                                                      | That account's read grant on the bucket                                                                                                                                     |
+| 5    | Evidence service to the model service                | One variant and the strands to score. The scores come back with their positions.                                                             | The evidence service's account, calling as itself, with an ID token for the model service's address | Internal ingress, one invoker binding and the interceptor ([Who can call the model service](#who-can-call-the-model-service))                                               |
+| 6    | Resources bucket to the model service                | The reference sequence around the variant, and the genome's index                                                                            | The model service's account                                                                         | The one grant that the account holds ([What the model service can reach](#what-the-model-service-can-reach))                                                                |
+| 7    | Resources bucket to the worker, and on to the guest  | The score table's files, for the agent's SQL queries                                                                                         | The sandbox job's account. The guest holds no credential.                                           | The file channel serves the files that trusted code mapped for the session, by name ([`family-data.md`](family-data.md#the-file-channel-is-a-read-by-name))                 |
+| 8    | Browser to public services, on the look-up page only | One variant, or the text that a curator typed in place of one, and the answers. For the genome view, which bytes of which public track file. | None. No request carries a cookie or a token of Themis.                                             | The content security policy of that one document ([`splice-lookup.md`](splice-lookup.md#one-document-carries-the-wider-policy))                                             |
+
+Paths 5 and 6 are the only ones between two parts of Themis that cross the border, and the rest of this section argues
+them. Path 8 crosses it from the curator's browser, on one page of the workbench.
+[`splice-lookup.md`](splice-lookup.md#what-reaches-third-parties) argues what that path carries and why the policy that
+permits it stays with the one page. No service of Themis calls a third party for a splice prediction.
+
+Two more paths fill the stores before any request is served. A person copies the score table into the resources bucket
+from CPG's common dataset, bucket to bucket and under their own identity, so no account of Themis reads the common
+dataset ([`reference-data.md`](reference-data.md#the-spliceai2-score-table-is-built-outside-themis)). The deploy reads
+the model's two weight files from the resources bucket and builds them into the model service's image, which Cloud Run
+then imports into Singapore ([`deployment.md`](deployment.md#one-image-carries-model-weights)). Neither path carries
+anything of a case.
+
+#### What crosses the border
+
+What crosses the border to Singapore is one request for each computed score. The request carries one variant, which is a
+chromosome, a position and two alleles, and the strands to score. The answer carries scores. Nothing in the request says
+whose variant it is. It has no session token, no Project, no Analysis and no sample, because the evidence service calls
+under its own identity, and the model service has no way to resolve a session
+([`rpc-authorization.md`](rpc-authorization.md#the-contract-declares-admission-and-the-interceptor-derives-the-rule)).
+
+One more thing travels from Sydney to Singapore for each request, and it is public. The model service reads the
+reference sequence around the variant from the resources bucket, out of Themis's mirror of the Broad Institute's hg38
+genome ([`evidence-interfaces.md`](evidence-interfaces.md#tier-two-computes-what-the-table-lacks)). The range of bytes
+that it asks for shows where the variant lies and nothing else.
+
+A variant alone is the kind of value that the evidence service already sends out of Australia. A lookup at NCBI, EBI or
+gnomAD carries a variant or a gene to a third party overseas, and it is accepted because tying the value to a person
+takes case data that the receiver does not have
+([What counts as an exfiltration channel](#what-counts-as-an-exfiltration-channel)). The same reasoning covers this
+request, and its receiver is a service of our own project.
+
+The curator's browser is the second sender of a variant. On the look-up page it asks Broad's services, GeneBe, gnomAD
+and myvariant.info about the variant on screen, as it does when the curator uses Broad's own site. Those requests leave
+from the workstation and pass through no service of Themis, so the record of admitted hosts that binds the evidence
+service ([`destinations.py`](../../themis/services/evidence/upstreams/destinations.py)) does not apply to them. The
+hosts that the page may ask are listed in one module of the web app
+([`third-party.ts`](../../apps/web/src/lib/third-party.ts)), and the page's policy is worked out from that list.
+
+#### What the model service can reach
+
+The model service's account holds one grant, read access to the resources bucket. The grant covers the whole bucket,
+which is more than the two files of the genome that the service reads. That is accepted because of what the bucket is
+for. It holds public reference data and what Themis derives from it: the mirrored publisher files, the stores and
+genomes built from them, the gene–disease tables, the PanelApp Australia snapshots, the SpliceAI2 score table and the
+model's weights ([`reference-data.md`](reference-data.md)). No service writes case content into it. The acceptance lasts
+as long as that holds, since anything placed in the bucket becomes readable from Singapore.
+
+Beyond that grant the service can reach nothing of Themis's. Its account may read no other bucket, no database and no
+other service. It has no VPC attachment, and its configuration holds the address of no other Themis service. A process
+that took over its container would therefore see the requests that the container is sent and could read the reference
+data, and nothing more. The image holds the service's code and the model's weights as Illumina publishes them
+([`deployment.md`](deployment.md#one-image-carries-model-weights)).
+
+The grant and the missing attachment bound what the service can read and whom it can call inside Themis. They leave open
+where its container can send. A Cloud Run container can open connections to public hosts with or without a VPC
+attachment, and no firewall of ours sees them ([Calls to public hosts](#calls-to-public-hosts)). A compromised package
+in the image could therefore send out what the container is handed and what its account can read: the variants of its
+requests and the reference data. The evidence service bounds its own calls in its HTTP client. The model service's code
+asks two of Google's services and no other host: the storage API for the genome, and the endpoint that publishes the
+keys for checking a caller's token. Both requests go through Google's libraries, so the service has no client of its own
+to bound. The guard against a compromised package is in the build: the image installs the versions that the repository's
+lock file pins, and a third-party release enters the lock file only after the repository's seven-day release-age gate.
+
+The service stores nothing. An instance holds a request in memory while it computes the answer, and only its log entries
+persist. They are kept in the environment's log bucket in Sydney, and Cloud Logging receives them in Singapore first
+([`infrastructure.md`](infrastructure.md#audit-logging)).
+
+#### Who can call the model service
+
+A request passes Cloud Run's ingress rule, Cloud Run's invoker check and the container's own interceptor before it
+reaches the model. Each of the three holds if the ones before it fail.
+
+The service's ingress is internal. Cloud Run turns a request from outside the project away at Google's edge, before it
+consults IAM, so an ID token stolen from the evidence service cannot be replayed from another machine
+([Ingress from the public internet](#ingress-from-the-public-internet)).
+
+Cloud Run's invoker binding on the service names the evidence service's account and no other. The web tier and the
+sandbox job are attached to the same network and can address the service, and Cloud Run refuses them because they hold
+no binding.
+
+Inside the container, the interceptor verifies the signature of the caller's ID token, requires the service's own URL as
+the token's audience, and admits the call only if the RPC declares the caller
+([`rpc-authorization.md`](rpc-authorization.md#the-contract-declares-admission-and-the-interceptor-derives-the-rule)).
+The model's RPC declares the evidence service. An account that was given the invoker role by mistake would pass Cloud
+Run and be denied here. A call that presents a session token is denied as well, because the service resolves no session.
+The operator account is admitted on this RPC as on every other, but it holds no invoker binding on the service, and no
+route on the load balancer leads there.
+
+The same construction bounds what the service can cost. It runs at most one instance, which serves one request at a
+time, and the project's quota in the region is one L4. An instance with a GPU is billed for as long as it is up, so the
+worst case is one instance that never stops.
+
+#### What each safeguard rests on
+
+The table names, for each safeguard of the paths that cross the border, the mechanism behind it and the place that
+enforces it. The first nine rows concern the model service, and the last three concern the look-up page. An
+infrastructure test named here runs the Pulumi program under mocks, so it holds the declaration and not the deployed
+state: a binding or a grant made by hand in the console is invisible to it ([The check](#the-check)).
+
+| Safeguard                                                     | Mechanism                                                                                                                                                                                                                                                                                              | Where it is enforced                                                                                                                                                                                                                                                                                                                                |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| No request from the internet reaches the model service.       | Internal ingress, which Cloud Run evaluates before IAM.                                                                                                                                                                                                                                                | Google's platform. [`test_public_ingress.py`](../../infra/tests/test_public_ingress.py) holds every Cloud Run service to the ingress rule, and [`test_spliceai2.py`](../../infra/tests/test_spliceai2.py) this one to internal ingress.                                                                                                             |
+| The evidence service's call from Sydney counts as internal.   | Google states the criterion by VPC network and project, and names no region ([A callee in another region](#a-callee-in-another-region)).                                                                                                                                                               | Google's platform. [`test_services_network.py`](../../infra/tests/test_services_network.py) holds the DNS record that sends the call into the VPC.                                                                                                                                                                                                  |
+| Only the evidence service may invoke the model service.       | One invoker binding.                                                                                                                                                                                                                                                                                   | Cloud Run's IAM. [`test_spliceai2.py`](../../infra/tests/test_spliceai2.py) holds the binding to the one account, and [`test_grants.py`](../../infra/tests/test_grants.py) fails on a binding that is made outside the grants module.                                                                                                               |
+| The container checks its caller and accepts no session.       | The ID token's signature and audience, the callers that the RPC declares, and a session resolver that fails for every token.                                                                                                                                                                           | The interceptor ([`interceptor.py`](../../themis/clients/auth/interceptor.py)) and the service's entry point ([`spliceai2_model`](../../themis/services/spliceai2_model/)). [`test_service_urls.py`](../../infra/tests/test_service_urls.py) and [`test_callers.py`](../../infra/tests/test_callers.py) hold the audience and the caller's account. |
+| A process in the model's container reads reference data only. | One grant, read access to the resources bucket.                                                                                                                                                                                                                                                        | [`test_spliceai2.py`](../../infra/tests/test_spliceai2.py) holds the account to that one grant. What the bucket holds is a rule of the deployment ([`storage.py`](../../infra/themis_infra/storage.py)).                                                                                                                                            |
+| The model service can call no service of Themis.              | No VPC attachment, and the address of no other service in its configuration.                                                                                                                                                                                                                           | [`test_spliceai2.py`](../../infra/tests/test_spliceai2.py).                                                                                                                                                                                                                                                                                         |
+| The image holds the weights that Illumina publishes.          | The SHA-256 of each weight file, pinned in the reference manifest ([`reference.toml`](../../resources/reference.toml)).                                                                                                                                                                                | The deploy's step that fetches the weights compares each file with its pin and fails on a difference ([`deploy.yml`](../../.github/workflows/deploy.yml)).                                                                                                                                                                                          |
+| Spend and GPU memory are bounded.                             | One instance, one request at a time, and a quota of one L4.                                                                                                                                                                                                                                            | [`test_spliceai2.py`](../../infra/tests/test_spliceai2.py) and [`test_cloud_run_scaling.py`](../../infra/tests/test_cloud_run_scaling.py). Cloud Run refuses an instance cap above the quota.                                                                                                                                                       |
+| The model service's log entries are stored in Sydney.         | The project's `_Default` sink routes the entries that it takes into a log bucket in the environment's region. Admin Activity audit logs stay in Google's global bucket.                                                                                                                                | [`audit.py`](../../infra/themis_infra/audit.py), held by [`test_audit.py`](../../infra/tests/test_audit.py).                                                                                                                                                                                                                                        |
+| Every page but the look-up page can connect to Themis alone.  | A policy for each request, with the outside sources filled in for one exact path.                                                                                                                                                                                                                      | [`csp.ts`](../../apps/web/src/lib/csp.ts) and [`proxy.ts`](../../apps/web/src/proxy.ts), with the tests beside each.                                                                                                                                                                                                                                |
+| The wider policy does not follow a curator to another page.   | A policy belongs to its document, and every way into the page and out of it loads a new document.                                                                                                                                                                                                      | The browser, and [`lookups-navigation.test.ts`](../../apps/web/src/lookups-navigation.test.ts) for the workbench's own links.                                                                                                                                                                                                                       |
+| The outside services receive no credential of Themis.         | A browser sends a cookie only to the host that it belongs to. The page's requests to the six services also omit credentials and the referrer, and follow no redirect. The genome browser library reads the track files with the browser's defaults, which send the deployment's address as the origin. | The browser, and for the six services the one function through which the page asks them ([`broad.ts`](../../apps/web/src/components/lookups/splice/broad.ts)).                                                                                                                                                                                      |
+
+Some rows rest on less than a documented guarantee or a test that holds the whole of them:
+
+- Google's documentation does not state that a request from one region's subnet is internal for a service in another
+  region. Dev shows it, and a change on Google's side would show as a refused call.
+- That the resources bucket holds reference data only is a rule of the deployment. No test reads the bucket's contents.
+- The navigation test reads source and follows no value, so it holds the rule in part
+  ([`splice-lookup.md`](splice-lookup.md#one-document-carries-the-wider-policy)).
+- That the model service's log entries pass through Singapore before they are stored in Sydney is read from Google's
+  description of the Log Router. Nothing here measures it.
+
 ### Where the rules land
 
 Each boundary in the system applies the rules above through a concrete mechanism owned by its area design doc:
@@ -603,8 +829,8 @@ Each boundary in the system applies the rules above through a concrete mechanism
   `CallingAs` claim, the scoped Analysis session if present, and the approving user if present) and checks it against
   the `admits_caller` option declared on the protobuf method descriptor. Any RPC method that declares no admitted caller
   is denied at runtime (except to `CALLER_CLU`), leaving the gRPC health check as the only unauthenticated exemption.
-  The `evidence`, `sheaf` and `sample_metadata` data-plane servers are constructed through `AuthInterceptor`
-  ([`interceptor.py`](../../themis/clients/auth/interceptor.py),
+  The `evidence`, `sheaf`, `sample_metadata` and SpliceAI2 model data-plane servers are constructed through
+  `AuthInterceptor` ([`interceptor.py`](../../themis/clients/auth/interceptor.py),
   [`__main__.py`](../../themis/services/evidence/__main__.py)), so admission on those services never depends on a
   handler remembering to check (the `hello` smoke-test service is the sole exception, checking its session in-handler
   via `require_session`).
@@ -621,7 +847,10 @@ Each boundary in the system applies the rules above through a concrete mechanism
   public hosts leave by Cloud Run's own path to the internet and never enter the services VPC
   ([Calls to public hosts](#calls-to-public-hosts)), so no firewall of ours sees them. What an exposed RPC may dial is
   bounded by the evidence image's shared HTTP client, which admits only the upstream hosts recorded in
-  [`destinations.py`](../../themis/services/evidence/upstreams/destinations.py).
+  [`destinations.py`](../../themis/services/evidence/upstreams/destinations.py). One exposed RPC also calls outside the
+  region without calling a public host: `Splice.PredictSpliceAi2` calls the SpliceAI2 model service, a service of our
+  own that is sent a variant and reads public reference data
+  ([One service runs outside Australia](#one-service-runs-outside-australia)).
 - **Agent capabilities** ([`tool-surface.md`](tool-surface.md)) are default-deny: the agent definition grants no tool by
   default and names each one it enables. Every capability, Anthropic's server tools included, is measured against the
   exfiltration channel criterion above.
@@ -655,7 +884,8 @@ Each boundary in the system applies the rules above through a concrete mechanism
   percent-encode path segments or uses a depositing endpoint. The layer is worth weighing again, at that cost, once the
   set of upstream databases grows beyond a small list.
 - **One private DNS zone for the region's `run.app` suffix, with a wildcard record.** The zone and its record are
-  created once, and a new internal service needs no registration, so the quiet failure of a service without a zone
+  created once for each region that holds a service of ours, and a new internal service needs no registration, so the
+  quiet failure of a service without a zone
   ([Routing of a service's outbound calls](#routing-of-a-services-outbound-calls)) cannot occur. It loses because the
   zone answers for every Cloud Run host of the region, ours or not, and a call to another project's service at its
   regional URL would enter the VPC without anyone having decided that. A wide zone also catches more names once Cloud
@@ -668,15 +898,24 @@ Each boundary in the system applies the rules above through a concrete mechanism
   outweigh its wider reach.
 - **One private DNS zone for all of `run.app`.** This is the form on Google's Private Google Access page: an address
   record at the top of the zone and a wildcard alias that points to it. It needs no registration either, and it also
-  answers the hashed URL of a service. It loses because it answers the `run.app` hosts of every other project too. It
-  would give the Broad Institute's hosts under `a.run.app` the private addresses and pull the evidence service's calls
-  to them into the VPC. That cost holds for as long as a workload on the network calls a Cloud Run service of another
-  project.
+  answers the hashed URL of a service. It loses because it answers the `run.app` hosts of every other project too. A
+  workload on the network that called a public Cloud Run service of another project would receive the private addresses
+  for it, and the call would enter the VPC. No workload makes such a call now, so the cost would be paid by the first
+  one that does, and nothing would point its author at a DNS zone.
 - **One private DNS zone for `a.run.app`, with a record for each service.** This is the form of Google's walkthrough,
   which builds a call to an internal-only service from start to finish, and a single zone holds the records of all
   services. It loses because the zone is authoritative for all of `a.run.app`: every other host under that suffix would
-  not resolve at all on the network, the Broad Institute's hosts among them. The zone also does not cover the URL that
-  our callers dial, which lies under the region's suffix.
+  not resolve at all on the network. The zone also does not cover the URL that our callers dial, which lies under the
+  region's suffix.
+- A GPU virtual machine in Sydney for the SpliceAI2 model would keep the model in Australia, so no request would leave
+  the country and no call would cross regions
+  ([One service runs outside Australia](#one-service-runs-outside-australia)). Compute Engine's GPUs in
+  `australia-southeast1` are the T4, the P4 and an H100 with limited capacity
+  ([GPU regions and zones](https://docs.cloud.google.com/compute/docs/gpus/gpu-regions-zones)). The T4 has 16 GB of
+  memory, and the model's peak in the trial was 15.2 GB, which leaves no margin. A virtual machine is also a host of our
+  own to patch and to keep running, and it is billed around the clock, whereas the Cloud Run service scales to zero
+  between requests. It lost for those reasons, and it is the option to weigh again if a request to the model ever had to
+  carry more than a variant.
 - **Cloud Run IAM alone on data-plane services with public ingress enabled.** Allowing callers to reach data-plane
   `run.app` URLs directly from the internet removes the load-balancer hop and the second token for maintainers, but
   allows any service-account ID token leaked from the web tier or sandbox to be replayed from anywhere on the internet.
@@ -698,6 +937,7 @@ Each boundary in the system applies the rules above through a concrete mechanism
   interface that takes a constant base URL, path segment arguments, and query parameters (applying percent-encoding by
   construction so raw string interpolation is impossible to express), or add a static lint rule over URL construction.
   Whether the safety of a typed request builder outweighs the churn of migrating existing adapters remains undecided.
+
 - **Whether a starting instance's first calls can stall on either path.** Google documents connection delays of a minute
   or more at instance start for calls over Direct VPC egress, and says nothing about whether the internet path is usable
   while the VPC interface is still coming up. A call to a public host also depends on the VPC then, because its name

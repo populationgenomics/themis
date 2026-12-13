@@ -388,6 +388,78 @@ without an AlphaMissense score gets no predictor evidence. A validation set of T
 would reopen the choice. BayesDel stays an admitted predictor with its threshold table in the library, so a per-gene
 entry can select it.
 
+### Splice prediction: SpliceAI2, under interim thresholds
+
+Every workflow asks whether the variant disrupts splicing, and each of its splice flows starts from a predictor's score
+in one of three bins: a splice effect is likely, indeterminate or unlikely. The trees state the bins for SpliceAI:
+likely above 0.2, indeterminate from 0.1 to 0.2, and unlikely below 0.1.
+
+Themis scores splicing with SpliceAI2, Illumina's successor to that model
+([`evidence-interfaces.md`](evidence-interfaces.md#goal-does-the-variant-disrupt-splicing-and-what-does-the-product-become)).
+A family's annotation tables state SpliceAI2 scores, so a classification that binned scores of the first model would
+show a curator two scales for one variant. The trees do not name SpliceAI2, and its scores are on another scale, so the
+bounds above cannot be applied to it. Under them a SpliceAI2 score of 0.15 would be indeterminate, although it lies
+above the 0.1 that Illumina equates with a SpliceAI score of 0.2.
+
+The library therefore bins a SpliceAI2 score under bounds of its own
+([`themis/svcv4/splice_tree.py`](../../themis/svcv4/splice_tree.py)):
+
+| SpliceAI2 delta score | Bin           |
+| --------------------- | ------------- |
+| above 0.1             | likely        |
+| 0.05 to 0.1           | indeterminate |
+| below 0.05            | unlikely      |
+
+These bounds are interim, and the SVI has endorsed neither of them. The upper one has a published source. Illumina's
+README for the model maps a SpliceAI score of 0.2 to a SpliceAI2 score of 0.1, and likewise 0.5 to 0.25 and 0.8 to 0.5.
+The lower one has none. Illumina gives no equivalent for a SpliceAI score of 0.1, and 0.05 is Themis's extrapolation:
+Illumina's pair for 0.2 halves the score, and half of 0.1 is 0.05. The bounds stand until thresholds for SpliceAI2 are
+published or the interim ones are confirmed ([Open questions](#open-questions)).
+
+The indeterminate bin includes both of its ends, so a score of exactly 0.05 or exactly 0.1 is indeterminate. The trees
+write their own band as two open bounds, "> 0.1 and < 0.2", which leaves the two end values in no bin, and the summary
+in the SVCv4 corpus writes it closed, "indeterminate 0.1-0.2". The library follows the closed form, which assigns every
+score. The closed form also makes the bins agree with the score table. The mirrored table of Illumina's precomputed
+scores keeps a delta score of 0.05 and drops every lower one
+([`reference-data.md`](reference-data.md#rows-empty-effects-and-missing-rows)). An effect that an answer reports as
+below 0.05 is therefore unlikely, with no number needed, and an effect that has a number in a precomputed answer is
+never unlikely.
+
+Take five answers for the strand of the gene under classification. A strongest delta score of 0.11 is likely. Scores of
+0.10 and of 0.05 are indeterminate. A computed score of 0.04 is unlikely, and so is a precomputed answer whose four
+effects are all below 0.05.
+
+The score that is binned is the strongest of the four effects on the strand of the gene under classification. The caller
+states that strand. An answer can also hold an entry for a gene on the other strand, and the library does not read it.
+Where the answer has no entry for the gene's strand, the library raises and does not fall back to another entry. The bin
+does not take the effect's distance into account. SpliceAI2 scores every position within about 32,000 bases of the
+variant, the answer states how far from the variant the strongest one lies, and whether a distant effect bears on the
+variant is the analyst's judgement.
+
+The library also holds an answer to the form that the evidence service gives it, and raises on one that breaks it. A
+delta score has two decimals at most, since precomputed and computed scores are both stated that way. A precomputed
+answer holds no number below 0.05, and a computed answer holds no effect without a number. Each of these would otherwise
+bin as a tier that no source stated.
+
+The extrapolated bound can be wrong in either direction, and the two errors differ. If the true equivalent of a SpliceAI
+score of 0.1 lies above 0.05, the library bins some scores as indeterminate that should be unlikely, and a variant loses
+negative points that it should have had. If it lies below 0.05, the library bins some scores as unlikely that should be
+indeterminate, and a variant gets negative points that it should not have had. A bound below 0.05 could also not be
+applied to a precomputed answer at all, because the table holds no number under 0.05.
+
+#### One splice predictor
+
+The obvious use of a second splice predictor is a cross-check: score the variant with SpliceAI2 and with Pangolin, and
+flag the variants on which the two disagree. The framework rules it out. Its splice guidance asks for "a single
+consistently-used ML tool", with SpliceAI and Pangolin as its examples, and it warns against "tool shopping". The
+concern matches the one that SM6 states for missense predictors
+([above](#in-silico-prediction-one-predictor-chosen-in-advance)): a second score that is seen before the path is chosen
+is a second test of the same question.
+
+So the library takes one predictor's answer and has no concordance check, and the evidence service serves no second
+splice predictor. `Vep.Annotate` still returns Ensembl's precomputed scores of the first SpliceAI model beside its other
+fields. They are context for a reader and are never binned, because the bounds above are stated for SpliceAI2.
+
 ### Mechanism: a rubric an analyst scores, not a field to retrieve
 
 For loss-of-function and splice workflows, SM18 scales positive predictive points by the entity's molecular mechanism
@@ -783,6 +855,10 @@ records the pool-size shortfall in the derivation string.
 
 ## Open questions
 
+- The thresholds that bin a SpliceAI2 score are interim. Nobody has published thresholds for SpliceAI2 in the SVCv4
+  splice flows. Of the library's two bounds, 0.1 rests on Illumina's mapping of scores between the two models, and 0.05
+  is an extrapolation of that mapping ([above](#splice-prediction-spliceai2-under-interim-thresholds)). Thresholds from
+  the SVI would replace both, and until then someone has to confirm the interim ones or choose others.
 - **Curator-supplied epidemiological parameters for DAFT methods 2 and 3.** Disease prevalence, allelic heterogeneity,
   locus heterogeneity, and penetrance have no reliable automated source across genes. While
   [`themis/svcv4/data/`](../../themis/svcv4/data) transcribes SM3's binning grids and

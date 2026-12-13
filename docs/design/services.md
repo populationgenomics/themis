@@ -141,7 +141,12 @@ Each interface subpackage `themis/services/<name>/<domain>/` contains the standa
 
 - **`config.py`** defines that interface's environment contract: which adapter each selector value builds and which
   environment variables configure it. Every variable read by an interface is prefixed with the interface name (headed by
-  `THEMIS_<INTERFACE>_BACKEND`), ensuring that no image-wide variable alters an individual interface's backend.
+  `THEMIS_<INTERFACE>_BACKEND`), ensuring that no image-wide variable alters an individual interface's backend. A
+  variable that names something outside the interface carries that thing's name. The URL of a service that an interface
+  calls is `THEMIS_<SERVICE>_URL`, as `THEMIS_SPLICEAI2_MODEL_URL` is for the splice interface, because the
+  infrastructure tests find every caller of a service by that name
+  ([`test_service_urls.py`](../../infra/tests/test_service_urls.py)). The image's resources bucket has one name for
+  every interface that reads it.
 - **`interface.py`** exposes `async register(server, deps)`, which builds the backend selected by `config.py` using the
   shared clients on `deps` and registers the servicer on `server`. Making `register` `async` allows adapters to perform
   asynchronous initialization at startup when needed.
@@ -161,16 +166,20 @@ once per process:
   audience URL, and the fixture seed JSON. Using image-wide variables avoids repeating identical auth settings across
   the hosted interface prefixes. When seeding fixture sessions or callers, each image reads its own seed variables and
   passes those variable names to the shared parser so validation errors cite the exact environment variable that failed.
-  The `evidence`, `sheaf` and `sample_metadata` data-plane servers are constructed through a process-wide
-  `AuthInterceptor` backed by the configured authorizer ([`__main__.py`](../../themis/services/evidence/__main__.py),
-  [`deps.py`](../../themis/services/evidence/deps.py)), so caller verification, session resolution, and `admits_caller`
-  admission are enforced across every hosted interface before any handler runs (see
-  [`rpc-authorization.md`](rpc-authorization.md); the `hello` smoke-test service instead checks its session in-handler
-  via `require_session`). Within `evidence`, the agent-called RPCs (`admits_caller = CALLER_AGENT`) require a resolved
-  session, whereas `literature`'s three browser-called RPCs (`DescribePaper`, `ResolveContent`, and `Locate`, marked
-  `admits_caller = CALLER_WEB`) admit the web tier on its service-account ID token without requiring a session.
+  The `evidence`, `sheaf`, `sample_metadata` and SpliceAI2 model data-plane servers are constructed through a
+  process-wide `AuthInterceptor` backed by the configured authorizer
+  ([`__main__.py`](../../themis/services/evidence/__main__.py), [`deps.py`](../../themis/services/evidence/deps.py)), so
+  caller verification, session resolution, and `admits_caller` admission are enforced across every hosted interface
+  before any handler runs (see [`rpc-authorization.md`](rpc-authorization.md); the `hello` smoke-test service instead
+  checks its session in-handler via `require_session`). Within `evidence`, the agent-called RPCs
+  (`admits_caller = CALLER_AGENT`) require a resolved session, whereas `literature`'s three browser-called RPCs
+  (`DescribePaper`, `ResolveContent`, and `Locate`, marked `admits_caller = CALLER_WEB`) admit the web tier on its
+  service-account ID token without requiring a session.
 - **Shared HTTP client (`httpx2.AsyncClient`):** provides a single connection pool across interfaces that query external
   HTTP endpoints.
+- The resources bucket and the pinned RefSeq release are opened once for the image, when the first live adapter asks for
+  them at registration, so a fixture deployment opens neither. The variant, transcript and splice interfaces read the
+  one opened release, and the splice interface reads the SpliceAI2 score table through the bucket's storage client.
 - **Process lifetime stack (`contextlib.AsyncExitStack`):** owns long-lived read-only handles opened by interface
   adapters during `register`. On `SIGTERM` a data-plane service stops taking calls, gives in-flight ones a short grace
   and flushes its metrics and spans, all inside the ten seconds Cloud Run allows; the exit stack unwinds after that, so
@@ -198,9 +207,9 @@ Grouping interfaces into one Cloud Run service trades independent scaling and IA
   callers with different trust postures requires a separate Cloud Run deployment, not another interface subpackage.
 
 Two gRPC services share a deployment only when they share their scaling envelope, their IAM grants, and their failure
-domain, and splitting them later would move nothing a caller sees. When any of those diverge — a heavy conversion worker
-beside a fast read path, or a capability that needs an IAM grant the others should not hold — they live in separate
-deployments from the start.
+domain, and splitting them later would move nothing a caller sees. When any of those diverge (a heavy conversion worker
+beside a fast read path, a model that needs a GPU, or a capability that needs an IAM grant the others should not hold),
+they live in separate deployments from the start.
 
 ### Abstract ports and pluggable backends
 
@@ -247,6 +256,52 @@ Similarly, a `Dockerfile` must never bake `THEMIS_<INTERFACE>_BACKEND=fixture` o
 if a production deployment accidentally dropped its environment configuration, a baked fixture default would boot
 cleanly and return "not found" responses that look like genuine domain absences instead of failing the startup probe.
 
+### A service whose adapter CI cannot import
+
+The SpliceAI2 model service computes splice scores with a neural network
+([`evidence-interfaces.md`](evidence-interfaces.md#tier-two-computes-what-the-table-lacks)). It has the anatomy above: a
+`.proto` file, a servicer over one port, a fixture backend, a live adapter and a required selector. Its live adapter is
+the difference. It imports PyTorch and Illumina's `spliceai2` package, whose wheels for Linux come to 2.8 GB compressed,
+and it needs the model's weights to do anything.
+
+The obvious treatment is the one every service gets: put the service's dependency group into the test and lint groups,
+so that CI imports and tests all of it. That would install those wheels on every CI run. It would still not test the
+adapter, because a forward pass needs the weights, and a pull request's CI holds no cloud credentials to fetch them
+([`../style/writing-tests.md`](../style/writing-tests.md#tests-run-with-no-cloud-and-no-network)).
+
+So the package is split by what needs the model. Everything that does not need it lives in modules that CI imports and
+tests like any other code: checking a request, working out the window and reading it from the bucket, putting the
+alternate allele into it, taking the reverse complement for the minus strand, and picking the three strongest positions
+of each effect out of the model's output. One thin module imports PyTorch and the `spliceai2` package. It loads the two
+checkpoints and runs the forward pass, and it holds no logic that could be tested without them. Its dependency group is
+installed by the service's image and by nothing else.
+
+The following stand in for the CI test that this module lacks.
+
+- The image build imports it. The deploy builds every image before it updates the stack, so an import that fails or a
+  dependency that is missing from the lock stops the deploy with nothing rolled out
+  ([`deployment.md`](deployment.md#images-are-rebuilt-for-each-environment)). The fault is found at the deploy and not
+  on the pull request. The image-contents test checks the image's third-party modules against the lock through a map of
+  module to distribution that is written out for this image, because the test environment does not hold them.
+- The service opens its port first, and its health check answers NOT_SERVING until it has loaded the checkpoints, read
+  one window of the reference and run the model over it once. A revision whose weights, libraries or reference cannot do
+  that never passes its startup probe, and Cloud Run keeps the previous revision. The port cannot wait for the model,
+  because Cloud Run ends a start in which nothing listens on the port after about 30 seconds, well inside the allowance
+  that the probe is configured with, and the first start of a new revision takes about that long. On dev it took 25
+  seconds until health said SERVING, 20 of them for the checkpoints. A later start after an idle spell took 13 seconds,
+  8 of them for the checkpoints. A call that arrives during the load waits for it.
+- A local test runs the module on a CPU, with weights from a path that the developer supplies, and holds its scores to
+  rows of Illumina's published files that the developer supplies as well. It is skipped where no path is given, so it is
+  a tool for whoever changes the module and never a check that CI reports.
+
+None of the three shows on a pull request that a change left the scores right. That is the cost of the split, and it is
+why the module is kept to loading and running the model: a change to it is rare, and its author runs the local test.
+
+The adapter runs one forward pass at a time, on a single thread that it owns. The usual way to offload blocking work, a
+worker thread per call behind a lock, fails here in one case. When a call is cancelled, the lock is released while the
+thread is still computing, and a second pass could start beside it on the same GPU. In the trial one pass used 15.2 GB
+of the card's 24 GB, so two would not fit. A single thread serves the passes in order whatever happens to their callers.
+
 ### Callers, outbound RPCs, and session resolution
 
 ```
@@ -289,7 +344,8 @@ serve two distinct caller populations:
    names. Adding a method to a `.proto` file therefore never exposes it by accident.
 1. **Trusted platform services:** Services such as `auth` (called by other services to resolve session tokens) and
    `sheaf` (called by `apps/web` as `CALLER_WEB` and by the sandbox worker's file mirror as `CALLER_SANDBOX_WORKER`; see
-   [`sheaf-service.md`](sheaf-service.md)) are called service-to-service and never admit `CALLER_AGENT`.
+   [`sheaf-service.md`](sheaf-service.md)) are called service-to-service and never admit `CALLER_AGENT`. The SpliceAI2
+   model service is of this kind too. Its one caller is the evidence service, as `CALLER_EVIDENCE`.
 
 #### Outbound service-to-service calls
 
@@ -301,9 +357,18 @@ metadata server for `audience=callee_url` and refreshed automatically before exp
 provides a typed, one-call-per-RPC interface that raises `grpc.RpcError` on failure, callers use the stub directly
 rather than wrapping it in a custom client class.
 
+The splice interface is the exception, and its case shows when a wrapper earns its place. Inside its live adapter it
+calls the SpliceAI2 model service through a port of its own with one method. The port restates the model service's
+marked statuses as the faults that the interface's code handles, so nothing above it reads a gRPC status. It also has a
+second implementation that the stub cannot give: a wrapper that lets one call through at a time, which is the
+interface's pacing ([`sandbox-rpc-exposure.md`](sandbox-rpc-exposure.md#security-what-an-exposed-rpc-asserts)). And a
+test hands the interface a double of the model service behind the same port. The interface still has one port and one
+selector towards its servicer. A caller that only forwards a call and its status has none of these needs and uses the
+stub.
+
 #### Authorization and session resolution via `themis.clients.auth`
 
-The `evidence`, `sheaf` and `sample_metadata` data-plane servers are constructed through a process-wide
+The `evidence`, `sheaf`, `sample_metadata` and SpliceAI2 model data-plane servers are constructed through a process-wide
 `AuthInterceptor` ([`interceptor.py`](../../themis/clients/auth/interceptor.py)) backed by the configured authorizer
 (`THEMIS_AUTHORIZER_BACKEND` in [`deps.py`](../../themis/services/evidence/deps.py)), so admission on those services is
 enforced before any handler runs (see [`rpc-authorization.md`](rpc-authorization.md); the `hello` smoke-test service
@@ -334,6 +399,11 @@ service, checks the resulting `AuthContext` against the method's `admits_caller`
 
 - **Offline and test runs** select the fixture authorizer via `THEMIS_AUTHORIZER_BACKEND=fixture` (seeded from
   environment variables in offline deployments or constructed with fixture constants in unit tests).
+
+A service that admits no session caller needs no path to `auth`. The SpliceAI2 model service admits the evidence service
+calling as itself, so its authorizer verifies the caller's ID token and has no session resolver behind it. A call that
+presents a session token there is denied, since nothing can resolve the token
+([`rpc-authorization.md`](rpc-authorization.md#the-contract-declares-admission-and-the-interceptor-derives-the-rule)).
 
 ### Repository wiring and deployment boundaries
 

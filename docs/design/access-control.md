@@ -590,8 +590,11 @@ hand out a publisher's licensed text and nothing of a participant. The full-text
 policy would be the stack's to set. A signed URL would still let a person who was removed from the ACL read on until it
 expired. It would also keep a set of things in the deployment for the paper pane alone: a CORS rule on the full-text
 bucket, the storage host in the content security policy of every page, and the web account's permission to sign as
-itself. Without them, a page of the workbench reads from the workbench's origin and from nowhere else, and the web
-tier's check of a request is the only way to a stored byte, for a paper as for a genome.
+itself. Without them, a page of the workbench reads what Themis stores from the workbench's origin and from nowhere
+else, and the web tier's check of a request is the only way to a stored byte, for a paper as for a genome. One page asks
+hosts outside Themis for anything at all. The splice look-up page fetches public splice predictions and annotation
+tracks for one variant, which a curator typed or followed a link for. It reads nothing of a Project, and its policy
+lists no storage of Themis ([`splice-lookup.md`](splice-lookup.md)).
 
 The cost of this design is that the bytes of the reads pass through the web tier. What a view moves is small beside the
 file. The viewer reads a CRAM's header and the blocks that the file's index places at the variant's position, each as
@@ -758,10 +761,13 @@ of a read's menu sends the read's bases to a sequence search service. The view l
 reach the library. It switches two more requests off by options: the list of genomes that the library's project hosts,
 and the lookup of a searched name that is no locus of the reference. The fifth has no switch. After a load of a file has
 failed, the library fetches a table of moved addresses from its project's site, and that request carries nothing of the
-case. The content security policy stands behind all five. For a page, its `connect-src` admits no host but the
-workbench's own origin, so the browser refuses each of these requests whether or not the view has switched it off, and
-for the fifth the policy is the only barrier ([`document-widgets.md`](document-widgets.md) §"Widgets over live data
-carry references, not bytes" lists the five).
+case. The content security policy stands behind all five. For a page that draws the reads view, its `connect-src` admits
+no host but the workbench's own origin, so the browser refuses each of these requests whether or not the view has
+switched it off, and for the fifth the policy is the only barrier ([`document-widgets.md`](document-widgets.md)
+§"Widgets over live data carry references, not bytes" lists the five). The one page with a wider `connect-src` is the
+splice look-up page, which shows no reads and no record of a participant, and the workbench keeps its policy from
+following a curator to a page that does ([`splice-lookup.md`](splice-lookup.md) §"One document carries the wider
+policy").
 
 ### The data scope of an Analysis
 

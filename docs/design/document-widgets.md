@@ -817,10 +817,10 @@ The reads view changes the workbench's content security policy ([`csp.ts`](../..
 places. The first is `script-src`. The viewer decodes a CRAM with codecs that it carries as WebAssembly, and a browser
 refuses to compile WebAssembly under a policy that admits scripts by nonce alone. So the policy's `script-src` carries
 `'wasm-unsafe-eval'`. The keyword admits the compiling of WebAssembly and no `eval` of script text. It is part of the
-one policy that every page of the workbench is served with, because the policy is not written per page. What it widens
-is narrow, and it is real. Script that the policy already admits can now compile and run code from bytes that it fetched
-or built, where before every piece of code on a page was a script that the nonce had admitted. Content that the agent or
-a paper brings into a page gains no way to run from it, since compiling WebAssembly takes a script that is running
+policy of every page of the workbench, because the policy's `script-src` is not written per page. What it widens is
+narrow, and it is real. Script that the policy already admits can now compile and run code from bytes that it fetched or
+built, where before every piece of code on a page was a script that the nonce had admitted. Content that the agent or a
+paper brings into a page gains no way to run from it, since compiling WebAssembly takes a script that is running
 already. The fetches need no source in the policy, because every one of them goes to the workbench's own origin.
 
 The second place is `style-src`. When the viewer's module is loaded, it adds two stylesheets to the document as inline
@@ -856,11 +856,18 @@ fixed address outside Themis in five places:
   addresses from its project's site. The request carries nothing of the case, and the library has no switch for it.
 
 So the view shows the reads, pans and zooms under a header of the workbench's own, and nothing else of the library is
-on. The content security policy stands behind all five requests. For a page, its `connect-src` names the workbench's own
-origin and no other host, so the browser refuses each request whether or not the view has switched it off, and it would
-refuse one that a later version of the library adds. For the fifth request the policy is the only barrier. A test pins
-that the policy names none of those hosts ([`csp.test.ts`](../../apps/web/src/lib/csp.test.ts)). The five were found by
-reading the library's source at the version that the web app pins, so a change of that version means reading it again.
+on. The content security policy stands behind all five requests. For a page that draws the reads view, its `connect-src`
+names the workbench's own origin and no other host, so the browser refuses each request whether or not the view has
+switched it off, and it would refuse one that a later version of the library adds. For the fifth request the policy is
+the only barrier. A test pins that the policy names none of those hosts
+([`csp.test.ts`](../../apps/web/src/lib/csp.test.ts)). The five were found by reading the library's source at the
+version that the web app pins, so a change of that version means reading it again.
+
+One page of the workbench is served with a wider `connect-src`. The splice look-up page draws a genome view with the
+same library, over no participant's reads, and its browser fetches public splice predictions and annotation tracks from
+five sources outside Themis. Its policy lists those five and none of the library's hosts above, and the workbench keeps
+that policy from following a curator to any other page ([`splice-lookup.md`](splice-lookup.md) §"One document carries
+the wider policy").
 
 The view works offline ([`widget-browser.md`](../runbooks/widget-browser.md)).
 

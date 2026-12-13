@@ -167,10 +167,12 @@ them.
 
 ### Session transcripts are stored in the US
 
-Every store Themis runs itself is in Australia. The session transcript is not. Anthropic stores Managed Agents data in
-the workspace's geography, and "`us` is the only available workspace geo"
-([data residency](https://platform.claude.com/docs/en/manage-claude/data-residency)). Zero data retention does not help
-either: "In Claude Managed Agents, no feature is eligible for ZDR or HIPAA readiness"
+Every store Themis runs itself is in Australia. That holds for the one service that runs elsewhere too. The SpliceAI2
+model service is in Singapore and stores nothing, and its log entries are kept in the log bucket in Sydney after Cloud
+Logging has received them in Singapore ([`infrastructure.md`](infrastructure.md#audit-logging)). The session transcript
+is not in Australia. Anthropic stores Managed Agents data in the workspace's geography, and "`us` is the only available
+workspace geo" ([data residency](https://platform.claude.com/docs/en/manage-claude/data-residency)). Zero data retention
+does not help either: "In Claude Managed Agents, no feature is eligible for ZDR or HIPAA readiness"
 ([API and data retention](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention)).
 
 Inference has a setting of its own. Prod's agent pins no inference geography, so it follows the workspace default, which

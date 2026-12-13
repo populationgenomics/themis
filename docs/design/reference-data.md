@@ -32,6 +32,13 @@ sandbox reaches no bucket. It asks the evidence service instead, which holds the
 `Locate` call places many names. The RPCs that call VariantValidator today keep calling it. Moving them onto the release
 waits for a replay showing the move changes nothing the classifier relies on.
 
+The same bucket carries two reference sets that have nothing to do with names. Illumina's precomputed SpliceAI2 scores
+are cut into a table that the evidence service and every session read, and the SpliceAI2 model's weights go into the
+model service's image. Neither can come through the mirror, because the mirror cannot read where they are published. The
+table is cut beside the raw files, outside Themis, and a person copies the result in. The weights are placed by a person
+as well. This doc decides what Themis checks and records in each case, so that the result can be trusted as a mirrored
+object can.
+
 ## Background
 
 ### Why the data has to be local
@@ -142,6 +149,11 @@ pinned by URL. Instead it is fetched once per historical release, over the mirro
 with a digest beside the mirror ([`tools/resources/status.py`](../../tools/resources/status.py)). From then on a build
 reads that object, so a store names in its provenance exactly the table it was built with.
 
+Two reference sets in the bucket do not come this way. The SpliceAI2 score table is built outside Themis, from files
+that the mirror does not hold, and copied in ([below](#the-spliceai2-score-table-is-built-outside-themis)). The
+SpliceAI2 model's weights are pinned in the manifest, and the mirror verifies them without fetching them
+([below](#the-models-weights-are-placed-by-hand)).
+
 What the builders read, per publisher and assembly:
 
 - **RefSeq**: the genome, the annotation, the transcript and protein sets, the curated and model alignment BAMs, the
@@ -178,6 +190,163 @@ Keying the prefix on its inputs makes a bump additive: change any input, a cross
 artefact lands beside the one it supersedes. A reader pinned to a prefix keeps reading exactly what it was pinned to,
 and no build deletes anything. Completion needs no marker of Themis's: a store's manifest and a genome's catalogue are
 each written last, and a reader refuses a prefix without one.
+
+### The SpliceAI2 score table is built outside Themis
+
+Illumina publishes precomputed SpliceAI2 scores for GRCh38 as text files: one file of single-base substitutions for each
+of 24 chromosomes, one file of insertions and deletions for each of 23, and a table of the 20,083 gene intervals that
+the substitutions were scored in. Together they are 348 GB. The evidence service answers `Splice.PredictSpliceAi2` from
+them where it can
+([`evidence-interfaces.md`](evidence-interfaces.md#goal-does-the-variant-disrupt-splicing-and-what-does-the-product-become)),
+and every session's agent queries them as tables
+([`family-data.md`](family-data.md#reference-data-is-served-to-every-session)).
+
+The obvious route is the one every other artefact takes: pin the files in the manifest, let the mirror copy them, and
+let the build pass cut a table from the copy. It breaks on where the files are and on their size. A site keeps such
+files with its other shared reference data. CPG holds them in the bucket of its common dataset, outside Themis's
+projects, and the build job's account cannot read that bucket. The design adds no permission across projects for a build
+that runs once per release of the scores. And the mirror would copy 348 GB into every environment so that its readers
+could use a small part: both readers want the strongest sites of a variant's effects, and fewer than two in a hundred
+substitution rows have an effect of 0.05 or more.
+
+So the table is cut where the files are, and Themis copies the result. The recipe that filters the raw files is not
+Themis's code. At CPG it is a script in the shared `references` repository, started with CPG's analysis runner. It runs
+beside the raw files, under an identity that may read them, and it writes the table and a manifest of it into the common
+dataset's bucket. It is there because the compute then runs next to 348 GB of input, and no copy of that input has to
+travel to a laptop or into Themis. The filtered table is also useful to other projects at CPG, which can read it from
+the common dataset without knowing Themis.
+
+Themis's part is a small tool that a person runs with their own credentials, once for each environment. It checks the
+finished table in the common dataset's bucket, a few gigabytes, and then copies it into the environment's resources
+bucket. The raw files never enter Themis, and the build job still reads nothing outside its own project.
+
+```
+reference-spliceai2-scores/illumina/<release>_<assembly>/<build id>/
+  provenance.json       written first: the folder the table was copied from, and its manifest as it was then
+  snv/chr1.parquet …    substitutions of one base, a file per chromosome, sorted by position
+  indel/chr1.parquet …  insertions and deletions, a file per chromosome that has any
+  genes.parquet         Illumina's gene intervals, each with the gene's HGNC symbol and id
+  manifest.json         written last: what the table holds and what it was made from
+```
+
+The table and its manifest are a contract between the recipe and Themis's readers, and one module of Themis states it:
+the files, the columns and their types, what a row means, and the fields of the manifest. The manifest is the recipe's
+account of the table. It states the release, the assembly, the cut and the gene set, each of Illumina's files that the
+table was made from, the number of the recipe that made it, and for each file of the table its rows, its size and its
+checksum. The recipe also joins each interval's Ensembl gene id to an HGNC file, so that a reader can name a gene by
+symbol and HGNC id without a second lookup, and the manifest names that file and its release.
+
+The arrangement has costs that no other artefact has. The mirror does not hold the input bytes, so nobody can rebuild
+the table from Themis's own storage. And the recipe is not under Themis's tests, so a fault in it would not fail
+Themis's CI. The copy makes up for the missing tests as far as a copy can. It downloads every file once and holds the
+table to the contract:
+
+- the manifest is one of this release, assembly, cut and gene set, and each file has the size, the checksum and the row
+  count that the manifest states for it;
+- each file has the contract's columns and types;
+- the rows of a score file are in the order of position, no variant is on a strand twice, and each group of rows states
+  the range of positions it holds, which is how both readers find a variant;
+- the rows follow the cut: no site carries a delta score below 0.05, a site's four fields are empty together, and no
+  substitution row has all four effects empty;
+- an effect's sites are in order: its delta scores do not increase from the first site to the third, and an empty site
+  is followed only by empty ones;
+- the gene interval table has its rows, each interval once, and as many genes without an HGNC name as the manifest
+  states;
+- no file carries a bloom filter.
+
+The last check guards the session's reads. A Parquet writer can add a bloom filter to a column, which is a block of data
+for each group of rows that says whether a value can occur there. An engine that filters on the alleles would fetch that
+block from every group of rows of a file before it reads any row, where the range of positions alone picks out one
+group. Through the file channel that is one request for each group. So the recipe writes the files without bloom
+filters, and the copy tool does not take a table that has them.
+
+Every check runs before anything is written, so a table that fails one leaves nothing in Themis. What the copy cannot
+check is a row that is absent. Whether a substitution that has no row really scored below 0.05 can only be decided
+against the raw files, which Themis does not read. That part rests on the recipe and on its review in the repository
+that holds it.
+
+The copy states its source, and its prefix follows from its content. The tool records the folder it copied from and that
+folder's manifest as storage identified it then, and writes that record first, so a copy that stops halfway still says
+what it was a copy of. The build id at the end of the prefix is the first 16 hexadecimal digits of the SHA-256 of the
+manifest's bytes. The manifest states the checksum of every file, so the id stands for the whole table. A copy of the
+same table into dev and into prod therefore lands under the same prefix, and one pinned build id in the code serves both
+environments. A new release of the scores, or a change to the recipe, produces another manifest and so another prefix
+beside the old one.
+
+The prefix has the shape of the other artefacts' prefixes: a source, a version that names the release and the assembly,
+and a build id, although no mirror entry stands behind the first two. The rest follows the rules of
+[Where artefacts live](#where-artefacts-live). Every object is written on the condition that its name is free, and an
+object that is already there is kept only if it holds the bytes that were checked. A copy that stopped is therefore
+continued by running the tool again, and a reader does not open a prefix that lacks its manifest. The files are Parquet
+sorted by position because both readers look a variant up by its position. The evidence service reads the one small
+group of rows that can hold the position, and a session's DuckDB does the same through the file channel.
+
+#### Rows, empty effects and missing rows
+
+For each of the four effects, Illumina's file ranks the positions by how far the variant moves their score and keeps the
+three strongest, which this doc calls the effect's sites. A row of the table keeps all three, in Illumina's columns
+under Illumina's names: twelve columns for an effect, which are the delta score, the reference score, the alternate
+score and the distance of each site. Why three sites are enough is argued with the answer's shape
+([`evidence-interfaces.md`](evidence-interfaces.md#up-to-three-sites-for-an-effect)).
+
+The cut is Illumina's own rule for its filtered release: a site whose delta score is below 0.05 is dropped, together
+with its distance and its reference and alternate scores. An effect's sites are ranked by their delta scores, so a site
+that the cut empties is followed only by empty ones. A reader that looks a variant up then finds one of the following.
+
+| What the table holds for a variant                | What it means                                                                                                |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| A row, with one to three sites for an effect      | Illumina's delta score for each site, 0.05 or more, with its distance and its reference and alternate scores |
+| A row, with the effect empty                      | Illumina scored the variant, and every site of this effect is below 0.05                                     |
+| No row, for a substitution inside a gene interval | Illumina scored the variant, and all four effects are below 0.05                                             |
+| No row, for any other variant                     | Illumina did not score the variant                                                                           |
+
+The two kinds of file are cut differently because of the last two lines. Illumina's substitutions are complete: inside
+each gene interval, every position has a row for each of the three other bases, on the gene's strand. A missing
+substitution there can only be one that the cut removed, so the table keeps a substitution's row only if at least one of
+its effects reaches 0.05. Illumina's insertions and deletions are a chosen set, those observed in human populations, and
+not every possible one. A missing row would be ambiguous there, so the table keeps every insertion and deletion row,
+including the rows whose four effects are all empty.
+
+```
+genes.parquet        chr7  4,990,000 to 5,060,000  +  (one interval)        invented values throughout
+
+                                              donor loss, delta score of site      acceptor gain
+snv/chr7.parquet     pos      ref alt strand  first   second  third                first    …
+                     5000100  G   A   +       0.62    0.07    (empty)              (empty)
+                     no row for 5000100 G>C   → scored, all four effects below 0.05
+
+indel/chr7.parquet   5000100  GTT G   +       (empty) (empty) (empty)              (empty)  → scored, all four below 0.05
+                     no row for 5000100 GTTA>G                                              → not scored by Illumina
+```
+
+The third line of the table is why the gene intervals ship beside the scores. Without them, a reader that finds no row
+for a substitution could not tell a score below 0.05 from a position that Illumina never scored. The table stores no
+summary score, because it is the largest delta score of the four effects' first sites.
+
+The cost of the cut is everything under it. A reader cannot get a delta score of 0.03 for a substitution from the table,
+nor a fourth site of an effect. Neither is available elsewhere in Themis, because `Splice.PredictSpliceAi2` computes a
+score only for a variant that the table lacks.
+
+An environment's bucket has to hold the table before the code that reads it runs there. The evidence service does not
+start without it, and neither does any session's execution ([`sandbox-worker.md`](sandbox-worker.md#reference-data)).
+
+### The model's weights are placed by hand
+
+The SpliceAI2 model service's image carries the model's two checkpoint files
+([`deployment.md`](deployment.md#one-image-carries-model-weights)). Illumina publishes them in a repository that hands a
+file only to a signed-in account, and the mirror has no such account, so it cannot fetch them.
+
+A person can download them and put them in the bucket. Left at that, nothing would say which bytes the bucket holds, and
+the image would be built from files that no manifest names. So the manifest has an entry kind for an object that a
+person places. Such an entry is a set of files of one release. It states no address to fetch from. It states the
+publisher's repository and the revision of it, and for each file its path there and the SHA-256 that the publisher lists
+for it, which say what to place and what the bytes have to be. For an entry of this kind the mirror does the part of its
+work that needs no fetch. It checks that the object is in the bucket, computes its digest, compares the digest with the
+pin, and writes the provenance record beside the object. A missing object fails the run, and so does an object with
+other bytes, exactly as for an entry that the mirror fetched.
+
+The deploy reads the same pin when it copies the two files into the image build, so the weights in a running image are
+the bytes that the manifest names. The cost is a manual step for each environment and for each new release of the model.
 
 ### Who reads it
 
@@ -271,17 +440,33 @@ are merged, retiring one name.
 - **Build from the publishers directly** rather than from the mirror. Simpler by one step. Rejected because the mirror
   is what pins bytes: a build read from a publisher's moving directory could not say what it was made from, and could
   not be repeated.
+- Mirror Illumina's score files as they are, and read them through an index. Nothing would be transformed, and every
+  score would stay available, including those under 0.05. It lost on what it stores and on who can read it: 348 GB in
+  every environment against a table of a few gigabytes, a source bucket that the mirror's account cannot read, and text
+  files that a session cannot query as tables.
+- Grant the build job read access to the shared bucket that holds Illumina's files. The table would then be built like
+  every other artefact, by Themis's own tested code and with no person in the path. It lost because the grant would tie
+  each environment's project to a bucket of another project for a build that runs once per release of the scores, and
+  the job would still pull 348 GB across projects.
+- Run the filter as a tool of Themis's on a person's machine, streaming the raw files from the shared bucket. The recipe
+  would be under Themis's tests, and the table's provenance would name the raw files directly. It lost because 348 GB
+  would travel to a laptop over hours for each run, where a job beside the data reads them in place, and because the
+  table would then exist only in Themis, although other projects at CPG can use it.
 - **Keep VariantValidator as the engine.** The status quo, and kept as one adapter for comparison. Rejected as the
   design for the reasons in Background: a hatch call, a hop and an upstream request per name, and answers that move with
   someone else's deploys.
 
 ## Open questions
 
+- Where in the common dataset's bucket the recipe writes the SpliceAI2 score table is not settled. The copy tool takes
+  the location as an input, and nothing else in this design depends on it.
+
 - **What resolution policy weaver runs under when a name leaves something unstated.** The package returns every
   transcript of a gene and every record holding a key. `Locate` sidesteps the question by requiring each name to carry
   its accession and the caller to name a target. A reader resolving names as the literature prints them still has to
   decide which build to try when a name states none (over half of them), which transcript to try first for a bare `c.`
   change, and whether to fall back from a cited version the store lacks to one it holds.
+
 - **What the release-backed RPCs answer under an evaluation's data cutoff.** An evaluation session will carry a date
   that every evidence RPC applies, computational tools included ([`sandbox-rpc-exposure.md`](sandbox-rpc-exposure.md)
   §"Masking is the first use"); no service applies it yet. Both RPCs answer from one pinned release, RS_2025_08, which

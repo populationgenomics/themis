@@ -190,7 +190,7 @@ added.
 | Participant files        | reads CRAM and VCF files, and queries a family's annotation tables, through the sandbox's file channel     | the files mapped for the Analysis, read-only      | nobody outside Themis and the site's own storage: a request names a mapped file and a byte range, and stops at the file channel's process   | admitted |
 | Code execution           | runs shell commands and skill scripts in the sandbox                                                       | whatever the sandbox holds                        | nobody: the sandbox has no route out                                                                                                        | admitted |
 | Workspace and repository | reads and writes workspace files; fetches and pushes its repo                                              | the Analysis's own repository                     | nobody outside Themis; the Project's members read it                                                                                        | admitted |
-| Public evidence lookups  | calls Themis rpcs that query public databases                                                              | none                                              | the named database, which sees the identifier asked about: a variant, a gene                                                                | admitted |
+| Public evidence lookups  | calls Themis rpcs that query public databases, or that answer from data and a model which Themis holds     | none                                              | the named database, which sees the identifier asked about: a variant, a gene; nobody, for an answer from Themis's own mirror or model       | admitted |
 | Literature               | searches literature indexes; reads papers from Themis's corpus, and asks for a paper to be brought into it | none                                              | EBI and NCBI, which see the search text; nobody, for a corpus read; the sources a paper is fetched from, which see a request for that paper | admitted |
 | Web search               | uses Anthropic's `web_search`                                                                              | none                                              | Anthropic and its search provider, which see the query                                                                                      | excluded |
 | Web fetch                | uses Anthropic's `web_fetch`                                                                               | none                                              | whoever runs the host the agent names                                                                                                       | excluded |
@@ -202,6 +202,21 @@ The members of each class live where they are granted. The agent definition,
 generated from the rpcs' own contract marks. And
 [`destinations.py`](../../themis/services/evidence/upstreams/destinations.py) lists every public database the evidence
 services may contact, with the reason each is admitted.
+
+One member of the public evidence lookups contacts no public database. `Splice.PredictSpliceAi2` answers from Illumina's
+precomputed SpliceAI2 scores, which Themis mirrors, and for a variant that the mirror lacks from a model that Themis
+runs itself
+([`evidence-interfaces.md`](evidence-interfaces.md#goal-does-the-variant-disrupt-splicing-and-what-does-the-product-become)).
+Nobody outside Themis sees the variant it is asked about. For a computed score the variant leaves Australia, to the
+model service in Singapore, which is a service of Themis's own that reads public reference data only and stores nothing
+([`security.md`](security.md#one-service-runs-outside-australia)). The method's cost bounds belong to its exposure
+condition ([`sandbox-rpc-exposure.md`](sandbox-rpc-exposure.md#security-what-an-exposed-rpc-asserts)).
+
+The same scores reach the agent a second way, as files. The worker maps the score table for every session, beside the
+reference genome and the PanelApp Australia snapshot, and the agent queries it with SQL
+([`family-data.md`](family-data.md#reference-data-is-served-to-every-session)). Reference files travel the file channel
+as participant files do, so a read of one names a mapped file and a byte range and sends nothing outside Themis. They
+hold public data and nothing of a participant.
 
 The participant rows are argued in the next section, and the two web rows in the one after it. Web search is excluded
 although it answers both questions the way an admitted class does, and that section gives the reason. Of the admitted
@@ -351,9 +366,9 @@ someone forgets to consider, is therefore unavailable until someone decides othe
 Each of those entries is a line in a pull request, so approval rides on review. A change that adds a capability, or
 widens one, goes in its own pull request and gets a second maintainer's review, like an interface change
 ([`review-policy.md`](review-policy.md)). The pull request names the class the capability joins and shows that it
-answers both questions the way the class does. For example, adding a new splice predictor hosted by a research group
-joins the public evidence lookups: the pull request adds the host to the destinations list with the reason it is
-admitted, and argues that the predictor's endpoint takes the variant as a parameter and stores nothing.
+answers both questions the way the class does. For example, adding a lookup of a functional-assay database hosted by a
+research group joins the public evidence lookups: the pull request adds the host to the destinations list with the
+reason it is admitted, and argues that the database's endpoint takes the variant as a parameter and stores nothing.
 
 A capability that fits no class changes this doc first. Consider an rpc that follows a link found in the free text of a
 ClinVar submission. Whoever submitted the record wrote that text and can put any address in it, so the rpc answers the
@@ -376,7 +391,8 @@ them so that a wider form of the same risk is recognised when it appears.
   no direct identifiers in the agent's context, those terms are variants, genes, phenotype words and free-text searches.
   The disclosure is accepted for individual lookups. The direction of travel is to mirror a source into Themis's own
   storage wherever the source publishes in bulk, because a request that is never made discloses nothing; the
-  gene–disease sources already work this way. Free-text literature search is the next candidate for an in-house index.
+  gene–disease sources and the SpliceAI2 scores already work this way. Free-text literature search is the next candidate
+  for an in-house index.
 - **Paper fetches.** Each source that a paper is fetched from learns that this deployment requested that paper. For an
   open-access PDF that source is the host Unpaywall's record names, and any host it redirects to, which no list in the
   code names. [`security.md`](security.md#what-counts-as-an-exfiltration-channel) owns the acceptance: it says what such

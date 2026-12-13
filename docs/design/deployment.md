@@ -170,10 +170,12 @@ the migrations of any merge it skipped over.
 
 Every deploy first checks the database's migration ledger against the repository tree. It then builds and pushes the
 images, updates the stack, applies pending migrations, and finally applies the agent declaration on the Anthropic side
-through [`tools/agents/`](../../tools/agents/).
+through [`tools/agents/`](../../tools/agents/). One image needs a step before its build: the deploy copies the SpliceAI2
+model's weights out of the resources bucket and checks them
+([One image carries model weights](#one-image-carries-model-weights)).
 
 The agent declaration goes last because the skill bundled with the agent is written against a specific build. The skill
-calls backend rpcs by name, such as `Splice.PredictDeltas`, and imports scoring modules that ship inside the sandbox
+calls backend rpcs by name, such as `Splice.PredictSpliceAi2`, and imports scoring modules that ship inside the sandbox
 guest image, such as `themis.svcv4.frequency`. If the agent were updated first, a new skill would call into the previous
 services and guest image, and anything the commit added would fail until `pulumi up` finished. With the agent last, a
 session that starts in the few minutes between `pulumi up` and the agent step runs the new services under the previous
@@ -210,6 +212,52 @@ their most privileged point.
 So each environment builds its images from the commit it deploys, into its own registry. The cost is that two builds of
 one commit are not byte-identical. Base images are pinned by digest, so they match, but the sandbox worker's image
 installs operating-system packages without pinning their versions, so a rebuild can pick up a newer package.
+
+The deploy is also the only place where an image is built. No workflow builds the images of a pull request, or of a
+`main` commit that does not deploy. Before the merge, two tests stand in for what a build would show. One walks each
+image's entry point and fails where a module that it imports, the repository's own or a third party's, is missing from
+the image as its Dockerfile assembles it ([`tests/test_image_contents.py`](../../tests/test_image_contents.py)). The
+other holds the list of images to the Dockerfiles in the tree and to the image settings that the program reads
+([`tests/test_images_manifest.py`](../../tests/test_images_manifest.py)). What only a real build shows, such as an
+instruction that fails or a base image that is gone, shows at the deploy. The deploy builds every image before it
+updates the stack, so a failed build stops it with nothing rolled out. For `prod` that happens after the merge, and the
+repair is another merge.
+
+#### One image carries model weights
+
+The image of the SpliceAI2 model service is the one image that holds something from outside the commit: the model's two
+checkpoint files, each a little over 100 MB.
+
+The obvious way to give a service a large file is to let each instance read it from the bucket when it starts. The image
+would then hold nothing from outside the commit, and the model service's account may read the resources bucket anyway
+([`security.md`](security.md#one-service-runs-outside-australia)). It loses because every cold start would first read
+both files from another region. What an instance runs would also depend on what the bucket holds at that moment, whereas
+an image fixes the weights together with the code, so a rollback to an earlier revision brings its weights back too. So
+the weights are part of the image.
+
+The Dockerfile does not fetch them itself, because a fetch inside the build would put a bucket's name and the handling
+of a credential into the Dockerfile. The deploy fetches them. Its job is signed in as the deploy account before it
+builds, so it copies the two objects from the environment's resources bucket into a directory of the runner and compares
+each with the SHA-256 that the reference manifest pins
+([`reference-data.md`](reference-data.md#the-models-weights-are-placed-by-hand)). The build receives that directory as a
+named build context, and the last stage of the Dockerfile copies the weights out of it. A build that lacks the context
+fails at that stage, so an image without weights cannot be pushed.
+
+The weights are placed in each environment's bucket by a person, so a deploy to an environment that lacks them fails at
+the digest check. That check runs before any image is pushed and before `pulumi up`, so such a deploy changes nothing.
+
+The image is also the one image that runs in another region than its registry. Each environment has one registry, in
+`australia-southeast1`, and the model service runs in `asia-southeast1`. A second registry beside the service is the
+obvious arrangement, and Cloud Run makes it unnecessary: "Cloud Run imports the container image. Cloud Run keeps this
+copy while a serving revision uses it, so new Cloud Run instances start without pulling the image from your container
+repository" ([Deploying container images](https://docs.cloud.google.com/run/docs/deploying)). The image therefore
+crosses regions once for each deploy, and never when an instance starts. Every deploy builds every image under the tag
+of its commit, so every deploy makes a new revision of the model service and one such import, also where nothing of the
+model changed. A second registry would need its own permissions, build cache and deploy steps to save that one transfer.
+The cost of the single registry falls on the deploy. The image is several gigabytes, because PyTorch brings the GPU
+libraries, and how long Cloud Run takes to import it into the other region has not been measured. A regional repository
+in one region serves a deploy in another, which Google does not document for this case: dev's model service in
+`asia-southeast1` runs the image from the registry in `australia-southeast1`.
 
 ### Who may obtain the deploy account
 
@@ -489,17 +537,28 @@ no running service to look up. Giving every service the placeholder does not res
 the gRPC health service at startup, the placeholder serves plain HTTP, and they never become ready. The evidence service
 adds an ordering constraint, because it loads the gene–disease dumps at startup and fails its startup probe if they are
 missing, and the job that writes them runs weekly. The same job writes the PanelApp Australia snapshots, and the sandbox
-worker starts no session while the bucket holds none ([`sandbox-worker.md`](sandbox-worker.md#reference-data)).
+worker starts no session while the bucket holds none ([`sandbox-worker.md`](sandbox-worker.md#reference-data)). The
+SpliceAI2 score table binds both services in the same way, and no job writes it: a person copies it into the bucket
+([`reference-data.md`](reference-data.md#the-spliceai2-score-table-is-built-outside-themis)).
 
 So the first bring-up is a script, run once per environment, that builds the environment from the registry outwards:
 
-1. A targeted `pulumi up` of the image registry and the project's baseline it depends on. Pulumi evaluates the whole
-   program even then, so every image override is set to a placeholder, though no service is created.
+1. A targeted `pulumi up` of the image registry, the project's baseline it depends on, and the resources bucket. Pulumi
+   evaluates the whole program even then, so every image override is set to a placeholder, though no service is created.
+1. A stop while the bucket lacks something that a person brings into it. The image build copies the SpliceAI2 model's
+   weights out of the bucket ([One image carries model weights](#one-image-carries-model-weights)), so the script names
+   each missing file and where it goes. The SpliceAI2 score table is needed only later, at the full `up`, but the script
+   asks for it at this stop too, so that the operator is asked once for everything they bring. It looks for the manifest
+   of the pinned build, which the copy writes last, and gives the command that copies the table in. The script is run
+   again once the files and the table are there.
 1. Build and push every image from a `main` commit into that registry.
-1. A targeted `pulumi up` of the resources bucket and the gene–disease refresh job, with the job's real image, then one
-   execution of the job.
+1. A targeted `pulumi up` of the gene–disease refresh job, with the job's real image, then one execution of the job.
 1. A full `pulumi up` with the real images.
 1. The migrations.
+
+The full `up` can fail once more for a reason outside the script. A project starts without GPU quota in the model's
+region. The `up` files the request for it and then creates the SpliceAI2 model service, and Cloud Run does not create
+the service until Google has granted the request. The script is run again after that.
 
 The script runs on an operator's machine, but the images and the migrations do not. Container builds on a laptop depend
 on its network and its CPU architecture, and an institution's TLS-intercepting proxy, for one, breaks them unless every

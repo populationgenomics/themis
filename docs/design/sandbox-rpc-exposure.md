@@ -218,6 +218,17 @@ Every change that marks an RPC must name both bounds. A per-call cap without pac
 free to hammer an upstream or enqueue unbounded work, while pacing without a per-call cap leaves the first oversized
 request free to exhaust memory or upstream quota.
 
+`Splice.PredictSpliceAi2` shows the two controls on an RPC whose cost is compute of our own and no upstream's quota.
+Most of its answers are a read of a mirrored table. For a variant that the table lacks it calls a model on a GPU
+instance, which is billed for as long as it is up
+([`evidence-interfaces.md`](evidence-interfaces.md#the-bounds-of-an-agent-callable-method)). Its per-call cap is one
+variant per request, with a maximum allele length, under the handler's deadline. Its pacing is the model service's limit
+of one instance, which serves one request at a time, together with the evidence service's rule that each of its
+instances lets one computed call through and makes the others wait. A loop in the sandbox can therefore keep one GPU
+instance busy and cannot start a second. The agent can also read the mirrored table itself, as files that every session
+is given ([`family-data.md`](family-data.md#reference-data-is-served-to-every-session)). Such a read is no RPC, and its
+bounds are the file channel's.
+
 The outbound destination clause governs the agent's one path to third-party networks. It sits on the RPC implementation
 rather than on the hatch forwarder because the forwarder only sees gRPC messages and cannot inspect how the servicer
 constructs an outbound HTTP request. Whether an outbound URL is built from constants in code or from data fetched during
@@ -572,7 +583,9 @@ call that carries a session, whoever sends it, so a session's evidence is the sa
 domain service remain a single service: the difference between the agent and the BFF is which RPCs each caller invokes
 and what credentials each carries, never how an RPC computes its answer. In the `Literature` service, the two callers'
 RPC sets are disjoint: the eight RPCs the agent calls are admitted with a session, and the three RPCs the browser calls
-take none.
+take none. `Splice.PredictSpliceAi2` is an RPC that both call. The agent calls it with its session, which the RPC uses
+for admission only, and the BFF calls it under its own identity for the curators' splice look-up page
+([`splice-lookup.md`](splice-lookup.md)). The RPC takes no session context, so both get the same answer for a variant.
 
 ### The literature service as a worked instance
 

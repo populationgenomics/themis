@@ -21,12 +21,16 @@ a mistake in dev cannot reach prod's data, and each environment's spend can be r
 sits above them: the Anthropic organization, the site account that writes each environment's ACL, and the group of
 operators who may act as the operator account.
 
+An environment runs in one region, `australia-southeast1`, with one exception. The SpliceAI2 model service needs a GPU,
+which Cloud Run offers in no Australian region, so it runs in Singapore. A request to it carries one variant and nothing
+about a person, and the only data it reads is public reference sequence.
+
 Because both stacks run the same program, every way in which prod must differ from dev has to be a setting in its stack
 file. The database tier and the minimum and maximum instance counts are constants in the program, so they move into
 stack config, with dev's current values in dev's file. A TLS 1.2 minimum on the load balancer and deletion protection on
 the session-token key go into the program for both stacks, since dev loses nothing by having them.
 
-Real data adds controls that dev could do without. Every log entry stays in Australia, in a regional log bucket the
+Real data adds controls that dev could do without. Every log entry is stored in Australia, in a regional log bucket the
 program creates. Audit logs record who read a secret, an object or a database row, including the values each query
 carried. Operational alerts report a failing job before a curator notices stale data. And the site lists a CaRDinal
 dataset in prod's ACL only while a short set of conditions holds, among them a decision by CPG's data governance on
@@ -196,6 +200,7 @@ flowchart TB
     smd["sample metadata service<br/>(internal only)"]
     hello["hello test service<br/>(internal only)"]
     conv["convert worker<br/>(internal only)"]
+    sai["SpliceAI2 model service<br/>(internal only, in asia-southeast1)"]
     tasks["Cloud Tasks queues"]
     sandbox["sandbox worker job<br/>one execution per session"]
     refresh["gene-disease refresh job"]
@@ -244,6 +249,8 @@ flowchart TB
   sheaf --> sheafgcs
   evid --> fulltext
   evid --> resources
+  evid -->|"a variant"| sai
+  sai -->|"reads the reference genome"| resources
   evid -->|"enqueues a paper"| tasks
   tasks --> conv
   conv -->|"transcription, own identity"| ma
@@ -270,11 +277,23 @@ Every public route reaches a Cloud Run service through the load balancer:
 - Maintainers reach the evidence and sheaf services on operator routes, where IAP admits only the `themis-clu` operator
   account ([`../runbooks/hand-driving-a-service.md`](../runbooks/hand-driving-a-service.md)). The auth service has no
   route on the load balancer at all; only callers inside the project reach it. The same holds for the sample metadata
-  service.
+  service and for the SpliceAI2 model service.
 
 The rules for what may be public at all, and the exceptions, are in
 [`security.md`](security.md#ingress-from-the-public-internet). The list of services and what each serves is in
 [`services.md`](services.md).
+
+Every service and job in the figure runs in the environment's region, `australia-southeast1`, except the SpliceAI2 model
+service. It computes a splice score for a variant that the mirrored score table does not hold
+([`evidence-interfaces.md`](evidence-interfaces.md#goal-does-the-variant-disrupt-splicing-and-what-does-the-product-become)),
+and for that it needs a GPU, which Cloud Run offers in no Australian region. Its region is a setting of each stack, and
+both name `asia-southeast1`. A project starts without GPU quota in a region, so the program also files the quota request
+that the service runs under ([`infra/themis_infra/spliceai2.py`](../../infra/themis_infra/spliceai2.py)). Only the
+evidence service calls the model service, and the model service reads the reference genome from the resources bucket.
+What a request carries across the border, and what the service can reach, is argued in
+[`security.md`](security.md#one-service-runs-outside-australia). That section also draws the paths of a splice score on
+both sides of the Australian border, which the figure above leaves out
+([`security.md`](security.md#the-paths-of-a-splice-score)).
 
 The jobs run to completion and nobody calls them over HTTP. The dispatcher claims each new session's work from Anthropic
 and starts one sandbox worker execution for it, handing the worker the credentials it needs to receive the session's
@@ -309,6 +328,16 @@ bucket in `australia-southeast1` and routes the `_Default` sink into it, in both
 decided in [`data-retention.md`](data-retention.md). The `_Required` bucket, which holds Admin Activity audit logs,
 stays global, because the platform fixes its location. The cost falls on whoever reads logs: the console's log explorer
 searches the default buckets unless told otherwise, so a reader selects the regional bucket explicitly.
+
+The bucket decides where an entry is stored. It does not decide where Cloud Logging first receives the entry: "The Log
+Router processes logs in the region in which they are received", and it "also stores the logs temporarily"
+([Cloud Logging's page on regional log storage](https://docs.cloud.google.com/logging/docs/regionalized-logs)). For a
+workload in `australia-southeast1` that region is Australian. The SpliceAI2 model service runs in Singapore, so the
+design reads Google's statement to mean that its entries are received and held there before the sink delivers them to
+the bucket in Sydney. Those entries hold little. Cloud Run's request log has one entry per call with the RPC's path, the
+sizes of the request and the response, the status, the latency and the caller's address, and it has no field for a
+request's content. What the service itself logs can name a variant at most, because a request to it carries a variant
+and nothing else ([`security.md`](security.md#one-service-runs-outside-australia)).
 
 GCP always writes Admin Activity audit logs, which record every change to a resource's configuration, such as a new IAM
 binding or a deleted bucket. The obvious position is that these are enough. They record nothing about reads, though. In
@@ -347,8 +376,10 @@ an object that is already soft-deleted, so a deliberate delete would stay recove
 lets a deliberate delete of every version take effect at once. An erasure relies on that: it deletes every version of an
 Analysis's objects, so nothing it removes lingers in the bucket ([`data-retention.md`](data-retention.md)). The
 resources bucket is not versioned, because nearly all it holds can be regenerated, such as the gene-disease dumps and
-reference mirrors. The weekly PanelApp Australia snapshots are the exception: PanelApp serves its current state only, so
-a deleted snapshot of an earlier week cannot be crawled again, and the bucket's soft delete is all that covers its loss
+reference mirrors. The SpliceAI2 score table and the model's weights can be brought back as well, but only by a person,
+because no job of the deployment can read where they come from ([`reference-data.md`](reference-data.md)). The weekly
+PanelApp Australia snapshots are the exception: PanelApp serves its current state only, so a deleted snapshot of an
+earlier week cannot be crawled again, and the bucket's soft delete is all that covers its loss
 ([`evidence-interfaces.md`](evidence-interfaces.md#the-refresh-job-also-writes-a-snapshot-of-panelapp-australia)). The
 worker serves every session the newest snapshot, so the earlier ones have no reader, and they are kept as the only
 record of PanelApp's earlier states ([`sandbox-worker.md`](sandbox-worker.md#reference-data)). The Storage section of

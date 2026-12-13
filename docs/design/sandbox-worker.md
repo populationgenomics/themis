@@ -897,9 +897,10 @@ worker asks storage whether it can read the deployment's resources bucket. It th
 files it has for the session, checks that the bucket holds each of them as an object, and enters each under its name
 below `/reference`. The reference genome that a CRAM is decoded against is one resource. Its two files, the FASTA and
 its index, lie in one directory of the bucket and have the names `/reference/broad-hg38/genome.fa` and
-`/reference/broad-hg38/genome.fa.fai`. The other resource is a snapshot of PanelApp Australia's gene panels, whose three
-files lie in `/reference/panelapp-australia/`. The guest reads reference data through the file channel like any other
-file of the map, and the channel serves nothing else of the bucket.
+`/reference/broad-hg38/genome.fa.fai`. A second resource is a snapshot of PanelApp Australia's gene panels, whose three
+files lie in `/reference/panelapp-australia/`. The third is the table of Illumina's precomputed SpliceAI2 scores, whose
+files lie in `/reference/spliceai2-scores/`. The guest reads reference data through the file channel like any other file
+of the map, and the channel serves nothing else of the bucket.
 
 The file channel therefore exists in every execution, and every start proves it before the work item is acknowledged. An
 execution whose agent opens no file pays for the reference checks, for the start of the file channel's process and for
@@ -932,6 +933,21 @@ snapshots are removed from it or the worker finds them in another way.
 The worker makes the choice at the start of every execution and stores nothing about it. A session that goes on after
 the weekly job has run therefore reads a newer snapshot than it read before. That is accepted. Holding a session to one
 snapshot would need a stored record of which one it read, and a session asks for current data.
+
+The SpliceAI2 score table is the third resource, and the worker has nothing to choose for it. The code pins one build of
+the table, the build that the evidence service also reads
+([`reference-data.md`](reference-data.md#the-spliceai2-score-table-is-built-outside-themis)), and the worker serves the
+files of that build under fixed names. Every session of a deployment therefore reads the same table, and it is the table
+behind the answers of `Splice.PredictSpliceAi2`.
+
+A bucket that lacks a file of the pinned build is a fault of the reference data and stops every start, for the reason
+given for the snapshots: a start that went ahead would leave every agent without the scores, and nobody would be told.
+The repair differs, because no job writes the table. A person copies it in, so the table has to be in an environment's
+bucket before the worker that serves it is deployed there.
+
+The table adds 49 files to the checks of every start: its 48 Parquet files and its manifest. The copy's record of where
+it came from is not among them. The worker names the files from the pinned build without listing the bucket, and checks
+them under the same bound as the other reference files. How long that takes on a deployment has not been measured.
 
 The request about the bucket has a bound of its own, the same as the request about a Project's storage. The listing of
 the snapshots and the checks of the reference files share a shorter one. In an execution whose scope lists no family,

@@ -891,6 +891,13 @@ panels as snapshots, each under a stamp of the time it was taken, and changes no
 worker serves every session the newest one ([`sandbox-worker.md`](sandbox-worker.md#reference-data)). The ClinVar mask
 has nothing to hide in the panels, which are PanelApp's records about genes.
 
+Illumina's precomputed SpliceAI2 scores are reference data for the same reason. `Splice.PredictSpliceAi2` answers for
+one variant
+([`evidence-interfaces.md`](evidence-interfaces.md#goal-does-the-variant-disrupt-splicing-and-what-does-the-product-become)),
+and a question about the scores of many variants at once, such as every candidate of a family, is one query over a
+table. So the worker serves every session the score table that the evidence service answers from. The mask has nothing
+to hide there either, because a score is a prediction from sequence.
+
 #### The worker checks every file
 
 Before the map holds anything, the worker asks storage for the metadata of each file's object. It then checks each file
@@ -963,9 +970,10 @@ So each entry of the map is one object. A name that is not in the map does not e
 the names of the map and nothing of storage, so the guest cannot ask what lies beside one of its files either. A file
 set with several files is several entries whose guest paths begin alike.
 
-The cost is one request to storage for each file when an execution starts. For family `f-7` that is 32: the family's 27
-files, the two of the reference genome and the three of a PanelApp snapshot. How long those take on the deployment has
-not been measured, and it is what the ceiling on a session's files has to be set against.
+The cost is one request to storage for each file when an execution starts. For family `f-7` that is 81: the family's 27
+files, the two of the reference genome, the three of a PanelApp snapshot and the 49 of the SpliceAI2 score table. How
+long those take on the deployment has not been measured, and it is what the ceiling on a session's files has to be set
+against.
 
 #### Each execution reads the registry again
 
@@ -986,17 +994,18 @@ after the registry stopped offering it.
 
 Some data that the guest's tools need belongs to no family and no Project, and is not sensitive. The reference genome
 that a CRAM is decoded against is one case: `samtools` cannot read a CRAM without it, and the guest has no route to a
-place to fetch it from. PanelApp Australia's public gene panels are the other. An agent looks genes up in them whatever
-it is working on, and it reads them as two tables of a snapshot (§"Files are served as they are, and masked data stays
-behind an rpc"). The reference data is the data of this kind that the worker serves. The deployment holds it as objects
-in its resources bucket, and the registry records none of it. The bucket holds more than the reference data, such as the
-tables and stores that other services load, and the guest reads none of the rest.
+place to fetch it from. PanelApp Australia's public gene panels are another. An agent looks genes up in them whatever it
+is working on, and it reads them as two tables of a snapshot (§"Files are served as they are, and masked data stays
+behind an rpc"). Illumina's precomputed SpliceAI2 scores are the third, read as tables in the same way. The reference
+data is the data of this kind that the worker serves. The deployment holds it as objects in its resources bucket, and
+the registry records none of it. The bucket holds more than the reference data, such as the tables and stores that other
+services load, and the guest reads none of the rest.
 
 The obvious rule serves the genome beside a family's files and in no other session, since only a family's CRAM is
-decoded against it. That rule spares an execution without a family the genome's checks. It breaks on the other resource,
-because nothing ties reference data to a family's files. The PanelApp snapshot is as much use to the classification of
-one variant as to a case analysis. Under the obvious rule, whether an agent could read the panels would depend on a list
-of families that has nothing to do with them.
+decoded against it. That rule spares an execution without a family the genome's checks. It breaks on the other
+resources, because nothing ties reference data to a family's files. The PanelApp snapshot is as much use to the
+classification of one variant as to a case analysis, and so is the score table. Under the obvious rule, whether an agent
+could read the panels would depend on a list of families that has nothing to do with them.
 
 So the data scope does not govern reference data, and the worker enters it in every session's map. The scope decides
 which families' registry data a session reads, the records and the files alike, and it decides nothing else. A data
@@ -1030,21 +1039,31 @@ whichever snapshot the session reads
 agent saved in one turn therefore finds the tables under the same paths in the next, and the manifest says when the
 snapshot was taken.
 
+The SpliceAI2 score table is 49 files in a session: 47 Parquet files of scores, which are one of single-base
+substitutions and one of insertions and deletions for each chromosome that has such a file, a Parquet file of gene
+intervals, and the manifest. In the bucket the table lies under a prefix that its release and its build name
+([`reference-data.md`](reference-data.md#the-spliceai2-score-table-is-built-outside-themis)), together with a record of
+where it was copied from, which no session is served. In the guest the files lie in `/reference/spliceai2-scores/`, with
+the same names whichever build the deployment reads. The build is pinned once in the code, for the worker and the
+evidence service alike. The agent's query and `Splice.PredictSpliceAi2` therefore read the same rows, and a score that
+the agent finds in the table is the score that the rpc would answer with.
+
 Serving reference data to every session costs every execution something at its start, including an execution whose agent
 opens no file. The worker checks the reference data, starts the file channel's process, and proves the file channel with
 one guest launch (§"The worker checks every file"). The checks are one request to storage that shows the resources
-bucket can be read, one listing of the snapshots, and one request for each file, of which the genome has two and a
-snapshot three. The listing is a single request as long as storage answers it in one page. The proof adds two reads of
-the first bytes of one file, the guest's through the channel and the worker's own. One check session on the development
-deployment gives a first reading of the process's start, at 0.33 s (§"What the channel costs"). How long the checks and
-the proof's launch take there has not been measured (§Open questions).
+bucket can be read, one listing of the snapshots, and one request for each file, of which the genome has two, a snapshot
+three and the score table 49. The listing is a single request as long as storage answers it in one page. The proof adds
+two reads of the first bytes of one file, the guest's through the channel and the worker's own. One check session on the
+development deployment gives a first reading of the process's start, at 0.33 s (§"What the channel costs"). How long the
+checks and the proof's launch take there has not been measured (§Open questions).
 
 A fault in the reference data also stops every start. The resources bucket may refuse the worker, lack a file of a
-resource, or hold no complete PanelApp snapshot. Its snapshots may also be in a state that the worker cannot choose
-from, with a manifest in a directory whose name is not a stamp, or with more snapshots than the worker lists. In each
-case no execution takes its work until the deployment is repaired, and that includes the executions of sessions that
-would have opened no file. The worker leaves the work of such a start for a fresh spawn, as it does after any fault
-([`sandbox-worker.md`](sandbox-worker.md#what-a-failure-at-the-start-leads-to)).
+resource, or hold no complete PanelApp snapshot. A bucket without the pinned score table lacks the files of a resource,
+so an environment's bucket has to hold the table before its worker runs the code that serves it. Its snapshots may also
+be in a state that the worker cannot choose from, with a manifest in a directory whose name is not a stamp, or with more
+snapshots than the worker lists. In each case no execution takes its work until the deployment is repaired, and that
+includes the executions of sessions that would have opened no file. The worker leaves the work of such a start for a
+fresh spawn, as it does after any fault ([`sandbox-worker.md`](sandbox-worker.md#what-a-failure-at-the-start-leads-to)).
 
 The guest image carries the tools for these reads. It has `pysam`, with which the agent's code reads a CRAM or a
 compressed VCF by region through its index, and it has the distribution's `samtools`, `bcftools` and `tabix` beside the
@@ -1228,7 +1247,9 @@ is the base followed by its guest path. The base is the same in every launch of 
 instructions state it once. No family's description lists a file of the reference data. Those paths are the same in
 every session, so the skill that uses a reference resource says where the agent finds it. For the reference genome that
 is the genome's address. For the PanelApp snapshot it is the names of its two tables in the SQL helper and the address
-of its manifest.
+of its manifest. For the SpliceAI2 score table it is the names of its three tables in the SQL helper with their columns,
+the cut at 0.05, and what a missing row means for each kind of variant. The skill for the table,
+`reading-spliceai2-scores`, states those facts and no way of using them.
 
 #### How the tools read
 
@@ -1545,11 +1566,24 @@ If the engine cannot make one of the two views, the helper fails with an error o
 does for a set, and that error names the same second way to call it
 ([`sql.py`](../../themis/services/sandbox_worker/guest/sql.py)).
 
+The helper names the tables of the SpliceAI2 score table in the same way, as three views in a schema of the table's own:
+the substitutions, the insertions and deletions, and the gene intervals. The first two each span one file per
+chromosome, so a query that covers several chromosomes still reads one view. Such a view would be costly if every query
+opened every file. So a view takes its chromosome column from the name of the file a row comes from, which is the
+chromosome of every row in that file. The engine can drop a file by its name before it opens it, so a query that
+compares the chromosome with constants reads the files of those chromosomes alone. A query without such a condition
+reads all of them. The gene intervals are a view because the other two cannot be read without them. For a substitution,
+a missing row means a score below 0.05 only inside one of those intervals
+([`reference-data.md`](reference-data.md#rows-empty-effects-and-missing-rows)).
+
 Naming the tables has a cost. Making a view reads the footer of its file, so every process that opens the database asks
 the channel for the size and the footer of every table of the session, whether or not a query of that table follows.
 What that takes through the channel has not been measured. Measured on a laptop, the footers of a synthetic set of five
 tables added 16 MB to the process's memory. One of those tables had 100 columns in 90 row groups, and another had 1,000
-row groups.
+row groups. The score table adds three footers to that, of the gene intervals' file and of the first file of each score
+view, which the engine reads for the columns. It reads the footer of another score file when a query scans that file.
+The files have small row groups so that a lookup at one position reads little, and what a lookup costs through the
+channel has not been measured either.
 
 ### The design under the tool policy
 

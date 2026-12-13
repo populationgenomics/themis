@@ -35,12 +35,12 @@ an immutable `AuthContext` and checks that context against an admission rule dec
 A server-wide gRPC interceptor builds `AuthContext` before any handler runs and checks it against the principals
 declared on the method's contract in [`sandbox_options.proto`](../../schema/proto/themis/rpc/sandbox_options.proto) via
 the repeated `admits_caller` method option. Each principal in the `Caller` enum binds a service account ID to a required
-`CallingAs` mode (`CALLER_WEB`, `CALLER_CLU`, `CALLER_AGENT`, `CALLER_SANDBOX_WORKER`). The sandbox-job service account
-(`themis-sandbox-job`) has no principal that calls as `CALLING_AS_SELF`; both of its principals (`CALLER_AGENT` and
-`CALLER_SANDBOX_WORKER`) require a session token that resolves through the auth service, so a sandbox process that drops
-its session token cannot satisfy any RPC's admission rule. Any RPC that declares no admitted principals is denied by
-default, except to the developer identity `CALLER_CLU`, which is implicitly admitted to every RPC so engineers can call
-any method during debugging (see [`rules.py`](../../themis/clients/auth/rules.py)).
+`CallingAs` mode (`CALLER_WEB`, `CALLER_CLU`, `CALLER_AGENT`, `CALLER_SANDBOX_WORKER`, `CALLER_EVIDENCE`). The
+sandbox-job service account (`themis-sandbox-job`) has no principal that calls as `CALLING_AS_SELF`; both of its
+principals (`CALLER_AGENT` and `CALLER_SANDBOX_WORKER`) require a session token that resolves through the auth service,
+so a sandbox process that drops its session token cannot satisfy any RPC's admission rule. Any RPC that declares no
+admitted principals is denied by default, except to the developer identity `CALLER_CLU`, which is implicitly admitted to
+every RPC so engineers can call any method during debugging (see [`rules.py`](../../themis/clients/auth/rules.py)).
 
 To prevent authorization from growing into a per-user access-control system across the data plane, **what a call may see
 is selected only by the Analysis it is scoped to, never by the person driving it.** A person's institutional entitlement
@@ -198,6 +198,7 @@ closed `Caller` enum:
 | `CALLER_CLU`            | `themis-clu`          | `CALLING_AS_SELF`           | No (optional for attribution) |
 | `CALLER_AGENT`          | `themis-sandbox-job`  | `CALLING_AS_AGENT_SESSION`  | Yes                           |
 | `CALLER_SANDBOX_WORKER` | `themis-sandbox-job`  | `CALLING_AS_WORKER_SESSION` | Yes                           |
+| `CALLER_EVIDENCE`       | `themis-evidence`     | `CALLING_AS_SELF`           | No                            |
 
 Marking an RPC `admits_caller = CALLER_AGENT` both admits `CALLER_AGENT` at the server interceptor and drives code
 generation for the sandbox guest's stubs and hatch allowlist ([`sandbox-rpc-exposure.md`](sandbox-rpc-exposure.md)). The
@@ -207,6 +208,27 @@ principals, and—when that principal claims a session—its `SessionContext` re
 without declaring it, so a developer identity can reach any method during debugging (see
 [`rules.py`](../../themis/clients/auth/rules.py)); whether a human can impersonate `themis-clu` in a given environment
 is governed by IAM and IAP.
+
+`CALLER_EVIDENCE` is the one principal that is a data-plane service. The evidence service calls the SpliceAI2 model
+service for a score that the mirrored table does not hold
+([`evidence-interfaces.md`](evidence-interfaces.md#tier-two-computes-what-the-table-lacks)), under its own account and
+as itself, and the model service's rpc declares this principal and no other. `CALLER_CLU` is admitted there as on every
+rpc, but the model service has no operator route on the load balancer, so a maintainer's laptop does not reach it.
+
+The obvious way to admit a call between two backend services is the way `ResolveSession` is admitted: leave the rpc
+ungated at the interceptor, and let Cloud Run's `run.invoker` binding decide who reaches it
+([below](#default-deny-is-enforced-at-the-interceptor-across-the-whole-server)). That exemption has a reason which does
+not carry over. The interceptor calls `ResolveSession` in order to derive admission, so it cannot gate that rpc on
+admission. Nothing of the kind holds for the model rpc. Ungated, it would lose the check inside the container that the
+token was minted for this service and by the expected account, and the platform's binding would be its only guard. A
+principal for the evidence service's account keeps the rpc under the same rule as every other.
+
+The model service admits no caller that claims a session, so its authorizer has no session resolver behind it. It
+verifies the caller's ID token against the service's own URL, and it is not given the auth service's address. That
+matters for where the service runs. It is in another region than the auth service and has no attachment to the services
+VPC ([`security.md`](security.md#a-callee-in-another-region)), and a session resolver would need both a network path to
+the auth service and a grant to invoke it, for sessions that the service never admits. A call that presents a session
+token to the model service is denied, because the token cannot be resolved.
 
 Because service-account email addresses include the per-environment GCP project ID (for example,
 `themis-web@<project>.iam.gserviceaccount.com`), the protobuf option stores only the environment-independent
@@ -262,8 +284,8 @@ paths are exempt. The first is `/grpc.health.v1.Health/Check`, which Cloud Run p
 `/themis.rpc.auth.Auth/ResolveSession`, which only the auth service serves ([`access-control.md`](access-control.md)).
 The interceptor calls it to resolve a call's session before it can derive admission, so the rpc cannot itself be gated
 on an admission rule; Cloud Run's `run.invoker` decides which data-plane service accounts reach it. The production
-data-plane servers (`evidence`, `sheaf` and `sample_metadata`) are constructed through the interceptor
-([`interceptor.py`](../../themis/clients/auth/interceptor.py),
+data-plane servers (`evidence`, `sheaf`, `sample_metadata` and the SpliceAI2 model service) are constructed through the
+interceptor ([`interceptor.py`](../../themis/clients/auth/interceptor.py),
 [`__main__.py`](../../themis/services/evidence/__main__.py)), so admission on those services never depends on a handler
 remembering to check (the `hello` smoke-test service is the sole exception, verifying its session in-handler via
 `require_session`).

@@ -126,10 +126,13 @@ constraint requires mirroring external databases locally.
 
 Variant classification, the building block of every Analysis, is curator-in-the-loop and evaluates one variant at a time
 rather than batch-processing a VCF ([`../PRODUCT.md`](../PRODUCT.md) §12). Classifying one variant takes a couple of
-dozen public REST calls. Every per-variant upstream is therefore wrapped live and stamped with its retrieval time. The
-exception is the pinned reference release that `Variant.Locate` and `Transcript.GetStructureFromRelease` read in process
-([`reference-data.md`](reference-data.md)), whose provenance is the release rather than a time. Local mirrors are the
-at-scale form of the same design, staged behind explicit volume and completeness triggers
+dozen public REST calls. Every per-variant upstream is therefore wrapped live and stamped with its retrieval time. Two
+sources are read from Themis's own storage instead, and their provenance is a release rather than a time. One is the
+pinned reference release that `Variant.Locate` and `Transcript.GetStructureFromRelease` read in process
+([`reference-data.md`](reference-data.md)). The other is the SpliceAI2 score table, because Illumina publishes those
+scores as files and runs no service that answers for one variant
+([below](#goal-does-the-variant-disrupt-splicing-and-what-does-the-product-become)). For the remaining sources, local
+mirrors are the at-scale form of the same design, staged behind explicit volume and completeness triggers
 ([Alternatives considered](#alternatives-considered)).
 
 ## Non-goals
@@ -151,9 +154,10 @@ at-scale form of the same design, staged behind explicit volume and completeness
   `PP5`/`BP6` (assertion-based, discontinued), and standalone `PM2` rarity — do not re-enter through an interface.
 - **Bulk annotation.** No VCF-wide batch runs are supported here; the standard pipeline produces baseline annotations
   upstream ([`../PRODUCT.md`](../PRODUCT.md) §6).
-- **Hosting a prediction model on this deployment.** Predictors are queried live; a self-hosted splice model or
-  `ensembl-vep` brings reference data and compute that belong on a separate deployment
-  ([below](#one-interface-per-source-all-on-the-one-evidence-deployment)).
+- **Running a prediction model inside this deployment.** The evidence deployment answers lookups on one CPU, and a model
+  brings weights and compute that it cannot carry. The one model Themis runs, SpliceAI2, therefore has a deployment of
+  its own, which the splice interface calls ([below](#one-interface-per-source-all-on-the-one-evidence-deployment)). The
+  missense predictors are read from Ensembl VEP and are not hosted at all.
 
 ## Design
 
@@ -167,9 +171,9 @@ support that judgement across four distinct roles:
   proto which SVCv4 codes each field feeds. Because the model parses raw JSON reliably, the service avoids remodelling
   fields that nothing downstream branches on.
 - **Remap** — an interface returns typed values derived by the service across upstream conventions: cross-build and
-  transcript projection, reducing each splice predictor's per-transcript deltas onto a shared sign orientation,
-  resolving ClinVar's review-status phrase to gold stars, and keying MaveDB on the variant's ClinGen allele. Moving this
-  wrangling into service code keeps the model from doing coordinate or vocabulary conversions by hand.
+  transcript projection, naming the genes on the strand that a splice score was computed for, resolving ClinVar's
+  review-status phrase to gold stars, and keying MaveDB on the variant's ClinGen allele. Moving this wrangling into
+  service code keeps the model from doing coordinate or vocabulary conversions by hand.
 - **Compute** — `themis.svcv4` runs deterministic rule arithmetic offline inside the sandbox so the transparent point
   tally, derivation lines, and class band are reproducible and auditable — shown to the curator, not load-bearing for
   the clinical conclusion ([`../PRODUCT.md`](../PRODUCT.md) §6).
@@ -214,15 +218,29 @@ Sharing a deployment has two operational consequences on this surface ([`service
   caller admission (`admits_caller`; see [`rpc-authorization.md`](rpc-authorization.md)). The sandbox agent reaches only
   the methods listed on the hatch's allowlist, derived per RPC from `option (themis.rpc.admits_caller) = CALLER_AGENT`
   on its proto declaration ([`sandbox-rpc-exposure.md`](sandbox-rpc-exposure.md)).
-- **`gene_disease` and the reference release are startup dependencies of the entire process.** Request failures isolate
-  per RPC, but startup is shared. `GeneDisease.DescribeGene` loads four reference objects from GCS before serving, and
-  the release-backed RPCs open the reference release's store and genome ([`reference-data.md`](reference-data.md) §"Who
-  reads it"); if either cannot be read, the container refuses to start — which is the intended behaviour, not a defect
-  in the startup probe. Starting with an unreadable gene-disease store would answer "absent" for every gene-disease
-  query, and an absence there is scored evidence.
+- **`gene_disease`, the reference release and the SpliceAI2 score table are startup dependencies of the entire
+  process.** Request failures isolate per RPC, but startup is shared. `GeneDisease.DescribeGene` loads four reference
+  objects from GCS before serving, the release-backed RPCs open the reference release's store and genome
+  ([`reference-data.md`](reference-data.md) §"Who reads it"), and `Splice.PredictSpliceAi2` reads the manifest of the
+  pinned score table; if any of them cannot be read, the container refuses to start, which is the intended behaviour and
+  no defect in the startup probe. Starting with an unreadable gene-disease store would answer "absent" for every
+  gene-disease query, and an absence there is scored evidence. The same holds for the score table, where a missing row
+  means a score below 0.05. The table's files are not read at the start. The service opens a chromosome's file at the
+  first lookup on that chromosome, so a start costs one small object.
 
-A source moves to its own deployment only when it brings dedicated model weights, large reference data, or heavy compute
-— such as self-hosting a splice predictor, a local dbNSFP query service, or `ensembl-vep`.
+A source gets a deployment of its own only when the shared one cannot carry it: dedicated model weights, hardware that
+the shared instances lack, large reference data, or heavy compute. SpliceAI2's model is the one such case. It needs a
+GPU. In a trial on eight of Cloud Run's CPUs one variant took 42 to 44 seconds, more than half of a handler's deadline,
+and on an NVIDIA L4 the model's pass took about one second. Cloud Run attaches a GPU to every instance of a service, so
+the evidence deployment could not have one for the splice interface alone. The model therefore runs as a Cloud Run
+service of its own ([`services.md`](services.md#a-service-whose-adapter-ci-cannot-import)).
+
+The split lies behind the contract. The agent and the web tier call `Splice.PredictSpliceAi2` on the evidence
+deployment, and the model service has one caller, the evidence service. The model service is therefore no precedent for
+giving a source a deployment because the split would be tidier. The test is still what the shared deployment cannot
+carry, and it can carry every lookup of a public database. The next candidates are a local dbNSFP query service and
+`ensembl-vep`, both for their reference data. Each deployment of its own costs an image, a cold start and a caller
+identity, and this one also runs outside Australia ([`security.md`](security.md#one-service-runs-outside-australia)).
 
 ### The rpc surface
 
@@ -232,7 +250,7 @@ The nine interfaces expose fourteen RPCs ([`themis/services/evidence/`](../../th
 | ------------------------------------ | ------------------------------------------------ | --------------------------------------------------------------------------- |
 | `Variant.Normalize`                  | ClinGen Allele Registry + VariantValidator + VEP | routing consequence; the canonical join key                                 |
 | `Variant.Locate`                     | weaver over the pinned RefSeq release + VEP      | many variants placed on one transcript, numeric coordinates and consequence |
-| `Vep.Annotate`                       | Ensembl VEP REST                                 | consequence; `MIS_PRD`; `SPL_PRD`; a ClinVar/gnomAD snapshot                |
+| `Vep.Annotate`                       | Ensembl VEP REST                                 | consequence; `MIS_PRD`; a ClinVar/gnomAD snapshot                           |
 | `Gnomad.DescribeVariant`             | gnomAD GraphQL                                   | `POP_FRQ` / `POP_HMZ` inputs; exon-relevance signals                        |
 | `ClinVar.DescribeVariant`            | NCBI ClinVar                                     | the `*_INF` pathogenic arm; P/LP density; expert-panel consensus            |
 | `ClinVar.SearchCodingSpan`           | VariantValidator + NCBI ClinVar                  | the `*_INF` candidate set at a codon or exon, every classification          |
@@ -240,7 +258,7 @@ The nine interfaces expose fourteen RPCs ([`themis/services/evidence/`](../../th
 | `Transcript.GetStructure`            | VariantValidator                                 | exon membership; splice-site distances; per-exon skip frame                 |
 | `Transcript.GetStructureFromRelease` | the pinned RefSeq release                        | the same exon table, from a release that never changes                      |
 | `Transcript.AssessExonRelevance`     | GTEx + gnomAD + ClinVar + VariantValidator       | the exon axis of the matrix                                                 |
-| `Splice.PredictDeltas`               | Broad SpliceAI + Pangolin                        | the `SPL_PRD` trichotomy                                                    |
+| `Splice.PredictSpliceAi2`            | Illumina's SpliceAI2 scores + the model service  | the `SPL_PRD` trichotomy                                                    |
 | `Splice.PredictSkipOutcome`          | VariantValidator + NCBI Nucleotide               | the aberrant transcript: frame, PTC and NMD — the null vs coding fork       |
 | `MaveDb.DescribeVariant`             | MaveDB (keyed via ClinGen Allele Registry)       | `*_FXN` from public MAVE assays                                             |
 | `Cspec.ListSpecifications`           | ClinGen CSpec Registry                           | a VCEP's own criterion wording and thresholds                               |
@@ -256,24 +274,27 @@ message field ([`services.md`](services.md), [`security.md`](security.md)).
 Three cross-surface properties shape how callers use these fourteen RPCs:
 
 - **VEP acts as a consolidator.** One `Vep.Annotate` call returns molecular consequence, per-transcript HGVS, MANE
-  flags, six of the seven SVCv4-calibrated missense predictors, SpliceAI deltas, and an inline ClinVar/gnomAD snapshot,
-  so several evidence modules read from one RPC and no predictor is self-hosted. The seventh calibrated predictor is not
-  served by the public Ensembl endpoint, which matters only if a future gene-specific policy commits to it.
+  flags, six of the seven SVCv4-calibrated missense predictors, and an inline ClinVar/gnomAD snapshot, so several
+  evidence modules read from one RPC and no missense predictor is self-hosted. The seventh calibrated predictor is not
+  served by the public Ensembl endpoint, which matters only if a future gene-specific policy commits to it. VEP also
+  returns Ensembl's precomputed scores of the first SpliceAI model. They are context only, because `SPL_PRD` reads
+  SpliceAI2, whose scores are on another scale
+  ([below](#goal-does-the-variant-disrupt-splicing-and-what-does-the-product-become)).
 - **`Variant.Normalize` is the spine, and it accepts RefSeq accessions only.** VariantValidator serves RefSeq accessions
   and rejects Ensembl accessions, which is also why the exon-table and splice-outcome RPCs take RefSeq coding
   accessions. Accepting other identifier forms a caller may hold (VCF locus, gnomAD ID, rsID, CAID, protein HGVS) is
   deferred: each requires a different Allele Registry endpoint, a VCF locus also requires a chromosome-accession table,
   and protein HGVS has no Allele Registry route. Adding those input forms belongs in `Variant.Normalize` with its own
   provenance rather than in per-RPC format sniffers.
-- **Each RPC's accepted identifier form matches its upstream's native key.** The frequency and splice-delta RPCs take a
+- **Each RPC's accepted identifier form matches its source's native key.** The frequency and SpliceAI2 RPCs take a
   positional ID (`14-23424860-G-A`); the normalisation, ClinVar, and VEP RPCs take HGVS. Every rejected form has an
   explicit reason in its contract so the caller gets an actionable error message.
 
 ### Goal: place the variant, and route it to a decision tree
 
 Before any evidence is scored, every retrieval must refer to the exact same allele. SVCv4 selects a workflow by
-molecular consequence, while each downstream source keys variants differently: a positional ID at gnomAD and the splice
-hosts, transcript HGVS at ClinVar and VEP, an HGNC ID at `gene_disease`, and a ClinGen allele ID at MaveDB.
+molecular consequence, while each downstream source keys variants differently: a positional ID at gnomAD and in the
+SpliceAI2 scores, transcript HGVS at ClinVar and VEP, an HGNC ID at `gene_disease`, and a ClinGen allele ID at MaveDB.
 
 **RPCs.** `Variant.Normalize` is the spine ([the rpc surface](#the-rpc-surface)); `Vep.Annotate` supplies the routing
 consequence; `Transcript.GetStructure` places the allele inside its transcript (exon membership, splice-site distances,
@@ -328,7 +349,7 @@ both the `joint` figure and each dataset's QC verdict so `themis.svcv4` has both
 **Worked example.** gnomAD answers a variant ID it cannot parse with **HTTP 200 carrying a null variant**, identical to
 a genuine absence. Without an input shape precondition, a mistyped ID such as `17-4932566-A-T` is scored as "absent from
 gnomAD" — manufacturing benign/pathogenic rarity evidence from a typo and never retrying because absence is a settled
-answer ([see failure-mode rules](#where-absence-is-scored-a-shape-precondition-is-required-not-optional)).
+answer ([see failure-mode rules](#where-absence-is-scored-a-precondition-is-required-not-optional)).
 
 **Caveats.** A `NOT_FOUND` response from `Gnomad.DescribeVariant` carries no coverage distinction: "not observed at a
 well-covered position" and "position not covered" return the same status, even though rarity evidence depends on the
@@ -347,15 +368,15 @@ thresholds in SM6. The engineering problem is obtaining *exactly one* score from
 advance for the gene, without exposing the remaining predictors as a menu to cherry-pick from.
 
 **RPCs.** `Vep.Annotate`, the same call that supplies the routing consequence
-([above](#goal-place-the-variant-and-route-it-to-a-decision-tree)) and inline SpliceAI deltas.
+([above](#goal-place-the-variant-and-route-it-to-a-decision-tree)).
 
 **What the upstream gives, and what has to be remapped.** One VEP call carries per-transcript HGVS, exon numbers, MANE
-flags, calibrated missense predictors, splice deltas, and a colocated ClinVar/gnomAD snapshot — provided the request
-explicitly enables those flags on every call. Predictor scores arrive in two different wire formats: some are
-first-class VEP fields, while others come through VEP's dbNSFP plugin as per-transcript dot-separated strings that the
-service resolves to a single float per transcript (raising an error if a string names multiple conflicting values for
-the same transcript). The RPC also pins GRCh38, because MANE and AlphaMissense are GRCh38-only, and rejects references
-that omit an assembly rather than assuming the build.
+flags, calibrated missense predictors, and a colocated ClinVar/gnomAD snapshot — provided the request explicitly enables
+those flags on every call. Predictor scores arrive in two different wire formats: some are first-class VEP fields, while
+others come through VEP's dbNSFP plugin as per-transcript dot-separated strings that the service resolves to a single
+float per transcript (raising an error if a string names multiple conflicting values for the same transcript). The RPC
+also pins GRCh38, because MANE and AlphaMissense are GRCh38-only, and rejects references that omit an assembly rather
+than assuming the build.
 
 Which predictor governs a given gene is frozen per-gene policy shipped as versioned data inside `themis.svcv4` and read
 before the call
@@ -435,21 +456,262 @@ which a per-gene policy entry selecting BayesDel would do.
 
 ### Goal: does the variant disrupt splicing, and what does the product become?
 
-Every variant workflow checks for a splice effect, splitting this goal in two: *whether* a splice site is gained or lost
-(answered by two splice predictors with per-position deltas), and *what the transcript becomes* if an exon is skipped —
-the fork between the null path (a premature termination codon and NMD) and the coding path (an in-frame deletion), which
-splice predictors do not compute.
+Every variant workflow checks for a splice effect, and the check has two parts. The first is *whether* the variant
+creates or removes a splice site, which a splice predictor answers. The second is *what the transcript becomes* if an
+exon is skipped: the fork between the null path (a premature termination codon and NMD) and the coding path (an in-frame
+deletion), which no predictor computes.
 
-**RPCs.** `Splice.PredictDeltas` for the splice deltas and `Splice.PredictSkipOutcome` for the skipped-exon product
-(`Vep.Annotate` also returns an inline SpliceAI snapshot, and `Transcript.GetStructure` supplies the exon table).
+**RPCs.** `Splice.PredictSpliceAi2` for the prediction and `Splice.PredictSkipOutcome` for the skipped-exon product
+(`Transcript.GetStructure` supplies the exon table). The agent calls both. The web tier calls `PredictSpliceAi2` as
+well, for the curators' splice look-up page ([`splice-lookup.md`](splice-lookup.md)), and gets the answer the agent
+gets.
 
-**What the upstreams give, and what has to be remapped.** Broad's SpliceAI and Pangolin hosts each return
-per-transcript, per-position delta scores, but they use incompatible sign conventions: SpliceAI reports all four deltas
-(`DS_AG`, `DS_AL`, `DS_DG`, `DS_DL`) as positive magnitudes, whereas Pangolin signs splice losses negative. Taking a raw
-maximum across Pangolin's deltas hides a predicted loss behind any co-reported gain and makes the two predictors
-incomparable. `Splice.PredictDeltas` therefore reduces each predictor to one maximum gain and one maximum loss on a
-shared positive orientation across the scored transcripts, returning the `(gain, loss)` pair per predictor so
-`themis.svcv4` can check concordance and bin the `SPL_PRD` trichotomy.
+#### SpliceAI2 is the one splice predictor
+
+SpliceAI2 is Illumina's successor to the SpliceAI model. For one variant on one strand it reads a long stretch of
+sequence around the variant and predicts how strongly each position near the variant is used as a splice donor or
+acceptor, once with the reference allele and once with the alternate allele. From the two predictions it reports four
+effects: donor gain, donor loss, acceptor gain and acceptor loss. Each effect names the position where usage changes
+most. It has a *delta score* between 0 and 1, the *distance* of that position from the variant, and a *reference score*
+and an *alternate score*, which are the site's predicted usage with each allele. Illumina's files also state a *summary
+score* for a variant, which is the largest of its four delta scores.
+
+The scores are on another scale than those of the first SpliceAI model. Illumina equates SpliceAI scores of 0.2, 0.5 and
+0.8 with SpliceAI2 scores of 0.1, 0.25 and 0.5, so a threshold written for one model cannot be applied to the other. The
+thresholds that bin a SpliceAI2 score into the `SPL_PRD` trichotomy are in
+[`svcv4-interpretations.md`](svcv4-interpretations.md#splice-prediction-spliceai2-under-interim-thresholds), together
+with the rule that Themis scores splicing with this one predictor and consults no second.
+
+A score belongs to a strand, because the model reads the sequence in the direction of transcription. It does not belong
+to a transcript. An answer therefore has one entry per strand, and each entry lists the genes that lie on that strand at
+the variant's position, by HGNC symbol, HGNC id and Ensembl gene id. A name is empty where the gene's source has none.
+Where a gene on the plus strand overlaps a gene on the minus strand, the answer has two entries with different scores.
+
+#### Two tiers behind one method
+
+The obvious way to serve a predictor is the way the other sources are served: wrap a public service that answers for one
+variant. No such service exists for SpliceAI2. Illumina publishes the model and a set of precomputed scores. The set
+covers every substitution of one base inside the intervals of 20,083 protein-coding genes, on the gene's strand, and a
+set of insertions and deletions. Everything else has no published score: a substitution outside every interval, an
+insertion or deletion that Illumina did not compute, a substitution of several bases.
+
+The next obvious answer is to run the model for every request, which gives one code path and one kind of answer. It
+loses on cost. The model needs a GPU instance that is billed for as long as it is up and that has to start again after
+an idle spell, whereas a variant of the precomputed set is answered by reading a few rows. A precomputed score is also
+Illumina's own published number, which an answer can cite by release, whereas a computed score rests on Themis's run of
+the model.
+
+Illumina's set also has no file at all for some chromosomes: no insertions and deletions for chrY, and nothing for the
+mitochondrial chromosome. A variant of a kind that has no file for its chromosome is computed like any other variant
+that the set lacks.
+
+So `Splice.PredictSpliceAi2` answers from two tiers. Tier one is a table of Illumina's precomputed scores, mirrored into
+the resources bucket ([`reference-data.md`](reference-data.md#the-spliceai2-score-table-is-built-outside-themis)). Tier
+two is the SpliceAI2 model service, which computes a score for whatever tier one does not hold. One method covers both,
+so a caller asks one question, and the answer says which tier gave it. The model service runs in Singapore.
+[`security.md`](security.md#the-paths-of-a-splice-score) draws the paths of both tiers and shows on which side of the
+Australian border each end lies.
+
+```
+PredictSpliceAi2(variant)
+  │
+    ├─ 1. the id's shape, the alleles' length ───────────────────── INVALID_ARGUMENT
+  ├─ 2. a chrY position in a pseudoautosomal region ───────────── FAILED_PRECONDITION
+  │     the reference allele against the genome ───────────────── INVALID_ARGUMENT
+  ├─ 3. tier one, the table
+  │       a substitution of one base, inside a gene interval
+  │           a row       → precomputed: the row's sites
+  │           no row      → precomputed: all four effects below 0.05
+  │       an insertion or deletion that has a row
+  │                       → precomputed: the row's sites
+  └─ 4. tier two, the model service: every other variant
+          the model's reference lacks the reference allele ────── FAILED_PRECONDITION
+          the window runs off the chromosome ──────────────────── NOT_FOUND
+          no turn or no answer in time ────────────────────────── UNAVAILABLE
+          otherwise       → computed: three sites for every effect
+```
+
+The table below follows five requests through those steps. The positions and scores are invented. In it, a gene on the
+plus strand covers position 5,000,100 of chromosome 7, and no gene of any kind lies at position 9,000,000.
+
+| Request            | What the table holds                                                    | Answer                                                                              |
+| ------------------ | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `7-5000100-G-A`    | A row on the plus strand: donor loss 0.62 and 0.07, three effects empty | Precomputed. Two donor-loss sites, each with its distance; three effects below 0.05 |
+| `7-5000100-G-C`    | No row, at a position inside the gene's interval                        | Precomputed. All four effects below 0.05                                            |
+| `7-5000100-GTT-G`  | A row whose effects are all empty                                       | Precomputed. All four effects below 0.05                                            |
+| `7-5000100-GTTA-G` | No row                                                                  | Computed, on the plus strand, with three sites for each effect                      |
+| `7-9000000-G-A`    | No row, and the position lies in no gene interval                       | Computed, on both strands, with three sites for each effect                         |
+
+#### Three kinds of answer
+
+An effect in an answer is one of three things, and each supports a different conclusion.
+
+| Kind       | Where it comes from                                               | What the effect carries                                                                          |
+| ---------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Scores     | The table holds them                                              | One to three sites, each with a delta score of 0.05 or more, with the two decimals of the file   |
+| Below 0.05 | Illumina scored the variant, and the table keeps no number so low | No site: no number, no distance, no reference or alternate score                                 |
+| Computed   | The model service ran                                             | Three sites, each number to two decimals whatever its size, so a computed 0.02 is stated as 0.02 |
+
+"Below 0.05" is a statement about Illumina's published scores, so it must never appear on a computed answer. The obvious
+response shape would allow it: one message per effect with an optional number, and a field that says which tier
+answered. A code path could then set "computed" beside an effect without a number, for instance after a model call that
+returned less than expected. A reader would take the missing number for a score under the cut, bin it as unlikely, and
+score negative `SPL_PRD` points from a fault.
+
+The response type keeps the two apart. An answer is one of two messages, and only the precomputed message has a cutoff.
+In it, each effect is the list of its sites at or above the cutoff, and an empty list is the statement "below the cut".
+In the computed message, each effect is the list of the model's three sites, and nothing in the message can say "below
+the cut" ([`../style/general.md`](../style/general.md#make-the-invalid-state-unrepresentable)). A computed effect
+without a site is therefore a malformed answer and never a low score. The model service's contract fixes three sites for
+an effect, and the two readers of an answer, the SVCv4 library and the look-up page, fail on a computed effect that
+lists fewer or more. The messages are in [`splice.proto`](../../schema/proto/themis/rpc/splice.proto).
+
+#### Up to three sites for an effect
+
+A variant often moves more than one site of the same kind. It weakens an exon's acceptor and uncovers a cryptic one a
+few bases away, or it changes both ends of an exon. A curator reads such secondary sites off the panels of SpliceAI 1
+and Pangolin, which show every changed position, and an answer with one site for an effect would hide them. One run of
+the model scores every position of its window, and Illumina's files keep the three strongest sites of each effect. So an
+effect in an answer is a list of at most three sites, the strongest first. The table tier passes on what the files hold,
+and the model service picks its three as Illumina's code does ([below](#tier-two-computes-what-the-table-lacks)).
+
+The alternative is the whole profile, a score for each of the window's 65,536 positions, as Broad's services return it
+for SpliceAI 1. It would need the model for every request, because the files hold no profile. The measurement below says
+how little it would add. It was taken on slices of chromosome 21 of Illumina's files, among the variants with a summary
+score of 0.05 or more, and each line gives the share of them in which some effect has such a site.
+
+| Some effect has               | Single-base changes | Insertions and deletions |
+| ----------------------------- | ------------------- | ------------------------ |
+| a second site of 0.05 or more | 16.5%               | 14.7%                    |
+| a third site of 0.05 or more  | 5.0%                | 2.6%                     |
+| a third site of 0.1 or more   | 1.1%                | 0.27%                    |
+| a third site of 0.2 or more   | 0.08%               | 0.04%                    |
+
+The first line is what one site for an effect would hide: a second site in about one scored variant in six. The other
+lines bound what three sites still hide, because a fourth site of a given size can only exist where the third reaches
+that size. A fourth site of 0.1 or more is possible in about one such variant in a hundred, and one of 0.2 or more in
+fewer than one in a thousand.
+
+The provenance follows the tier, and every source of an answer states when it was read. A precomputed answer names
+Illumina's release, the gene set that Illumina scored, the HGNC release that the gene names are from, and the prefix of
+the pinned copy, with the time at which the service read that copy. The copy holds the same at any time, so the time
+says when and not which. A computed answer has two sources. One is the model service, with the model's release, the
+digest of each checkpoint and the reference file that the sequence was read from. The other is the pinned RefSeq
+release, from which the genes on each strand come.
+
+Every answer also states SpliceAI2's release in a field of its own, `spliceai2_release`: the release of Illumina's
+scores for a precomputed answer, and the release of the model for a computed one. A provenance entry is text for a
+person or an agent to read and has no fixed form, so a reader that prints the release, such as the look-up page, takes
+it from the field.
+
+#### Preconditions run before either tier
+
+In the table, a missing row is an answer. For a substitution inside a gene interval, no row means that all four effects
+are below 0.05, which the library bins as an unlikely splice effect, and that bin scores negative `SPL_PRD` points. So a
+request that states the wrong reference base must not reach the table. Take `7-5000100-C-A` at a position where the
+genome has `G`. No row has that reference base, so an unchecked lookup would answer "below 0.05" for a variant that does
+not exist. This is the hazard of the gnomAD lookup in another form
+([below](#where-absence-is-scored-a-precondition-is-required-not-optional)): a typo is scored as evidence.
+
+A shape check cannot catch it, because the id is well formed. The evidence service therefore compares the request's
+reference allele with the genome it holds, NCBI's GRCh38 ([`reference-data.md`](reference-data.md) §"Who reads it"),
+before it consults either tier. A mismatch ends the call with `INVALID_ARGUMENT`. The model service checks the reference
+allele again in tier two, against the sequence that it reads itself ([below](#tier-two-computes-what-the-table-lacks)).
+That second check cannot stand in for this one, because a request that the table answers never reaches the model
+service.
+
+The shape check runs before that one, and so does a check on chrY. For the shape, a request names one GRCh38 variant as
+`chrom-pos-ref-alt`. Its alleles hold the four bases only, each has a maximum length, and the two differ. The cap bounds
+the work of one call, because a computed answer reads a window of fixed length plus the deleted bases. A request that
+fails the shape check ends with `INVALID_ARGUMENT`.
+
+The check on chrY concerns its pseudoautosomal regions, which are copies of two regions of chrX. The reference that a
+family's reads are aligned to masks them on chrY, so a variant caller places every call there on chrX. A request for a
+chrY position inside them is therefore a chrX variant under another name. Without a precondition the two tiers would
+treat it differently. Illumina's files have rows there, so the table would answer, whereas the model service reads the
+masked reference and has no bases to compute from. The evidence service ends such a call with `FAILED_PRECONDITION`, and
+the message states the same position on chrX. This check reads the position alone, so it runs before the reference
+allele is compared: a request there gets the same answer whatever alleles it states.
+
+The method compares the alleles as the caller wrote them and does not normalise them. The table writes an insertion or
+deletion in VCF form, anchored on the base before it and left-aligned. A request that writes the same change another way
+matches no row and is computed. Its answer is still a SpliceAI2 score for that change, at the cost of a model call where
+a table read would have served.
+
+For an insertion or deletion, a missing row has no meaning of its own: Illumina did not compute the variant, and tier
+two does. That is why the table keeps every insertion and deletion row, including those whose four scores all fall under
+the cut ([`reference-data.md`](reference-data.md#the-spliceai2-score-table-is-built-outside-themis)).
+
+#### Tier two computes what the table lacks
+
+A request to the model service carries the variant and the strands to score, and nothing else. The model service reads
+the sequence around the variant itself, by range, from Themis's mirror of the Broad Institute's hg38 reference in the
+resources bucket. It checks the reference allele against what it read, puts the alternate allele into the window, runs
+the model for both alleles and returns three sites for each of the four effects of each strand. They are the three
+positions whose score the variant moves furthest in the effect's direction, as Illumina's code ranks them, with one
+addition: Illumina's code leaves the order of positions that move equally open, and the service puts the one nearest the
+variant first.
+
+The obvious split has the evidence service send the window. It holds a genome already, and the model service would then
+need no access to any data. It fails on what the caller would have to know. The window is 196,608 bases long, it grows
+by the deleted length for a deletion, it is centred by the model's own rule, and it must not run off the chromosome.
+Those rules belong to the model and can change with its next release. A caller that built the window would hold a second
+copy of them, and the two services would have to change together. So the model service owns every windowing rule, and a
+caller names a variant. The cost is one grant for a service that runs outside Australia, read access to the bucket of
+reference data ([`security.md`](security.md#one-service-runs-outside-australia)), and a read of the bucket in Sydney
+from Singapore for each computed score.
+
+The model service reads another copy of the genome than the evidence service checks against. The evidence service holds
+NCBI's GRCh38, and the model service reads the Broad Institute's hg38 file, which is the reference that a family's reads
+are aligned to. The two files differ in the pseudoautosomal regions of chrY, which only the second masks. Whether they
+differ anywhere else has not been checked. A request can therefore pass the evidence service's check and fail the model
+service's, where the model's file masks the sequence or otherwise disagrees at the variant's position. The model
+service's contract keeps its two input faults apart, a reference allele that does not match and a window that runs off
+the chromosome, and the evidence service answers each with a status of its own. For the mismatch that is
+`FAILED_PRECONDITION`. The request is well formed and its reference allele is what the assembly has, so
+`INVALID_ARGUMENT` would blame the caller wrongly. The message says that the model's reference file does not hold the
+allele there.
+
+The evidence service decides the strands. Its request names each strand that has a gene of the pinned RefSeq release at
+the position, counting current transcripts only, and both strands where no gene lies. The service therefore scores any
+variant it is given, wherever it lies. The two tiers take their strands from different gene sets as a result. A
+substitution inside one of Illumina's intervals is answered for the strands that Illumina scored, also where a RefSeq
+gene outside Illumina's set lies on the other strand.
+
+The model's numbers come back unrounded. The evidence service rounds them as Illumina's writer rounds the published
+files: the 32-bit value to two decimals, a half to the even digit. A computed score then equals what a published row
+would hold. Without that step a computed 0.0496 would bin as unlikely, where the published 0.05 for the same variant
+bins as indeterminate. The delta score and the two usage scores are each rounded on their own, so the difference of the
+two usage scores can be 0.01 away from the delta score.
+
+One kind of request has no computed answer: a variant whose window runs off the end of its chromosome, for which the
+model has no input of the length it takes. The model service reports that, and the evidence service ends the call with
+`NOT_FOUND` and a message that gives the reason. The mitochondrial chromosome is shorter than the window and has no file
+in the table, so every mitochondrial variant ends this way. `NOT_FOUND` here says that no score exists. It leaves
+`SPL_PRD` undetermined and is never read as an unlikely effect.
+
+A substitution of several bases is computed like any other variant and carries no mark of its own.
+
+#### The bounds of an agent-callable method
+
+An RPC that the agent may call needs a cap on the work of one call and pacing across calls
+([`sandbox-rpc-exposure.md`](sandbox-rpc-exposure.md#security-what-an-exposed-rpc-asserts)). A table read is cheap. The
+computed path is what the bounds are for, since the model's GPU instance is billed for as long as it is up.
+
+For one call, a request names one variant, the allele cap bounds its window, and the handler's deadline bounds its time.
+Across calls, the model service runs at most one instance, which serves one request at a time. Each instance of the
+evidence service also lets one computed call through at a time, and the others wait for their turn, for 20 seconds at
+most. A call whose turn does not come, or whose answer does not arrive in the time a computed answer has
+([below](#every-handler-is-bounded-and-the-bound-is-a-status)), ends with `UNAVAILABLE` and names the model service, and
+the guest's retry helper retries that status. The most that a loop in a sandbox can cause is therefore one GPU instance
+that stays busy.
+
+The method's description states the cost as a fact: a computed answer takes seconds, and more when the model service has
+to start first. It gives no instruction to use the method sparingly, because whether a score is worth the wait is the
+agent's judgement ([`../PRODUCT.md`](../PRODUCT.md) §6). On dev a computed answer took under 2 seconds end to end while
+the model service was running, and 17 seconds when the model service had to start for it.
+
+#### The product of a skipped exon
 
 `Splice.PredictSkipOutcome` composes VariantValidator's exon structure with the RefSeq transcript sequence from NCBI
 Nucleotide (`efetch`): it excises the named exon's coding span from the transcript sequence and translates the spliced
@@ -458,19 +720,20 @@ returns the frame shift, the aberrant product class, the PTC coordinate, and the
 the aberrant transcript's own exon junctions. Its contract states its scope explicitly: it computes the consequence *if*
 the exon is skipped, not whether skipping occurs, and does not model intron retention.
 
-**Worked example.** A 1 kb deletion produces a 1,019-character positional ID, and the Broad splice hosts take the ID in
-a `GET` request line that fails with a bare HTTP 400 past ~8 kB. `Splice.PredictDeltas` therefore checks sequence length
-separately from coordinate syntax and returns a distinct error message for oversize alleles, so a well-formed 1 kb
-deletion is scored rather than rejected as a syntax error.
+#### Caveats
 
-**Caveats.** Both Broad hosts report variant-level problems inside HTTP 200 payloads carrying an `"error"` string, so an
-HTTP 4xx from them indicates a malformed request line or moved endpoint rather than an invalid caller variant. That
-makes them exempt from the general 4xx-to-`INVALID_ARGUMENT` rule and requires the input shape precondition on
-`PredictDeltas` ([see failure-mode rules](#the-contracts-are-written-against-the-upstreams-failure-modes)). Like gnomAD,
-their rate limits are enforced per client IP.
-
-**Moving off the upstream.** Self-hosting SpliceAI and Pangolin requires model weights and GPU/CPU compute, making it a
-separate deployment ([Non-goals](#non-goals)) until rate limits or latency force the move.
+- The answer for a variant in a gene can also hold the entry of a gene on the other strand. `themis.svcv4` reads the
+  entry for the strand of the gene under classification and fails when the answer has none, so an antisense gene never
+  sets the tier.
+- An effect lists at most three sites. Neither tier returns a score for every position of the window, so an effect with
+  three sites can have a fourth, which is no stronger than the third.
+- Two sites of one effect can have the same distance. The model scores each inserted base as a position of its own, and
+  an answer counts an inserted base as the last base of the reference allele.
+- SpliceAI2 scores every position within about 32,000 bases of the variant, and an effect's sites are the strongest
+  among them, so a site can lie far from the variant. No caller chooses a smaller window. The answer carries each site's
+  distance, and whether a distant site bears on the variant is the analyst's call.
+- The table holds one release: 2.0 of Illumina's precomputed scores, on GRCh38, with gene intervals from GENCODE v48.
+  The method serves no GRCh37 variant.
 
 ### Goal: what else has been classified at this codon, this exon and across the gene?
 
@@ -1028,34 +1291,43 @@ instances are documented in each `.proto` file.
 #### An upstream's "no record" is a finding, and gets its own status
 
 Absence from gnomAD is the `POP_FRQ` rarity input; MaveDB holding no score set means no MAVE assay covers the variant; a
-splice predictor returning no score means the position is unscorable. Because these are settled negative answers from
-the upstream database, they map to gRPC `NOT_FOUND`, reserving `UNKNOWN` for uncharacterised faults. Collapsing absence
-into `UNKNOWN` would cause callers to retry settled questions and make database absence unusable as evidence.
+variant for which SpliceAI2 has no score cannot be scored at all. Because these are settled negative answers from the
+source, they map to gRPC `NOT_FOUND`, reserving `UNKNOWN` for uncharacterised faults. Collapsing absence into `UNKNOWN`
+would cause callers to retry settled questions and make database absence unusable as evidence.
 
 The gRPC status taxonomy also drives the sandbox retry helper end to end: `NOT_FOUND` and `INVALID_ARGUMENT` are settled
-answers and are never retried. `RESOURCE_EXHAUSTED` is never retried either, because no RPC on this surface rate-limits
-its caller; it means the upstream response exceeded the transport size bound, which retrying will only reproduce. Keying
-retries on gRPC status codes avoids fragile substring matching on error message text.
+answers and are never retried. `RESOURCE_EXHAUSTED` is never retried either, because no RPC on this surface answers a
+caller with it for calling too often; it means the upstream response exceeded the transport size bound, which retrying
+will only reproduce. The one RPC that paces its callers, `Splice.PredictSpliceAi2`, ends a call that it could not serve
+in time with `UNAVAILABLE`, which is retried ([above](#the-bounds-of-an-agent-callable-method)). Keying retries on gRPC
+status codes avoids fragile substring matching on error message text.
 
-#### Where absence is scored, a shape precondition is required, not optional
+#### Where absence is scored, a precondition is required, not optional
 
-`Gnomad.DescribeVariant` and `Splice.PredictDeltas` are the two RPCs whose absence is *scored* as evidence (whereas
-MaveDB's absence simply leaves a code unapplied), and both upstreams answer a variant ID they cannot parse with **HTTP
-200 carrying an absence** rather than an HTTP error.
+Two RPCs have an absence that is *scored* as evidence, whereas MaveDB's absence simply leaves a code unapplied. For
+`Gnomad.DescribeVariant` the absence is `NOT_FOUND`, the rarity input. For `Splice.PredictSpliceAi2` it is a missing row
+of the score table, which the RPC answers as a score below 0.05 ([above](#preconditions-run-before-either-tier)). In
+both, a request that names no real variant looks like the absence. gnomAD answers a variant ID it cannot parse with
+**HTTP 200 carrying an absence** rather than an HTTP error, and the score table has no row for a variant whose reference
+base is mistyped.
 
-> **Hazard.** Without a precondition check, a caller's typo is scored as "absent from gnomAD" — manufacturing rarity
-> evidence from a mistyped field, and never retrying because `NOT_FOUND` is settled.
+> **Hazard.** Without a precondition check, a caller's typo is scored as "absent from gnomAD" or as a splice score below
+> 0.05. That manufactures evidence from a mistyped field, and nothing retries it, because the answer is settled.
 
-Both RPCs therefore enforce two guards:
+`Gnomad.DescribeVariant` therefore enforces two guards:
 
-1. **Syntactic precondition before the call.** Each RPC validates its positional ID against the *stricter* of the
-   upstreams' accepted spellings before issuing any HTTP request, rejecting malformed IDs with `INVALID_ARGUMENT`.
+1. **Syntactic precondition before the call.** The RPC validates its positional ID before issuing any HTTP request,
+   rejecting malformed IDs with `INVALID_ARGUMENT`.
 1. **Semantic discriminator on the response.** Because no regex can catch semantic errors such as a nonexistent contig
-   or a coordinate past the end of a chromosome, each adapter also inspects the upstream's warning/error fields to
-   distinguish "cannot parse coordinate" (`INVALID_ARGUMENT`) from "variant not held in dataset" (`NOT_FOUND`).
+   or a coordinate past the end of a chromosome, the adapter also inspects gnomAD's warning/error fields to distinguish
+   "cannot parse coordinate" (`INVALID_ARGUMENT`) from "variant not held in dataset" (`NOT_FOUND`).
    `Gnomad.DescribeVariant` validates the requested dataset name for the same reason: gnomAD resolves older releases
    that this RPC does not serve, which would otherwise silently change the allele-frequency denominator under a caller
    expecting v4 filtering allele frequencies.
+
+`Splice.PredictSpliceAi2` applies the same syntactic precondition. Its semantic guard needs no response to inspect,
+because the service holds the genome: it compares the request's reference allele with the genome's bases before it
+consults either tier.
 
 #### An upstream 4xx is placed on that taxonomy, not passed through
 
@@ -1070,15 +1342,15 @@ This mapping is defined per **endpoint** rather than per source, because one end
 entity" as HTTP 400 while another endpoint of the same source returns HTTP 200 with an empty set (ClinVar's archive
 fetch does both, which is why "no record" there is handled under `FAILED_PRECONDITION` below rather than `NOT_FOUND`).
 
-Three upstream transports are **exempt** from mapping non-429 4xx responses to `INVALID_ARGUMENT`, because a 4xx from
-them is never a verdict on the caller's input field:
+Two upstream transports are **exempt** from mapping non-429 4xx responses to `INVALID_ARGUMENT`, because a 4xx from them
+is never a verdict on the caller's input field:
 
-- **gnomAD GraphQL**: the caller's variant ID rides in GraphQL variables and an invalid ID comes back inside HTTP 200,
-  so an HTTP 400 from gnomAD means a malformed GraphQL query document (a bug in our service, mapped to `UNKNOWN`) and an
-  HTTP 429 is the rate limiter (`UNAVAILABLE`).
-- **Broad splice hosts**: both hosts report every variant-level problem inside HTTP 200 with an `"error"` string, so an
-  HTTP 4xx indicates a malformed request line or moved endpoint rather than a bad variant input (except when the request
-  line exceeds the length bound checked at the boundary).
+- gnomAD GraphQL: the caller's variant ID rides in GraphQL variables and an invalid ID comes back inside HTTP 200, so an
+  HTTP 400 from gnomAD means a malformed GraphQL query document (a bug in our service, mapped to `UNKNOWN`) and an HTTP
+  429 is the rate limiter (`UNAVAILABLE`).
+- VEP's per-transcript consequences: `Variant.Locate` asks VEP about alleles that weaver wrote, never about the caller's
+  text. An HTTP 400 there is VEP's rejection of that one allele and is reported for it alone, and a 4xx from the release
+  lookup beside it, which carries no allele, is a fault of ours.
 
 (The weekly reference-table refresh job sits outside the gRPC status taxonomy altogether because it runs offline, where
 a 4xx fails the job run. The one exception is a 404 for the reviews of a PanelApp gene entry whose panel has dropped the
@@ -1086,18 +1358,19 @@ gene, which the job's snapshot records as unknown reviews
 ([above](#the-refresh-job-also-writes-a-snapshot-of-panelapp-australia)).)
 
 > **Rule of thumb.** The test for mapping an upstream 4xx to `INVALID_ARGUMENT` is not "does a caller-chosen value reach
-> this URL?" (it does at two of the three exempt transports), but "is an HTTP 4xx from this endpoint the upstream's
-> verdict on that caller value?" Where the answer is no, the service must enforce its own input shape precondition at
-> the boundary instead.
+> this endpoint?" (it does at gnomAD's), but "is an HTTP 4xx from this endpoint the upstream's verdict on that caller
+> value?" Where the answer is no, the service must enforce its own input shape precondition at the boundary instead.
 
 #### An upstream that fails says which upstream it was
 
 An HTTP 429 or 5xx, a connect/read/write timeout, or a dropped connection reaches the caller as `UNAVAILABLE` with a
 message naming the RPC, the upstream, and what happened: for example,
-`PredictDeltas: SpliceAI returned 503 for …; a 5xx is usually transient`. The message states the observation rather than
+`DescribeVariant: gnomAD returned 503 for …; a 5xx is usually transient`. The message states the observation rather than
 promising that a retry will succeed, because an upstream 500 can be deterministic (for instance, gnomAD returns HTTP 500
 for a dataset name outside its enum, which is why `DescribeVariant` validates the dataset name before calling). Naming
 the failing upstream on `UNAVAILABLE` lets the agent distinguish an external database outage from a bug in our service.
+The SpliceAI2 model service is named in the same way when it cannot be reached or cannot take a call in time. It is a
+service of our own, but for the agent the case is the same as an upstream outage, and a later attempt may succeed.
 
 `UNKNOWN` is reserved for faults on our side of the boundary, including unexpected upstream response schemas and two
 transport failures that look like upstream outages but are not: an outbound connection-pool timeout (meaning our own
@@ -1163,6 +1436,17 @@ When the per-handler deadline expires, the service cancels the in-flight upstrea
 script survives to handle the error and keep prior results. Unlike `UNAVAILABLE`, `DEADLINE_EXCEEDED` is **not** retried
 automatically, because reissuing the same slow composite call would immediately consume the remainder of the caller's
 budget.
+
+`Splice.PredictSpliceAi2` has a fourth budget inside the third, for its computed path. A computed answer has to be there
+ten seconds before the handler's deadline, counted from the start of the call, so the steps before the model service's
+call come out of the same time. Within it a call waits for its turn at the model service for 20 seconds at most, and the
+model service's call gets whatever is left. The turn's limit is sized for a few scored calls ahead in the queue and not
+for a start of the model service ahead, and what is left after a full wait is meant to cover a start for the call
+itself. On dev a start after an idle spell took 13 seconds until the model service served, and the first start of a new
+revision took 25 seconds, so both fit. When either limit runs out, the handler still has time left, and it ends the call
+with `UNAVAILABLE`, naming the model service. The handler's own deadline would end the same call with
+`DEADLINE_EXCEEDED`, which the guest does not retry, whereas a busy or starting model service is the case that a later
+attempt clears.
 
 > **Trade-off.** For chained composite RPCs that await several upstream calls in sequence, the sum of per-upstream
 > timeouts can exceed the overall handler deadline, making the handler deadline a hard cut rather than a generous
@@ -1451,14 +1735,12 @@ and guest stubs are generated ([`sandbox-rpc-exposure.md`](sandbox-rpc-exposure.
   rather than fetching the transcript sequence. Rejected because the caller cannot determine where a frameshifted
   reading frame hits a stop codon without the nucleotide sequence either; fetching the cached RefSeq sequence from NCBI
   Nucleotide lets the RPC read the actual PTC off the spliced sequence.
-- **Enforcing a short character-length cap on positional variant IDs as a syntax rule.** Replaced with a separate
-  transport-length check (~8 kB) that returns a dedicated error message. A tight per-allele character limit rejected
-  valid 1 kb deletions returned by `Variant.Normalize` with a misleading "invalid format" error, blocking frequency and
-  splice calls on large indels. Against the live upstreams, gnomAD sends the ID in a `POST` body and accepts any length
-  within the small-variant release, whereas the Broad splice hosts place the ID in a `GET` request line that fails past
-  the HTTP server's URI length limit. There is no second route for an allele past that transport bound: the splice
-  predictors cannot be handed a sequence directly, and an allele of that size belongs to gnomAD's structural-variant
-  release, which these RPCs do not serve.
+- **Enforcing a short character-length cap on positional variant IDs as a syntax rule.** Replaced with a length check of
+  its own, which returns a dedicated error message. A tight per-allele character limit rejected valid 1 kb deletions
+  returned by `Variant.Normalize` with a misleading "invalid format" error, blocking frequency and splice calls on large
+  indels. A well-formed ID of that length is answered: gnomAD sends the ID in a `POST` body and accepts any length
+  within the small-variant release, and `Splice.PredictSpliceAi2` computes a score for it. An allele past the length
+  bound belongs to gnomAD's structural-variant release, which these RPCs do not serve.
 
 ### ClinVar and gene-disease scoping
 
@@ -1530,9 +1812,6 @@ and guest stubs are generated ([`sandbox-rpc-exposure.md`](sandbox-rpc-exposure.
   because a boolean reads as a finished `All` verdict, whereas SM18 licenses `All` only together with an expression
   abundance check that the boolean cannot establish. An empty `spans_but_skips` bucket carries the exact same structural
   fact without reading as "the RPC concluded `All`."
-- **Building the transcript inclusion inventory from the splice predictor's response payload.** Rejected as a gene-wide
-  denominator because SpliceAI Lookup's payload reflects that predictor's internal annotation snapshot (which holds
-  fewer transcripts than VariantValidator's curated set) and is only fetched when a splice prediction call is made.
 - **Renaming the evaluation module's exon-inclusion bucket keys to match the proto enum names now.** Deferred to the
   next evaluation-corpus schema bump: the evaluation module partitions the exact same four outcomes under key names
   pinned by existing reference measurements in the corpus.
@@ -1544,8 +1823,8 @@ and guest stubs are generated ([`sandbox-rpc-exposure.md`](sandbox-rpc-exposure.
   session is unnecessary when live retrievals stamped with `Provenance` are reproducible and the trusted `evidence`
   service egresses normally. The triggers that move a per-variant source to a local mirror are multi-session throughput
   binding against per-IP upstream rate limits, or a hard latency, availability, or offline requirement. ClinVar is the
-  one source with its own decided end state (the weekly VCV index above), while the gene-disease reference tables sit
-  outside the question because they have no per-variant live API.
+  one source with its own decided end state (the weekly VCV index above), while the gene-disease reference tables and
+  the SpliceAI2 scores sit outside the question because they have no per-variant live API.
 - **Remaining on the frozen public Ensembl VEP REST API indefinitely.** Because EMBL-EBI has shipped the final release
   of the legacy Ensembl REST endpoint, its Ensembl release, MANE pairings, and dbNSFP snapshot are frozen and will
   gradually drift from current annotations (making `Provenance`'s release stamps essential). The announced Ensembl
@@ -1588,8 +1867,11 @@ to them live in [`svcv4-interpretations.md`](svcv4-interpretations.md).
   classified-variant pool behind `*_INF` and SM18's exon-level pathogenic density at usable query cost, or whether exon
   density — a count that must be complete across the gene to be meaningful — triggers the local VCV dump ingest ahead of
   rate limits.
-- **Rate limits at multi-session scale.** gnomAD's and the Broad splice hosts' rate limits are enforced per IP address,
-  and the evidence service's calls leave from an address pool that Google shares among Cloud Run workloads
+- **Rate limits at multi-session scale.** gnomAD's rate limit is enforced per IP address, and the evidence service's
+  calls leave from an address pool that Google shares among Cloud Run workloads
   ([`security.md`](security.md#calls-to-public-hosts)). Concurrent curation sessions that leave from one address share
   one budget, with each other and with any other caller on that address. How many concurrent curators that budget
   tolerates before firing the mirror or self-hosting trigger has not yet been measured.
+- Whether NCBI's GRCh38 and the Broad Institute's hg38 file differ outside the pseudoautosomal regions of chrY has not
+  been checked. Where they do, a variant that the table lacks has no SpliceAI2 score at all, because the model service
+  cannot compute one ([above](#tier-two-computes-what-the-table-lacks)).

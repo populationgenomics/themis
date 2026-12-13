@@ -5,7 +5,8 @@
 [`workspace-model.md`](workspace-model.md) (Projects, Analyses, and the working document);
 [`analysis-scenarios.md`](analysis-scenarios.md) (scenario inputs and derived Analysis identity);
 [`conversation-view.md`](conversation-view.md) (the conversation stream and steer composer);
-[`curation-surface.md`](curation-surface.md) (the curation pages under each Project).
+[`curation-surface.md`](curation-surface.md) (the curation pages under each Project);
+[`splice-lookup.md`](splice-lookup.md) (the splice look-up page, which belongs to no Project).
 
 ## Overview
 
@@ -27,6 +28,11 @@ agent, and one chronological list scatters those runs among everything else. The
 scenario's Analyses at a time, chosen by the selector that also chooses the composer's form. Within a scenario it groups
 the Analyses by what they are about, a family or a variant, and it shows who created each one, so that a curator can
 narrow the list to their own.
+
+One page stands outside this hierarchy. The splice look-up page, at `/lookups/splice`, compares splice predictions for a
+variant that a curator types, and a variant belongs to no Project. The landing page links to it from a single entry
+beneath the Projects panel. It is also the one page that a curator enters and leaves by a full page load, because it is
+served with a content security policy of its own ([`splice-lookup.md`](splice-lookup.md)).
 
 ## Background
 
@@ -71,19 +77,21 @@ Previously, the entire surface lived on one route (`/`) parameterized by `?proje
 
 Each level of the workspace hierarchy maps to its own route under [`apps/web/src/app/`](../../apps/web/src/app):
 
-| Route                           | Renders                                                                       |
-| ------------------------------- | ----------------------------------------------------------------------------- |
-| `/`                             | The landing page: the Projects panel.                                         |
-| `/project/[projectId]`          | One Project: a scenario selector, the composer, and that scenario's Analyses. |
-| `/project/[projectId]/families` | The Project's families ([`project-families.md`](project-families.md)).        |
-| `/analysis/[analysisId]`        | The workbench for one Analysis.                                               |
-| `/pane`                         | A mirror window's tab area ([`document-pane.md`](document-pane.md)).          |
+| Route                           | Renders                                                                          |
+| ------------------------------- | -------------------------------------------------------------------------------- |
+| `/`                             | The landing page: the Projects panel, and the entry for the splice look-up page. |
+| `/project/[projectId]`          | One Project: a scenario selector, the composer, and that scenario's Analyses.    |
+| `/project/[projectId]/families` | The Project's families ([`project-families.md`](project-families.md)).           |
+| `/analysis/[analysisId]`        | The workbench for one Analysis.                                                  |
+| `/pane`                         | A mirror window's tab area ([`document-pane.md`](document-pane.md)).             |
+| `/lookups/splice`               | The splice look-up page ([`splice-lookup.md`](splice-lookup.md)).                |
 
 ```
 / (LandingPage)
 ├── AppBar: [Logo "Themis"] ─────────────────────────────────────── [user@example.org]
-└── ProjectsPanel (apps/web/src/workbench/projects-panel.tsx)
-    └── ProjectCard ──links to──► /project/[projectId]
+├── ProjectsPanel (apps/web/src/workbench/projects-panel.tsx)
+│   └── ProjectCard ──links to──► /project/[projectId]
+└── The entry "Splice look-up" ──a plain anchor, so a page load──► /lookups/splice
 
 /project/[projectId] (ProjectPage)
 ├── AppBar: [Logo "Themis" | ← Projects  ● Project ID] ──────────── [user@example.org]
@@ -96,6 +104,10 @@ Each level of the workspace hierarchy maps to its own route under [`apps/web/src
 /analysis/[analysisId] (AnalysisPage -> Workbench key={analysis.id})
 ├── AppBar: [Logo "Themis" | ← Project ID  Scenario · Time / Title  ⋯] ── [Dock | user@example.org]
 └── ConversationSplit: ConversationPane (+ SteerComposer)  |  TabArea (+ /pane mirror windows)
+
+/lookups/splice (the splice look-up page)
+├── AppBar: [Logo "Themis", a plain anchor | Page title] ─────────── [user@example.org]
+└── The look-up: the form, and one results area with the score tables and the genome view
 ```
 
 A Project ID never appears in an Analysis URL. Because every `Analysis` record carries its owning `project_id`,
@@ -107,7 +119,8 @@ Routes under `/project/[projectId]/curation` belong to the curation surface
 ([`project-families.md`](project-families.md)). The landing page
 ([`apps/web/src/app/page.tsx`](../../apps/web/src/app/page.tsx)) renders the Projects panel
 ([`apps/web/src/workbench/projects-panel.tsx`](../../apps/web/src/workbench/projects-panel.tsx)), which resolves its own
-caller context and fetches its own data.
+caller context and fetches its own data. Beneath it the landing page renders the entry for the splice look-up page
+(§"Tools that belong to no Project").
 
 ### Projects page (`/`)
 
@@ -130,6 +143,33 @@ Accepting a caller-supplied scope parameter on `listAllAnalyses()` would weaken 
 context or prompt prose — only for `/` to count them and take `max(created_at)`. Pushing that aggregation into SQL will
 require a dedicated summary method on `AnalysisDataPlane` rather than narrowing `listAllAnalyses()`, which is defined by
 the `Analysis` rows it returns.
+
+### Tools that belong to no Project
+
+Everything else that these pages show belongs to a Project. A tool that looks up a public fact about a variant belongs
+to none. It reads no dataset, so nothing on it depends on which Projects its user is a member of. The splice look-up
+page is such a tool ([`splice-lookup.md`](splice-lookup.md)): a curator types a variant and compares what several splice
+predictors say about it.
+
+The landing page shows one entry for the page, beneath the Projects panel. The entry is titled "Splice look-up", has one
+line that says what the page shows, and leads to `/lookups/splice`. It stands under no group heading, because a heading
+over a single entry groups nothing. A heading such as "Look-ups" comes with the second tool of this kind. The entry is
+drawn for every caller whom the deployment admits, because the page behind it checks admission to the deployment and no
+membership of a Project.
+
+The obvious home for such a link is the app bar, which stays in view on every page, so that a curator who reads an
+Analysis could look a variant up without leaving it behind. The app bar's `right` slot holds controls that act on the
+current view (§"Shared chrome (`AppBar`)"), and a look-up acts on no view. Following the link from an Analysis would
+also unload the workbench, since this one page is entered by a full page load. So the link is on the landing page. A
+case analysis has a second way in: its Candidates widget draws a link beside a variant's SpliceAI2 score, which opens
+the look-up of that variant in a new tab and leaves the Analysis as it is.
+
+The entry and the widget's link are plain anchors and not the app's client-side link, so following either loads a new
+document. The look-up page is served with a content security policy that no other page has, and a browser keeps a policy
+with the document that it was delivered with. A navigation inside the running app would bring the curator to the look-up
+page under the landing page's policy, or back to an Analysis under the look-up page's
+([`splice-lookup.md`](splice-lookup.md) §"One document carries the wider policy"). For the same reason every link on the
+look-up page is a plain anchor, the logo of its app bar included.
 
 ### Project page (`/project/[projectId]`)
 
@@ -314,6 +354,7 @@ wordmark linking to `/` on the far left, and the verified caller's email on the 
 | `/`                      | —                                                              | —                           |
 | `/project/[projectId]`   | Back link to `/`; Project ID                                   | Links to families, curation |
 | `/analysis/[analysisId]` | Back link to the Project page; Analysis name; identifiers menu | Conversation-dock control   |
+| `/lookups/splice`        | The page's title                                               | —                           |
 
 The two slots behave differently under horizontal compression:
 
@@ -324,6 +365,9 @@ The two slots behave differently under horizontal compression:
 - **`right` holds controls that act on the current view** (sitting just inboard of the verified caller) and never
   shrinks (`shrink-0`), ensuring interactive controls are either wholly visible or absent. When a slot is empty, its
   vertical divider is omitted with it.
+
+On `/lookups/splice` the logo is a plain anchor, where on every other page it is the app's client-side link, so that
+leaving the look-up page loads a new document (§"Tools that belong to no Project").
 
 The conversation-dock control lives only on `/analysis/[analysisId]` because the conversation region exists only there.
 The Project page's `right` slot holds the links to the Project's family list and its curation. A Project's list of
@@ -354,10 +398,11 @@ client islands mount across the three pages:
 1. Every rendered timestamp, via [`ReaderTime`](../../apps/web/src/components/reader-time.tsx) (which is the only client
    component on `/`).
 
-The family list is the exception to this split. The page at `/project/[projectId]/families` fetches the list and draws
-it in the browser ([`project-families.md`](project-families.md)). A group or a title that shows an Analysis of a family
-stays inside the split, because the family's name is part of the Analysis's stored inputs and the server derives it with
-the rest of the Analysis's identity.
+The family list is one exception to this split. The page at `/project/[projectId]/families` fetches the list and draws
+it in the browser ([`project-families.md`](project-families.md)). The splice look-up page is the other: the browser
+fetches every number that the page shows ([`splice-lookup.md`](splice-lookup.md)). A group or a title that shows an
+Analysis of a family stays inside the split, because the family's name is part of the Analysis's stored inputs and the
+server derives it with the rest of the Analysis's identity.
 
 #### Deterministic timestamp hydration (`ReaderTime`)
 

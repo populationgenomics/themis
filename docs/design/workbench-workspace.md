@@ -332,10 +332,13 @@ further. The membership check would run once, when the URL is signed, and not wh
 who is removed from a Project while their browser hydrates a workspace of sixty packs. With signed URLs, the browser
 goes on downloading with the URLs it already holds. A direct download would also need two standing exceptions in the
 deployment: a CORS rule on the repository bucket that admits the workbench's origin, and a storage host in the content
-security policy of the worker that fetches the packs. As it is, the policy of a page and the policy of a worker both
-admit connections to the workbench's own origin alone ([`apps/web/src/lib/csp.ts`](../../apps/web/src/lib/csp.ts)).
-[`access-control.md`](access-control.md) §"The web tier serves a family's reads to a member of the Project" makes the
-same argument for a family's aligned reads and for a paper's content.
+security policy of the worker that fetches the packs. As it is, the policy of a worker admits connections to the
+workbench's own origin alone, and so does the policy of every page but one
+([`apps/web/src/lib/csp.ts`](../../apps/web/src/lib/csp.ts)). The exception is the splice look-up page, whose policy
+also lists the public services that the page compares and one public bucket of annotation tracks, and no storage of
+Themis ([`splice-lookup.md`](splice-lookup.md)). [`access-control.md`](access-control.md) §"The web tier serves a
+family's reads to a member of the Project" makes the same argument for a family's aligned reads and for a paper's
+content.
 
 So the browser downloads each pack from a route on the BFF, `GET /api/workspaces/[analysisId]/packs/[packId]`
 ([`apps/web/src/app/api/workspaces/`](../../apps/web/src/app/api/workspaces/)). The BFF authorizes the caller for the
