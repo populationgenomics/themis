@@ -88,11 +88,20 @@ Root `pyproject.toml`:
   real override fails loud instead of serving an empty store ([`services.md`](../design/services.md), "Wiring into the
   repo").
 
-`.github/images.json` — add a `{ "name", "context", "file", "env", "runtime" }` entry for the image. This one list is
-what the `images` build-check (every Dockerfile still builds) and `deploy` both read; a service with no entry is never
-built. Add the matching `_<NAME>_IMAGE_ENV = 'THEMIS_<NAME>_IMAGE'` constant in `infra/__main__.py` in the same PR — not
-the deploy follow-up — because [`tests/test_images_manifest.py`](../../tests/test_images_manifest.py) holds the entry to
-both the tracked Dockerfile set and those constants, so `pytest` (step 7) fails otherwise.
+`.github/images.json` — add a `{ "name", "context", "file", "env", "runtime" }` entry for the image. The `deploy`
+workflow builds every image from this one list, and no other workflow builds an image, so a service with no entry is
+never built and a Dockerfile is first built at a deploy. Add the matching `_<NAME>_IMAGE_ENV = 'THEMIS_<NAME>_IMAGE'`
+constant in `infra/__main__.py` in the same PR — not the deploy follow-up — because
+[`tests/test_images_manifest.py`](../../tests/test_images_manifest.py) holds the entry to both the tracked Dockerfile
+set and those constants, so `pytest` (step 7) fails otherwise.
+
+An image that takes files from outside the checkout copies them from a named build context: `COPY --from=<name>` in its
+Dockerfile, where `<name>` is not one of the Dockerfile's stages. Its entry lists each such name under `"contexts"`, and
+the same test holds the list to the Dockerfile. The deploy workflow then needs a step before the build that fills a
+directory and gives it to [`tools/image_bake.py`](../../tools/image_bake.py) as `--context <name>=<directory>`, because
+the bake refuses a declared context that has no directory. The SpliceAI2 model service's image is the example: its
+`weights` context holds the model's checkpoints, which [`deploy.yml`](../../.github/workflows/deploy.yml) copies out of
+the resources bucket and checks against the digests in [`resources/reference.toml`](../../resources/reference.toml).
 
 ## 5. Service-to-service calls (if any)
 

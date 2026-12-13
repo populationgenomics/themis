@@ -177,6 +177,26 @@ jobs:
             exit 0
           fi
           exit "${STATUS}"
+      # The SpliceAI2 model image installs the CUDA build of PyTorch, several GB that pass through this runner's
+      # disk more than once before the push, beside every other image. The hosted runner's preinstalled
+      # toolchains, which no step here uses, take the room that needs.
+      - name: Free the runner's disk for the image build
+        run: |
+          df -h / | tail -n 1
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /usr/share/swift /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL
+          df -h / | tail -n 1
+      # The SpliceAI2 model service's image holds the model's two checkpoints, which a person places in the
+      # resources bucket (resources/reference.toml, `spliceai2-weights`). The step copies them into a directory
+      # the build takes as its `weights` context, and compares each with the SHA-256 the manifest pins. A missing
+      # object or one with other bytes stops the run here, before any image is pushed, and the error says which
+      # file to place where.
+      - name: Fetch the SpliceAI2 model's weights
+        run: |
+          WEIGHTS_DIR="$(mktemp -d "${RUNNER_TEMP}/weights.XXXXXX")"
+          uv run --locked --group resources python -m tools.resources.fetch_placed \
+            --project "${PROJECT}" --set spliceai2-weights --into "${WEIGHTS_DIR}"
+          echo "WEIGHTS_DIR=${WEIGHTS_DIR}" >> "${GITHUB_ENV}"
       - name: Build and push the service images
         run: |
           gcloud auth configure-docker australia-southeast1-docker.pkg.dev --quiet
@@ -187,9 +207,11 @@ jobs:
             --image-prefix "${IMAGE_PREFIX}" \
             --tag "${GITHUB_SHA}" \
             --bake-out "${BAKE_FILE}" \
-            --env-out "${ENV_FILE}"
+            --env-out "${ENV_FILE}" \
+            --context "weights=${WEIGHTS_DIR}"
           # Docker 29's containerd snapshotter backs `cache-to=type=registry` on the runner's stock `docker` driver.
-          docker buildx bake --file "${BAKE_FILE}" --push
+          # bake reads no path outside the checkout unless allowed, and without a terminal it fails in place of asking
+          docker buildx bake --file "${BAKE_FILE}" --allow "fs.read=${WEIGHTS_DIR}" --push
           cat "${ENV_FILE}" >> "${GITHUB_ENV}"
       - uses: pulumi/actions@v7
         id: pulumi

@@ -4,9 +4,10 @@
 
 `docs/runbooks/fresh-environment.md` says what has to exist first and what follows;
 `docs/design/deployment.md` (Bringing up a fresh environment) why the steps run in this order. In short:
-the registry and the accounts the site grants read first, the images built by the deploy workflow, the
-gene-disease dumps written once, the site's ACL waited for, then the full `up` as the Owner, and a full
-deploy through the workflow, which applies the migrations.
+the registry, the resources bucket and the accounts the site grants read first, a stop until a person has
+placed the objects the mirror cannot fetch and copied the SpliceAI2 score table in, the images built by the
+deploy workflow, the gene-disease dumps written once, the site's ACL waited for, then the full `up` as the
+Owner, and a full deploy through the workflow, which applies the migrations.
 
 The program the Owner runs and the images the workflow builds come from one commit: the run refuses a
 checkout that is not a clean copy of `main`'s head. Every step either converges (the targeted `up`s, which
@@ -30,8 +31,10 @@ from collections.abc import Mapping, Sequence
 
 import yaml
 
+from themis.reference_data import spliceai2_scores
 from themis.services.auth import acl
 from tools import stack
+from tools.resources import manifest
 
 _ROOT = pathlib.Path(__file__).resolve().parents[1]
 _INFRA = _ROOT / 'infra'
@@ -142,6 +145,10 @@ class Environment:
     def image_prefix(self) -> str:
         return f'{self.region}-docker.pkg.dev/{self.project}/themis'
 
+    @property
+    def resources_bucket(self) -> str:
+        return f'{self.project}-resources'
+
     def urn(self, type_chain: str, name: str = '') -> str:
         """A resource's URN in this stack; with no `name`, the target for everything under `type_chain`."""
         prefix = f'urn:pulumi:{self.stack}::{self.pulumi_project}::{type_chain}'
@@ -162,15 +169,17 @@ def environment(project: str) -> Environment:
 
 
 def first_targets(env: Environment) -> list[str]:
-    """The registry and the accounts the site grants read: everything a run needs before any image or the ACL exists.
+    """The registry, the resources bucket and the accounts the site grants read: what a run needs before any image.
 
-    The registry depends on every API the baseline enables, so the whole baseline comes with it. The auth
+    The registry depends on every API the baseline enables, so the whole baseline comes with it. The resources
+    bucket goes now, because the image build copies the objects a person places out of it. The auth
     service's, the sandbox job's and the sample metadata service's accounts go now, because the site's deploy,
     which runs while the images build, grants them read on the ACL secret, on the datasets and on its sample
     registry. The deploy account's registry role goes now so the workflow can push the images.
     """
     return [
         env.urn('themis:infra:Baseline'),
+        env.urn('gcp:storage/bucket:Bucket', 'themis-resources'),
         env.urn('gcp:serviceaccount/account:Account', 'themis-auth-runtime'),
         env.urn('gcp:serviceaccount/account:Account', 'themis-sandbox-job'),
         env.urn('gcp:serviceaccount/account:Account', 'themis-sample-metadata-runtime'),
@@ -192,6 +201,36 @@ def refresh_targets(env: Environment) -> list[str]:
         env.urn('themis:grants:BucketObjectReadWriter', grant),
         env.urn('themis:grants:BucketObjectReadWriter$gcp:storage/bucketIAMMember:BucketIAMMember', grant),
     ]
+
+
+def placed_objects(env: Environment) -> dict[str, manifest.PlacedObject]:
+    """Each object a person places in the resources bucket (resources/reference.toml), by its `gs://` address."""
+    pinned = manifest.load()
+    return {f'gs://{env.resources_bucket}/{pinned.dataset}/{placed.object}': placed for placed in pinned.placed_objects}
+
+
+def score_table_manifest(env: Environment) -> str:
+    """The `gs://` address of the manifest of the pinned SpliceAI2 score table in the resources bucket.
+
+    The copy tool writes the manifest last, so a bucket that holds it holds the whole table.
+
+    Raises:
+        RuntimeError: The code pins no build of the table.
+        ValueError: What the code pins is not a build id.
+    """
+    pinned = spliceai2_scores.pinned_build_id()
+    name = spliceai2_scores.object_name(pinned, spliceai2_scores.MANIFEST_FILE_NAME)
+    return f'gs://{env.resources_bucket}/{name}'
+
+
+def how_to_copy_the_score_table(env: Environment) -> str:
+    """What a person does so that the resources bucket holds the pinned score table, as the end of a sentence."""
+    prefix = spliceai2_scores.prefix(spliceai2_scores.pinned_build_id())
+    return (
+        f'copy the table of precomputed SpliceAI2 scores in, which lands under gs://{env.resources_bucket}/{prefix}/: '
+        "uv run --group resources python -m tools.resources.spliceai2_table --source <the table's folder> "
+        f'--destination gs://{env.resources_bucket}'
+    )
 
 
 def images() -> list[dict[str, str]]:
@@ -235,6 +274,7 @@ class BringUp:
         sha = self._checkout_is_main()
         self._targeted_up(first_targets(self._env), placeholder_images())
         _say(f'The site can deploy now: the ACL into {self._env.acl_secret}, and its grants.')
+        self._wait_for_what_a_person_brings()
         self._images(sha)
         self._targeted_up(refresh_targets(self._env), built_images(self._env, sha))
         self._refresh()
@@ -274,6 +314,35 @@ class BringUp:
     def _targeted_up(self, targets: Sequence[str], images: Mapping[str, str]) -> None:
         flags = [flag for target in targets for flag in ('--target', target)]
         self._pulumi('up', '--yes', *flags, images=images, echo=True)
+
+    def _wait_for_what_a_person_brings(self) -> None:
+        """Stop until the resources bucket holds what no job writes: the placed objects and the score table.
+
+        The image build copies the placed objects out of the bucket. The evidence service and every agent session
+        read the pinned SpliceAI2 score table when they start, and fail their start without its manifest. Only
+        presence is checked here. The deploy workflow compares each placed object with its pinned digest, and the
+        copy tool checks a table before it writes anything.
+        """
+        missing = [
+            placed.how_to_place(address)
+            for address, placed in placed_objects(self._env).items()
+            if not self._in_the_bucket(address)
+        ]
+        if not self._in_the_bucket(score_table_manifest(self._env)):
+            missing.append(how_to_copy_the_score_table(self._env))
+        if missing:
+            steps = ''.join(f'\n- {step}' for step in missing)
+            raise BringUpError(
+                'the resources bucket lacks what a person brings into it. The image build copies the placed objects '
+                'out of it, and the evidence service and every agent session read the SpliceAI2 score table when '
+                f'they start. Do this, then run again:{steps}'
+            )
+        _say('Every object a person places and the pinned SpliceAI2 score table are in the resources bucket.')
+
+    def _in_the_bucket(self, address: str) -> bool:
+        return self._shell.exists(
+            ['gcloud', 'storage', 'objects', 'describe', address, f'--project={self._env.project}']
+        )
 
     def _images(self, sha: str) -> None:
         if self._all_pushed(sha):

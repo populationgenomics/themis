@@ -37,6 +37,12 @@ config:
   themis:webMinInstances: "0"
   themis:webMaxInstances: "2"
   themis:evidenceMaxInstances: "2"
+  # Where the SpliceAI2 model runs. This is not the environment's region, because Cloud Run offers no GPU in
+  # Australia. A request to the model carries one variant (chromosome, position, alleles, strand) and names no
+  # person, family or session, so no sensitive data leaves the environment's region.
+  themis:spliceai2ModelRegion: asia-southeast1
+  # The address Google writes to about a quota request. A group address, since this file reaches the public mirror.
+  themis:quotaContactEmail: themis-dev@populationgenomics.org.au
   # Starting at dev's tuning until prod's own spend has a baseline.
   themis:costSpikeAlertCents: "10000"
   themis:costSpikeWindowMinutes: "30"

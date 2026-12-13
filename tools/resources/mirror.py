@@ -42,6 +42,14 @@ upstream is copied server-side, so the ~4 GB already published to GCS never touc
 and GCS's own rewrite checksums cover the copy. An ``https://`` upstream is streamed to a
 temporary file while being hashed, verified, then uploaded.
 
+An object a person places (a ``[[placed]]`` set) is never fetched, because its publisher hands it only
+to a signed-in account. For such an object the run does the part of its work that needs no fetch: it
+checks that the object is in the bucket, reads its bytes back to take their SHA-256, compares that with
+the pinned one, and writes the sidecar. A missing object fails, and so does one with other bytes; the
+message says which file of the publisher's to place where. On a later run the object is skipped while
+its sidecar records the pin and GCS still reports the checksum the sidecar holds, so its bytes are read
+once.
+
 The gene-disease refresh job's object store is deliberately not reused: it moves whole objects as
 ``bytes``, which is right for its dumps and wrong for a 900 MB assembly.
 """
@@ -104,13 +112,15 @@ class Status(enum.Enum):
     MIRRORED = 'mirrored'
     ADOPTED = 'adopted'
     WOULD_MIRROR = 'would mirror'
+    VERIFIED = 'verified'
+    WOULD_VERIFY = 'would verify'
 
 
 @dataclasses.dataclass(frozen=True)
 class Outcome:
-    """One entry's result."""
+    """One entry's result, or one placed object's."""
 
-    entry: manifest.Entry
+    entry: manifest.Entry | manifest.PlacedObject
     status: Status
     size: int = 0
 
@@ -379,8 +389,110 @@ def _write_provenance(
     )
 
 
+class _Sha256Sink:
+    """A file to write to that keeps only the SHA-256 and the count of what it is given."""
+
+    def __init__(self) -> None:
+        self._sha256 = hashlib.sha256()
+        self.size = 0
+
+    def write(self, data: bytes) -> int:
+        self._sha256.update(data)
+        self.size += len(data)
+        return len(data)
+
+    def hexdigest(self) -> str:
+        return self._sha256.hexdigest()
+
+
+def _placed_as_recorded(placed: manifest.PlacedObject, stored: dict[str, object], destination: storage.Blob) -> bool:
+    """Whether the sidecar records this pin and the object still has the checksum the sidecar holds."""
+    pin = {
+        'sha256': placed.sha256,
+        'publisher': placed.publisher,
+        'revision': placed.revision,
+        'published_as': placed.published_as,
+    }
+    if any(stored.get(key) != value for key, value in pin.items()) or not destination.exists():
+        return False
+    actual = object_digest(destination)
+    return actual is not None and (stored.get('digest'), stored.get('digest_algorithm')) == actual
+
+
+def verify_placed(placed: manifest.PlacedObject, *, dataset: str, bucket: storage.Bucket, dry_run: bool) -> Outcome:
+    """Check that a placed object is in the bucket with the pinned SHA-256, and write its sidecar.
+
+    Raises:
+        MirrorError: If the object is missing, its bytes do not have the pinned SHA-256, GCS reports no
+            checksum of it, or a sidecar is there that does not record this pin for these bytes.
+    """
+    name = f'{dataset}/{placed.object}'
+    address = f'gs://{bucket.name}/{name}'
+    destination = bucket.blob(name)
+    stored = _stored_provenance(bucket, name)
+    if stored is not None:
+        if _placed_as_recorded(placed, stored, destination):
+            return Outcome(placed, Status.SKIPPED)
+        raise MirrorError(
+            f'{placed.id}: {address} has a sidecar that records another pin, or another checksum than the object '
+            f'has, or the object is gone, and the mirror never replaces an object; delete the sidecar and run '
+            f'again. If the object is not the pinned file, delete it too and {placed.how_to_place(address)}'
+        )
+    if not destination.exists():
+        raise MirrorError(f'{placed.id}: {address} is missing; {placed.how_to_place(address)}')
+    recorded = object_digest(destination)
+    if recorded is None or destination.generation is None:
+        raise MirrorError(f'{placed.id}: GCS reports no checksum of {address}, so nothing can be recorded for it')
+    read = _Sha256Sink()
+    # At the generation whose checksum was read: bytes that replaced it fail the read.
+    destination.download_to_file(read, if_generation_match=destination.generation)
+    if read.hexdigest() != placed.sha256:
+        raise MirrorError(
+            f'{placed.id}: {address} has SHA-256 {read.hexdigest()}, and the manifest pins another; delete it, '
+            f'then {placed.how_to_place(address)}'
+        )
+    if dry_run:
+        return Outcome(placed, Status.WOULD_VERIFY, read.size)
+    digest, algorithm = recorded
+    record = {
+        'entry': placed.id,
+        'publisher': placed.publisher,
+        'revision': placed.revision,
+        'published_as': placed.published_as,
+        'sha256': placed.sha256,
+        'sha256_source': 'publisher',
+        'digest': digest,
+        'digest_algorithm': algorithm,
+        'digest_source': 'computed-over-pinned-sha256',
+        'size': read.size,
+        'licence': placed.licence,
+        'verified_at': dt.datetime.now(dt.UTC).isoformat(),
+    }
+    bucket.blob(name + PROVENANCE_SUFFIX).upload_from_string(
+        json.dumps(record, indent=1, sort_keys=True).encode(), content_type='application/json', if_generation_match=0
+    )
+    return Outcome(placed, Status.VERIFIED, read.size)
+
+
+def verify_all_placed(
+    placed: list[manifest.PlacedObject], *, dataset: str, bucket: storage.Bucket, dry_run: bool
+) -> list[str]:
+    """Check every placed object, reporting each on stderr; return the ids of those that failed, in order."""
+    print(f'{len(placed)} placed objects in gs://{bucket.name}/{dataset}/', file=sys.stderr)
+    failed = []
+    for one in placed:
+        try:
+            outcome = verify_placed(one, dataset=dataset, bucket=bucket, dry_run=dry_run)
+        except (MirrorError, *TRANSFER_ERRORS) as error:
+            sys.stderr.write(f'  FAILED        {one.id}: {error}\n')
+            failed.append(one.id)
+            continue
+        sys.stderr.write(f'{_report(outcome)}\n')
+    return failed
+
+
 def _report(outcome: Outcome) -> str:
-    if outcome.status in (Status.MIRRORED, Status.ADOPTED):
+    if outcome.status in (Status.MIRRORED, Status.ADOPTED, Status.VERIFIED):
         return f'  {outcome.status.value:<12}  {outcome.entry.id}  {outcome.size / 1e6:.1f} MB'
     return f'  {outcome.status.value:<12}  {outcome.entry.id}'
 
@@ -481,24 +593,27 @@ def main() -> None:
         '--only',
         action='append',
         metavar='ID',
-        help='an assembly or table id (`ncbi-grch38`), or one object within it (`ncbi-grch38/genome`)',
+        help=('an assembly, table or placed-set id (`ncbi-grch38`), or one object within it (`ncbi-grch38/genome`)'),
     )
     args = parser.parse_args()
 
     pinned = manifest.load()
     entries = pinned.entries
+    placed = pinned.placed_objects
     if args.only:
         wanted = set(args.only)
-        chosen = [entry for entry in entries if entry.id in wanted or entry.id.split('/')[0] in wanted]
-        if unknown := wanted - {entry.id for entry in chosen} - {entry.id.split('/')[0] for entry in chosen}:
-            parser.error(f'no such assembly, table or object: {sorted(unknown)}')
-        entries = chosen
+        entries = [entry for entry in entries if entry.id in wanted or entry.id.split('/')[0] in wanted]
+        placed = [one for one in placed if one.id in wanted or one.id.split('/')[0] in wanted]
+        chosen = {item.id for item in (*entries, *placed)}
+        if unknown := wanted - chosen - {chosen_id.split('/')[0] for chosen_id in chosen}:
+            parser.error(f'no such assembly, table, placed set or object: {sorted(unknown)}')
 
     client = storage.Client(project=args.project)
     bucket = resources_bucket(client, args.project)
     failed = mirror_all(entries, dataset=pinned.dataset, bucket=bucket, client=client, dry_run=args.dry_run)
+    failed += verify_all_placed(placed, dataset=pinned.dataset, bucket=bucket, dry_run=args.dry_run)
     if failed:
-        print(f'{len(failed)} of {len(entries)} failed: {", ".join(failed)}', file=sys.stderr)
+        print(f'{len(failed)} of {len(entries) + len(placed)} failed: {", ".join(failed)}', file=sys.stderr)
         raise SystemExit(1)
 
 

@@ -42,6 +42,8 @@ _REQUIRED_SERVICES = (
     'telemetry.googleapis.com',
     # Where the Telemetry API writes spans, and what the Trace Explorer reads them through.
     'cloudtrace.googleapis.com',
+    # Takes a quota request (spliceai2.py).
+    'cloudquotas.googleapis.com',
 )
 
 # What `_Required` holds admin-activity audit logs for; no reason to keep the rest for less.

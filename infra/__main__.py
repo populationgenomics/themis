@@ -42,6 +42,7 @@ from themis_infra import (
     secrets,
     services_network,
     sheaf,
+    spliceai2,
     sql,
     storage,
     web,
@@ -58,6 +59,7 @@ _SANDBOX_WORKER_IMAGE_ENV = 'THEMIS_SANDBOX_WORKER_IMAGE'
 _EVIDENCE_IMAGE_ENV = 'THEMIS_EVIDENCE_IMAGE'
 _SHEAF_IMAGE_ENV = 'THEMIS_SHEAF_IMAGE'
 _SAMPLE_METADATA_IMAGE_ENV = 'THEMIS_SAMPLE_METADATA_IMAGE'
+_SPLICEAI2_MODEL_IMAGE_ENV = 'THEMIS_SPLICEAI2_MODEL_IMAGE'
 _COST_EXPORTER_IMAGE_ENV = 'THEMIS_COST_EXPORTER_IMAGE'
 # Sized comfortably above worst-case poll→ack (§5): the reclaim clock starts at the dispatcher's poll, so
 # it must cover Job cold-start + Direct VPC egress cold-connect (§8, "a minute or more") + restore (up to
@@ -175,6 +177,9 @@ auth_max_instances = config.require_int('authMaxInstances')
 web_min_instances = config.require_int('webMinInstances')
 web_max_instances = config.require_int('webMaxInstances')
 evidence_max_instances = config.require_int('evidenceMaxInstances')
+# The region the SpliceAI2 model runs in, which is not the environment's (spliceai2.py).
+spliceai2_model_region = config.require('spliceai2ModelRegion')
+quota_contact_email = config.require('quotaContactEmail')
 cloud_run.check_instance_counts(
     min_key='themis:authMinInstances',
     min_instances=auth_min_instances,
@@ -214,11 +219,12 @@ def _absent_in_preview(path: str, error: Exception) -> bool:
     return pulumi.runtime.is_dry_run() and f'{path} not found' in str(error)
 
 
-def _live_service_image(service_name: str) -> str:
+def _live_service_image(service_name: str, *, location: str) -> str:
+    """The image the service runs, read at the region the service is in; its registry is the environment's."""
     try:
-        service = gcp.cloudrunv2.get_service(name=service_name, location=region, project=project)
+        service = gcp.cloudrunv2.get_service(name=service_name, location=location, project=project)
     except Exception as error:  # the invoke raises a bare Exception
-        if _absent_in_preview(f'projects/{project}/locations/{region}/services/{service_name}', error):
+        if _absent_in_preview(f'projects/{project}/locations/{location}/services/{service_name}', error):
             return _BRING_UP_IMAGE
         raise
     return service.templates[0].containers[0].image
@@ -239,6 +245,12 @@ deploy = grants.DeployAccountBuilder(project=project, prior=grants.Prior('themis
 
 base = baseline.Baseline(project=project, region=region)
 audit.Audit(project=project, region=region, opts=pulumi.ResourceOptions(depends_on=[base]))
+spliceai2_gpu_quota = spliceai2.GpuQuota(
+    project=project,
+    region=spliceai2_model_region,
+    contact_email=quota_contact_email,
+    opts=pulumi.ResourceOptions(depends_on=[base, deploy.bindings['roles/serviceusage.serviceUsageAdmin']]),
+)
 database = sql.CloudSqlDatabase(
     project=project,
     region=region,
@@ -284,8 +296,8 @@ sample_metadata_account = sample_metadata.runtime_account(
     project=project, opts=pulumi.ResourceOptions(depends_on=[base])
 )
 # Every caller of an internal-ingress service attaches here (Direct VPC egress): the web tier and the data-plane
-# services reach auth over it, the web tier evidence, sheaf and sample metadata too, and the sandbox worker auth,
-# hello, evidence, sheaf and sample metadata.
+# services reach auth over it, the web tier evidence, sheaf and sample metadata too, the sandbox worker auth,
+# hello, evidence, sheaf and sample metadata, and the evidence service the SpliceAI2 model service.
 # Each of those services takes the URL its callers dial from the network, which answers its host privately.
 services_net = services_network.ServicesNetwork(
     project=project,
@@ -296,7 +308,7 @@ auth_service = auth.AuthService(
     project=project,
     project_number=project_number,
     region=region,
-    image=_image(_AUTH_IMAGE_ENV, lambda: _live_service_image('themis-auth')),
+    image=_image(_AUTH_IMAGE_ENV, lambda: _live_service_image('themis-auth', location=region)),
     services_net=services_net,
     sql_instance=database.instance,
     sql_connection_name=database.instance_connection_name,
@@ -313,7 +325,7 @@ hello_service = hello.HelloService(
     project=project,
     project_number=project_number,
     region=region,
-    image=_image(_HELLO_IMAGE_ENV, lambda: _live_service_image('themis-hello')),
+    image=_image(_HELLO_IMAGE_ENV, lambda: _live_service_image('themis-hello', location=region)),
     auth_url=auth_service.url,
     services_net=services_net,
     opts=pulumi.ResourceOptions(depends_on=[base]),
@@ -323,7 +335,7 @@ sheaf_service = sheaf.SheafService(
     project=project,
     project_number=project_number,
     region=region,
-    image=_image(_SHEAF_IMAGE_ENV, lambda: _live_service_image('themis-sheaf')),
+    image=_image(_SHEAF_IMAGE_ENV, lambda: _live_service_image('themis-sheaf', location=region)),
     auth_url=auth_service.url,
     services_net=services_net,
     trace_sample_ratio=trace_sample_ratio,
@@ -350,13 +362,29 @@ sample_metadata_service = sample_metadata.SampleMetadataService(
     project=project,
     project_number=project_number,
     region=region,
-    image=_image(_SAMPLE_METADATA_IMAGE_ENV, lambda: _live_service_image('themis-sample-metadata')),
+    image=_image(_SAMPLE_METADATA_IMAGE_ENV, lambda: _live_service_image('themis-sample-metadata', location=region)),
     service_account=sample_metadata_account,
     auth_url=auth_service.url,
     services_net=services_net,
     registry=sample_metadata_registry,
     resources_bucket=resources.name,
     trace_sample_ratio=trace_sample_ratio,
+    opts=pulumi.ResourceOptions(depends_on=[base, resources]),
+)
+# Scores a variant that the precomputed SpliceAI2 scores lack, for the evidence service alone. It runs in the
+# model's region, on an image from the environment's registry: Cloud Run copies an image when it deploys a
+# revision, so no instance start reads the registry.
+spliceai2_model_service = spliceai2.ModelService(
+    project=project,
+    project_number=project_number,
+    region=spliceai2_model_region,
+    image=_image(
+        _SPLICEAI2_MODEL_IMAGE_ENV,
+        lambda: _live_service_image('themis-spliceai2-model', location=spliceai2_model_region),
+    ),
+    services_net=services_net,
+    resources_bucket=resources.name,
+    quota=spliceai2_gpu_quota,
     opts=pulumi.ResourceOptions(depends_on=[base, resources]),
 )
 # The full-text work lane (architecture B): all fetch/convert work off the read service's request
@@ -372,7 +400,7 @@ convert_queue_path = pulumi.Output.concat('projects/', project, '/locations/', r
 convert_worker = convert.ConvertWorker(
     project=project,
     region=region,
-    image=_image(_CONVERT_WORKER_IMAGE_ENV, lambda: _live_service_image('themis-convert-worker')),
+    image=_image(_CONVERT_WORKER_IMAGE_ENV, lambda: _live_service_image('themis-convert-worker', location=region)),
     fulltext_bucket=fulltext.name,
     resources_bucket=resources.name,
     anthropic_federation_rule_id=anthropic_worker_federation_rule_id,
@@ -402,8 +430,9 @@ evidence_service = evidence.EvidenceService(
     project=project,
     project_number=project_number,
     region=region,
-    image=_image(_EVIDENCE_IMAGE_ENV, lambda: _live_service_image('themis-evidence')),
+    image=_image(_EVIDENCE_IMAGE_ENV, lambda: _live_service_image('themis-evidence', location=region)),
     auth_url=auth_service.url,
+    spliceai2_model_url=spliceai2_model_service.url,
     services_net=services_net,
     fulltext_bucket=fulltext.name,
     resources_bucket=resources.name,
@@ -416,7 +445,16 @@ evidence_service = evidence.EvidenceService(
     openalex_api_key=openalex,
     max_instances=evidence_max_instances,
     opts=pulumi.ResourceOptions(
-        depends_on=[base, database, fulltext, resources, convert_queue, convert_worker, convert_invoker]
+        depends_on=[
+            base,
+            database,
+            fulltext,
+            resources,
+            convert_queue,
+            convert_worker,
+            convert_invoker,
+            spliceai2_model_service,
+        ]
     ),
 )
 # What the evidence service needs to put a task on the lane: the queue, and the identity whose OIDC
@@ -437,6 +475,16 @@ grants.AccountUser(
     account=convert_invoker.service_account_id,
     target='convert-invoker',
     prior=grants.Prior('themis-evidence-acts-as-convert-invoker'),
+)
+# The evidence service asks the model service for each score the precomputed table lacks, as itself. The binding
+# is at the model's region, where the service is.
+grants.ServiceInvoker(
+    'themis-evidence',
+    member=evidence_member,
+    service=spliceai2_model_service.service_name,
+    project=project,
+    location=spliceai2_model_region,
+    target='spliceai2-model',
 )
 # The data-plane services resolve session tokens through auth (§7).
 for label, invoker_sa_email in (
@@ -671,7 +719,7 @@ for label, invoke_target in (
 dispatcher_service = sandbox.DispatcherService(
     project=project,
     region=region,
-    image=_image(_DISPATCHER_IMAGE_ENV, lambda: _live_service_image('themis-dispatcher')),
+    image=_image(_DISPATCHER_IMAGE_ENV, lambda: _live_service_image('themis-dispatcher', location=region)),
     environment_id=anthropic_environment_id,
     environment_key_secret_id=anthropic_environment_key_secret.secret.secret_id,
     webhook_signing_key_secret_id=anthropic_webhook_signing_key_secret.secret.secret_id,
@@ -730,7 +778,7 @@ site = web.WebService(
     region=region,
     domain=domain,
     address=web.reserve_address(project=project),
-    image=_image(_WEB_IMAGE_ENV, lambda: _live_service_image('themis-web')),
+    image=_image(_WEB_IMAGE_ENV, lambda: _live_service_image('themis-web', location=region)),
     sql_instance=database.instance,
     sql_connection_name=database.instance_connection_name,
     sql_database=database.database_name,
@@ -893,7 +941,7 @@ ingestion = ingest.IngestionRuntime(
 work_sweep = convert.WorkSweep(
     project=project,
     region=region,
-    image=_image(_CONVERT_WORKER_IMAGE_ENV, lambda: _live_service_image('themis-convert-worker')),
+    image=_image(_CONVERT_WORKER_IMAGE_ENV, lambda: _live_service_image('themis-convert-worker', location=region)),
     fulltext_bucket=fulltext.name,
     bulk_queue=work_queues.bulk,
     worker_url=convert_worker.bulk_url,

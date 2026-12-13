@@ -22,6 +22,11 @@ the invoker themselves.
 An ingest looks the paper up in OpenAlex with the stack's OpenAlex API key, which Cloud Run mounts from
 Secret Manager as `THEMIS_LITERATURE_OPENALEX_API_KEY`; the runtime SA reads that one secret.
 
+The splice interface asks the SpliceAI2 model service for each score that the precomputed table lacks, at
+`THEMIS_SPLICEAI2_MODEL_URL` and as the runtime SA itself. That service runs in another region
+(`spliceai2.py`). Its URL comes from the services network as any internal service's does, and the invoker
+grant is the program's.
+
 Its callers are the web BFF (quote location for the document pane, plus some paper management) and the
 sandbox worker, both over the services VPC, and an operator from a laptop. Ingress therefore admits
 internal traffic and the load balancer only: the VPC callers reach the `run.app` URL, and the operator
@@ -88,6 +93,7 @@ class EvidenceService(pulumi.ComponentResource):
         region: str,
         image: pulumi.Input[str],
         auth_url: pulumi.Input[str],
+        spliceai2_model_url: pulumi.Input[str],
         services_net: services_network.ServicesNetwork,
         fulltext_bucket: pulumi.Input[str],
         resources_bucket: pulumi.Input[str],
@@ -236,6 +242,8 @@ class EvidenceService(pulumi.ComponentResource):
                             _env('THEMIS_RESOURCES_BUCKET', resources_bucket),
                             _env('THEMIS_TRANSCRIPT_BACKEND', 'live'),
                             _env('THEMIS_SPLICE_BACKEND', 'live'),
+                            # Where splice asks for a SpliceAI2 score the precomputed table lacks (spliceai2.py).
+                            _env('THEMIS_SPLICEAI2_MODEL_URL', spliceai2_model_url),
                             _env('THEMIS_MAVEDB_BACKEND', 'live'),
                             _env('THEMIS_CSPEC_BACKEND', 'live'),
                         ],

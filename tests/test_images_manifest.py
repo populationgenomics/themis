@@ -1,10 +1,13 @@
 """`.github/images.json` is the single declaration of the service image set.
 
-`deploy.yml` builds and pushes from it; `images.yml` build-checks the same list on merge.
-Neither notices an entry that is missing or names the wrong `env`: an unlisted Dockerfile
+`deploy.yml` builds and pushes from it, and no other workflow builds an image. The deploy
+does not notice an entry that is missing or names the wrong `env`: an unlisted Dockerfile
 is simply never built, and a misspelt `env` leaves the real override unset, which the
 Pulumi program resolves to the service's live image — a green deploy of the previous
 commit either way. These tests are the only thing that fails on that.
+
+An image whose Dockerfile copies from a named build context declares the context under
+`contexts`, and the deploy gives the build a directory for each (`tools/image_bake.py`).
 """
 
 from __future__ import annotations
@@ -20,9 +23,12 @@ from tools import image_bake
 _REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 _IMAGES_JSON = _REPO_ROOT / '.github' / 'images.json'
 _INFRA_MAIN = _REPO_ROOT / 'infra' / '__main__.py'
-_IMAGE_ENV = re.compile(r'THEMIS_[A-Z_]+_IMAGE')
+_IMAGE_ENV = re.compile(r'THEMIS_[A-Z0-9_]+_IMAGE')
 _PYPROJECT = _REPO_ROOT / 'pyproject.toml'
 _SYNC_GROUP = re.compile(r'--group\s+([\w-]+)')
+_STAGE = re.compile(r'^FROM\s+\S+\s+AS\s+(\S+)', re.IGNORECASE | re.MULTILINE)
+# What a `COPY --from=` or a `RUN --mount=…,from=` names: a stage of the Dockerfile, or a named build context.
+_COPIED_FROM = re.compile(r'\bfrom=([^\s,]+)')
 
 # `images.json` declares the *service* image set: every entry carries the Pulumi override
 # the program reads, which is what `test_declared_envs_are_the_overrides_the_program_reads`
@@ -74,14 +80,33 @@ def test_declared_build_inputs_exist() -> None:
 
 def test_declared_dependency_groups_exist() -> None:
     # A Dockerfile's `uv sync --group` names a dependency group; an undeclared one fails the build,
-    # and nothing before the merge builds an image — `images.yml` runs on main, `deploy.yml` after
-    # that. A renamed group is exactly the miss this catches.
+    # and nothing before the merge builds an image: the deploy's build is the first. A renamed group
+    # is exactly the miss this catches.
     groups = set(tomllib.loads(_PYPROJECT.read_text('utf-8'))['dependency-groups'])
     assert groups, 'pyproject declares no dependency groups'
     for entry in _declared():
         named = _SYNC_GROUP.findall((_REPO_ROOT / entry['file']).read_text('utf-8'))
         unknown = sorted(set(named) - groups)
         assert not unknown, f'{entry["file"]} syncs undeclared group(s) {unknown}'
+
+
+def _named_build_contexts(dockerfile: str) -> list[str]:
+    """The names a Dockerfile copies from that are no stage of its own."""
+    text = (_REPO_ROOT / dockerfile).read_text('utf-8')
+    instructions = [line for line in text.splitlines() if not line.lstrip().startswith('#')]
+    copied_from = {name for line in instructions for name in _COPIED_FROM.findall(line)}
+    return sorted(copied_from - set(_STAGE.findall(text)))
+
+
+def test_every_image_declares_the_named_build_contexts_its_dockerfile_copies_from() -> None:
+    # The deploy gives the build a directory only for a context an entry declares, and a build whose
+    # Dockerfile copies from a name it was not given fails at the deploy.
+    declared = {
+        str(pathlib.PurePosixPath(spec.context) / spec.dockerfile_in_context): sorted(spec.contexts)
+        for spec in image_bake.parse_manifest(_declared())
+    }
+    assert declared == {file: _named_build_contexts(file) for file in declared}
+    assert declared['themis/services/spliceai2_model/Dockerfile'] == ['weights']
 
 
 def test_every_declared_runtime_is_one_the_image_tests_know() -> None:

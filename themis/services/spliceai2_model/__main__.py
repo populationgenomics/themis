@@ -48,7 +48,7 @@ from themis.services.spliceai2_model import servicer as servicer_mod
 from themis.telemetry import serving, startup
 
 _FIXTURE_CALLERS_VAR = 'THEMIS_SPLICEAI2_MODEL_FIXTURE_CALLERS'
-_BACKEND_VAR = 'THEMIS_SPLICEAI2_MODEL_BACKEND'
+BACKEND_VAR = 'THEMIS_SPLICEAI2_MODEL_BACKEND'
 # Where the image's build puts the checkpoint files (`model.CHECKPOINT_NAMES`).
 WEIGHTS_DIRECTORY = pathlib.Path('/opt/spliceai2')
 
@@ -89,13 +89,13 @@ async def build_backend(
         clock: Logs each step of building the live backend.
         load_model: Loads the checkpoints of a directory onto a device.
     """
-    kind = os.environ.get(_BACKEND_VAR)
+    kind = os.environ.get(BACKEND_VAR)
     if kind is None:
-        raise SystemExit(f'{_BACKEND_VAR} is required (expected "live" or "fixture")')
+        raise SystemExit(f'{BACKEND_VAR} is required (expected "live" or "fixture")')
     if kind == 'fixture':
         return fixture.backend_from_env()
     if kind != 'live':
-        raise SystemExit(f'unsupported {_BACKEND_VAR} {kind!r} (expected "live" or "fixture")')
+        raise SystemExit(f'unsupported {BACKEND_VAR} {kind!r} (expected "live" or "fixture")')
     settings = live.settings_from_env()
     genome = await asyncio.to_thread(live.open_genome, settings.reference_fasta, stack)
     clock.step('reference index read')

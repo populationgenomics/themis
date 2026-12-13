@@ -12,6 +12,7 @@ from typing import override
 import pytest
 import yaml
 
+from themis.reference_data import spliceai2_scores
 from tools import bring_up, stack
 
 _ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -43,7 +44,11 @@ class _Run:
 
 
 class _World(bring_up.Shell):
-    """GitHub, the registry, the refresh job and the ACL secret as one fake; any other command fails the test."""
+    """GitHub, the registry, the bucket, the refresh job and the ACL secret as one fake.
+
+    Any other command fails the test. The bucket holds the manifest of the score table that the code pins when
+    the fake is made.
+    """
 
     def __init__(self) -> None:
         self.main = _MAIN
@@ -51,6 +56,8 @@ class _World(bring_up.Shell):
         self.dirty = ''
         self.history: list[dict[str, object]] = [{'result': 'succeeded', 'environment': {'exec.kind': 'cli'}}]
         self.pushed: set[str] = set()
+        self.placed: set[str] = set(bring_up.placed_objects(_ENV))
+        self.score_table: set[str] = {bring_up.score_table_manifest(_ENV)}
         self.refreshed = False
         self.acl: list[bytes | None] = [_VALID_ACL]
         self.runs: list[_Run] = []
@@ -85,6 +92,10 @@ class _World(bring_up.Shell):
         if 'pulumi' in command and 'history' in command:
             return json.dumps(self.history)
         if 'pulumi' in command and 'up' in command:
+            return ''
+        if command[:4] == ['gcloud', 'storage', 'objects', 'describe']:
+            if command[4] not in self.placed | self.score_table:
+                raise bring_up.CommandError(command, 1, f'ERROR: {command[4]} not found: 404.')
             return ''
         if command[:4] == ['gcloud', 'artifacts', 'docker', 'images']:
             if command[5] not in self.pushed:
@@ -165,6 +176,70 @@ def test_a_fresh_stack_is_brought_up_through_every_step() -> None:
     assert world.ran('jobs', 'execute')
     assert any('up' in command and '--target' not in command for command in world.commands)
     assert world.dispatches(images_only=False) == 1
+
+
+@pytest.mark.usefixtures('values')
+def test_the_resources_bucket_exists_before_the_images_are_built() -> None:
+    # The image build copies the objects a person places out of the bucket.
+    world = _World()
+    _bring_up(world)
+    bucket = 'urn:pulumi:prod::themis::gcp:storage/bucket:Bucket::themis-resources'
+    created = min(index for index, command in enumerate(world.commands) if 'up' in command and bucket in command)
+    [images] = [index for index, command in enumerate(world.commands) if 'images_only=true' in command]
+    assert created < images
+
+
+@pytest.mark.usefixtures('values')
+def test_a_missing_placed_object_stops_the_run_before_the_images_and_says_what_to_place_where() -> None:
+    world = _World()
+    [missing, *_] = sorted(world.placed)
+    world.placed.remove(missing)
+    with pytest.raises(bring_up.BringUpError) as stop:
+        _bring_up(world)
+    placed = bring_up.placed_objects(_ENV)[missing]
+    assert f'download {placed.published_as} at revision {placed.revision} of {placed.publisher}' in str(stop.value)
+    assert f'place it at {missing}' in str(stop.value)
+    assert world.dispatches(images_only=True) == 0
+
+
+def test_the_placed_objects_are_looked_for_in_the_environment_s_resources_bucket() -> None:
+    addresses = list(bring_up.placed_objects(_ENV))
+    assert addresses
+    assert all(address.startswith('gs://p-resources/reference/') for address in addresses)
+
+
+@pytest.mark.usefixtures('values')
+def test_a_missing_score_table_stops_the_run_before_the_images_and_says_how_to_copy_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(spliceai2_scores, 'PINNED_BUILD_ID', '0123456789abcdef')
+    world = _World()
+    world.score_table.clear()
+    with pytest.raises(bring_up.BringUpError) as stop:
+        _bring_up(world)
+    message = str(stop.value)
+    assert 'gs://p-resources/reference-spliceai2-scores/illumina/2.0_GRCh38/0123456789abcdef/' in message
+    assert (
+        "python -m tools.resources.spliceai2_table --source <the table's folder> --destination gs://p-resources"
+        in message
+    )
+    assert world.dispatches(images_only=True) == 0
+
+
+def test_the_score_table_is_looked_for_by_the_manifest_of_the_pinned_build(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(spliceai2_scores, 'PINNED_BUILD_ID', '0123456789abcdef')
+    assert bring_up.score_table_manifest(_ENV) == (
+        'gs://p-resources/reference-spliceai2-scores/illumina/2.0_GRCh38/0123456789abcdef/manifest.json'
+    )
+
+
+@pytest.mark.usefixtures('values')
+def test_a_table_of_another_build_than_the_pinned_one_stops_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(spliceai2_scores, 'PINNED_BUILD_ID', '0123456789abcdef')
+    world = _World()
+    monkeypatch.setattr(spliceai2_scores, 'PINNED_BUILD_ID', 'fedcba9876543210')
+    with pytest.raises(bring_up.BringUpError, match=r'2\.0_GRCh38/fedcba9876543210/'):
+        _bring_up(world)
 
 
 @pytest.mark.usefixtures('values')

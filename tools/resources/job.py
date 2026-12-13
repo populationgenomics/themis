@@ -1,6 +1,7 @@
 """The reference-build Cloud Run Job: mirror the pinned upstreams, then the Entrez status tables, then build.
 
-Each stage is idempotent — the mirror skips an object still matching its provenance, a historical
+After the mirror the Job checks the objects a person places, which it never fetches, against their pinned
+digests. Each stage is idempotent — the mirror skips an object still matching its provenance, a historical
 release with a status table is not fetched again, and a build whose prefix exists is skipped — so a
 run with nothing new to do reads provenance and exits. A stage's failure does not stop the next: a
 build reads only what it can verify was mirrored, and fails on its own when an input did not land.
@@ -192,6 +193,8 @@ def _run() -> list[str]:
     with exclusive(bucket, execution, attempt, timeout=timeout):
         print('mirror', file=sys.stderr)
         failed = mirror.mirror_all(pinned.entries, dataset=pinned.dataset, bucket=bucket, client=client, dry_run=False)
+        print('placed objects', file=sys.stderr)
+        failed += mirror.verify_all_placed(pinned.placed_objects, dataset=pinned.dataset, bucket=bucket, dry_run=False)
         print('status tables', file=sys.stderr)
         failed += status.mirror_all(pinned, bucket=bucket, today=dt.datetime.now(dt.UTC).date(), dry_run=False)
         print('builds', file=sys.stderr)

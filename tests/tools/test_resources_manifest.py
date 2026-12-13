@@ -170,3 +170,99 @@ def test_an_absent_object_is_named_rather_than_a_key_error(tmp_path: pathlib.Pat
     assembly = manifest.load(_manifest(tmp_path)).assembly('a')
     with pytest.raises(manifest.ManifestError, match='a declares no records'):
         assembly.object('records')
+
+
+_PLACED = """
+[[placed]]
+id = "weights"
+source = "lab"
+version = "2.0"
+publisher = "https://example.org/lab/model"
+revision = "r7"
+licence = "lab-terms"
+consumer = "tests"
+objects = [
+  {{ name = "model-01.bin", published-as = "first/model.bin", sha256 = "{first}"{extra} }},
+  {{ name = "model-02.bin", published-as = "second/model.bin", sha256 = "{second}" }},
+]
+"""
+
+
+def _placed(first: str = 'cd' * 32, second: str = 'ef' * 32, extra: str = '') -> str:
+    return _PLACED.format(first=first, second=second, extra=extra)
+
+
+def test_a_placed_object_lands_under_its_sets_source_and_version_with_what_the_set_declares_once(
+    tmp_path: pathlib.Path,
+) -> None:
+    placed_set = manifest.load(_manifest(tmp_path, _placed(first='cd' * 32))).placed_set('weights')
+    first, second = placed_set.objects
+    assert first == manifest.PlacedObject(
+        id='weights/model-01.bin',
+        source='lab',
+        version='2.0',
+        name='model-01.bin',
+        sha256='cd' * 32,
+        publisher='https://example.org/lab/model',
+        revision='r7',
+        published_as='first/model.bin',
+        licence='lab-terms',
+        consumer='tests',
+    )
+    assert first.object == 'lab/2.0/model-01.bin'
+    assert second.object == 'lab/2.0/model-02.bin'
+
+
+def test_a_placed_object_is_not_among_the_entries_the_mirror_fetches(tmp_path: pathlib.Path) -> None:
+    pinned = manifest.load(_manifest(tmp_path, _placed()))
+    assert [placed.id for placed in pinned.placed_objects] == ['weights/model-01.bin', 'weights/model-02.bin']
+    assert [entry.id for entry in pinned.entries] == ['a/genome']
+
+
+def test_a_placed_object_without_a_sha256_is_refused(tmp_path: pathlib.Path) -> None:
+    extra = _placed().replace(f', sha256 = "{"ef" * 32}"', '')
+    with pytest.raises(manifest.ManifestError, match=r'weights/model-02\.bin pins no sha256'):
+        manifest.load(_manifest(tmp_path, extra))
+
+
+def test_a_placed_object_whose_sha256_is_not_64_hex_digits_is_refused(tmp_path: pathlib.Path) -> None:
+    with pytest.raises(manifest.ManifestError, match='not 64 hex digits'):
+        manifest.load(_manifest(tmp_path, _placed(first='cd' * 31)))
+
+
+def test_a_placed_object_that_states_an_address_to_fetch_from_is_refused(tmp_path: pathlib.Path) -> None:
+    with pytest.raises(manifest.ManifestError, match=r"weights/model-01.bin carries unknown \['url'\]"):
+        manifest.load(_manifest(tmp_path, _placed(extra=', url = "https://example.org/lab/model.bin"')))
+
+
+@pytest.mark.parametrize('field', ['publisher', 'revision', 'licence', 'consumer'])
+def test_a_placed_set_that_omits_a_field_is_refused(tmp_path: pathlib.Path, field: str) -> None:
+    without = '\n'.join(line for line in _placed().splitlines() if not line.startswith(f'{field} = '))
+    with pytest.raises(manifest.ManifestError, match=rf"weights omits \['{field}'\]"):
+        manifest.load(_manifest(tmp_path, without))
+
+
+@pytest.mark.parametrize('name', ['sub/model.bin', '../model.bin', '.hidden', ''])
+def test_a_placed_object_whose_name_is_no_filename_is_refused(tmp_path: pathlib.Path, name: str) -> None:
+    with pytest.raises(manifest.ManifestError, match='is not a filename'):
+        manifest.load(_manifest(tmp_path, _placed().replace('model-01.bin', name)))
+
+
+def test_two_placed_objects_at_one_destination_are_refused(tmp_path: pathlib.Path) -> None:
+    with pytest.raises(manifest.ManifestError, match=r"both write 'lab/2\.0/model-01\.bin'"):
+        manifest.load(_manifest(tmp_path, _placed().replace('model-02.bin', 'model-01.bin')))
+
+
+def test_a_placed_set_under_an_id_already_declared_is_refused(tmp_path: pathlib.Path) -> None:
+    with pytest.raises(manifest.ManifestError, match='a is declared twice'):
+        manifest.load(_manifest(tmp_path, _placed().replace('id = "weights"', 'id = "a"')))
+
+
+def test_a_misspelt_kind_is_refused_rather_than_read_as_nothing(tmp_path: pathlib.Path) -> None:
+    with pytest.raises(manifest.ManifestError, match=r"unknown \['place'\]"):
+        manifest.load(_manifest(tmp_path, _placed().replace('[[placed]]', '[[place]]')))
+
+
+def test_an_absent_placed_set_is_named_rather_than_a_key_error(tmp_path: pathlib.Path) -> None:
+    with pytest.raises(manifest.ManifestError, match="declares no placed set 'weights'"):
+        manifest.load(_manifest(tmp_path)).placed_set('weights')

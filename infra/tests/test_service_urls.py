@@ -18,7 +18,13 @@ _AUDIENCE = 'THEMIS_ID_TOKEN_AUDIENCE'
 _INVOKER = 'roles/run.invoker'
 _SERVICE_TYPE = 'gcp:cloudrunv2/service:Service'
 # The services whose images verify the audience of a caller's ID token (docs/design/rpc-authorization.md).
-_AUDIENCE_CHECKING = ('themis-auth', 'themis-evidence', 'themis-sample-metadata', 'themis-sheaf')
+_AUDIENCE_CHECKING = (
+    'themis-auth',
+    'themis-evidence',
+    'themis-sample-metadata',
+    'themis-sheaf',
+    'themis-spliceai2-model',
+)
 
 
 class _Dial(NamedTuple):

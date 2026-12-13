@@ -9,6 +9,7 @@ import logging
 import os
 import pathlib
 import re
+import shlex
 import signal
 import threading
 import tomllib
@@ -387,3 +388,13 @@ def test_a_load_that_fails_after_the_server_has_started_ends_serving_with_the_ca
 def test_the_model_version_is_the_release_of_illumina_s_package_that_the_image_installs() -> None:
     groups = tomllib.loads((_REPO_ROOT / 'pyproject.toml').read_text('utf-8'))['dependency-groups']
     assert f'spliceai2=={model_mod.MODEL_VERSION}' in groups['spliceai2_model']
+
+
+def test_the_image_puts_the_checkpoints_where_the_entry_point_reads_them() -> None:
+    dockerfile = (_REPO_ROOT / 'themis/services/spliceai2_model/Dockerfile').read_text('utf-8')
+    from_weights = [shlex.split(line) for line in dockerfile.splitlines() if line.startswith('COPY --from=weights')]
+    assert len(from_weights) == 1
+    operands = [word for word in from_weights[0][1:] if not word.startswith('--')]
+    assert tuple(operands[:-1]) == model_mod.CHECKPOINT_NAMES
+    assert pathlib.Path(operands[-1]) == main_mod.WEIGHTS_DIRECTORY
+    assert operands[-1].endswith('/')

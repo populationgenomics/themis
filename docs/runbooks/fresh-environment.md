@@ -60,12 +60,53 @@ prints are already wired into `.github/workflows/{deploy,preview}.yml`.
 ## 2. First bring-up (once per environment)
 
 A fresh environment comes up through `tools.bring_up`, run once by an Owner from a laptop. The order it follows, and
-why, is in [`deployment.md`](../design/deployment.md#bringing-up-a-fresh-environment). In short: the registry and the
-accounts the site grants read first, the images built by the deploy workflow dispatched in its images-only mode, the
-gene-disease dumps written once, the site's ACL waited for, then the full `up` as the Owner, and a full deploy through
-the workflow, which applies the migrations. Every step checks its own result first, so a run that stops resumes where it
-stopped. The tool refuses a stack the deploy workflow has already updated, which is every environment past its first
-bring-up.
+why, is in [`deployment.md`](../design/deployment.md#bringing-up-a-fresh-environment). In short: the registry, the
+resources bucket and the accounts the site grants read first, a stop until the SpliceAI2 model's weights and the
+SpliceAI2 score table are in that bucket, the images built by the deploy workflow dispatched in its images-only mode,
+the gene-disease dumps written once, the site's ACL waited for, then the full `up` as the Owner, and a full deploy
+through the workflow, which applies the migrations. Every step checks its own result first, so a run that stops resumes
+where it stopped. The tool refuses a stack the deploy workflow has already updated, which is every environment past its
+first bring-up.
+
+The SpliceAI2 model's weights have to be in the resources bucket before the first deploy run builds the images, and the
+images-only run is that run. The model service's image holds the model's two checkpoint files, and the deploy workflow
+copies them out of the bucket each time it builds the images ([`deploy.yml`](../../.github/workflows/deploy.yml), "Fetch
+the SpliceAI2 model's weights"). Illumina's repository hands the files only to a signed-in account, so nothing in Themis
+can fetch them and a person places them. [`resources/reference.toml`](../../resources/reference.toml) lists them as the
+placed set `spliceai2-weights`, with the repository, its revision, each file's path there and the SHA-256 the repository
+states for it. The tool creates the bucket in its first step and then stops while a file is missing, with a message that
+says which file goes where. Download both files at that revision, copy them in, and run the tool again:
+
+```sh
+gcloud storage cp spliceai2_multispecies_13M_01/model.ckpt gs://<project>-resources/reference/spliceai2/2.0/model-01.ckpt
+gcloud storage cp spliceai2_multispecies_13M_02/model.ckpt gs://<project>-resources/reference/spliceai2/2.0/model-02.ckpt
+```
+
+The tool only checks that the two objects exist. The deploy workflow compares each with its pinned SHA-256 and fails at
+that step if one is missing or has other bytes, before it pushes any image. Later the reference build Job checks them
+once more and writes a provenance record beside each.
+
+The table of precomputed SpliceAI2 scores has to be in the bucket as well. The evidence service reads the manifest of
+the pinned build when it starts, and the sandbox worker gives the table's files to every session. Without the table the
+full `up` fails at the evidence service, and no session starts. No job writes the table: a person copies it in from the
+folder it was built in, with their own credentials
+([`reference-data.md`](../design/reference-data.md#the-spliceai2-score-table-is-built-outside-themis)). The tool stops
+at the same point as for the weights while the bucket lacks the manifest of the build that `PINNED_BUILD_ID` in
+[`themis/reference_data/spliceai2_scores.py`](../../themis/reference_data/spliceai2_scores.py) states. Its message gives
+the prefix the table lands under and the command that copies it:
+
+```sh
+uv run --group resources python -m tools.resources.spliceai2_table \
+    --source <the table's folder> --destination gs://<project>-resources
+```
+
+The copy tool checks the whole table before it writes anything, and it writes the manifest last. So the bring-up looks
+for the manifest alone. Run it again once the copy has finished.
+
+The model service runs on a GPU in the model's region (`themis:spliceai2ModelRegion`). The full `up` files a request for
+that region's GPU quota and then creates the service, and Google writes to `themis:quotaContactEmail` about the request.
+If Cloud Run refuses the service for lack of GPU quota, the `up` fails. Check the request under IAM & Admin, Quotas in
+the console (`NvidiaL4GpuAllocNoZonalRedundancyPerProjectRegion`), and run the tool again once it is granted.
 
 The evidence service and the sandbox worker both depend on the first execution of `themis-gene-disease-refresh`, which
 otherwise runs weekly. The evidence service loads the gene-disease dumps when it starts, and fails its startup probe
@@ -220,7 +261,8 @@ The address depends on nothing else in the program, so it can be reserved right 
 in full, so every image override has to be set even though no service is created:
 
 ```sh
-for v in CONVERT_WORKER WEB AUTH HELLO GENE_DISEASE_REFRESH DISPATCHER SANDBOX_WORKER EVIDENCE SHEAF COST_EXPORTER; do
+for v in CONVERT_WORKER WEB AUTH HELLO GENE_DISEASE_REFRESH REFERENCE_BUILD DISPATCHER SANDBOX_WORKER EVIDENCE SHEAF \
+  SAMPLE_METADATA SPLICEAI2_MODEL COST_EXPORTER; do
   export "THEMIS_${v}_IMAGE=gcr.io/cloudrun/hello"
 done
 pulumi up --stack <env> --target 'urn:pulumi:<env>::themis::gcp:compute/globalAddress:GlobalAddress::themis-ip'

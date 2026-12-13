@@ -1,8 +1,7 @@
 name: web
 
 # Production build and test suite of the Next.js web app on PRs and pushes to main. The image
-# build + deploy is owned by deploy.yml; images.yml build-checks it on merge. Bun toolchain; see
-# apps/web/README.md.
+# build + deploy is owned by deploy.yml. Bun toolchain; see apps/web/README.md.
 on:
   pull_request:
     types: [opened, ready_for_review, synchronize]

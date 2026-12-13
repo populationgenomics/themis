@@ -606,3 +606,108 @@ def test_an_abandoned_copy_within_gcs_writes_nothing(gcs_bucket: storage.Bucket,
             abandoned=abandoned,
         )
     assert not list(gcs_bucket.list_blobs(prefix=f'{pinned.dataset}/{entry.object}'))
+
+
+_PLACED_NAME = 'reference/lab/2.0/model.bin'
+
+
+def _placed(sha256: str) -> manifest.PlacedObject:
+    """A placed object that lands at `_PLACED_NAME`, pinned to `sha256`."""
+    return manifest.PlacedObject(
+        id='weights/model.bin',
+        source='lab',
+        version='2.0',
+        name='model.bin',
+        sha256=sha256,
+        publisher='https://example.org/lab/model',
+        revision='r7',
+        published_as='first/model.bin',
+        licence='lab-terms',
+        consumer='tests',
+    )
+
+
+def _verify(placed: manifest.PlacedObject, bucket: storage.Bucket, *, dry_run: bool = False) -> mirror.Outcome:
+    return mirror.verify_placed(placed, dataset='reference', bucket=bucket, dry_run=dry_run)
+
+
+def _names(bucket: storage.Bucket) -> list[str]:
+    return sorted(blob.name for blob in bucket.list_blobs())
+
+
+def test_a_placed_object_with_the_pinned_sha256_is_verified_and_gets_a_sidecar(gcs_bucket: storage.Bucket) -> None:
+    gcs_bucket.blob(_PLACED_NAME).upload_from_string(_BYTES)
+    outcome = _verify(_placed(_SHA256), gcs_bucket)
+    assert (outcome.status, outcome.size) == (mirror.Status.VERIFIED, len(_BYTES))
+    recorded = json.loads(gcs_bucket.blob(_PLACED_NAME + mirror.PROVENANCE_SUFFIX).download_as_bytes())
+    assert (recorded['sha256'], recorded['sha256_source']) == (_SHA256, 'publisher')
+    assert (recorded['publisher'], recorded['revision'], recorded['published_as']) == (
+        'https://example.org/lab/model',
+        'r7',
+        'first/model.bin',
+    )
+    assert (recorded['digest'], recorded['digest_algorithm']) == (_MD5, 'md5')
+    assert recorded['licence'] == 'lab-terms'
+    assert 'url' not in recorded
+
+
+def test_a_placed_object_verified_before_is_skipped(gcs_bucket: storage.Bucket) -> None:
+    gcs_bucket.blob(_PLACED_NAME).upload_from_string(_BYTES)
+    placed = _placed(_SHA256)
+    _verify(placed, gcs_bucket)
+    assert _verify(placed, gcs_bucket).status is mirror.Status.SKIPPED
+
+
+def test_a_missing_placed_object_fails_and_says_what_to_place_where(gcs_bucket: storage.Bucket) -> None:
+    placed = _placed(_SHA256)
+    with pytest.raises(mirror.MirrorError) as refusal:
+        _verify(placed, gcs_bucket)
+    message = str(refusal.value)
+    assert f'gs://{gcs_bucket.name}/{_PLACED_NAME} is missing' in message
+    assert 'download first/model.bin at revision r7 of https://example.org/lab/model' in message
+    assert f'place it at gs://{gcs_bucket.name}/{_PLACED_NAME}' in message
+    assert _names(gcs_bucket) == []
+
+
+def test_a_placed_object_with_other_bytes_fails_and_gets_no_sidecar(gcs_bucket: storage.Bucket) -> None:
+    gcs_bucket.blob(_PLACED_NAME).upload_from_string(b'some other file')
+    with pytest.raises(mirror.MirrorError, match='the manifest pins another'):
+        _verify(_placed(_SHA256), gcs_bucket)
+    assert _names(gcs_bucket) == [_PLACED_NAME]
+
+
+def test_a_placed_object_replaced_after_it_was_verified_fails(gcs_bucket: storage.Bucket) -> None:
+    gcs_bucket.blob(_PLACED_NAME).upload_from_string(_BYTES)
+    placed = _placed(_SHA256)
+    _verify(placed, gcs_bucket)
+    gcs_bucket.blob(_PLACED_NAME).upload_from_string(b'some other file')
+    with pytest.raises(mirror.MirrorError, match='delete the sidecar'):
+        _verify(placed, gcs_bucket)
+
+
+def test_a_placed_object_verified_under_another_pin_fails(gcs_bucket: storage.Bucket) -> None:
+    gcs_bucket.blob(_PLACED_NAME).upload_from_string(_BYTES)
+    _verify(_placed(_SHA256), gcs_bucket)
+    with pytest.raises(mirror.MirrorError, match='records another pin'):
+        _verify(_placed(hashlib.sha256(b'the next release').hexdigest()), gcs_bucket)
+
+
+def test_a_dry_run_checks_a_placed_object_and_writes_no_sidecar(gcs_bucket: storage.Bucket) -> None:
+    gcs_bucket.blob(_PLACED_NAME).upload_from_string(_BYTES)
+    outcome = _verify(_placed(_SHA256), gcs_bucket, dry_run=True)
+    assert outcome.status is mirror.Status.WOULD_VERIFY
+    assert _names(gcs_bucket) == [_PLACED_NAME]
+
+
+def test_one_placed_object_s_failure_does_not_stop_the_check_of_the_next(
+    gcs_bucket: storage.Bucket, capsys: pytest.CaptureFixture[str]
+) -> None:
+    missing = _placed(hashlib.sha256(b'never placed').hexdigest())
+    missing = manifest.PlacedObject(**{**missing.__dict__, 'id': 'weights/absent.bin', 'name': 'absent.bin'})
+    present = _placed(_SHA256)
+    gcs_bucket.blob(_PLACED_NAME).upload_from_string(_BYTES)
+    failed = mirror.verify_all_placed([missing, present], dataset='reference', bucket=gcs_bucket, dry_run=False)
+    assert failed == ['weights/absent.bin']
+    reported = capsys.readouterr().err
+    assert 'FAILED        weights/absent.bin' in reported
+    assert 'verified      weights/model.bin' in reported

@@ -33,6 +33,11 @@ is looser than an image is: what a Dockerfile installs counts for the whole file
 installed into a second import root, as the worker image's guest stage does, reads as installed for
 the entrypoint too.
 
+One image installs a group that the test environment leaves out, so the environment cannot say which
+distribution holds the modules that group brings. That image names them (`_INSTALLED_BY_THE_IMAGE_ALONE`),
+and a name is taken only where the lock bears it out: the image's Dockerfile installs the distribution,
+the `test` group does not, and a module the image ships imports the module.
+
 What a Dockerfile installs is read off its `RUN` instructions, and that reading denies by default.
 Every command of a `RUN` whose program is `uv`, `pip` or `python -m` either of them has to be one of
 the forms read here in full: `uv sync` and `uv export` taking groups named literally by `--group` or
@@ -137,6 +142,15 @@ _LEFT_OUT_BY_DESIGN: Mapping[str, frozenset[str]] = {
     # `themis.sheaf.backends` defers the Cloud Storage backend's imports for a build without the storage client.
     'themis/services/sandbox_worker/Dockerfile': frozenset({'google-cloud-storage', 'google-api-core'}),
 }
+# The modules an image imports from distributions the test environment does not install, by its Dockerfile: each
+# module with the distribution that holds it, which is otherwise read off the environment.
+_INSTALLED_BY_THE_IMAGE_ALONE: Mapping[str, Mapping[str, str]] = {
+    # pyproject's `spliceai2_model` group is in neither `test` nor `lint`, and says why. One module of the service
+    # imports the two (`torch_model.py`).
+    'themis/services/spliceai2_model/Dockerfile': {'torch': 'torch', 'spliceai2': 'spliceai2'},
+}
+# The dependency group the test environment is synced from (`.github/workflows/tests.yml`).
+_TEST_GROUP = 'test'
 # The site's sample registry's Python client. pyproject's `metamist_schema` group holds it for the
 # tests, which read the GraphQL schema it bundles; no Dockerfile installs it or what only it brings.
 _REGISTRY_CLIENT = 'metamist'
@@ -1203,6 +1217,47 @@ def _uninstalled(
     return absent, passed_over
 
 
+def _named_providers(
+    named: Mapping[str, str],
+    *,
+    installed: set[str],
+    by_the_tests: set[str],
+    imports: Iterable[str],
+    providers: Mapping[str, frozenset[str]],
+) -> dict[str, frozenset[str]]:
+    """The modules an image names a distribution for, as `_module_providers` would hold them.
+
+    Args:
+        named: The image's entry of `_INSTALLED_BY_THE_IMAGE_ALONE`: each module with its distribution.
+        installed: The distributions the image's Dockerfile installs from the lock.
+        by_the_tests: The distributions the `test` group installs from the lock.
+        imports: The third-party names the image's modules import.
+        providers: The distributions that hold each module the environment installs.
+
+    Raises:
+        ValueError: A named distribution is not one the image installs, or is one the tests install, whose
+            modules the environment holds; a named module is imported by nothing the image ships; or the
+            environment holds the module after all and gives it to another distribution.
+    """
+    imported = set(imports)
+    faults = []
+    for module, distribution in named.items():
+        held_by = _distribution(distribution)
+        if held_by not in installed:
+            faults.append(f"{module} is named as {held_by}'s, which the image does not install from the lock")
+        if held_by in by_the_tests:
+            faults.append(f"{module} is named as {held_by}'s, which the {_TEST_GROUP} group installs: drop the name")
+        if not any(name == module or name.startswith(f'{module}.') for name in imported):
+            faults.append(f'{module} is named, and no module the image ships imports it')
+        if module in providers and providers[module] != {held_by}:
+            faults.append(
+                f"{module} is named as {held_by}'s, and the environment holds it as {sorted(providers[module])}'s"
+            )
+    if faults:
+        raise ValueError('; '.join(faults))
+    return {module: frozenset({_distribution(distribution)}) for module, distribution in named.items()}
+
+
 def _python_image(image: Mapping[str, str]) -> pathlib.Path:
     """The image's Dockerfile, or a skip where the image installs no Python dependencies."""
     runtime = image.get('runtime')
@@ -1235,7 +1290,10 @@ def tracked_dockerfiles() -> list[str]:
 
 @pytest.fixture(scope='module')
 def module_providers() -> dict[str, frozenset[str]]:
-    """The distributions that hold each module the test environment installs, which is every group's."""
+    """The distributions that hold each module the test environment installs.
+
+    That is every group's but one an image alone installs (`_INSTALLED_BY_THE_IMAGE_ALONE`).
+    """
     files = {}
     for distribution in importlib.metadata.distributions():
         name = distribution.metadata['Name']
@@ -1250,18 +1308,34 @@ def test_every_third_party_module_a_shipped_module_imports_is_installed(
 ) -> None:
     """A module the entrypoint reaches imports only what some stage of its Dockerfile takes from the lock."""
     dockerfile = _python_image(image)
-    installed = _lock_installed(_locked(_LOCK.read_text('utf-8'), _PROJECT), dockerfile, default_groups)
+    locked = _locked(_LOCK.read_text('utf-8'), _PROJECT)
+    installed = _lock_installed(locked, dockerfile, default_groups)
     assert installed, f'{image["file"]} installs nothing from the lock'
     chains = _reachable(_REPO_ROOT, _executed_module(_REPO_ROOT, _entrypoint_module(dockerfile), dockerfile))
     left_out = _LEFT_OUT_BY_DESIGN.get(image['file'], frozenset())
     assert not left_out & installed, f'{image["file"]} installs {sorted(left_out & installed)}, listed as left out'
     imports = _third_party_imports(_REPO_ROOT, chains)
-    absent, passed_over = _uninstalled(imports, module_providers, installed, left_out)
+    named = _named_providers(
+        _INSTALLED_BY_THE_IMAGE_ALONE.get(image['file'], {}),
+        installed=installed,
+        by_the_tests=_installed(locked, locked.groups[_TEST_GROUP]),
+        imports=imports,
+        providers=module_providers,
+    )
+    absent, passed_over = _uninstalled(imports, {**module_providers, **named}, installed, left_out)
     assert not absent, '\n'.join(
         f'{name} is provided by no distribution {image["file"]} installs\n  imported along {" -> ".join(chain)}'
         for name, chain in sorted(absent.items())
     )
     assert passed_over == left_out, f'{image["file"]} imports nothing from {sorted(left_out - passed_over)}'
+
+
+def test_every_dockerfile_that_is_named_or_passed_over_for_a_distribution_is_tracked(
+    tracked_dockerfiles: list[str],
+) -> None:
+    """Each Dockerfile the two maps of exceptions name is a tracked one, so no entry outlives its image."""
+    excepted = {*_LEFT_OUT_BY_DESIGN, *_INSTALLED_BY_THE_IMAGE_ALONE}
+    assert excepted <= set(tracked_dockerfiles), sorted(excepted - set(tracked_dockerfiles))
 
 
 def test_every_uv_and_pip_command_of_a_tracked_dockerfile_is_of_a_form_read_in_full(
@@ -1945,3 +2019,49 @@ def test_a_distribution_left_out_by_design_is_passed_over_and_one_held_by_nothin
     left_out = frozenset({'shared-cloud-store', 'single'})
     # `single` is left out and never imported, which the caller reads off what was passed over.
     assert _uninstalled(imports, providers, set(), left_out) == ({'nonesuch': ('a',)}, {'shared-cloud-store'})
+
+
+def _named(
+    named: Mapping[str, str], *, imports: Iterable[str], environment: Mapping[str, Iterable[str]] | None = None
+) -> dict[str, frozenset[str]]:
+    """`_named_providers` for an image that installs `only-the-image`, beside tests that install `shared-auth`."""
+    return _named_providers(
+        named,
+        installed={'only-the-image', 'shared-auth'},
+        by_the_tests={'shared-auth'},
+        imports=imports,
+        providers=_module_providers(environment or _SYNTHETIC_FILES),
+    )
+
+
+def test_a_module_named_for_a_distribution_only_the_image_installs_is_provided_by_it() -> None:
+    providers = _named({'heavy': 'Only_The.Image'}, imports=['heavy.nn.functional'])
+    assert providers == {'heavy': frozenset({'only-the-image'})}
+    assert _provided('heavy.nn.functional', providers) == ('heavy', {'only-the-image'})
+
+
+@pytest.mark.parametrize(
+    ('named', 'imports', 'fault'),
+    [
+        pytest.param({'heavy': 'nonesuch'}, ['heavy'], 'which the image does not install', id='not-installed'),
+        pytest.param(
+            {'shared.auth': 'shared-auth'}, ['shared.auth'], 'test group installs', id='installed-by-the-tests'
+        ),
+        pytest.param(
+            {'heavy': 'only-the-image'}, ['heavyweight', 'json'], 'no module the image ships', id='unimported'
+        ),
+        pytest.param({'single': 'only-the-image'}, ['single'], r"environment holds it as \['single'\]", id='another-s'),
+    ],
+)
+def test_a_name_the_lock_or_the_environment_does_not_bear_out_is_refused(
+    named: Mapping[str, str], imports: list[str], fault: str
+) -> None:
+    with pytest.raises(ValueError, match=fault):
+        _named(named, imports=imports)
+
+
+def test_a_name_the_environment_agrees_with_stands_where_a_developer_installed_the_image_s_group() -> None:
+    environment = {**_SYNTHETIC_FILES, 'only-the-image': ['heavy/__init__.py', 'heavy/nn.py']}
+    assert _named({'heavy': 'only-the-image'}, imports=['heavy.nn'], environment=environment) == {
+        'heavy': frozenset({'only-the-image'})
+    }

@@ -237,3 +237,31 @@ licence = "hpo"
 # `data-version`, and the build pass refuses a file whose header names another. The digest is the
 # one the release's listing states for the asset.
 consumer = "sample-metadata"
+
+# --- Objects a person places ---------------------------------------------------------------------
+# A publisher that hands a file only to a signed-in account cannot be mirrored: the mirror has no
+# such account. A person downloads the file and puts it in the bucket, at
+# `<source>/<version>/<name>` under the dataset. A `[[placed]]` set states no address to fetch from.
+# It states the publisher's repository, the revision of it and each file's path there, which say
+# what to place, and the SHA-256 the publisher lists for each file, which is required. The mirror
+# checks that each object is in the bucket and has that digest, and writes its provenance; it never
+# fetches one. A missing object or one with other bytes fails the run.
+
+# The two checkpoints of Illumina's SpliceAI2 model, whose mean the model's scores are. The deploy
+# copies them out of the bucket into the SpliceAI2 model service's image and checks them against
+# these digests (tools/resources/fetch_placed.py). Each digest is the one the repository's listing
+# states for the file at this revision.
+[[placed]]
+id = "spliceai2-weights"
+source = "spliceai2"
+version = "2.0"
+publisher = "https://huggingface.co/illumina-ai/SpliceAI2"
+revision = "55948bae9b3638009178aadbf9d9a51c1017814f"
+# Illumina's SpliceAI2 Model Terms of Use, under the name the repository gives them. They are its
+# LICENSE file (https://huggingface.co/illumina-ai/SpliceAI2/blob/main/LICENSE).
+licence = "spliceai2-model-terms-of-use"
+consumer = "spliceai2-model"
+objects = [
+  { name = "model-01.ckpt", published-as = "spliceai2_multispecies_13M_01/model.ckpt", sha256 = "acd33bc8ce3b0d637fc9f6010e8d38d893935352c44ea6a3956ddf5cbf5958d7" },
+  { name = "model-02.ckpt", published-as = "spliceai2_multispecies_13M_02/model.ckpt", sha256 = "e9421aaf8610d178b4f85a1caeb88c006edcac6450ecb90c4a470de5caf3c343" },
+]

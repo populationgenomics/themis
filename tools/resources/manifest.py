@@ -4,6 +4,11 @@ The manifest nests: an assembly declares its genome, annotation, sequence sets a
 so they cannot disagree about how sequences are named. The mirror walks the objects flat
 (`Manifest.entries`); the build pass reads them by assembly (`Manifest.assemblies`), since a build
 takes one assembly's objects together.
+
+A `[[placed]]` set pins objects that the mirror cannot fetch, because their publisher hands them only to
+a signed-in account. A person puts them in the bucket. Such an object states no address to fetch from, so
+it is a type of its own (`PlacedObject`) and never among `Manifest.entries`: it states the SHA-256 the
+publisher lists for it, and the publisher's repository, revision and path, which say what to place.
 """
 
 from __future__ import annotations
@@ -76,6 +81,13 @@ _TABLE_FIELDS = frozenset(
 # indexed object's suffix and adds to it rather than declaring one. `index` nests an index under the
 # object it indexes (a BAM's `.bai`, a FASTA's `.fai`).
 _OBJECT_FIELDS = frozenset({'url', 'suffix', 'extension', 'index', *_DIGEST_HEX_DIGITS})
+_TOP_LEVEL_FIELDS = frozenset({'dataset', 'assembly', 'table', 'placed'})
+_PLACED_FIELDS = frozenset({'id', 'source', 'version', 'publisher', 'revision', 'licence', 'consumer', 'objects'})
+_PLACED_OBJECT_FIELDS = frozenset({'name', 'published-as', 'sha256'})
+# A placed object's filename: one path segment, which is also a file's name in a directory it is copied into.
+_PLACED_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]*')
+# A file's path in its publisher's repository.
+_PUBLISHED_PATH = re.compile(r'[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*')
 
 
 @dataclasses.dataclass(frozen=True)
@@ -115,6 +127,48 @@ class Entry:
 
 
 @dataclasses.dataclass(frozen=True)
+class PlacedObject:
+    """One object a person places in the bucket, pinned by the SHA-256 its publisher states for it.
+
+    It carries no address to fetch from. `publisher`, `revision` and `published_as` say which file of the
+    publisher's it is, for the person who places it and for its provenance.
+    """
+
+    id: str
+    source: str
+    version: str
+    name: str
+    sha256: str
+    # The address of the publisher's repository, the revision of it the digest was read at, and the
+    # file's path in it.
+    publisher: str
+    revision: str
+    published_as: str
+    licence: str
+    consumer: str
+
+    @property
+    def object(self) -> str:
+        """Where this is placed under the dataset prefix: ``<source>/<version>/<name>``."""
+        return f'{self.source}/{self.version}/{self.name}'
+
+    def how_to_place(self, destination: str) -> str:
+        """What a person does so that `destination` holds this object, as the end of a sentence."""
+        return (
+            f'download {self.published_as} at revision {self.revision} of {self.publisher} and place it at '
+            f'{destination}; its SHA-256 is {self.sha256}'
+        )
+
+
+@dataclasses.dataclass(frozen=True)
+class PlacedSet:
+    """The objects one `[[placed]]` item declares: the files of one release that are placed together."""
+
+    id: str
+    objects: tuple[PlacedObject, ...]
+
+
+@dataclasses.dataclass(frozen=True)
 class Assembly:
     """One assembly and the objects it declares, by their path under its id.
 
@@ -146,11 +200,12 @@ class Assembly:
 
 @dataclasses.dataclass(frozen=True)
 class Manifest:
-    """The dataset prefix, every assembly by id and every table by id."""
+    """The dataset prefix, and every assembly, every table and every set of placed objects by id."""
 
     dataset: str
     assemblies: Mapping[str, Assembly]
     tables: Mapping[str, Entry]
+    placed: Mapping[str, PlacedSet]
 
     @property
     def entries(self) -> list[Entry]:
@@ -158,6 +213,22 @@ class Manifest:
         return [entry for assembly in self.assemblies.values() for entry in assembly.objects.values()] + list(
             self.tables.values()
         )
+
+    @property
+    def placed_objects(self) -> list[PlacedObject]:
+        """Every object a person places, in declaration order."""
+        return [placed for placed_set in self.placed.values() for placed in placed_set.objects]
+
+    def placed_set(self, set_id: str) -> PlacedSet:
+        """The set of placed objects declared under `set_id`.
+
+        Raises:
+            ManifestError: If there is none.
+        """
+        try:
+            return self.placed[set_id]
+        except KeyError:
+            raise ManifestError(f'the manifest declares no placed set {set_id!r}') from None
 
     def assembly(self, assembly_id: str) -> Assembly:
         """The assembly declared under `assembly_id`.
@@ -227,15 +298,21 @@ def _object(
     )
 
 
-def _pinned_digest(spec: dict[str, object], algorithm: str, *, url: str, source: str, named: str) -> str | None:
-    """The digest an object pins under `algorithm`, or `None` when it pins none."""
+def _stated_digest(spec: dict[str, object], algorithm: str, *, source: str, named: str) -> str | None:
+    """The digest a spec states under `algorithm`, in lower-case hexadecimal, or `None` when it states none."""
     digest = spec.get(algorithm)
     if digest is None:
         return None
     hex_digits = _DIGEST_HEX_DIGITS[algorithm]
     if not isinstance(digest, str) or re.fullmatch(f'[0-9a-f]{{{hex_digits}}}', digest) is None:
         raise ManifestError(f'{source}: {named} has {algorithm} {digest!r}, which is not {hex_digits} hex digits')
-    if url.startswith('gs://'):
+    return digest
+
+
+def _pinned_digest(spec: dict[str, object], algorithm: str, *, url: str, source: str, named: str) -> str | None:
+    """The digest a fetched object pins under `algorithm`, or `None` when it pins none."""
+    digest = _stated_digest(spec, algorithm, source=source, named=named)
+    if digest is not None and url.startswith('gs://'):
         # Never compared: GCS reports base64 and a publisher reports hex, and a server-side copy
         # is checksummed by GCS anyway. Accepting an md5 would leave the object re-copying every
         # run, which on a 3 GB assembly is not a small mistake; a sha256 has no bytes here to be
@@ -386,8 +463,71 @@ def _table(item: dict[str, object], *, source: str) -> Entry:
     return _object(item, role=role, suffix=suffix, parent=item, source=source, named=named)
 
 
+def _placed_string(spec: dict[str, object], key: str, *, source: str, named: str) -> str:
+    value = spec.get(key)
+    if not isinstance(value, str) or not value:
+        raise ManifestError(f'{source}: {named} has {key} {value!r}, which is not a name')
+    return value
+
+
+def _placed_object(spec: object, item: dict[str, object], *, source: str, named: str) -> PlacedObject:
+    """One object of a placed set, inheriting what the set declares once."""
+    if not isinstance(spec, dict):
+        raise ManifestError(f'{source}: {named} lists an object that is no table: {spec!r}')
+    name = spec.get('name')
+    if not isinstance(name, str) or _PLACED_NAME.fullmatch(name) is None:
+        raise ManifestError(f'{source}: {named} has an object named {name!r}, which is not a filename')
+    object_named = f'{named}/{name}'
+    if unknown := spec.keys() - _PLACED_OBJECT_FIELDS:
+        raise ManifestError(f'{source}: {object_named} carries unknown {sorted(unknown)}')
+    published_as = spec.get('published-as')
+    if not isinstance(published_as, str) or _PUBLISHED_PATH.fullmatch(published_as) is None:
+        raise ManifestError(
+            f"{source}: {object_named} has published-as {published_as!r}, which is no path in the publisher's "
+            'repository'
+        )
+    sha256 = _stated_digest(spec, 'sha256', source=source, named=object_named)
+    if sha256 is None:
+        raise ManifestError(
+            f'{source}: {object_named} pins no sha256; a placed object is fetched from nowhere, so its digest is '
+            'all that says which bytes it is'
+        )
+    publisher = _placed_string(item, 'publisher', source=source, named=named)
+    if not publisher.startswith('https://'):
+        raise ManifestError(f'{source}: {named} has publisher {publisher!r}, which is no https:// address')
+    return PlacedObject(
+        id=object_named,
+        source=_placed_string(item, 'source', source=source, named=named),
+        version=_placed_string(item, 'version', source=source, named=named),
+        name=name,
+        sha256=sha256,
+        publisher=publisher,
+        revision=_placed_string(item, 'revision', source=source, named=named),
+        published_as=published_as,
+        licence=_placed_string(item, 'licence', source=source, named=named),
+        consumer=_placed_string(item, 'consumer', source=source, named=named),
+    )
+
+
+def _placed_set(item: dict[str, object], *, source: str) -> PlacedSet:
+    """One set of objects a person places, each with the digest its publisher states.
+
+    The digest is required: no address is fetched from, so nothing else says which bytes the bucket should
+    hold.
+    """
+    named = str(item.get('id'))
+    if missing := (_PLACED_FIELDS - item.keys()):
+        raise ManifestError(f'{source}: {named} omits {sorted(missing)}')
+    if unknown := item.keys() - _PLACED_FIELDS:
+        raise ManifestError(f'{source}: {named} carries unknown {sorted(unknown)}')
+    specs = item['objects']
+    if not isinstance(specs, list) or not specs:
+        raise ManifestError(f'{source}: {named} must list its objects')
+    return PlacedSet(id=named, objects=tuple(_placed_object(spec, item, source=source, named=named) for spec in specs))
+
+
 def load(path: pathlib.Path = MANIFEST) -> Manifest:
-    """Every assembly and table the manifest pins.
+    """Every assembly, table and set of placed objects the manifest pins.
 
     Raises:
         ManifestError: If the file is not a manifest, something omits a required field or carries an
@@ -396,6 +536,9 @@ def load(path: pathlib.Path = MANIFEST) -> Manifest:
     raw = tomllib.loads(path.read_text('utf-8'))
     if 'dataset' not in raw:
         raise ManifestError(f'{path.name}: a manifest needs a `dataset`')
+    # `[[place]]` for `[[placed]]` would otherwise read as no placed object at all.
+    if unknown := raw.keys() - _TOP_LEVEL_FIELDS:
+        raise ManifestError(f'{path.name}: the manifest carries unknown {sorted(unknown)}')
     assemblies: dict[str, Assembly] = {}
     tables: dict[str, Entry] = {}
     for item in raw.get('assembly', []):
@@ -408,11 +551,17 @@ def load(path: pathlib.Path = MANIFEST) -> Manifest:
         if table.id in tables or table.id in assemblies:
             raise ManifestError(f'{path.name}: {table.id} is declared twice')
         tables[table.id] = table
-    manifest = Manifest(dataset=raw['dataset'], assemblies=assemblies, tables=tables)
+    placed: dict[str, PlacedSet] = {}
+    for item in raw.get('placed', []):
+        placed_set = _placed_set(item, source=path.name)
+        if placed_set.id in placed or placed_set.id in tables or placed_set.id in assemblies:
+            raise ManifestError(f'{path.name}: {placed_set.id} is declared twice')
+        placed[placed_set.id] = placed_set
+    manifest = Manifest(dataset=raw['dataset'], assemblies=assemblies, tables=tables, placed=placed)
     if not manifest.entries:
         raise ManifestError(f'{path.name}: a manifest needs at least one `[[assembly]]` or `[[table]]`')
     written: dict[str, str] = {}
-    for entry in manifest.entries:
+    for entry in (*manifest.entries, *manifest.placed_objects):
         if entry.object in written:
             raise ManifestError(f'{path.name}: {entry.id} and {written[entry.object]} both write {entry.object!r}')
         written[entry.object] = entry.id

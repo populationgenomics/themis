@@ -31,6 +31,13 @@ def test_every_target_names_a_resource_the_program_declares(program: capture.Cap
     assert any(_matches(target, _real(urn)) for urn in program.resources), target
 
 
+def test_the_bucket_the_bring_up_looks_for_placed_objects_in_is_the_program_s_resources_bucket(
+    program: capture.Capture,
+) -> None:
+    buckets = {str(bucket.state['name']) for bucket in capture.of_type(program, 'gcp:storage/bucket:Bucket')}
+    assert _DEV.resources_bucket in buckets
+
+
 def test_the_refresh_the_bring_up_runs_is_the_program_s_refresh_job(program: capture.Capture) -> None:
     jobs = capture.of_type(program, 'gcp:cloudrunv2/job:Job')
     assert jobs
