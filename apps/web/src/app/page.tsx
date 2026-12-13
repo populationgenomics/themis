@@ -1,5 +1,6 @@
 import { headers } from "next/headers";
 import { AppBar } from "@/components/app-bar";
+import { SpliceLookupEntry } from "@/components/lookups/splice-lookup-entry";
 import { FrameScrollArea, ViewportFrame } from "@/components/viewport-frame";
 import { userContext } from "@/server/context";
 import { ProjectsPanel } from "@/workbench/projects-panel";
@@ -18,6 +19,7 @@ export default async function LandingPage() {
       <FrameScrollArea className="px-[56px] py-[40px]">
         <div className="mx-auto flex max-w-[1100px] flex-col gap-[24px]">
           <ProjectsPanel />
+          <SpliceLookupEntry />
         </div>
       </FrameScrollArea>
     </ViewportFrame>

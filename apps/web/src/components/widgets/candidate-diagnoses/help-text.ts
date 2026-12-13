@@ -112,9 +112,9 @@ export const MANE_SELECT_HELP =
 export const PREDICTOR_HELP =
   "Every predictor score that the record holds for the variant, each by its predictor's name. The score of the predictor that the SVCv4 predictor policy selects for this gene is marked as the policy's, with the initial points that the SVCv4 threshold table of this predictor gives the score: the points before the framework's own factor for the gene's mechanism and the exon's relevance, which can lower them. The record does not state which predictor bears on this variant's consequence. The variant's full evidence lists each score with its source.";
 
-/** What the link to the Broad Institute's SpliceAI lookup says of the score that the lookup gives. */
-export const SPLICEAI_LOOKUP_HELP =
-  "The Broad Institute's lookup runs the first SpliceAI model, so its score can differ from the SpliceAI2 score in the family's tables.";
+/** What the link to the splice look-up page says of what the page shows for the variant. */
+export const SPLICE_LOOKUP_HELP =
+  "Opens Themis's splice look-up page for this variant in a new tab. The page shows SpliceAI2 scores for all four effects. It also shows SpliceAI1 and Pangolin scores, which the browser fetches from the Broad Institute's public services. SpliceAI1 scores are on a different scale from the SpliceAI2 score shown here.";
 
 export const CLINVAR_HELP =
   "ClinVar's aggregate classification of the variant, its review status in stars, 0 to 4, and the conditions of ClinVar's record in ClinVar's words, which include its words for a submission that names no condition, as the source named in the variant's full evidence holds them. The record does not state whether one of the conditions is this diagnosis's disease.";

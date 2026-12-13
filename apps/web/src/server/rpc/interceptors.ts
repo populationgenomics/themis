@@ -8,6 +8,8 @@ import {
   isRegistryUnavailableError,
   isResourceNotFoundError,
   isSessionBusyError,
+  isSpliceDeadlineError,
+  isSpliceModelBusyError,
   isUnauthenticatedError,
   isUnmanagedSessionError,
   isWorkspaceDamagedError,
@@ -106,6 +108,20 @@ function toConnectError(error: unknown): ConnectError {
     return new ConnectError(
       "the sample registry gave no usable answer",
       Code.Unavailable,
+    );
+  }
+  if (isSpliceModelBusyError(error)) {
+    console.error("SpliceAI2 was unavailable", error);
+    return new ConnectError(
+      "SpliceAI2 is unavailable: its model was busy, or its service could not be reached",
+      Code.Unavailable,
+    );
+  }
+  if (isSpliceDeadlineError(error)) {
+    console.error("a SpliceAI2 call ended at its deadline", error);
+    return new ConnectError(
+      "SpliceAI2 gave no answer in time",
+      Code.DeadlineExceeded,
     );
   }
   console.error("unhandled rpc error", error);

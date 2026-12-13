@@ -1,0 +1,63 @@
+{
+  "source": "Answers of the Broad Institute's public SpliceAI-lookup services, of GeneBe's public API, of gnomAD's public API and of myvariant.info for chr8-140300616-T-G, the example variant that the Broad Institute's own page offers, and of the two prediction services for that variant's position alone (8-140300616). One request each, at the time its entry states, stored as answered but for a final newline. Each service has a list of recordings. A request is a GET unless its entry holds the JSON body it was a POST of.",
+  "recordings": {
+    "spliceai": [
+      {
+        "recorded": "2026-12-10T13:18:53Z",
+        "request": "https://spliceai-38-xwkwwwxdwq-uc.a.run.app/spliceai/?hg=38&bc=basic&distance=500&mask=0&variant=8-140300616-T-G&raw=chr8-140300616-T-G",
+        "file": "spliceai.json"
+      },
+      {
+        "recorded": "2026-12-11T00:24:11Z",
+        "request": "https://spliceai-38-xwkwwwxdwq-uc.a.run.app/spliceai/?hg=38&bc=basic&distance=500&variant=8-140300616&raw=chr8%3A140300616",
+        "file": "spliceai-position.json"
+      }
+    ],
+    "pangolin": [
+      {
+        "recorded": "2026-12-10T13:18:53Z",
+        "request": "https://pangolin-38-xwkwwwxdwq-uc.a.run.app/pangolin/?hg=38&bc=basic&distance=500&mask=0&variant=8-140300616-T-G&raw=chr8-140300616-T-G",
+        "file": "pangolin.json"
+      },
+      {
+        "recorded": "2026-12-11T00:24:11Z",
+        "request": "https://pangolin-38-xwkwwwxdwq-uc.a.run.app/pangolin/?hg=38&bc=basic&distance=500&variant=8-140300616&raw=chr8%3A140300616",
+        "file": "pangolin-position.json"
+      }
+    ],
+    "score-lookup": [
+      {
+        "recorded": "2026-12-10T13:18:53Z",
+        "request": "https://score-lookup-xwkwwwxdwq-uc.a.run.app/?hg=38&chrom=chr8&pos=140300616&ref=T&alt=G",
+        "file": "score-lookup.json"
+      }
+    ],
+    "genebe": [
+      {
+        "recorded": "2026-12-10T13:18:53Z",
+        "request": "https://api.genebe.net/cloud/api-public/v1/variant-relaxed?variant=chr8-140300616-T-G&genome=hg38",
+        "file": "genebe.json"
+      }
+    ],
+    "gnomad": [
+      {
+        "recorded": "2026-12-11T00:09:52Z",
+        "request": "https://gnomad.broadinstitute.org/api",
+        "post": {
+          "query": "query ($variantId: String!) { variant(variantId: $variantId, dataset: gnomad_r4) { in_silico_predictors { id value } } }",
+          "variables": {
+            "variantId": "8-140300616-T-G"
+          }
+        },
+        "file": "gnomad.json"
+      }
+    ],
+    "myvariant": [
+      {
+        "recorded": "2026-12-11T00:09:52Z",
+        "request": "https://myvariant.info/v1/variant/chr8%3Ag.140300616T%3EG?fields=dbnsfp&size=10&assembly=hg38",
+        "file": "myvariant.json"
+      }
+    ]
+  }
+}

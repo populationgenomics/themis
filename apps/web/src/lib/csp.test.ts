@@ -2,9 +2,23 @@ import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { getScriptNonceFromHeader } from "next/dist/server/app-render/get-script-nonce-from-header";
 import * as csp from "./csp";
+import { connectSources, THIRD_PARTY_ENDPOINTS } from "./third-party";
 
+/** The policy of every document but the splice look-up page's, unless `options` say otherwise. */
 const nonced = (options?: Partial<csp.PolicyOptions>) =>
-  csp.policy(csp.mintNonce(), { development: false, ...options });
+  csp.policy(csp.mintNonce(), {
+    development: false,
+    extraConnectSources: [],
+    ...options,
+  });
+
+/** The policy of the splice look-up page's document, as the proxy builds it against the third
+ *  parties' own addresses. */
+const lookupPolicy = (options?: Partial<csp.PolicyOptions>) =>
+  nonced({
+    extraConnectSources: connectSources(THIRD_PARTY_ENDPOINTS),
+    ...options,
+  });
 
 /** The sources named in one directive of a policy. */
 const directive = (policy: string, name: string): string[] => {
@@ -174,20 +188,19 @@ describe("a worker's policy", () => {
 // ncbi.nlm.nih.gov for a lookup. The view keeps igv.js's menus off
 // (components/widgets/reads/igv.ts), and this is what refuses the request if one is made all the
 // same.
-describe("where the page and its workers may connect", () => {
+describe("where every page but the splice look-up page, and every worker, may connect", () => {
   test.each([true, false])(
     "with development=%p, the page and a worker reach the app's own origin alone",
     (development) => {
       // A bundled worker is page code off its thread, so a narrower policy would break a fetch moved
       // there. The SharedWorker holding the workspace copies needs nothing wider: it downloads packs
       // from the app's own origin.
-      const options = { development };
-      expect(
-        directive(csp.policy(csp.mintNonce(), options), "connect-src"),
-      ).toEqual(["'self'"]);
-      expect(directive(csp.workerPolicy(options), "connect-src")).toEqual([
+      expect(directive(nonced({ development }), "connect-src")).toEqual([
         "'self'",
       ]);
+      expect(
+        directive(csp.workerPolicy({ development }), "connect-src"),
+      ).toEqual(["'self'"]);
     },
   );
 
@@ -197,16 +210,96 @@ describe("where the page and its workers may connect", () => {
     "ncbi.nlm.nih.gov",
     // No browser reads a bucket: papers, reads and packs all come through the app's own origin.
     "storage.googleapis.com",
+    // The hosts of the splice look-up page's outside requests, which that page's policy alone names.
+    "gnomad.broadinstitute.org",
+    "myvariant.info",
+    "api.genebe.net",
+    "a.run.app",
     "*",
-  ])("no policy names %p", (host) => {
-    const options = { development: false };
-    expect(csp.policy(csp.mintNonce(), options)).not.toContain(host);
-    expect(csp.workerPolicy(options)).not.toContain(host);
+  ])("neither policy names %p", (host) => {
+    expect(nonced()).not.toContain(host);
+    expect(csp.workerPolicy({ development: false })).not.toContain(host);
   });
 
   test("a request no directive names falls back to the app's own origin", () => {
     // Without it, a kind of request that `connect-src` does not govern would be unbounded.
     expect(directive(nonced(), "default-src")).toEqual(["'self'"]);
+  });
+});
+
+// The one document whose script asks hosts outside Themis (docs/design/splice-lookup.md). The proxy
+// fills the sources in for that page's path alone, which proxy.test.ts holds.
+describe("where the splice look-up page may connect", () => {
+  test("the app's own origin, the three services of the Broad Institute, GeneBe, gnomAD's API and myvariant.info by host, and the Broad Institute's bucket of tracks by path", () => {
+    expect(directive(lookupPolicy(), "connect-src")).toEqual([
+      "'self'",
+      "https://spliceai-38-xwkwwwxdwq-uc.a.run.app",
+      "https://pangolin-38-xwkwwwxdwq-uc.a.run.app",
+      "https://score-lookup-xwkwwwxdwq-uc.a.run.app",
+      "https://api.genebe.net",
+      "https://gnomad.broadinstitute.org",
+      "https://myvariant.info",
+      "https://storage.googleapis.com/storage/v1/b/tgg-viewer/o/",
+    ]);
+  });
+
+  test("no source is a wildcard, and the storage host is named by the one bucket's path", () => {
+    for (const source of directive(lookupPolicy(), "connect-src").slice(1)) {
+      expect(source).not.toContain("*");
+      const { hostname, pathname } = new URL(source);
+      // The storage host serves every bucket, so it is named with this bucket's path alone.
+      if (hostname === "storage.googleapis.com") {
+        expect(pathname).toBe("/storage/v1/b/tgg-viewer/o/");
+      }
+    }
+  });
+
+  test.each([true, false])(
+    "with development=%p, connect-src is the only directive that differs from every other page's",
+    (development) => {
+      const nonce = csp.mintNonce();
+      const others = csp.policy(nonce, {
+        development,
+        extraConnectSources: [],
+      });
+      const lookup = csp.policy(nonce, {
+        development,
+        extraConnectSources: connectSources(THIRD_PARTY_ENDPOINTS),
+      });
+      const differing = lookup
+        .split("; ")
+        .filter((part, index) => part !== others.split("; ")[index]);
+      expect(differing.map((part) => part.split(" ")[0])).toEqual([
+        "connect-src",
+      ]);
+    },
+  );
+
+  test.each([
+    "igv.org",
+    "raw.githubusercontent.com",
+    "ncbi.nlm.nih.gov",
+    "rest.ensembl.org",
+    "variantvalidator.org",
+    "ucsc.edu",
+    "googletagmanager.com",
+  ])("the page's policy names %p no more than any other", (host) => {
+    // What igv.js would ask by itself, and what the Broad Institute's own page asks beyond the
+    // page's sources.
+    expect(lookupPolicy()).not.toContain(host);
+  });
+
+  test.each([
+    ["a second source in one entry", "https://a.example https://b.example"],
+    ["the end of the directive", "https://a.example; script-src *"],
+    ["a wildcard host", "https://*.run.app"],
+    ["a keyword", "'unsafe-inline'"],
+    ["a scheme alone", "https:"],
+    ["a plain-http host", "http://a.example"],
+  ])("a source that holds %s is refused", (_, source) => {
+    expect(() => nonced({ extraConnectSources: [source] })).toThrow(
+      "not an https source",
+    );
   });
 });
 

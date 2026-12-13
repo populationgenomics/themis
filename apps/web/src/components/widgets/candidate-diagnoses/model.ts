@@ -1,3 +1,4 @@
+import { spliceLookupHref } from "@/lib/routes";
 import {
   type CandidateDiagnoses_Gap_Block as Block,
   type CandidateDiagnoses_CallsetCounts as CallsetCounts,
@@ -723,14 +724,17 @@ export function variantFormats(variant: Variant): VariantFormat[] {
   return formats;
 }
 
-/** The Broad Institute's SpliceAI lookup for a variant, by its genomic change on GRCh38. Undefined
- *  for a symbolic allele or a variant on chrM, which the lookup cannot score. */
-export function spliceaiUrl(variant: Variant): string | undefined {
+/** Themis's splice look-up page opened on a variant, by its genomic change on GRCh38. The variant
+ *  goes in the address's fragment, so it reaches no request. Undefined for a symbolic allele or a
+ *  variant on chrM, which no predictor of that page scores. */
+export function spliceLookupUrl(variant: Variant): string | undefined {
   if (isSymbolic(variant) || variant.chrom === MITOCHONDRIAL) return undefined;
   const chrom = variant.chrom.startsWith("chr")
     ? variant.chrom
     : `chr${variant.chrom}`;
-  return `https://spliceailookup.broadinstitute.org/#variant=${chrom}-${variant.pos}-${variant.ref}-${variant.alt}&hg=38&bc=basic&distance=500&mask=0&ra=0`;
+  return spliceLookupHref(
+    `${chrom}-${variant.pos}-${variant.ref}-${variant.alt}`,
+  );
 }
 
 /** PanelApp Australia's page for the gene's entry on one panel, by the panel's id. Undefined where

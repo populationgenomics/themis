@@ -25,7 +25,7 @@ import {
   MPC_HELP,
   PREDICTOR_HELP,
   REGIONAL_MISSENSE_HELP,
-  SPLICEAI_LOOKUP_HELP,
+  SPLICE_LOOKUP_HELP,
 } from "./help-text";
 import {
   type ConstraintKey,
@@ -41,7 +41,7 @@ import {
   NO_POLICY_SCORE,
   plural,
   scoreText,
-  spliceaiUrl,
+  spliceLookupUrl,
   variantName,
 } from "./model";
 import {
@@ -266,7 +266,7 @@ function ClinVarConditions({
 
 /** Every score the record holds of a variant, in the record's order, each with its predictor's
  *  name. The score that the record marks as the policy's says so, with its initial points, and takes
- *  their colour. The SpliceAI2 score has the link to the Broad Institute's lookup beside it. Where
+ *  their colour. The SpliceAI2 score has the link to the splice look-up page beside it. Where
  *  the record marks no score as the policy's, a sentence after the scores says that. */
 function PredictorLine({
   variant,
@@ -310,7 +310,7 @@ function PredictorLine({
               </>
             )}
             {score.predictor === Predictor.SPLICEAI_MAX && (
-              <SpliceaiLookup variant={variant} />
+              <SpliceLookupLink variant={variant} />
             )}
           </li>
         ))}
@@ -323,20 +323,22 @@ function PredictorLine({
   );
 }
 
-/** The link to the Broad Institute's SpliceAI lookup for a variant, opened in a new tab, with help
- *  that says which model the lookup runs. Draws nothing for a variant that the lookup cannot
+/** The link to Themis's splice look-up page for a variant, with help that says what the page
+ *  shows. It opens in a new tab, as a plain anchor: the page is served with a content security
+ *  policy of its own, so it is reached by a document load and never through the app's router
+ *  (docs/design/splice-lookup.md). Draws nothing for a variant that the page's predictors do not
  *  score. */
-function SpliceaiLookup({
+function SpliceLookupLink({
   variant,
 }: {
   variant: Variant;
 }): React.ReactElement | null {
-  const url = spliceaiUrl(variant);
+  const url = spliceLookupUrl(variant);
   if (url === undefined) return null;
   return (
     <span className="whitespace-nowrap">
-      <Help plain href={url} className={LINK_OUT} help={SPLICEAI_LOOKUP_HELP}>
-        Broad SpliceAI lookup
+      <Help plain href={url} className={LINK_OUT} help={SPLICE_LOOKUP_HELP}>
+        Splice look-up
       </Help>
     </span>
   );

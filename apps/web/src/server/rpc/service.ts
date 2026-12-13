@@ -6,7 +6,7 @@ import type {
   Workbench,
 } from "@/models/workbench";
 import { clinvarMaskFor, type SessionClinVarMask } from "@/server/clinvar-mask";
-import { literaturePort } from "@/server/context";
+import { literaturePort, splicePort } from "@/server/context";
 import { dataScopeFor, type SessionDataScope } from "@/server/data-scope";
 import { ClientInputError } from "@/server/errors";
 import { requireUserContext } from "./context";
@@ -17,7 +17,8 @@ import { requireUserContext } from "./context";
 // access is membership-scoped by construction. The paper methods (`describePaper`/`locate`) read the
 // shared corpus through the literature port instead — admission only, not Project-scoped — but still call
 // `requireUserContext` as the fail-loud backstop every method shares: it raises if the identity
-// interceptor did not run, so an unwired chokepoint can never serve them either. The family methods
+// interceptor did not run, so an unwired chokepoint can never serve them either. `predictSpliceAi2`
+// is admission-only in the same way: a variant belongs to no Project. The family methods
 // name a Project and reach the sample registry through the same `AuthorizedBackend`, which finds the
 // caller a member of it first. Browser-controlled request fields are validated
 // here (a blank doc_id, an unspecified representation) so a client slip surfaces as InvalidArgument
@@ -146,11 +147,11 @@ export const workbenchService: ServiceImpl<typeof Workbench> = {
     );
   },
 
-  // The web tier holds no adapter for the evidence service's Splice interface, so the call fails,
-  // masked like any unhandled failure.
-  async predictSpliceAi2(_request, ctx) {
+  // The variant goes to the evidence service as the browser sent it: that service holds the rule
+  // for a variant's form, and its refusal of one comes back as the answer's `not_scored`.
+  async predictSpliceAi2(request, ctx) {
     requireUserContext(ctx);
-    throw new Error("PredictSpliceAi2 has no adapter to the evidence service");
+    return splicePort().predictSpliceAi2(request.variant, ctx.signal);
   },
 };
 

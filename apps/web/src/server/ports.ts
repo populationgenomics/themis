@@ -14,6 +14,7 @@ import type {
   PublishResponse,
   RefDocSnapshot,
 } from "@/models/sheaf";
+import type { SpliceAi2Outcome } from "@/models/splice";
 import type {
   Analysis,
   AnalysisInputs,
@@ -270,6 +271,22 @@ export interface ProjectFamiliesPort {
     familyId: string,
     signal: AbortSignal,
   ): Promise<DescribeProjectFamilyResponse>;
+}
+
+/** SpliceAI2's scores for a variant, as the evidence service's Splice.PredictSpliceAi2 answers them
+ *  (docs/design/splice-lookup.md). Not Project-scoped: a variant is one anyone may name, so the
+ *  Workbench's method reaches the port for every admitted caller. The fixture answers invented
+ *  scores offline; the live adapter calls the evidence service as the web tier, with no session. */
+export interface SplicePort {
+  /** The scores of `variant`, written as `chrom-pos-ref-alt` on GRCh38, or the reason the service
+   *  gives the variant none. Raises `SpliceModelBusyError` where the service is unavailable, as it is
+   *  while the model is busy with other variants, and `SpliceDeadlineError` where the evidence service gave up at
+   *  its deadline; any other failure propagates, to be masked. `signal` is the caller's request:
+   *  the call stops when it goes. */
+  predictSpliceAi2(
+    variant: string,
+    signal: AbortSignal,
+  ): Promise<SpliceAi2Outcome>;
 }
 
 /** One of the two files of a sample's aligned reads. */

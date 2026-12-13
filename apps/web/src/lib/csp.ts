@@ -12,6 +12,30 @@ export interface PolicyOptions {
   /** A `next dev` server, which needs two concessions production does not: React `eval`s to rebuild
    *  server error stacks in the browser, and Fast Refresh injects stylesheets it cannot nonce. */
   development: boolean;
+  /** What the document's script may send requests to beside the app's own origin, as `connect-src`
+   *  sources. Empty for every document but the splice look-up page's, which the proxy alone fills
+   *  (docs/design/splice-lookup.md). */
+  extraConnectSources: readonly string[];
+}
+
+/** A worker's policy has no page's sources: a worker runs under the policy served with its own
+ *  script, whichever document started it. */
+export type WorkerPolicyOptions = Pick<PolicyOptions, "development">;
+
+/** An `https` host, or one with a path. Nothing a policy would read as a second source, a keyword,
+ *  a wildcard or the end of the directive. */
+const CONNECT_SOURCE = /^https:\/\/[a-z0-9.-]+(\/[A-Za-z0-9._~/-]*)?$/;
+
+/** `sources` as they stand in `connect-src`, after the app's own origin. */
+function connectSrc(sources: readonly string[]): string {
+  for (const source of sources) {
+    if (!CONNECT_SOURCE.test(source)) {
+      throw new Error(
+        `not an https source a policy may name: ${JSON.stringify(source)}`,
+      );
+    }
+  }
+  return ["connect-src 'self'", ...sources].join(" ");
 }
 
 /**
@@ -52,7 +76,7 @@ export function policy(nonce: string, options: PolicyOptions): string {
     // which CSP does not govern at all.
     "style-src-attr 'unsafe-inline'",
     "img-src 'self'",
-    "connect-src 'self'",
+    connectSrc(options.extraConnectSources),
     "font-src 'self'",
     // pdf.js parses off the main thread; the bundler emits its worker same-origin, so the blob-URL
     // fallback it keeps for a cross-origin worker is never taken.
@@ -76,7 +100,7 @@ export function policy(nonce: string, options: PolicyOptions): string {
  * worker would compile a PDF's PostScript functions with it, and the pane tells it not to
  * (paper-pdf-view.tsx).
  */
-export function workerPolicy(options: PolicyOptions): string {
+export function workerPolicy(options: WorkerPolicyOptions): string {
   return [
     "default-src 'self'",
     `script-src 'self'${options.development ? " 'unsafe-eval'" : ""}`,

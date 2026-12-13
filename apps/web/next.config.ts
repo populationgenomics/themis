@@ -10,12 +10,14 @@ const nextConfig: NextConfig = {
   agentRules: false,
   // The widget browser reads its examples through a runtime path the tracer cannot follow
   // (src/server/widget-examples.ts), so the route names them. The fixture backend's reads routes
-  // read their seed the same way (src/server/adapters/fixture/reads.ts). A key is a glob matched
-  // against the route, so a dynamic segment's brackets are escaped.
+  // read their seed the same way (src/server/adapters/fixture/reads.ts), and the splice look-up's
+  // replay route its recordings (src/server/splice-replay.ts). A key is a glob matched against the
+  // route, so a dynamic segment's brackets are escaped.
   outputFileTracingIncludes: {
     "/dev/widgets": ["src/widgets/examples/*/*.txtpb"],
     "/api/analyses/\\[analysisId\\]/reads/\\[file\\]": ["fixtures/reads/*"],
     "/api/reference/broad-hg38/\\[file\\]": ["fixtures/reads/*"],
+    "/api/lookups/splice/replay/\\[service\\]": ["fixtures/splice-lookup/*"],
   },
   // Loaded from node_modules at run time instead of bundled. Turbopack copies a bundled package into
   // each route group's server chunk and the proxy's, so every group would read and compile it again;

@@ -48,3 +48,14 @@ export function curationApiPath(
     ...segments.map(encodeURIComponent),
   ].join("/");
 }
+
+/** The path of the splice look-up page. The page is served with a content security policy of its
+ *  own, so every link to it is a plain anchor, which loads a new document, and never the app's
+ *  client-side link (docs/design/splice-lookup.md). */
+export const SPLICE_LOOKUP_PATH = "/lookups/splice";
+
+/** The splice look-up page opened on a variant, written as `chrom-pos-ref-alt` on GRCh38. The
+ *  variant goes in the fragment, as on the Broad Institute's page, and so into no request. */
+export function spliceLookupHref(variant: string): string {
+  return `${SPLICE_LOOKUP_PATH}#variant=${encodeURIComponent(variant)}`;
+}

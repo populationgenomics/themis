@@ -37,16 +37,38 @@ interface UndeclaredOptions {
   showTrackDragHandles: boolean;
 }
 
+type DeclaredOptions = Extract<CreateOpt, { reference: unknown }>;
+
+/** A track of a type igv.js has itself. */
+type DeclaredTrack = NonNullable<DeclaredOptions["tracks"]>[number];
+
+declare const ownTrackBrand: unique symbol;
+
+/** A track of a type the app adds to igv.js (`loadIgvWith`), with what that type's class reads.
+ *  Only `ownTrack` makes one. */
+export type OwnTrack = { type: string; name: string } & {
+  readonly [ownTrackBrand]: true;
+};
+
+/** The config of a track of a type the app adds to igv.js. igv.js's declarations know its own
+ *  types alone, so the config is checked against the type's own declaration, `Config`, here. */
+export function ownTrack<Config extends { type: string; name: string }>(
+  config: Config,
+): OwnTrack {
+  return config as unknown as OwnTrack;
+}
+
 /** What a view creates a browser with: igv.js's options for a reference of the app's own, with
  *  both lookups outside the app off. */
 export type ReadsBrowserOptions = Omit<
-  Extract<CreateOpt, { reference: unknown }>,
-  "search" | "locus"
+  DeclaredOptions,
+  "search" | "locus" | "tracks"
 > &
   UndeclaredOptions &
   OutsideLookupsOff & {
     /** The loci the browser opens at, each as `chr:start-end`, separated by spaces. */
     locus: string;
+    tracks?: (DeclaredTrack | OwnTrack)[];
   };
 
 const HTML_ENTITIES: Record<string, string> = {
@@ -70,7 +92,7 @@ function htmlText(text: string): HtmlText {
   ) as HtmlText;
 }
 
-type Track = NonNullable<ReadsBrowserOptions["tracks"]>[number];
+type Track = DeclaredTrack | OwnTrack;
 
 /** The options as igv.js is created with them: a view's options with every track's name as HTML
  *  text. */
@@ -86,8 +108,14 @@ type IgvOptions = Omit<ReadsBrowserOptions, "tracks"> & {
 function forIgv(options: ReadsBrowserOptions): IgvOptions {
   return {
     ...options,
-    tracks: options.tracks?.map(({ name, ...track }) =>
-      name === undefined ? track : { ...track, name: htmlText(name) },
+    tracks: options.tracks?.map(
+      (track) =>
+        // The one place a track's name becomes HTML text, which the cast states.
+        (track.name === undefined
+          ? track
+          : { ...track, name: htmlText(track.name) }) as Track & {
+          name?: HtmlText;
+        },
     ),
   };
 }
@@ -268,7 +296,59 @@ export function readsIgv(igv: IgvModule): Igv {
   };
 }
 
-/** igv.js's ES module, loaded on the first call of a page: its bundle is large and touches
- *  `document` where it is evaluated. */
-export const loadIgv: LoadIgv = async () =>
-  readsIgv((await import("igv/dist/igv.esm.js")).default);
+/** igv.js's base class of a track, as far as a track of the app's own builds on it. */
+export interface TrackBaseClass {
+  new (config: object, browser: unknown): { init(config: object): void };
+}
+
+/** A track type the app adds to igv.js: the name a track's `type` states, and the type's class,
+ *  made from igv.js's own base class of a track. */
+export interface OwnTrackType {
+  /** In lower case: igv.js lower-cases a track's type before it looks the type up. */
+  type: string;
+  classFrom(TrackBase: TrackBaseClass): TrackBaseClass;
+}
+
+/** igv.js's module with the two parts that add a track type, which it exports and its
+ *  declarations leave out. */
+export interface ExtendableIgvModule extends IgvModule {
+  TrackBase: TrackBaseClass;
+  registerTrackClass(type: string, trackClass: TrackBaseClass): void;
+}
+
+/** Add `types` to `igv`. igv.js keeps its track types in one table for the page, so a type added
+ *  twice is the same type. */
+export function registerOwnTracks(
+  igv: ExtendableIgvModule,
+  types: readonly OwnTrackType[],
+): void {
+  if (types.length === 0) return;
+  if (
+    typeof igv.TrackBase !== "function" ||
+    typeof igv.registerTrackClass !== "function"
+  ) {
+    throw new Error(
+      "igv.js exports no base class of a track or no way to add a track type: read the pinned version's exports again",
+    );
+  }
+  for (const { type, classFrom } of types) {
+    if (type !== type.toLowerCase()) {
+      throw new Error(`a track type igv.js would never find: ${type}`);
+    }
+    igv.registerTrackClass(type, classFrom(igv.TrackBase));
+  }
+}
+
+/** How a view gets igv.js with `types` added to it. igv.js's ES module is loaded on the first call
+ *  of a page: its bundle is large and touches `document` where it is evaluated. */
+export function loadIgvWith(types: readonly OwnTrackType[]): LoadIgv {
+  return async () => {
+    const igv = (await import("igv/dist/igv.esm.js"))
+      .default as unknown as ExtendableIgvModule;
+    registerOwnTracks(igv, types);
+    return readsIgv(igv);
+  };
+}
+
+/** igv.js as the reads view uses it, with no track type added. */
+export const loadIgv: LoadIgv = loadIgvWith([]);

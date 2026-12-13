@@ -5,6 +5,7 @@ import {
   createProjectFamilies,
   createReads,
   createReferenceGenome,
+  createSplice,
 } from "./adapters";
 import { admit, getGate } from "./admission";
 import { AuthorizedBackend } from "./authorized-backend";
@@ -16,6 +17,7 @@ import type {
   ProjectFamiliesPort,
   ReadsPort,
   ReferenceGenomePort,
+  SplicePort,
 } from "./ports";
 
 // The authenticated + authorized per-request context — the data-seam half of the
@@ -33,6 +35,7 @@ interface Composition {
   projectFamilies?: ProjectFamiliesPort;
   reads?: ReadsPort;
   referenceGenome?: ReferenceGenomePort;
+  splice?: SplicePort;
 }
 
 // On `globalThis` so Next's dev HMR (which re-evaluates modules) does not reset the
@@ -75,6 +78,15 @@ function referenceGenome(): ReferenceGenomePort {
   const c = composition();
   if (!c.referenceGenome) c.referenceGenome = createReferenceGenome();
   return c.referenceGenome;
+}
+
+/** SpliceAI2's scores for a variant, for a call already admitted. Not wrapped in
+ *  `AuthorizedBackend`, like the literature port: a variant belongs to no Project
+ *  (docs/design/splice-lookup.md). Its one RPC caller is admitted by the identity interceptor. */
+export function splicePort(): SplicePort {
+  const c = composition();
+  if (!c.splice) c.splice = createSplice();
+  return c.splice;
 }
 
 /** The shared-corpus literature read surface, for a call already admitted. Deliberately not wrapped

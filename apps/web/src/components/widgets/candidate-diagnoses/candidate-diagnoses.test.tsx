@@ -1374,7 +1374,7 @@ describe("a variant's line", () => {
       ]),
     );
 
-  test("links the Broad's SpliceAI lookup for the variant beside the SpliceAI2 score of its opened facts, in a new tab, and beside no other score", async () => {
+  test("links Themis's splice look-up page for the variant beside the SpliceAI2 score of its opened facts, in a new tab, and beside no other score", async () => {
     const page = await mount(
       withEvidence({
         scores: [
@@ -1385,15 +1385,15 @@ describe("a variant's line", () => {
     );
     expect(lineLinks(await scoreLines(page))).toEqual([
       [
-        "SpliceAI2 (max Δ) 0.9Broad SpliceAI lookup",
-        "Broad SpliceAI lookup",
-        "https://spliceailookup.broadinstitute.org/#variant=chr5-50000000-G-A&hg=38&bc=basic&distance=500&mask=0&ra=0",
+        "SpliceAI2 (max Δ) 0.9Splice look-up",
+        "Splice look-up",
+        "/lookups/splice#variant=chr5-50000000-G-A",
         "_blank",
       ],
     ]);
   });
 
-  test("says in the help on the link to the Broad's SpliceAI lookup that the lookup runs the first SpliceAI model", async () => {
+  test("says in the help on the link to the splice look-up page that SpliceAI1 scores are on a different scale", async () => {
     const page = await mount(
       withEvidence({
         scores: [
@@ -1409,11 +1409,11 @@ describe("a variant's line", () => {
         element.getAttribute("id") === link.getAttribute("aria-describedby"),
     );
     expect(help?.textContent).toBe(
-      "The Broad Institute's lookup runs the first SpliceAI model, so its score can differ from the SpliceAI2 score in the family's tables.",
+      "Opens Themis's splice look-up page for this variant in a new tab. The page shows SpliceAI2 scores for all four effects. It also shows SpliceAI1 and Pangolin scores, which the browser fetches from the Broad Institute's public services. SpliceAI1 scores are on a different scale from the SpliceAI2 score shown here.",
     );
   });
 
-  test("draws no link to the Broad's SpliceAI lookup for a variant on chrM, which the lookup cannot score", async () => {
+  test("draws no link to the splice look-up page for a variant on chrM, which its predictors do not score", async () => {
     const page = await mount(
       withEvidence(
         {

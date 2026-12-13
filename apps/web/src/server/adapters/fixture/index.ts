@@ -6,6 +6,7 @@ import type {
   ProjectFamiliesPort,
   ReadsPort,
   ReferenceGenomePort,
+  SplicePort,
 } from "../../ports";
 import { FIXTURE_PROJECT, FixtureAccess } from "./access";
 import { FixtureDataPlane } from "./data-plane";
@@ -18,6 +19,7 @@ import {
   seedReferenceAlleles,
 } from "./reads";
 import { FixtureProjectFamilies } from "./sample-metadata";
+import { FixtureSplice } from "./splice";
 import { FixtureWorkspace } from "./workspace";
 
 /** A FRESH in-memory data plane, the workspace repositories its scripted runs wrote, and document
@@ -60,6 +62,11 @@ export function createReads(): ReadsPort {
 /** The fixture's invented genome. */
 export function createReferenceGenome(): ReferenceGenomePort {
   return new FixtureReferenceGenome(seedReferenceAlleles());
+}
+
+/** The offline SpliceAI2, which answers a handful of variants with invented scores. */
+export function createSplice(): SplicePort {
+  return new FixtureSplice();
 }
 
 /** The offline identity: every request is the seed dev user, no credential. */

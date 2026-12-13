@@ -363,6 +363,88 @@ describe("the content security policy", () => {
   });
 });
 
+/** The sources of `connect-src` in a response's policy. */
+function connectSrc(response: Response): string[] {
+  const found = (response.headers.get(RESPONSE_POLICY) ?? "")
+    .split("; ")
+    .find((part) => part.startsWith("connect-src "));
+  if (found === undefined) throw new Error("the policy has no connect-src");
+  return found.split(" ").slice(1);
+}
+
+// The splice look-up page's document is the one whose script asks hosts outside Themis
+// (docs/design/splice-lookup.md). lib/csp.test.ts holds which sources; this holds which requests.
+describe("which request is served the splice look-up page's wider policy", () => {
+  const OUTSIDE = [
+    "https://spliceai-38-xwkwwwxdwq-uc.a.run.app",
+    "https://pangolin-38-xwkwwwxdwq-uc.a.run.app",
+    "https://score-lookup-xwkwwwxdwq-uc.a.run.app",
+    "https://api.genebe.net",
+    "https://gnomad.broadinstitute.org",
+    "https://myvariant.info",
+    "https://storage.googleapis.com/storage/v1/b/tgg-viewer/o/",
+  ];
+
+  test("the page's own path, against the live backend, names the seven outside sources", async () => {
+    process.env.THEMIS_BACKEND = "live";
+    const response = await underPolicy(pageLoad("/lookups/splice"), ADMITTING);
+    expect(connectSrc(response)).toEqual(["'self'", ...OUTSIDE]);
+    expect(response.headers.get(APP_POLICY)).toBe(
+      response.headers.get(RESPONSE_POLICY),
+    );
+  });
+
+  test.each([
+    "/",
+    "/lookups",
+    "/lookups/splice/",
+    "/lookups/%73plice",
+    "/lookups/splice/x",
+    "/lookups/splicex",
+    "/Lookups/Splice",
+    "/analysis/an_1",
+    "/project/asd",
+    "/project/asd/families",
+    "/pane",
+    "/api/lookups/splice/replay/spliceai",
+    "/api/lookups/splice/replay/gnomad",
+    "/api/lookups/splice/replay/myvariant/chr8%3Ag.140300616T%3EG",
+    "/api/rpc/themis.workbench.rpc.Workbench/PredictSpliceAi2",
+    "/lookups/splice/../../analysis/an_1",
+  ])(
+    "%s, against the live backend, names the app's own origin alone",
+    async (path) => {
+      process.env.THEMIS_BACKEND = "live";
+      const response = await underPolicy(pageLoad(path), ADMITTING);
+      expect(connectSrc(response)).toEqual(["'self'"]);
+    },
+  );
+
+  test("a refusal at the page's path carries the page's policy and serves nothing", async () => {
+    process.env.THEMIS_BACKEND = "live";
+    const response = refusal(
+      await underPolicy(pageLoad("/lookups/splice"), REFUSING),
+    );
+    expect(response.status).toBe(401);
+    expect(connectSrc(response)).toEqual(["'self'", ...OUTSIDE]);
+  });
+
+  test("against the fixture backend the page's policy names no outside host", async () => {
+    process.env.THEMIS_BACKEND = "fixture";
+    const response = await underPolicy(pageLoad("/lookups/splice"), ADMITTING);
+    expect(connectSrc(response)).toEqual(["'self'"]);
+  });
+
+  test("a worker's script is served no outside source, whatever page started the worker", async () => {
+    process.env.THEMIS_BACKEND = "live";
+    const response = await underPolicy(
+      request("/_next/static/chunks/lookups-splice-worker.js"),
+      UNREACHED,
+    );
+    expect(connectSrc(response)).toEqual(["'self'"]);
+  });
+});
+
 describe("the proxy entry point on worker script paths", () => {
   test.each([
     [

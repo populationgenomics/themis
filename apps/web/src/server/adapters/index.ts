@@ -6,6 +6,7 @@ import type {
   ProjectFamiliesPort,
   ReadsPort,
   ReferenceGenomePort,
+  SplicePort,
 } from "../ports";
 import * as fixture from "./fixture";
 import * as live from "./live";
@@ -67,4 +68,12 @@ export function createLiterature(env: EnvLike = process.env): LiteraturePort {
   return selectedBackend(env) === "live"
     ? live.createLiterature()
     : fixture.createLiterature();
+}
+
+/** Build a FRESH splice port: SpliceAI2's scores for a variant, gated on admission (not
+ *  Project-scoped). Memoized by `context.ts`. */
+export function createSplice(env: EnvLike = process.env): SplicePort {
+  return selectedBackend(env) === "live"
+    ? live.createSplice(env)
+    : fixture.createSplice();
 }

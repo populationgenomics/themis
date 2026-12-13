@@ -1,8 +1,12 @@
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import * as csp from "@/lib/csp";
+import { SPLICE_LOOKUP_PATH } from "@/lib/routes";
+import { connectSources } from "@/lib/third-party";
 import { admit, type Gate, getGate } from "@/server/admission";
+import { selectedBackend } from "@/server/backend";
 import { isNotAdmittedError, isUnauthenticatedError } from "@/server/errors";
+import { spliceLookupEndpoints } from "@/server/splice-lookup";
 
 // Request-auth perimeter (docs/design/access-control.md, docs/design/security.md): every path but the
 // liveness probe and Next's build assets must carry an IAP assertion the identity verifies, from a
@@ -105,24 +109,35 @@ function servesWorkerScripts(pathname: string): boolean {
 /** The answer to a static asset a worker can start from: served to anyone, like the rest of Next's
  *  build assets, under the worker policy, which governs the one that is a worker's script. Every
  *  other asset there carries it inertly, so no asset has to be recognised as a worker's by its name. */
-function servingChunk(options: csp.PolicyOptions): NextResponse {
+function servingChunk(options: csp.WorkerPolicyOptions): NextResponse {
   const response = NextResponse.next();
   response.headers.set("content-security-policy", csp.workerPolicy(options));
   return response;
 }
 
+/** What a document at `pathname` may send requests to beside the app's own origin: the splice
+ *  look-up page's outside addresses for that page's exact path, and nothing for any other. A
+ *  browser keeps a policy with the document it came with, so the page is entered and left by
+ *  document loads alone (docs/design/splice-lookup.md). */
+function extraConnectSources(pathname: string): string[] {
+  return pathname === SPLICE_LOOKUP_PATH
+    ? connectSources(spliceLookupEndpoints(selectedBackend()))
+    : [];
+}
+
 // Next's entry point. It calls this with a second argument of its own, so the gate is resolved here
 // rather than taken as a parameter.
 export async function proxy(request: NextRequest): Promise<NextResponse> {
-  const options: csp.PolicyOptions = {
-    // Compared inline, so the bundler folds it to a literal and no runtime environment read can
-    // reach the development concessions.
-    development: process.env.NODE_ENV === "development",
-  };
+  // Compared inline, so the bundler folds it to a literal and no runtime environment read can
+  // reach the development concessions.
+  const development = process.env.NODE_ENV === "development";
   if (servesWorkerScripts(request.nextUrl.pathname)) {
-    return servingChunk(options);
+    return servingChunk({ development });
   }
-  return enforceRequestPolicy(request, getGate(), options);
+  return enforceRequestPolicy(request, getGate(), {
+    development,
+    extraConnectSources: extraConnectSources(request.nextUrl.pathname),
+  });
 }
 
 // Every path but Next's build assets under `/_next/static/`, which are the same for every caller; IAP

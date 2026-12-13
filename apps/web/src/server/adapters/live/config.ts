@@ -40,6 +40,12 @@ export interface EvidenceConfig {
   corpusBucket: string;
 }
 
+/** The evidence service as the splice look-up reaches it: the one address, which is both the
+ *  transport base URL and the audience the ID-token interceptor mints for. */
+export interface SpliceConfig {
+  evidenceUrl: string;
+}
+
 /** The sheaf service the BFF relays the browser's workspace-repository calls to. `sheafUrl` is both
  *  the transport base URL and the audience the ID-token interceptor mints for. */
 export interface SheafConfig {
@@ -244,6 +250,12 @@ export function loadEvidenceConfig(env: EnvLike = process.env): EvidenceConfig {
     evidenceUrl: required(env, "THEMIS_EVIDENCE_URL"),
     corpusBucket: required(env, "THEMIS_FULLTEXT_BUCKET"),
   };
+}
+
+/** Read + validate the evidence service URL for the splice look-up, which reads no bucket: a
+ *  deployment that lacks the corpus bucket's name still answers a look-up. */
+export function loadSpliceConfig(env: EnvLike = process.env): SpliceConfig {
+  return { evidenceUrl: requiredHttpsUrl(env, "THEMIS_EVIDENCE_URL") };
 }
 
 /** Read + validate the sheaf service URL. */

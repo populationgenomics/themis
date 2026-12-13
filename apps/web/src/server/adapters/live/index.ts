@@ -5,6 +5,7 @@ import type {
   ProjectFamiliesPort,
   ReadsPort,
   ReferenceGenomePort,
+  SplicePort,
 } from "../../ports";
 import { createAccess as buildAccess } from "./access";
 import { AnthropicClient } from "./client";
@@ -16,6 +17,7 @@ import {
   loadResourcesBucket,
   loadSampleMetadataConfig,
   loadSheafConfig,
+  loadSpliceConfig,
 } from "./config";
 import { DataPlane } from "./data-plane";
 import { KmsSessionTokenDeriver, MemoizedBearerDeriver } from "./derive";
@@ -24,6 +26,7 @@ import {
   createProjectFamilies as buildProjectFamilies,
   sampleMetadataClient,
 } from "./sample-metadata";
+import { createSplice as buildSplice } from "./splice";
 import { Sql } from "./sql";
 import { createObjectStorage } from "./stored-file";
 import { createWorkspace } from "./workspace";
@@ -97,6 +100,13 @@ export function createReferenceGenome(
     createObjectStorage(),
     loadResourcesBucket(env),
   );
+}
+
+/** SpliceAI2's scores, asked of the evidence service (`THEMIS_EVIDENCE_URL`). */
+export function createSplice(
+  env: Record<string, string | undefined> = process.env,
+): SplicePort {
+  return buildSplice(loadSpliceConfig(env));
 }
 
 export { createIdentity } from "./identity";

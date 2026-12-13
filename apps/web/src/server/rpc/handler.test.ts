@@ -30,6 +30,8 @@ import type { Gate } from "@/server/admission";
 import { AuthorizedBackend } from "@/server/authorized-backend";
 import {
   RegistryUnavailableError,
+  SpliceDeadlineError,
+  SpliceModelBusyError,
   UnauthenticatedError,
   WorkspaceDamagedError,
   WorkspacePublishError,
@@ -703,6 +705,90 @@ async function created(): Promise<string> {
   });
   return body?.id as string;
 }
+
+describe("the splice look-up surface", () => {
+  test("a variant's SpliceAI2 scores reach the caller whole, with their source", async () => {
+    const { status, body } = await call("PredictSpliceAi2", {
+      variant: "8-140300616-T-G",
+    });
+    expect(status).toBe(200);
+    const scores = body?.scores as {
+      precomputed: {
+        scoreCutoff: number;
+        strands: {
+          strand: number;
+          acceptorGain?: object[];
+          donorLoss: object[];
+        }[];
+      };
+      provenance: { source: string }[];
+    };
+    expect(scores.precomputed.scoreCutoff).toBe(0.05);
+    expect(scores.precomputed.strands[0].strand).toBe(-1);
+    // An effect with no site at or above the cutoff is an empty list, which JSON leaves out.
+    expect(scores.precomputed.strands[0].acceptorGain).toBeUndefined();
+    expect(scores.precomputed.strands[0].donorLoss).toEqual([
+      {
+        deltaScore: 0.69,
+        distance: -147,
+        referenceScore: 0.88,
+        alternateScore: 0.19,
+      },
+      {
+        deltaScore: 0.09,
+        distance: -161,
+        referenceScore: 0.35,
+        alternateScore: 0.26,
+      },
+      {
+        deltaScore: 0.06,
+        distance: 404,
+        referenceScore: 0.2,
+        alternateScore: 0.14,
+      },
+    ]);
+    expect(scores.provenance[0].source).toContain("fixture");
+  });
+
+  test("a variant the service gives no score is answered with the reason, and is no error", async () => {
+    const { status, body } = await call("PredictSpliceAi2", {
+      variant: "Y-20000-A-G",
+    });
+    expect(status).toBe(200);
+    expect(body).toEqual({
+      notScored: {
+        reason: "REASON_POSITION_NOT_SERVED",
+        detail:
+          "Y-20000-A-G is in a pseudoautosomal region of chrY. The sequence of this region is the same as on chrX, where the same base is X-20000 (fixture).",
+      },
+    });
+  });
+
+  test("a busy model reaches the caller as unavailable, and the service's words stay server-side", async () => {
+    const router = raising(
+      new SpliceModelBusyError("spliceai2-model.internal.example: queue full"),
+    );
+    const { status, body } = await send(router, "ListProjects", {});
+    expect(status).toBe(503);
+    expect(body).toEqual({
+      code: "unavailable",
+      message:
+        "SpliceAI2 is unavailable: its model was busy, or its service could not be reached",
+    });
+  });
+
+  test("a call that ended at the service's deadline reaches the caller as deadline_exceeded", async () => {
+    const router = raising(
+      new SpliceDeadlineError("PredictSpliceAi2 gave up after 75s"),
+    );
+    const { status, body } = await send(router, "ListProjects", {});
+    expect(status).toBe(504);
+    expect(body).toEqual({
+      code: "deadline_exceeded",
+      message: "SpliceAI2 gave no answer in time",
+    });
+  });
+});
 
 describe("the workspace repository surface", () => {
   test("the poll carries the commit the ref document names as the tip", async () => {

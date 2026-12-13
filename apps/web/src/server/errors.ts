@@ -168,6 +168,27 @@ export class LiteratureUnavailableError extends Error {
   }
 }
 
+/** Thrown when the evidence service answers a SpliceAI2 call UNAVAILABLE: the model's service was
+ *  busy with other variants for too long, or the evidence service could not be reached. Asking
+ *  again later may succeed. Maps to Connect `Unavailable`; the
+ *  message is the evidence service's own, and stays server-side. */
+export class SpliceModelBusyError extends Error {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = "SpliceModelBusyError";
+  }
+}
+
+/** Thrown when the evidence service gave up on a SpliceAI2 call at its deadline, as it does when
+ *  the model's service takes too long to start. Asking again may succeed. Maps to Connect
+ *  `DeadlineExceeded`; the message stays server-side. */
+export class SpliceDeadlineError extends Error {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = "SpliceDeadlineError";
+  }
+}
+
 /** What an error of ours keeps of a failure of the storage client. The three errors below carry
  *  this and no cause: the client's error holds storage's whole response, and its message is
  *  storage's text, which can name an account or where an object lies. */
@@ -295,6 +316,18 @@ export function isLiteratureUnavailableError(
   error: unknown,
 ): error is LiteratureUnavailableError {
   return named(error, "LiteratureUnavailableError");
+}
+
+export function isSpliceModelBusyError(
+  error: unknown,
+): error is SpliceModelBusyError {
+  return named(error, "SpliceModelBusyError");
+}
+
+export function isSpliceDeadlineError(
+  error: unknown,
+): error is SpliceDeadlineError {
+  return named(error, "SpliceDeadlineError");
 }
 
 export function isStorageMissingError(

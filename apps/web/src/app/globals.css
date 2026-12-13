@@ -197,6 +197,13 @@
   --color-support-neutral: #6e6a65;
   --color-support-against: #b23a2e;
 
+  /* The three shades of a splice score on the look-up page, weakest first: the green, yellow and
+     red steps of the Broad Institute's SpliceAI-lookup page, as tints that ink-primary reads on at
+     ≥ 12:1. A shade's meaning is its cut-off, which each table prints beside the swatch. */
+  --color-splice-shade-1: #d6efdb;
+  --color-splice-shade-2: #fbeba6;
+  --color-splice-shade-3: #f8cfc0;
+
   /* <mark> highlight fill + 3px bleed. */
   --color-mark: #fce7a1;
 
