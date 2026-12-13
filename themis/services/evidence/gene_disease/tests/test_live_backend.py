@@ -642,6 +642,7 @@ def test_gene_disease_is_served_from_the_reference_dumps(
                 authorizer=authz.authorizer(),
                 http_client=http_client,
                 stack=stack,
+                open_resources=reference_release.unused_resources,
                 open_release=reference_release.unused,
             )
             async with authz.gated(functools.partial(interface.register, deps=deps)) as channel:
@@ -677,6 +678,7 @@ def test_create_fetches_the_resources_bucket_once(
                 authorizer=authz.authorizer(),
                 http_client=http_client,
                 stack=stack,
+                open_resources=reference_release.unused_resources,
                 open_release=reference_release.unused,
             )
             async with authz.gated(functools.partial(interface.register, deps=deps)) as channel:
@@ -713,6 +715,7 @@ def test_create_fails_when_a_reference_object_is_missing(
                 authorizer=authz.authorizer(),
                 http_client=http_client,
                 stack=stack,
+                open_resources=reference_release.unused_resources,
                 open_release=reference_release.unused,
             )
             async with authz.gated(functools.partial(interface.register, deps=deps)):

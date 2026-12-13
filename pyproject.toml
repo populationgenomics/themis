@@ -114,6 +114,17 @@ sheaf_service = ["grpcio", "grpcio-health-checking", "protobuf", { include-group
 # ontology's term table from the resources bucket when the service starts. The tracing group carries
 # its spans to Cloud Trace. The registry's Python client is not here: see the metamist_schema group.
 sample_metadata = ["grpcio", "grpcio-health-checking", "protobuf", "httpx2", "google-cloud-storage", { include-group = "session" }, { include-group = "tracing" }]
+# SpliceAI2 model service (themis/services/spliceai2_model): Illumina's SpliceAI2 model, run for one variant
+# per call. grpc.aio server + generated stubs; includes the session client, which is the auth interceptor the
+# server runs behind. protovalidate holds a request and an answer to the contract's rules. google-cloud-storage
+# reads the bases around a variant from the reference FASTA by range. numpy holds the model's input and its
+# scores. spliceai2 is Illumina's code for the model and torch what it runs on, both pinned exactly: the scores
+# are compared with Illumina's published ones for this pair, and spliceai2's release is the model version the
+# service reports (themis/services/spliceai2_model/model.py). Only the service's image installs this group. It
+# is in neither `test` nor `lint`, because on Linux torch brings the CUDA libraries, about 2.8 GB of wheels: one
+# module imports torch and spliceai2 (torch_model.py), no test that CI runs imports it, and
+# tests/test_image_contents.py names the two distributions for this image and holds them to the lock.
+spliceai2_model = ["grpcio", "grpcio-health-checking", "protobuf", "protovalidate>=2.1", "google-cloud-storage", "numpy", "torch==2.15.0", "spliceai2==2.0", { include-group = "session" }]
 # evidence service (themis/services/evidence): one image serving every data-plane evidence interface —
 # literature (litcache resolution + quote location) and the database-backed interfaces SVCv4 classification reaches.
 # grpc.aio server + generated stubs. Includes the session client: every interface authorizes through
@@ -141,8 +152,9 @@ sample_metadata = ["grpcio", "grpcio-health-checking", "protobuf", "httpx2", "go
 # paper it resolved, through litcache/enqueue.py behind the literature backend port.
 # hgvs-weaver and hgvs-weaver-data (the gcs extra) are Variant.Locate's and Transcript.GetStructureFromRelease's:
 # weaver over the pinned RefSeq store and genome, opened from the resources bucket; exact-pinned like the
-# litcache group's, being age-gate-exempt.
-evidence = ["grpcio", "grpcio-health-checking", "protobuf", "protovalidate>=2.1", "httpx2", "lxml", "defusedxml", "google-cloud-storage", "google-cloud-tasks", "litfetch==0.5.0", "pubmed_proto==0.5.0", "clinvar_proto==0.2.0", "anchorite==0.5.1", "hgvs-weaver==2.1.0", "hgvs-weaver-data[gcs]==0.1.4", { include-group = "session" }, { include-group = "cloudsql" }, { include-group = "telemetry" }]
+# litcache group's, being age-gate-exempt. pyarrow (Apache-2.0) reads the Parquet table of precomputed SpliceAI2
+# scores that Splice.PredictSpliceAi2 answers from: one row group of one chromosome's file for a look-up.
+evidence = ["grpcio", "grpcio-health-checking", "protobuf", "protovalidate>=2.1", "httpx2", "lxml", "defusedxml", "google-cloud-storage", "google-cloud-tasks", "litfetch==0.5.0", "pubmed_proto==0.5.0", "clinvar_proto==0.2.0", "anchorite==0.5.1", "hgvs-weaver==2.1.0", "hgvs-weaver-data[gcs]==0.1.4", "pyarrow", { include-group = "session" }, { include-group = "cloudsql" }, { include-group = "telemetry" }]
 # gene-disease refresh job (themis/services/evidence/gene_disease/refresh): the evidence group, because the job
 # round-trips each dump through the serving tree's upstream parsers, and duckdb (MIT), which writes the Parquet
 # files of the PanelApp Australia snapshot. The pin is the guest group's: the sandbox reads those files with that
@@ -244,8 +256,11 @@ schema_compat = ["protobuf", "protovalidate>=2.1"]
 # does the server-side copy for a gs:// upstream; requests streams an https:// one to disk while
 # hashing it. hgvs-weaver-data's builder (the build extra) cuts the mirrored files into stores and
 # genomes, and its `status` command fetches the Entrez status table; gcs is its bucket reader. Run
-# as the reference-build Cloud Run Job, or by an operator against their own ADC.
-resources = ["google-cloud-storage", "requests", "hgvs-weaver==2.1.0", "hgvs-weaver-data[build,gcs]==0.1.4"]
+# as the reference-build Cloud Run Job, or by an operator against their own ADC. duckdb (MIT) reads the
+# Parquet files of the SpliceAI2 score table for the checks that the copy tool runs before it copies one
+# (tools/resources/spliceai2_table.py), which only an operator runs. The pin is the guest group's: the
+# sandbox reads those files with that engine version.
+resources = ["google-cloud-storage", "requests", "duckdb==2.0.0", "hgvs-weaver==2.1.0", "hgvs-weaver-data[build,gcs]==0.1.4"]
 # The GraphQL schema of the site's sample registry, for tests only. metamist is the registry's Python
 # client, and it is here for the schema file it bundles and for nothing else: the sample metadata
 # service's tests check the adapter's query against that schema, and their stand-in registry executes
@@ -294,7 +309,7 @@ lint = ["pre-commit", "ruff", "pyright", "pytest", "pyyaml", "types-PyYAML", "lx
 
 [tool.pytest.ini_options]
 # schema/tests holds the proto compat-gate tests (buf breaking, baseline helpers).
-testpaths = ["tests", "schema/tests", "infra/tests", "themis/common/tests", "themis/family_data/tests", "themis/reference_data/tests", "themis/services/auth/tests", "themis/migrate/tests", "themis/clients/auth/tests", "themis/clients/work_queue/tests", "themis/clients/sheaf/tests", "themis/clients/tests", "tools/tests", "tools/litcache/tests", "tools/run_review/tests", "themis/services/hello/tests", "themis/services/sheaf/tests", "themis/services/sample_metadata/tests", "themis/services/dispatcher/tests", "themis/services/sandbox_worker/tests", "themis/services/evidence/tests", "themis/services/evidence/literature/tests", "themis/services/convert_worker/tests", "themis/services/cost_exporter/tests", "themis/telemetry/tests", "themis/document_linter/tests", "themis/widgets/tests", "themis/testing/tests", "themis/svcv4/tests", "tools/svcv4-oracle", "themis/services/evidence/upstreams/tests", "themis/services/evidence/variant/tests", "themis/services/evidence/vep/tests", "themis/services/evidence/gnomad/tests", "themis/services/evidence/clinvar/tests", "themis/services/evidence/gene_disease/tests", "themis/services/evidence/transcript/tests", "themis/services/evidence/splice/tests", "themis/services/evidence/mavedb/tests", "themis/services/evidence/cspec/tests", "themis/sheaf/tests", "themis/curation/tests"]
+testpaths = ["tests", "schema/tests", "infra/tests", "themis/common/tests", "themis/family_data/tests", "themis/reference_data/tests", "themis/services/auth/tests", "themis/migrate/tests", "themis/clients/auth/tests", "themis/clients/work_queue/tests", "themis/clients/sheaf/tests", "themis/clients/tests", "tools/tests", "tools/litcache/tests", "tools/run_review/tests", "themis/services/hello/tests", "themis/services/sheaf/tests", "themis/services/sample_metadata/tests", "themis/services/spliceai2_model/tests", "themis/services/dispatcher/tests", "themis/services/sandbox_worker/tests", "themis/services/evidence/tests", "themis/services/evidence/literature/tests", "themis/services/convert_worker/tests", "themis/services/cost_exporter/tests", "themis/telemetry/tests", "themis/document_linter/tests", "themis/widgets/tests", "themis/testing/tests", "themis/svcv4/tests", "tools/svcv4-oracle", "themis/services/evidence/upstreams/tests", "themis/services/evidence/variant/tests", "themis/services/evidence/vep/tests", "themis/services/evidence/gnomad/tests", "themis/services/evidence/clinvar/tests", "themis/services/evidence/gene_disease/tests", "themis/services/evidence/transcript/tests", "themis/services/evidence/splice/tests", "themis/services/evidence/mavedb/tests", "themis/services/evidence/cspec/tests", "themis/sheaf/tests", "themis/curation/tests"]
 markers = [
   "sandbox: needs what the pytest-sandbox CI job installs: a real bubblewrap launch (Linux only), or a program of the guest's",
   "sandbox_root: needs a real bubblewrap launch from a root worker (the host uid drop); implies sandbox",

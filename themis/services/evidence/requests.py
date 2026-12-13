@@ -11,6 +11,7 @@ Each takes the rpc's name for the message, since one function serves several rpc
 from __future__ import annotations
 
 import re
+from typing import NamedTuple
 
 from themis.common import trailer
 from themis.services.evidence import errors
@@ -53,6 +54,13 @@ _POSITIONAL_ID = re.compile(r'(?:chr)?(?:[1-9]|1\d|2[0-2]|MT|[XYM])-\d{1,12}-[AC
 # none. gnomAD carries its id in a POST body and has no such limit; one bound serves both rpcs
 # because no allele gnomAD's short-variant callset holds comes near it.
 _MAX_POSITIONAL_ID = 4000
+
+# A variant SpliceAI2 is asked about: a positional id whose alleles are runs of the four bases.
+# Neither Illumina's precomputed scores nor the model's service holds an allele with an N.
+_SPLICEAI2_VARIANT = re.compile(r'(?:chr)?([1-9]|1\d|2[0-2]|MT|[XYM])-(\d{1,12})-([ACGT]+)-([ACGT]+)')
+
+# The longest allele the SpliceAI2 model's service takes (themis/rpc/spliceai2_model.proto).
+_MAX_SPLICEAI2_ALLELE = 10_000
 
 # How much of a rejected id a message repeats. An error message is clipped whole to fit a gRPC
 # trailer, so echoing an over-long id would push the diagnosis past the cut and lose it.
@@ -158,6 +166,57 @@ def require_positional_id(rpc: str, field: str, variant: str) -> None:
             'splice predictors cannot be handed the sequence, and gnomAD holds an allele that size in its '
             'structural-variant release rather than in the short-variant callset these frequencies come from.'
         )
+
+
+class SpliceAi2Variant(NamedTuple):
+    """A variant as `PredictSpliceAi2` takes it, with its chromosome named one way.
+
+    Attributes:
+        chromosome: `chr1` to `chr22`, `chrX`, `chrY` or `chrM`, whichever of its names the request used.
+        pos: The position of the first base of `ref`, counted from 1.
+        ref: The reference allele, as the request wrote it.
+        alt: The alternate allele, as the request wrote it.
+    """
+
+    chromosome: str
+    pos: int
+    ref: str
+    alt: str
+
+
+def require_spliceai2_variant(rpc: str, field: str, variant: str) -> SpliceAi2Variant:
+    """Hold a variant to the form SpliceAI2 scores: `chrom-pos-ref-alt`, with bounded alleles of the four bases.
+
+    A variant the precomputed scores hold no row for is answered as scoring below their cutoff where
+    its position is covered, so an id that is not one would otherwise be read as a low score.
+
+    Returns:
+        The variant's four parts.
+
+    Raises:
+        errors.InvalidRequestError: If `variant` is not `chrom-pos-ref-alt` with alleles of A, C, G and T,
+            an allele is longer than the model's service takes, or the two alleles are the same, which
+            is no variant.
+    """
+    echoed = trailer.clipped(variant, _ECHOED_ID)
+    match = _SPLICEAI2_VARIANT.fullmatch(variant)
+    if match is None:
+        raise errors.InvalidRequestError(
+            f'{rpc} takes {field} as a GRCh38 chrom-pos-ref-alt id whose alleles hold only A, C, G and T, '
+            f'e.g. 17-31232881-G-C; got {echoed!r}'
+        )
+    name, pos, ref, alt = match.groups()
+    longest = max(len(ref), len(alt))
+    if longest > _MAX_SPLICEAI2_ALLELE:
+        raise errors.InvalidRequestError(
+            f'{rpc} takes alleles of at most {_MAX_SPLICEAI2_ALLELE:,} bases, and {field} has one of '
+            f'{longest:,} ({echoed!r})'
+        )
+    if ref == alt:
+        raise errors.InvalidRequestError(
+            f'{rpc} takes a variant, whose alternate allele differs from its reference allele; got {echoed!r}'
+        )
+    return SpliceAi2Variant(chromosome=f'chr{"M" if name == "MT" else name}', pos=int(pos), ref=ref, alt=alt)
 
 
 def require_cds_range(rpc: str, start: int, end: int) -> None:

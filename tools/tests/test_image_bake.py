@@ -7,6 +7,7 @@ import os
 import pathlib
 import shutil
 import subprocess
+from collections.abc import Mapping
 
 import pytest
 
@@ -132,6 +133,22 @@ def test_parse_manifest_relativizes_dockerfile_to_context() -> None:
             ],
             'duplicate image env var',
         ),
+        (
+            [{'name': 'a', 'context': '.', 'file': 'Dockerfile', 'env': 'THEMIS_A_IMAGE', 'contexts': 'weights'}],
+            "'contexts' must be a list of names",
+        ),
+        (
+            [{'name': 'a', 'context': '.', 'file': 'Dockerfile', 'env': 'THEMIS_A_IMAGE', 'contexts': [7]}],
+            "'contexts' must be a list of names",
+        ),
+        (
+            [{'name': 'a', 'context': '.', 'file': 'Dockerfile', 'env': 'THEMIS_A_IMAGE', 'contexts': ['target:b']}],
+            'invalid build context name',
+        ),
+        (
+            [{'name': 'a', 'context': '.', 'file': 'Dockerfile', 'env': 'THEMIS_A_IMAGE', 'contexts': ['w', 'w']}],
+            'declares a build context twice',
+        ),
     ],
 )
 def test_parse_manifest_rejects_invalid_entries(entries: object, match: str) -> None:
@@ -198,6 +215,95 @@ def test_bake_and_env_reject_empty_specs() -> None:
         image_bake.github_env_lines([], image_prefix=_PREFIX, tag=_SHA)
 
 
+def _entries_with_a_model_image() -> list[Mapping[str, object]]:
+    """The sample entries, and one whose Dockerfile copies from a named build context."""
+    return [
+        *_sample_entries(),
+        {
+            'name': 'model',
+            'context': '.',
+            'file': 'themis/services/model/Dockerfile',
+            'env': 'THEMIS_MODEL_IMAGE',
+            'contexts': ['weights'],
+        },
+    ]
+
+
+def test_parse_manifest_reads_the_named_build_contexts_an_entry_declares() -> None:
+    specs = image_bake.parse_manifest(_entries_with_a_model_image())
+    assert [(spec.name, spec.contexts) for spec in specs] == [('web', ()), ('auth', ()), ('model', ('weights',))]
+
+
+def test_bake_definition_gives_a_declared_build_context_its_directory_on_that_target_alone() -> None:
+    specs = image_bake.parse_manifest(_entries_with_a_model_image())
+    bake = image_bake.bake_definition(
+        specs, image_prefix=_PREFIX, tag=_SHA, context_directories={'weights': '/srv/build/weights.Ab12'}
+    )
+    targets = bake['target']
+    assert isinstance(targets, dict)
+    assert targets['model']['contexts'] == {'weights': '/srv/build/weights.Ab12'}
+    assert targets['model']['context'] == '.'
+    assert [name for name, target in targets.items() if 'contexts' in target] == ['model']
+
+
+def test_bake_definition_refuses_a_declared_build_context_without_a_directory() -> None:
+    specs = image_bake.parse_manifest(_entries_with_a_model_image())
+    with pytest.raises(ValueError, match=r"image 'model' declares build context\(s\) \['weights'\]"):
+        image_bake.bake_definition(specs, image_prefix=_PREFIX, tag=_SHA)
+
+
+def test_bake_definition_refuses_a_directory_for_a_build_context_no_image_declares() -> None:
+    specs = image_bake.parse_manifest(_entries_with_a_model_image())
+    with pytest.raises(ValueError, match=r"build context\(s\) \['wieghts'\], which no image declares"):
+        image_bake.bake_definition(
+            specs,
+            image_prefix=_PREFIX,
+            tag=_SHA,
+            context_directories={'weights': '/srv/build/weights', 'wieghts': '/srv/build/weights'},
+        )
+
+
+def test_context_directories_are_read_from_name_and_absolute_directory_pairs() -> None:
+    assert image_bake.parse_context_directories(['weights=/home/runner/work/_temp/weights.x1', 'b-2=/srv/b']) == {
+        'weights': '/home/runner/work/_temp/weights.x1',
+        'b-2': '/srv/b',
+    }
+
+
+@pytest.mark.parametrize(
+    ('pair', 'match'),
+    [
+        ('weights', '<name>=<absolute directory>'),
+        ('=/tmp/weights', '<name>=<absolute directory>'),
+        ('Weights=/tmp/weights', '<name>=<absolute directory>'),
+        ('weights=', 'must be an absolute path'),
+        ('weights=weights', 'must be an absolute path'),
+        ('weights=./weights', 'must be an absolute path'),
+        ('weights=/', 'must be an absolute path'),
+        ('weights=/tmp/../etc', 'must be an absolute path'),
+        ('weights=/tmp//weights', 'must be an absolute path'),
+        ('weights=/tmp/we ights', 'must be an absolute path'),
+        ('weights=target:auth', 'must be an absolute path'),
+        ('weights=docker-image://docker.io/library/alpine', 'must be an absolute path'),
+        ('weights=https://attacker.example/weights.git', 'must be an absolute path'),
+    ],
+)
+def test_a_context_directory_that_is_no_name_and_absolute_path_is_refused(pair: str, match: str) -> None:
+    with pytest.raises(ValueError, match=match):
+        image_bake.parse_context_directories([pair])
+
+
+def test_a_build_context_given_two_directories_is_refused() -> None:
+    with pytest.raises(ValueError, match="build context 'weights' is given a directory twice"):
+        image_bake.parse_context_directories(['weights=/srv/a', 'weights=/srv/b'])
+
+
+def _context_arguments(manifest: pathlib.Path, directory: pathlib.Path) -> list[str]:
+    """A `--context` argument for each named build context the manifest declares, each a directory under `directory`."""
+    names = sorted({name for entry in json.loads(manifest.read_text('utf-8')) for name in entry.get('contexts', [])})
+    return [argument for name in names for argument in ('--context', f'{name}={directory / name}')]
+
+
 def test_cli_writes_bake_json_and_github_env_for_committed_manifest(tmp_path: pathlib.Path) -> None:
     bake_out = tmp_path / 'bake.json'
     env_out = tmp_path / 'images.env'
@@ -215,6 +321,7 @@ def test_cli_writes_bake_json_and_github_env_for_committed_manifest(tmp_path: pa
             str(bake_out),
             '--env-out',
             str(env_out),
+            *_context_arguments(manifest, tmp_path),
         ]
     )
 
@@ -262,6 +369,7 @@ def test_generated_bake_file_parses_under_docker_buildx_bake(tmp_path: pathlib.P
             str(bake_out),
             '--env-out',
             str(env_out),
+            *_context_arguments(manifest, tmp_path),
         ]
     )
 
@@ -278,6 +386,67 @@ def test_generated_bake_file_parses_under_docker_buildx_bake(tmp_path: pathlib.P
     for entry in json.loads(manifest.read_text('utf-8')):
         outputs = evaluated['target'][entry['name']]['output']
         assert outputs in (['type=registry'], [{'type': 'image', 'push': 'true'}], [{'type': 'registry'}]), outputs
+
+
+def test_a_bake_file_with_a_named_build_context_parses_under_docker_buildx_bake(tmp_path: pathlib.Path) -> None:
+    docker = _require_docker_buildx()
+    manifest = tmp_path / 'images.json'
+    manifest.write_text(json.dumps(_entries_with_a_model_image()), 'utf-8')
+    bake_out = tmp_path / 'bake.json'
+    weights = tmp_path / 'weights'
+    image_bake.main(
+        [
+            '--manifest',
+            str(manifest),
+            '--image-prefix',
+            _PREFIX,
+            '--tag',
+            _SHA,
+            '--bake-out',
+            str(bake_out),
+            '--env-out',
+            str(tmp_path / 'images.env'),
+            '--context',
+            f'weights={weights}',
+        ]
+    )
+
+    printed = subprocess.run(  # noqa: S603
+        [docker, 'buildx', 'bake', '--file', str(bake_out), '--print'],
+        cwd=_REPO_ROOT,
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    assert printed.returncode == 0, printed.stderr
+    evaluated = json.loads(printed.stdout)
+    assert evaluated['target']['model']['contexts'] == {'weights': str(weights)}
+    assert 'contexts' not in evaluated['target']['auth']
+
+
+def test_cli_exits_nonzero_where_a_declared_build_context_is_given_no_directory(tmp_path: pathlib.Path) -> None:
+    manifest = tmp_path / 'images.json'
+    manifest.write_text(json.dumps(_entries_with_a_model_image()), 'utf-8')
+    bake_out = tmp_path / 'bake.json'
+
+    with pytest.raises(SystemExit) as exc_info:
+        image_bake.main(
+            [
+                '--manifest',
+                str(manifest),
+                '--image-prefix',
+                _PREFIX,
+                '--tag',
+                _SHA,
+                '--bake-out',
+                str(bake_out),
+                '--env-out',
+                str(tmp_path / 'images.env'),
+            ]
+        )
+    assert exc_info.value.code == 1
+    assert not bake_out.exists()
 
 
 def test_cli_exits_nonzero_without_writing_outputs_on_invalid_manifest(tmp_path: pathlib.Path) -> None:

@@ -23,6 +23,7 @@ def _deps() -> deps_mod.Deps:
         authorizer=authz.authorizer(),
         http_client=httpx2.AsyncClient(),
         stack=contextlib.AsyncExitStack(),
+        open_resources=reference_release.unused_resources,
         open_release=reference_release.unused,
     )
 

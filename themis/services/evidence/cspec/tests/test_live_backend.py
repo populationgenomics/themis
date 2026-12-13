@@ -70,6 +70,7 @@ def test_list_specifications_stamps_one_provenance_per_request_the_traversal_iss
                 authorizer=authz.authorizer(),
                 http_client=http_client,
                 stack=stack,
+                open_resources=reference_release.unused_resources,
                 open_release=reference_release.unused,
             )
             async with authz.gated(functools.partial(interface.register, deps=deps)) as channel:

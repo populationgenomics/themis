@@ -42,7 +42,7 @@ from themis.services.evidence.cspec import backend as cspec_backend
 from themis.services.evidence.cspec import servicer as cspec_servicer
 from themis.services.evidence.gnomad import backend as gnomad_backend
 from themis.services.evidence.gnomad import servicer as gnomad_servicer
-from themis.services.evidence.splice import backend as splice_backend
+from themis.services.evidence.splice import fixture as splice_fixture
 from themis.services.evidence.splice import servicer as splice_servicer
 from themis.services.evidence.tests import authz
 from themis.services.evidence.transcript import backend as transcript_backend
@@ -74,9 +74,9 @@ def _register_gnomad(server: grpc.aio.Server) -> None:
 
 
 def _register_splice(server: grpc.aio.Server) -> None:
-    backend = splice_backend.FixtureBackend({}, {})
-    servicer = splice_servicer.Servicer(backend)  # pyright: ignore[reportAbstractUsage]
-    splice_pb2_grpc.add_SpliceServicer_to_server(servicer, server)
+    splice_pb2_grpc.add_SpliceServicer_to_server(
+        splice_servicer.Servicer(splice_fixture.FixtureBackend({}, {}, {})), server
+    )
 
 
 def _register_transcript(server: grpc.aio.Server) -> None:
@@ -113,6 +113,11 @@ async def _gnomad_describe_variant(*, gnomad_id: str = _POSITIONAL_ID, cooccurre
 async def _splice_predict_deltas(*, variant: str = _POSITIONAL_ID) -> None:
     async with authz.gated(_register_splice) as channel:
         await splice_pb2_grpc.SpliceStub(channel).PredictDeltas(splice_pb2.PredictDeltasRequest(variant=variant))
+
+
+async def _splice_predict_spliceai2(*, variant: str = _POSITIONAL_ID) -> None:
+    async with authz.gated(_register_splice) as channel:
+        await splice_pb2_grpc.SpliceStub(channel).PredictSpliceAi2(splice_pb2.PredictSpliceAi2Request(variant=variant))
 
 
 async def _splice_predict_skip_outcome(*, transcript: str = _TRANSCRIPT, genome_build: str = _GENOME_BUILD) -> None:
@@ -226,6 +231,38 @@ def test_every_positional_field_is_refused_where_its_upstream_would_score_it_as_
     assert 'chrom-pos-ref-alt' in details
     assert rpc in details
     assert field in details
+
+
+@pytest.mark.parametrize(
+    'variant',
+    [_COLON_SEPARATED_ID, '17-31232881-G-N', '17-31232881-g-c', '23-31232881-G-C', 'NC_000017.11:g.31232881G>C'],
+    ids=['colon-separated', 'an-n-allele', 'lower-case-alleles', 'no-such-chromosome', 'hgvs'],
+)
+def test_predict_spliceai2_rejects_a_variant_that_is_not_a_positional_id_of_the_four_bases(variant: str) -> None:
+    details = _refused(lambda: _splice_predict_spliceai2(variant=variant))
+    assert 'chrom-pos-ref-alt' in details
+    assert 'PredictSpliceAi2' in details
+
+
+def test_predict_spliceai2_rejects_an_allele_over_the_length_bound() -> None:
+    details = _refused(lambda: _splice_predict_spliceai2(variant=f'17-31232881-{"A" * 10_001}-A'))
+    assert 'at most 10,000 bases' in details
+
+
+def test_predict_spliceai2_rejects_two_alleles_that_are_the_same() -> None:
+    """Inside a scored gene the table has no row for it, which would read as four scores below the cutoff."""
+    details = _refused(lambda: _splice_predict_spliceai2(variant='17-31232881-G-G'))
+    assert 'alternate allele differs from its reference allele' in details
+
+
+def test_predict_spliceai2_takes_an_allele_at_the_length_bound() -> None:
+    async def run() -> grpc.aio.AioRpcError:
+        with pytest.raises(grpc.aio.AioRpcError) as caught:
+            await _splice_predict_spliceai2(variant=f'17-31232881-{"A" * 10_000}-A')
+        return caught.value
+
+    # Past the check, the empty fixture backend holds no answer for it.
+    assert asyncio.run(run()).code() == grpc.StatusCode.NOT_FOUND
 
 
 @pytest.mark.parametrize(

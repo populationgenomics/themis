@@ -1086,7 +1086,7 @@ class _Stalling:
 
 def test_a_store_read_that_stalls_ends_the_stream_under_the_rpc_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
     # The deadline holds each store read, so a hung one ends as this service's own answer, not the caller's timeout.
-    monkeypatch.setattr(serving, '_RPC_DEADLINE_S', 0.05)
+    monkeypatch.setattr(serving, 'RPC_DEADLINE_S', 0.05)
     stalling = _Stalling()
     received: list[literature_pb2.ReadMarkdownResponse] = []
 
@@ -1565,7 +1565,7 @@ def test_a_fan_out_that_never_answers_ends_as_this_rpcs_own_deadline(monkeypatch
     what ends the call, naming nothing. A caller that has given up is not owed the composition still
     running for it, and an rpc that answers in time is untouched by the bound.
     """
-    monkeypatch.setattr(serving, '_RPC_DEADLINE_S', 0.05)
+    monkeypatch.setattr(serving, 'RPC_DEADLINE_S', 0.05)
     backend = _StalledBackend()
 
     async def drive(

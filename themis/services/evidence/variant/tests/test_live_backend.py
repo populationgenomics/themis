@@ -62,6 +62,7 @@ def _run[T](
                 authorizer=authz.authorizer(),
                 http_client=http_client,
                 stack=stack,
+                open_resources=reference_release.unused_resources,
                 open_release=lambda: release,
             )
             async with authz.gated(functools.partial(interface.register, deps=deps)) as channel:

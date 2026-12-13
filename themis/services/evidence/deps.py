@@ -7,8 +7,9 @@ image-wide `THEMIS_AUTHORIZER_BACKEND` selects the authorizer the server is buil
 interface reads it. And the nine database-backed interfaces reach public HTTP upstreams, as does
 `literature` — its discovery half, and the ingest path that resolves an unknown id against PubMed
 or Crossref — so they share one `httpx2.AsyncClient`: a client each would be ten connection pools
-against overlapping hosts. The pinned RefSeq release is the third: the variant and transcript interfaces
-both read it, and one opened copy serves both.
+against overlapping hosts. The resources bucket is the third: the pinned RefSeq release lies in it, which the
+variant, transcript and splice interfaces read and one opened copy serves, and so does the table of precomputed
+SpliceAI2 scores, which the splice interface reads through the same storage client.
 
 Everything else stays the interface's own — which adapter its port builds, and the vars that
 configure it (`services.md`, "One deployment, several interfaces").
@@ -24,6 +25,7 @@ import httpx2
 
 from themis.clients.auth import interceptor as interceptor_mod
 from themis.services.evidence import release as release_mod
+from themis.services.evidence import resources as resources_mod
 from themis.services.evidence.upstreams import destinations
 
 _FIXTURE_CONTEXTS_VAR = 'THEMIS_EVIDENCE_FIXTURE_CONTEXTS'
@@ -47,14 +49,18 @@ class Deps:
         stack: Owns whatever an interface's own adapter holds open for the server's lifetime — the
             GCS client and Cloud SQL connector `literature` builds. It unwinds once the server has
             stopped: on a Cloud Run stop, or on a startup failure.
-        open_release: Opens the pinned RefSeq release on first call and answers the same one after
-            (`release.opener_from_env`), raising `SystemExit` when it cannot. Called only by a live
-            adapter that reads the release, at registration, so a fixture deployment opens nothing.
+        open_resources: Names the resources bucket and builds the client it is read through on first call, and
+            answers the same ones after (`resources.opener_from_env`), raising `SystemExit` when the bucket is
+            unset. Called only by a live adapter that reads a reference set, at registration.
+        open_release: Opens the pinned RefSeq release from those resources on first call and answers the same one
+            after (`release.opener`), raising `SystemExit` when it cannot. Called only by a live adapter that
+            reads the release, at registration, so a fixture deployment opens nothing.
     """
 
     authorizer: interceptor_mod.Authorizer
     http_client: httpx2.AsyncClient
     stack: contextlib.AsyncExitStack
+    open_resources: Callable[[], resources_mod.Resources]
     open_release: Callable[[], release_mod.Release]
 
 
@@ -71,11 +77,13 @@ async def deps_from_env(stack: contextlib.AsyncExitStack) -> Deps:
         SystemExit: `THEMIS_AUTHORIZER_BACKEND` is unset or unknown, or the authorizer's config — the
             session seed, the caller verifier's seed, or the project — is missing or malformed.
     """
+    open_resources = resources_mod.opener_from_env(stack)
     return Deps(
         authorizer=_authorizer_from_env(),
         http_client=await stack.enter_async_context(destinations.admitting_client(timeout=_HTTP_TIMEOUT)),
         stack=stack,
-        open_release=release_mod.opener_from_env(stack),
+        open_resources=open_resources,
+        open_release=release_mod.opener(open_resources),
     )
 
 

@@ -129,6 +129,7 @@ def open_edited(root: pathlib.Path, edit: Callable[[bundle_pb2.Transcript], None
         genome_build=opened.genome_build,
         store_path=BUILDS.refseq38,
         genome_path=BUILDS.genome38,
+        chromosomes=opened.chromosomes,
     )
 
 
@@ -142,3 +143,8 @@ def temporary() -> Iterator[release_mod.Release]:
 def unused() -> typing.NoReturn:
     """Stands in for `Deps.open_release` where nothing should open the release."""
     raise AssertionError('the pinned release was opened by an interface that should not read it')
+
+
+def unused_resources() -> typing.NoReturn:
+    """Stands in for `Deps.open_resources` where nothing should read the resources bucket."""
+    raise AssertionError('the resources bucket was named by an interface that should not read it')

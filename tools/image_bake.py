@@ -4,6 +4,11 @@
 pass, reading and writing each image's BuildKit layer cache under `<image_prefix>/cache-<name>:latest`.
 Keeping cache manifests in `cache-*` packages leaves application image packages (`<image_prefix>/<name>`)
 untouched by the registry's untagged-cache cleanup policy (`infra/themis_infra/baseline.py`).
+
+An image whose Dockerfile copies from a named build context (`COPY --from=<name>`) declares the names under
+`contexts`. What a context holds is not in the repo, so its directory is given when the definition is
+generated, as `--context <name>=<absolute directory>`. A declared context without a directory fails the
+generation, and so does a directory for a context no image declares.
 """
 
 from __future__ import annotations
@@ -25,6 +30,9 @@ _SAFE_NAME_CHARS = frozenset('abcdefghijklmnopqrstuvwxyz0123456789-')
 _SAFE_RELPATH_RE = re.compile(r'^[A-Za-z0-9._/-]+$')
 _IMAGE_PREFIX_RE = re.compile(r'^[a-z0-9._-]+(?::[0-9]+)?(?:/[a-z0-9._-]+)+$')
 _IMAGE_TAG_RE = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$')
+_CONTEXT_NAME_RE = re.compile(r'^[a-z][a-z0-9-]*$')
+# An absolute path of plain segments: a bake context that begins with `target:` or a URL scheme is no directory.
+_CONTEXT_DIRECTORY_RE = re.compile(r'^(?:/[A-Za-z0-9._-]+)+$')
 
 
 @dataclasses.dataclass(frozen=True)
@@ -35,6 +43,8 @@ class ImageSpec:
     context: str
     dockerfile_in_context: str
     env: str
+    contexts: tuple[str, ...] = ()
+    """The named build contexts its Dockerfile copies from, beside `context`."""
 
 
 def _require_non_empty_str(entry: collections.abc.Mapping[str, object], key: str) -> str:
@@ -86,12 +96,47 @@ def _validate_coordinates(*, image_prefix: str, tag: str) -> tuple[str, str]:
     return prefix, tag
 
 
+def _named_contexts(entry: collections.abc.Mapping[str, object]) -> tuple[str, ...]:
+    """The names an entry declares under `contexts`: none where it has no such key."""
+    declared = entry.get('contexts', [])
+    if not isinstance(declared, list) or not all(isinstance(name, str) for name in declared):
+        raise ValueError(f"image entry's 'contexts' must be a list of names: {entry!r}")
+    names = tuple(str(name) for name in declared)
+    for name in names:
+        if not _CONTEXT_NAME_RE.fullmatch(name):
+            raise ValueError(f'invalid build context name {name!r}')
+    if len(set(names)) != len(names):
+        raise ValueError(f'image entry declares a build context twice: {entry!r}')
+    return names
+
+
+def parse_context_directories(pairs: collections.abc.Iterable[str]) -> dict[str, str]:
+    """The directory of each named build context, from `<name>=<absolute directory>` words.
+
+    Raises:
+        ValueError: If a word is not of that form, names no absolute path of plain segments, climbs with
+            `..`, or names a context a second time.
+    """
+    directories: dict[str, str] = {}
+    for pair in pairs:
+        name, separator, directory = pair.partition('=')
+        if not separator or not _CONTEXT_NAME_RE.fullmatch(name):
+            raise ValueError(f'a build context is given as <name>=<absolute directory>, got {pair!r}')
+        if not _CONTEXT_DIRECTORY_RE.fullmatch(directory) or '..' in pathlib.PurePosixPath(directory).parts:
+            raise ValueError(f'the directory of build context {name!r} must be an absolute path, got {directory!r}')
+        if name in directories:
+            raise ValueError(f'build context {name!r} is given a directory twice')
+        directories[name] = directory
+    return directories
+
+
 def parse_manifest(raw_entries: object) -> list[ImageSpec]:
     """Validate decoded JSON from `.github/images.json` into `ImageSpec` records.
 
     Raises:
         ValueError: If the manifest is empty, malformed, duplicates a name or env var, uses the
-            reserved `cache-` package prefix, or places a Dockerfile outside its context.
+            reserved `cache-` package prefix, places a Dockerfile outside its context, or declares
+            named build contexts that are not a list of distinct names.
     """
     if not isinstance(raw_entries, list) or not raw_entries:
         raise ValueError('image manifest must be a non-empty JSON array')
@@ -124,31 +169,50 @@ def parse_manifest(raw_entries: object) -> list[ImageSpec]:
                 context=values['context'],
                 dockerfile_in_context=dockerfile_in_context,
                 env=env,
+                contexts=_named_contexts(raw),
             )
         )
     return specs
 
 
-def bake_definition(specs: collections.abc.Sequence[ImageSpec], *, image_prefix: str, tag: str) -> dict[str, object]:
+def bake_definition(
+    specs: collections.abc.Sequence[ImageSpec],
+    *,
+    image_prefix: str,
+    tag: str,
+    context_directories: collections.abc.Mapping[str, str] | None = None,
+) -> dict[str, object]:
     """Build the `docker buildx bake` JSON structure for `specs`.
 
     Args:
         specs: Validated image declarations.
         image_prefix: Artifact Registry prefix (`<region>-docker.pkg.dev/<project>/themis`).
         tag: Immutable tag for this commit's images (`GITHUB_SHA`).
+        context_directories: The directory of each named build context a spec declares, as
+            `parse_context_directories` reads them. None where no spec declares one.
 
     Returns:
-        A JSON-serializable mapping with `group.default` and one target per `ImageSpec`.
+        A JSON-serializable mapping with `group.default` and one target per `ImageSpec`. A target whose
+        spec declares named build contexts carries them under `contexts`, each with its directory.
 
     Raises:
-        ValueError: If `specs` is empty or `image_prefix` / `tag` is not a valid OCI coordinate.
+        ValueError: If `specs` is empty, `image_prefix` / `tag` is not a valid OCI coordinate, a spec
+            declares a build context that has no directory, or a directory is given for a build context
+            no spec declares.
     """
     if not specs:
         raise ValueError('specs must not be empty')
     prefix, valid_tag = _validate_coordinates(image_prefix=image_prefix, tag=tag)
+    directories = dict(context_directories or {})
+    undeclared = sorted(directories.keys() - {name for spec in specs for name in spec.contexts})
+    if undeclared:
+        raise ValueError(f'a directory is given for build context(s) {undeclared}, which no image declares')
 
     targets: dict[str, dict[str, object]] = {}
     for spec in specs:
+        missing = sorted(set(spec.contexts) - directories.keys())
+        if missing:
+            raise ValueError(f'image {spec.name!r} declares build context(s) {missing}, and no directory is given')
         cache_ref = f'{prefix}/{CACHE_PACKAGE_PREFIX}{spec.name}:latest'
         targets[spec.name] = {
             'context': spec.context,
@@ -160,6 +224,8 @@ def bake_definition(specs: collections.abc.Sequence[ImageSpec], *, image_prefix:
             # writes a single flat OCI manifest so Artifact Registry indexes and expires it cleanly.
             'cache-to': [f'type=registry,ref={cache_ref},mode=max,image-manifest=true,oci-mediatypes=true'],
         }
+        if spec.contexts:
+            targets[spec.name]['contexts'] = {name: directories[name] for name in spec.contexts}
     return {
         'group': {'default': {'targets': [spec.name for spec in specs]}},
         'target': targets,
@@ -185,11 +251,23 @@ def main(argv: collections.abc.Sequence[str] | None = None) -> None:
     parser.add_argument('--tag', required=True, help='commit SHA tag for built images')
     parser.add_argument('--bake-out', type=pathlib.Path, required=True, help='output path for bake JSON')
     parser.add_argument('--env-out', type=pathlib.Path, required=True, help='output path for GITHUB_ENV lines')
+    parser.add_argument(
+        '--context',
+        action='append',
+        default=[],
+        metavar='NAME=DIRECTORY',
+        help='the absolute directory of a named build context an image declares; once for each',
+    )
     args = parser.parse_args(argv)
 
     try:
         specs = parse_manifest(json.loads(args.manifest.read_text('utf-8')))
-        bake = bake_definition(specs, image_prefix=args.image_prefix, tag=args.tag)
+        bake = bake_definition(
+            specs,
+            image_prefix=args.image_prefix,
+            tag=args.tag,
+            context_directories=parse_context_directories(args.context),
+        )
         env_text = github_env_lines(specs, image_prefix=args.image_prefix, tag=args.tag)
     except (OSError, json.JSONDecodeError, ValueError) as e:
         print(f'error: {e}', file=sys.stderr)

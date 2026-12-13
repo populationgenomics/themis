@@ -9,7 +9,7 @@ on patches and several chromosomes are records it does not hold.
 from __future__ import annotations
 
 import pytest
-from weaver_data_provider.v1 import bundle_pb2
+from weaver_data_provider.v1 import bundle_pb2, genome_pb2
 
 from themis.rpc import transcript_pb2
 from themis.services.evidence import errors
@@ -132,3 +132,66 @@ def test_a_transcript_on_two_chromosomes_is_not_served_rather_than_placed_on_the
 ) -> None:
     with pytest.raises(errors.NotServedError, match=r'on NC_000023\.11 and NC_000024\.10, so no one chromosome'):
         release.placement('NM_1.1', _placed_on('NC_000023.11', 'NC_000024.10'))
+
+
+def _catalogue(*described: tuple[str, str]) -> genome_pb2.SequenceCatalogue:
+    return genome_pb2.SequenceCatalogue(
+        sequences=[genome_pb2.SequenceEntry(name=name, description=description) for name, description in described]
+    )
+
+
+def test_a_chromosome_is_named_from_the_description_ncbis_file_gives_it() -> None:
+    """The descriptions are the titles NCBI gives these sequences of GRCh38.p14."""
+    catalogue = _catalogue(
+        ('NC_000001.11', 'Homo sapiens chromosome 1, GRCh38.p14 Primary Assembly'),
+        ('NC_000023.11', 'Homo sapiens chromosome X, GRCh38.p14 Primary Assembly'),
+        ('NC_000024.10', 'Homo sapiens chromosome Y, GRCh38.p14 Primary Assembly'),
+        ('NC_012920.1', 'Homo sapiens mitochondrion, complete genome'),
+    )
+
+    assert release_mod.chromosome_accessions(catalogue) == {
+        'chr1': 'NC_000001.11',
+        'chrX': 'NC_000023.11',
+        'chrY': 'NC_000024.10',
+        'chrM': 'NC_012920.1',
+    }
+
+
+@pytest.mark.parametrize(
+    ('name', 'description'),
+    [
+        (
+            'NT_187361.1',
+            'Homo sapiens chromosome 1 unlocalized genomic scaffold, GRCh38.p14 Primary Assembly '
+            'HSCHR1_CTG1_UNLOCALIZED',
+        ),
+        (
+            'NT_187515.1',
+            'Homo sapiens chromosome 1 genomic scaffold, GRCh38.p14 alternate locus group ALT_REF_LOCI_1 HSCHR1_1_CTG3',
+        ),
+        (
+            'NW_012132914.1',
+            'Homo sapiens chromosome 1 genomic patch of type FIX, GRCh38.p14 PATCHES HG1342_HG2282_PATCH',
+        ),
+        ('NT_113901.1', 'Homo sapiens unplaced genomic scaffold, GRCh38.p14 Primary Assembly HSCHRUN_RANDOM_CTG1'),
+    ],
+    ids=['unlocalized-scaffold', 'alternate-locus', 'patch', 'unplaced-scaffold'],
+)
+def test_a_sequence_that_is_part_of_a_chromosome_or_placed_on_none_is_given_no_name(
+    name: str, description: str
+) -> None:
+    catalogue = _catalogue(
+        ('NC_000001.11', 'Homo sapiens chromosome 1, GRCh38.p14 Primary Assembly'), (name, description)
+    )
+
+    assert release_mod.chromosome_accessions(catalogue) == {'chr1': 'NC_000001.11'}
+
+
+def test_two_sequences_described_as_one_chromosome_are_refused() -> None:
+    catalogue = _catalogue(
+        ('NC_000001.11', 'Homo sapiens chromosome 1, GRCh38.p14 Primary Assembly'),
+        ('NC_000001.10', 'Homo sapiens chromosome 1, GRCh37.p13 Primary Assembly'),
+    )
+
+    with pytest.raises(ValueError, match=r'describes both NC_000001\.11 and NC_000001\.10 as chr1'):
+        release_mod.chromosome_accessions(catalogue)

@@ -15,9 +15,9 @@ import pytest
 from themis.rpc import splice_pb2, splice_pb2_grpc
 from themis.services.evidence import deps as deps_mod
 from themis.services.evidence.splice import interface
+from themis.services.evidence.splice.tests import spliceai2_sources
 from themis.services.evidence.tests import authz
 from themis.services.evidence.upstreams import destinations
-from themis.testing import reference_release
 
 _FIXTURES = pathlib.Path(__file__).resolve().parents[2] / 'upstreams' / 'tests' / 'fixtures'
 _NF1_TRANSCRIPT = 'NM_001042492.3'
@@ -41,7 +41,7 @@ def _run[T](
 ) -> T:
     monkeypatch.setenv('THEMIS_SPLICE_BACKEND', 'live')
 
-    async def run() -> T:
+    async def run(sources: spliceai2_sources.LiveSources) -> T:
         async with (
             contextlib.AsyncExitStack() as stack,
             destinations.admitting_client(
@@ -52,12 +52,15 @@ def _run[T](
                 authorizer=authz.authorizer(),
                 http_client=http_client,
                 stack=stack,
-                open_release=reference_release.unused,
+                open_resources=sources.open_resources,
+                open_release=sources.open_release,
             )
             async with authz.gated(functools.partial(interface.register, deps=deps)) as channel:
                 return await call(splice_pb2_grpc.SpliceStub(channel))
 
-    return asyncio.run(run())
+    # The live backend starts over SpliceAI2's sources too, which these rpcs do not read.
+    with spliceai2_sources.live_sources(monkeypatch) as sources:
+        return asyncio.run(run(sources))
 
 
 def test_predict_skip_outcome_takes_the_exon_from_a_cds_position(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -103,6 +103,7 @@ async def _serving(
             authorizer=authz.authorizer(),
             http_client=http_client,
             stack=active_stack,
+            open_resources=reference_release.unused_resources,
             open_release=reference_release.unused,
         )
         async with in_process_grpc.serving(

@@ -32,7 +32,7 @@ from themis.services.evidence import errors
 # sandbox guest calls under, so an overrun arrives as this service's own DEADLINE_EXCEEDED naming the
 # rpc rather than as a client-side cancellation naming nothing. A composition slower than this is cut
 # rather than waited on: the per-upstream timeouts of a chained rpc still sum above it.
-_RPC_DEADLINE_S = 75.0
+RPC_DEADLINE_S = 75.0
 
 _logger = logging.getLogger(__name__)
 
@@ -56,13 +56,13 @@ async def within_deadline[R](context: grpc.aio.ServicerContext, rpc: str, work: 
         What `work` returned, when it returned in time.
     """
     try:
-        async with asyncio.timeout(_RPC_DEADLINE_S):
+        async with asyncio.timeout(RPC_DEADLINE_S):
             return await work
     except TimeoutError:
         await authored_status.abort(
             context,
             grpc.StatusCode.DEADLINE_EXCEEDED,
-            f'{rpc} gave up after {_RPC_DEADLINE_S:g}s: its upstreams had not answered. The request was '
+            f'{rpc} gave up after {RPC_DEADLINE_S:g}s: its upstreams had not answered. The request was '
             f'accepted, so reissuing it unchanged spends the same budget again.',
         )
     except httpx2.HTTPError as e:
@@ -103,3 +103,7 @@ class EvidenceServicer:
             await authored_status.abort(context, grpc.StatusCode.FAILED_PRECONDITION, str(e))
         except errors.NotServedError as e:
             await authored_status.abort(context, grpc.StatusCode.FAILED_PRECONDITION, str(e))
+        except errors.UnavailableError as e:
+            # As for an upstream's outage in `within_deadline`: the abort logs nothing, so this line is the record.
+            _logger.warning('%s: %s', rpc, e)
+            await authored_status.abort(context, grpc.StatusCode.UNAVAILABLE, str(e))

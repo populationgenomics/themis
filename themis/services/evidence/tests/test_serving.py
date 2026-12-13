@@ -87,7 +87,8 @@ _UPSTREAM_REQUEST = httpx2.Request('GET', 'https://gnomad.broadinstitute.org/api
 
 # Each taxonomy error, with the status it has to reach a caller under. Two share
 # FAILED_PRECONDITION: a request the sources settle inconsistently and one the service's data cannot
-# answer as asked are both well-formed questions whose answer no reissue changes.
+# answer as asked are both well-formed questions whose answer no reissue changes. Two share UNAVAILABLE:
+# a public upstream's transient failure, and a service of ours that could not take the call in time.
 _TAXONOMY: list[tuple[Exception, grpc.StatusCode]] = [
     (errors.UnknownVariantError('gnomAD holds no record of 1-100-A-T'), grpc.StatusCode.NOT_FOUND),
     (errors.InvalidRequestError('gnomAD rejected 1-100-A-T (400)'), grpc.StatusCode.INVALID_ARGUMENT),
@@ -103,6 +104,10 @@ _TAXONOMY: list[tuple[Exception, grpc.StatusCode]] = [
             response=httpx2.Response(503, request=_UPSTREAM_REQUEST),
             upstream='gnomAD',
         ),
+        grpc.StatusCode.UNAVAILABLE,
+    ),
+    (
+        errors.UnavailableError('the SpliceAI2 model service did not answer within 45 s'),
         grpc.StatusCode.UNAVAILABLE,
     ),
 ]
@@ -142,7 +147,7 @@ def test_a_backend_that_never_answers_ends_as_this_rpcs_own_deadline(monkeypatch
     A caller that has given up is not owed the instance the composition still holds, so the backend
     has to see its cancellation rather than run on to completion.
     """
-    monkeypatch.setattr(serving, '_RPC_DEADLINE_S', 0.05)
+    monkeypatch.setattr(serving, 'RPC_DEADLINE_S', 0.05)
     backend = _StalledBackend()
 
     async def run() -> tuple[grpc.aio.AioRpcError, bool]:

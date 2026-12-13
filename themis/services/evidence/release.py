@@ -1,8 +1,9 @@
 """The pinned RefSeq release the evidence service holds, and the exon table it states for a transcript.
 
-`Variant.Locate` and `Transcript.GetStructureFromRelease` read one assembly's RefSeq store and its genome
-(docs/design/reference-data.md, "Who reads it"), opened once at startup from the resources bucket at the builds
-`stores.BUILDS` pins. Every answer from it rests on that pinned build, so it never changes for a given release.
+`Variant.Locate`, `Transcript.GetStructureFromRelease` and `Splice.PredictSpliceAi2` read one assembly's RefSeq store
+and its genome (docs/design/reference-data.md, "Who reads it"), opened once at startup from the resources bucket at
+the builds `stores.BUILDS` pins. Every answer from it rests on that pinned build, so it never changes for a given
+release.
 
 Reads run on worker threads and share the store's one mapper, as the litcache variant steps share theirs: the store
 and genome lock their own caches.
@@ -10,36 +11,39 @@ and genome lock their own caches.
 
 from __future__ import annotations
 
-import contextlib
 import dataclasses
 import functools
 import importlib.metadata
 import logging
-import os
 import posixpath
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 
 from google.cloud import storage
 from google.protobuf import json_format
-from weaver_data_provider.v1 import bundle_pb2
+from weaver_data_provider import genome as genome_mod
+from weaver_data_provider.v1 import bundle_pb2, genome_pb2
 
 from themis.evidence.models import evidence_pb2
 from themis.reference import stores
 from themis.rpc import transcript_pb2
 from themis.services.evidence import errors
+from themis.services.evidence import resources as resources_mod
 from themis.services.evidence.upstreams import transcript_structure
 
 _LOG = logging.getLogger(__name__)
 
 _SOURCE = 'hgvs-weaver-data RefSeq store'
-_RESOURCES_BUCKET_VAR = 'THEMIS_RESOURCES_BUCKET'
 _STRANDS = {bundle_pb2.STRAND_PLUS: 1, bundle_pb2.STRAND_MINUS: -1}
 _CHROMOSOME_PREFIX = 'NC_'  # RefSeq's chromosome accessions; a scaffold or patch is NT_ or NW_
 _CIGAR_OP = re.compile(r'(\d+)([=XID])')
 # VEP's splice_region_variant reaches this many exonic bases in from an exon's edge.
 _SPLICE_REGION_EXONIC = 3
+# What NCBI's assembly FASTA says of a chromosome after its accession. A scaffold or a patch of a chromosome has
+# words between the chromosome's name and the comma.
+_CHROMOSOME_DESCRIPTION = re.compile(r'Homo sapiens chromosome (\d{1,2}|X|Y), \S+ Primary Assembly')
+_MITOCHONDRION_DESCRIPTION = 'Homo sapiens mitochondrion, complete genome'
 
 
 @dataclasses.dataclass(frozen=True)
@@ -105,10 +109,44 @@ def coding_placement_of(
     )
 
 
+def chromosome_accessions(catalogue: genome_pb2.SequenceCatalogue) -> dict[str, str]:
+    """The accession of each chromosome a genome holds, by the chromosome's name: `chr7`, `chrX`, `chrM`.
+
+    Read off the description each sequence has in the genome's catalogue, which is its header in NCBI's FASTA file.
+    A sequence that is not a whole chromosome (a scaffold, a patch, an alternate locus) gets no name.
+
+    Raises:
+        ValueError: If two sequences are described as the same chromosome.
+    """
+    accessions: dict[str, str] = {}
+    for entry in catalogue.sequences:
+        if not entry.name.startswith(_CHROMOSOME_PREFIX):
+            continue
+        described = _CHROMOSOME_DESCRIPTION.fullmatch(entry.description)
+        if described is not None:
+            name = f'chr{described.group(1)}'
+        elif entry.description == _MITOCHONDRION_DESCRIPTION:
+            name = 'chrM'
+        else:
+            continue
+        if name in accessions:
+            raise ValueError(f'the genome describes both {accessions[name]} and {entry.name} as {name}')
+        accessions[name] = entry.name
+    return accessions
+
+
 class Release:
     """One assembly's RefSeq store and genome, as the evidence rpcs read them."""
 
-    def __init__(self, opened: stores.OpenedStore, *, genome_build: str, store_path: str, genome_path: str) -> None:
+    def __init__(
+        self,
+        opened: stores.OpenedStore,
+        *,
+        genome_build: str,
+        store_path: str,
+        genome_path: str,
+        chromosomes: Mapping[str, str],
+    ) -> None:
         """Hold an opened store.
 
         Args:
@@ -116,9 +154,11 @@ class Release:
             genome_build: The build the store is on, as a request names it ("GRCh38").
             store_path: Where the store was opened from, for provenance.
             genome_path: Where the genome was opened from, for provenance.
+            chromosomes: The accession of each chromosome the genome holds, by its name (`chromosome_accessions`).
         """
         self.opened = opened
         self.genome_build = genome_build
+        self.chromosomes = chromosomes
         self._dataset_versions = (
             f'RefSeq {opened.release}',
             store_path,
@@ -345,7 +385,8 @@ def open_release(root: str, builds: stores.Builds, *, storage_client: storage.Cl
         storage_client: The client a `gs://` root reads its files' checksums through; a local root reads none.
 
     Raises:
-        ValueError: If the store or genome is missing from a `gs://` root.
+        ValueError: If the store or genome is missing from a `gs://` root, or the genome describes two of its
+            sequences as one chromosome.
         FileNotFoundError: If either is missing from a local root.
     """
     genome_build = 'GRCh38'
@@ -354,17 +395,24 @@ def open_release(root: str, builds: stores.Builds, *, storage_client: storage.Cl
     store_path = posixpath.join(root, builds.refseq38)
     genome = stores.open_genome(genome_path, storage_client)
     opened = stores.open_store('refseq-grch38', store_path, genome, storage_client)
+    chromosomes = chromosome_accessions(genome_mod.read_catalogue(genome_path))
     _LOG.info('opened the RefSeq %s release at %s in %.3f s', genome_build, store_path, time.monotonic() - started)
-    return Release(opened, genome_build=genome_build, store_path=builds.refseq38, genome_path=builds.genome38)
+    return Release(
+        opened,
+        genome_build=genome_build,
+        store_path=builds.refseq38,
+        genome_path=builds.genome38,
+        chromosomes=chromosomes,
+    )
 
 
-def opener_from_env(stack: contextlib.AsyncExitStack) -> Callable[[], Release]:
-    """What opens the pinned release from `THEMIS_RESOURCES_BUCKET` on first call, and answers it after.
+def opener(open_resources: Callable[[], resources_mod.Resources]) -> Callable[[], Release]:
+    """What opens the pinned release from the image's resources on first call, and answers it after.
 
     Only an interface whose live adapter reads the release calls it, so a fixture deployment needs no bucket.
 
     Args:
-        stack: Closes the storage client the release reads through, once the server has stopped.
+        open_resources: Names the resources bucket and the client it is read through (`resources.opener_from_env`).
 
     Returns:
         A callable raising `SystemExit` when the bucket is unset or lacks the pinned builds.
@@ -372,17 +420,10 @@ def opener_from_env(stack: contextlib.AsyncExitStack) -> Callable[[], Release]:
 
     @functools.cache
     def opened() -> Release:
-        bucket = os.environ.get(_RESOURCES_BUCKET_VAR)
-        if not bucket:
-            raise SystemExit(
-                f'{_RESOURCES_BUCKET_VAR} is required for a live backend that reads the pinned RefSeq release'
-            )
-        root = f'gs://{bucket}'
-        client = storage.Client()
-        stack.callback(client.close)
+        resources = open_resources()
         try:
-            return open_release(root, stores.BUILDS, storage_client=client)
+            return open_release(resources.root, stores.BUILDS, storage_client=resources.storage_client)
         except (FileNotFoundError, ValueError) as e:
-            raise SystemExit(f'{root} lacks the pinned RefSeq release: {e}') from e
+            raise SystemExit(f'{resources.root} lacks the pinned RefSeq release: {e}') from e
 
     return opened

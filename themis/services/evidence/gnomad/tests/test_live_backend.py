@@ -44,6 +44,7 @@ def test_gnomad_passthrough_maps_empty_cooccurrence_to_none(monkeypatch: pytest.
                 authorizer=authz.authorizer(),
                 http_client=http_client,
                 stack=stack,
+                open_resources=reference_release.unused_resources,
                 open_release=reference_release.unused,
             )
             async with authz.gated(functools.partial(interface.register, deps=deps)) as channel:

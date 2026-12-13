@@ -2,8 +2,9 @@
 
 Held apart from ``backend`` so the upstream adapters can raise these without importing the backend
 that composes them. The servicer maps each to its gRPC status, and an upstream failure a reissue may
-clear to ``UNAVAILABLE`` (``transient_upstream_fault``); anything else surfaces as ``UNKNOWN``, which
-is the honest status for a fault we have not characterised.
+clear to ``UNAVAILABLE`` (``transient_upstream_fault`` for a public upstream, ``UnavailableError`` for a
+service of ours); anything else surfaces as ``UNKNOWN``, which is the honest status for a fault we have
+not characterised.
 
 ``raise_for_status`` places one upstream HTTP status on that taxonomy; ``docs/design/evidence-interfaces.md``
 records which transports it is used on, and which are exempt.
@@ -81,6 +82,16 @@ class NotServedError(_TrailerSafeError):
     The servicer maps it to gRPC ``FAILED_PRECONDITION``: the request is well-formed (not
     ``INVALID_ARGUMENT``) and names something real (not ``NOT_FOUND``); the caller has to restate it,
     on a served build or a current version, which the message names where there is one.
+    """
+
+
+class UnavailableError(_TrailerSafeError):
+    """A service of ours that an rpc answers from could not take the call, or did not finish it, in time.
+
+    The SpliceAI2 model service serves one call at a time and starts after a time without calls, so a call can
+    find it busy or still starting. The servicer maps this to gRPC ``UNAVAILABLE``, as it maps a public upstream's
+    transient failure: the request is acceptable and a later call may be answered. The message names the
+    service and what happened.
     """
 
 

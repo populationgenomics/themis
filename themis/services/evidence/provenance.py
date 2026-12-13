@@ -46,11 +46,12 @@ def struct(raw: Mapping[str, object]) -> struct_pb2.Struct:
 def provenance(result: Sourced, at: datetime.datetime) -> evidence_pb2.Provenance:
     """One Provenance for one upstream that answered."""
     return evidence_pb2.Provenance(
-        source=result.source, dataset_versions=result.dataset_versions, query=result.query, retrieved_at=_timestamp(at)
+        source=result.source, dataset_versions=result.dataset_versions, query=result.query, retrieved_at=timestamp(at)
     )
 
 
-def _timestamp(at: datetime.datetime) -> timestamp_pb2.Timestamp:
+def timestamp(at: datetime.datetime) -> timestamp_pb2.Timestamp:
+    """`at` as a Provenance entry's `retrieved_at` states it."""
     stamp = timestamp_pb2.Timestamp()
     stamp.FromDatetime(at)
     return stamp

@@ -48,8 +48,10 @@ COPY themis/evidence/models ./themis/evidence/models
 COPY buf ./buf
 COPY themis/common ./themis/common
 COPY themis/litcache ./themis/litcache
-# The pinned reference builds Variant.Locate and Transcript.GetStructureFromRelease open.
+# The pinned reference builds Variant.Locate, Transcript.GetStructureFromRelease and Splice.PredictSpliceAi2 open.
 COPY themis/reference ./themis/reference
+# The contract of the table of precomputed SpliceAI2 scores, and which build of it is pinned.
+COPY themis/reference_data ./themis/reference_data
 # The session client every interface but literature authorizes through. `themis.clients.id_token` is a
 # module of that namespace package, not a package, so it copies as a file.
 COPY themis/clients/auth ./themis/clients/auth
