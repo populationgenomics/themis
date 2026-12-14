@@ -65,6 +65,7 @@ import urllib.parse
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from typing import override
 
+import anyio
 import google.auth.exceptions
 import httpx2
 from opentelemetry import trace
@@ -489,8 +490,13 @@ class MetamistBackend(backend_mod.SampleMetadataBackend):
         """Send `query` once with `variables`, and return the answer's `data`.
 
         The deadline starts before the wait for a request slot, so a call behind stalled ones fails in its
-        own time. A failure whose own text may repeat what the registry sent is raised without it as a
-        cause.
+        own time. The deadline is a cancel scope of anyio's, because `asyncio.timeout` can lose it. The HTTP
+        client opens a connection inside a scope of anyio's and cancels that scope itself once the
+        connection is open. If `asyncio.timeout` cancels the task at the same moment, the scope treats the
+        cancellation as the one it asked for and drops it, and the call waits for the client's read
+        timeout. A scope of anyio's around the call cancels the call again until it has left the scope.
+
+        A failure whose own text may repeat what the registry sent is raised without it as a cause.
 
         Raises:
             backend_mod.RegistryUnavailableError: Whatever kept a usable answer from arriving.
@@ -498,8 +504,9 @@ class MetamistBackend(backend_mod.SampleMetadataBackend):
         try:
             # The span ends inside the `try`, so it is marked with the type of the error as it was raised.
             with _span('metamist.graphql', {'graphql.operation.name': operation}) as span:
-                async with asyncio.timeout(self._timeout_seconds), self._open_requests:
-                    response = await self._request(query, variables)
+                with anyio.fail_after(self._timeout_seconds):
+                    async with self._open_requests:
+                        response = await self._request(query, variables)
                 process_time_ms = _process_time_ms(response)
                 if process_time_ms is not None:
                     span.set_attribute(PROCESS_TIME_ATTRIBUTE, process_time_ms)

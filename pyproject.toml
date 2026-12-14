@@ -109,11 +109,12 @@ sheaf_service = ["grpcio", "grpcio-health-checking", "protobuf", { include-group
 # sample metadata service (themis/services/sample_metadata): the one reader of the site's sample
 # registry. grpc.aio server + generated stubs; includes the session client, which is the auth
 # interceptor the server runs behind and what resolves every call's session. httpx2 carries the
-# `metamist` backend's GraphQL request to the site's registry, and google-auth, from the session
-# group, mints the identity token that request presents. google-cloud-storage reads the phenotype
-# ontology's term table from the resources bucket when the service starts. The tracing group carries
-# its spans to Cloud Trace. The registry's Python client is not here: see the metamist_schema group.
-sample_metadata = ["grpcio", "grpcio-health-checking", "protobuf", "httpx2", "google-cloud-storage", { include-group = "session" }, { include-group = "tracing" }]
+# `metamist` backend's GraphQL request to the site's registry, anyio is the cancel scope of that
+# request's deadline, and google-auth, from the session group, mints the identity token that request
+# presents. google-cloud-storage reads the phenotype ontology's term table from the resources bucket
+# when the service starts. The tracing group carries its spans to Cloud Trace. The registry's Python
+# client is not here: see the metamist_schema group.
+sample_metadata = ["grpcio", "grpcio-health-checking", "protobuf", "httpx2", "anyio", "google-cloud-storage", { include-group = "session" }, { include-group = "tracing" }]
 # SpliceAI2 model service (themis/services/spliceai2_model): Illumina's SpliceAI2 model, run for one variant
 # per call. grpc.aio server + generated stubs; includes the session client, which is the auth interceptor the
 # server runs behind. protovalidate holds a request and an answer to the contract's rules. google-cloud-storage

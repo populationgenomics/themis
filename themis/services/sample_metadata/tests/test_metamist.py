@@ -11,15 +11,19 @@ import socket
 import threading
 import time
 from collections.abc import Callable, Sequence
+from typing import override
 
+import anyio
 import google.auth.exceptions
 import graphql
 import grpc
+import httpx2
 import pytest
 from opentelemetry import trace
 from opentelemetry.sdk import trace as sdk_trace
 from opentelemetry.sdk.trace.export import in_memory_span_exporter
 
+from themis.family_data import naming_template
 from themis.rpc import sample_metadata_pb2
 from themis.services.sample_metadata import backend as backend_mod
 from themis.services.sample_metadata import metamist
@@ -603,6 +607,55 @@ def test_a_call_waiting_for_a_request_slot_fails_within_its_own_deadline() -> No
     # The first call holds the slot until it ends, so a request of another call before then is a second open
     # one. After that a waiting call may send in what is left of its own deadline.
     assert received_when_the_first_call_ended <= 1
+
+
+class _OpensAsTheDeadlineEnds(httpx2.AsyncBaseTransport):
+    """A connection that opens as the call's deadline ends, to a registry that then sends nothing.
+
+    It opens as anyio's connect does: a task of a group cancels the group's scope while the call waits in it.
+    """
+
+    def __init__(self, *, busy_seconds: float, read_timeout_seconds: float) -> None:
+        self._busy_seconds = busy_seconds
+        self._read_timeout_seconds = read_timeout_seconds
+
+    @override
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        async with anyio.create_task_group() as opening:
+            opening.start_soon(self._opened, opening.cancel_scope)
+            # The blocking sleep waits for no asynchronous work: it is the loop kept busy until the deadline has
+            # passed. The loop's next iteration then runs `_opened` and the deadline's timer, and both cancel the
+            # call at the wait below.
+            time.sleep(self._busy_seconds)
+            await anyio.sleep_forever()
+        await anyio.sleep(self._read_timeout_seconds)
+        raise httpx2.ReadTimeout('the registry sent nothing', request=request)
+
+    async def _opened(self, opening: anyio.CancelScope) -> None:
+        opening.cancel()
+
+
+def test_a_call_whose_deadline_ends_while_its_connection_opens_fails_at_its_deadline() -> None:
+    # Long enough for the call to reach the transport first: it gets its token on a thread before it sends.
+    deadline = 0.1
+    transport = _OpensAsTheDeadlineEnds(busy_seconds=2 * deadline, read_timeout_seconds=0.5)
+
+    async def ask() -> None:
+        async with httpx2.AsyncClient(transport=transport) as http_client:
+            backend = metamist.MetamistBackend(
+                http_client=http_client,
+                graphql_url='https://registry.invalid/graphql',
+                registry_project=naming_template.NamingTemplate.parse(fake.TEMPLATE),
+                authorization=lambda: fake.AUTHORIZATION,
+                timeout_seconds=deadline,
+                max_open_requests=1,
+            )
+            await backend.list_family_file_locations(fake.PROJECT, ['7'])
+
+    with pytest.raises(backend_mod.RegistryUnavailableError) as raised:
+        asyncio.run(ask())
+    # A call that lost its deadline ends at the read timeout, as 'the registry did not answer in time (ReadTimeout)'.
+    assert str(raised.value) == 'the registry did not answer within 0.1 s'
 
 
 def _span_attributes(

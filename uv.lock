@@ -5244,6 +5244,7 @@ run-review = [
     { name = "requests" },
 ]
 sample-metadata = [
+    { name = "anyio" },
     { name = "google-auth" },
     { name = "google-cloud-storage" },
     { name = "grpcio" },
@@ -5729,6 +5730,7 @@ run-review = [
     { name = "requests" },
 ]
 sample-metadata = [
+    { name = "anyio" },
     { name = "google-auth" },
     { name = "google-cloud-storage" },
     { name = "grpcio" },
