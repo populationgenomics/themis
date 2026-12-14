@@ -4,7 +4,7 @@ import type {
   SpliceAi2Site,
 } from "@/models/splice";
 
-// SpliceAI2's answer as the look-up's table and its genome panel read it: one group of four rows
+// SpliceAI2's answer as the look-up's table and its genome panels read it: one group of four rows
 // for each strand, in the order of the Broad Institute's tables, each row's value in one of the
 // three forms the evidence service's answer distinguishes (schema/proto/themis/rpc/splice.proto).
 // A row with numbers has up to three sites, the strongest first.
@@ -186,7 +186,7 @@ export function drawableTable(
   }
 }
 
-/** One marker of the genome view's SpliceAI2 panel: one site of one effect on one strand. */
+/** One marker of the genome view's SpliceAI2 panels: one site of one effect on one strand. */
 export interface Spliceai2Marker {
   /** The site's coordinate: the variant's position plus the site's distance. */
   pos: number;
@@ -194,6 +194,10 @@ export interface Spliceai2Marker {
   effect: Spliceai2EffectKind;
   /** The change in the site's score, negative for a loss. */
   delta: number;
+  /** The site's score with the reference and with the alternate allele, as the answer states
+   *  them: an acceptor's scores for an acceptor's effect, a donor's for a donor's. */
+  referenceScore: number;
+  alternateScore: number;
 }
 
 /** The sites of an answer that have a position: every site of every effect, which leaves out the
@@ -215,6 +219,8 @@ export function spliceai2Sites(
               effect === "acceptorLoss" || effect === "donorLoss"
                 ? -site.deltaScore
                 : site.deltaScore,
+            referenceScore: site.referenceScore,
+            alternateScore: site.alternateScore,
           })),
     ),
   );

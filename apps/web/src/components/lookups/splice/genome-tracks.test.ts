@@ -15,6 +15,7 @@ import {
   spliceAiMarks,
   spliceAiReferenceMarks,
   spliceai2Marks,
+  spliceai2RefAltMarks,
   type VariantScores,
 } from "./genome-tracks";
 import {
@@ -22,7 +23,7 @@ import {
   LABEL_HEIGHT,
   type SplicePredictionConfig,
 } from "./splice-prediction-track";
-import { spliceai2Table } from "./spliceai2";
+import { type Spliceai2Marker, spliceai2Table } from "./spliceai2";
 
 // What the genome view is created with: the panels, their marks and the stretch it opens at.
 
@@ -126,6 +127,24 @@ const SCORES: VariantScores = {
 const names = (tracks: { name?: string }[]): (string | undefined)[] =>
   tracks.map((track) => track.name);
 
+/** One site of a SpliceAI2 answer as the panels read it, on the plus strand unless a test says
+ *  otherwise. */
+const marker = (
+  pos: number,
+  effect: Spliceai2Marker["effect"],
+  delta: number,
+  referenceScore: number,
+  alternateScore: number,
+  strand: "+" | "-" = "+",
+): Spliceai2Marker => ({
+  pos,
+  strand,
+  effect,
+  delta,
+  referenceScore,
+  alternateScore,
+});
+
 describe("the marks of a panel", () => {
   test("SpliceAI1's are an acceptor and a donor at every changed position", () => {
     expect(spliceAiMarks(SPLICEAI.positions)).toEqual([
@@ -145,28 +164,53 @@ describe("the marks of a panel", () => {
 
   test("SpliceAI2's are a strand's strongest sites, each drawn from zero by the change the answer states", () => {
     const sites = [
-      {
-        pos: 4998,
-        strand: "+" as const,
-        effect: "acceptorLoss" as const,
-        delta: -0.6,
-      },
-      {
-        pos: 5040,
-        strand: "+" as const,
-        effect: "donorGain" as const,
-        delta: 0.2,
-      },
-      {
-        pos: 4853,
-        strand: "-" as const,
-        effect: "donorLoss" as const,
-        delta: -0.3,
-      },
+      marker(4998, "acceptorLoss", -0.6, 0.9, 0.3),
+      marker(5040, "donorGain", 0.2, 0.05, 0.25),
+      marker(4853, "donorLoss", -0.3, 0.7, 0.4, "-"),
     ];
     expect(spliceai2Marks(sites, "+")).toEqual([
       { pos: 4998, letter: "A", ref: 0, alt: -0.6 },
       { pos: 5040, letter: "D", ref: 0, alt: 0.2 },
+    ]);
+  });
+
+  test("SpliceAI2's REF/ALT marks are a strand's sites, each with its two scores as the answer states them: an acceptor's for an acceptor's effect, a donor's for a donor's", () => {
+    const sites = [
+      marker(4998, "acceptorLoss", -0.6, 0.9, 0.3),
+      marker(5010, "acceptorGain", 0.15, 0.02, 0.17),
+      marker(4853, "donorLoss", -0.3, 0.7, 0.4),
+      marker(5040, "donorGain", 0.2, 0.05, 0.25),
+      marker(5200, "donorGain", 0.5, 0.1, 0.6, "-"),
+    ];
+    expect(spliceai2RefAltMarks(sites, "+")).toEqual([
+      { pos: 4998, letter: "A", ref: 0.9, alt: 0.3 },
+      { pos: 5010, letter: "A", ref: 0.02, alt: 0.17 },
+      { pos: 4853, letter: "D", ref: 0.7, alt: 0.4 },
+      { pos: 5040, letter: "D", ref: 0.05, alt: 0.25 },
+    ]);
+  });
+
+  test("SpliceAI2's REF/ALT marks keep a score of 0: the reference score of an inserted position and the alternate score of a deleted one", () => {
+    const sites = [
+      marker(5000, "donorGain", 0.45, 0, 0.45),
+      marker(5003, "acceptorLoss", -0.8, 0.8, 0),
+    ];
+    expect(spliceai2RefAltMarks(sites, "+")).toEqual([
+      { pos: 5000, letter: "D", ref: 0, alt: 0.45 },
+      { pos: 5003, letter: "A", ref: 0.8, alt: 0 },
+    ]);
+  });
+
+  test("SpliceAI2's REF/ALT marks hold a mark for each site that the answer lists, two at one position too, as an insertion's anchor and an inserted base are", () => {
+    const sites = [
+      marker(5000, "donorLoss", -0.5, 0.6, 0.1),
+      marker(5000, "donorGain", 0.3, 0, 0.3),
+      marker(5000, "acceptorGain", 0.3, 0, 0.3),
+    ];
+    expect(spliceai2RefAltMarks(sites, "+")).toEqual([
+      { pos: 5000, letter: "D", ref: 0.6, alt: 0.1 },
+      { pos: 5000, letter: "D", ref: 0, alt: 0.3 },
+      { pos: 5000, letter: "A", ref: 0, alt: 0.3 },
     ]);
   });
 
@@ -266,12 +310,14 @@ describe("the stretch the view opens at", () => {
 });
 
 describe("the tracks of the view", () => {
-  test("without a prefix for track files are the panels that need no file, one SpliceAI2 panel for each strand", () => {
+  test("without a prefix for track files are the panels that need no file, SpliceAI2's two for each strand with its REF/ALT panel over its Δ panel, as SpliceAI1's are", () => {
     expect(
       names(genomeTracks(SCORES, DEFAULT_CHOICES, null, "sans-serif")),
     ).toEqual([
       "Variant",
+      "SpliceAI2 REF/ALT, strongest sites, plus strand",
       "SpliceAI2 Δ, strongest sites, plus strand",
+      "SpliceAI2 REF/ALT, strongest sites, minus strand",
       "SpliceAI2 Δ, strongest sites, minus strand",
       "SpliceAI1 REF/ALT",
       "SpliceAI1 Δ",
@@ -279,20 +325,169 @@ describe("the tracks of the view", () => {
     ]);
   });
 
-  test("a SpliceAI2 panel holds at most four marks, shaded at SpliceAI2's cut-offs", () => {
-    const [, plus] = genomeTracks(
+  test("a SpliceAI2 Δ panel holds at most four marks, shaded at SpliceAI2's cut-offs", () => {
+    const tracks = genomeTracks(
       SCORES,
       DEFAULT_CHOICES,
       null,
       "sans-serif",
     ) as unknown as {
+      name: string;
       marks: unknown[];
       cutOffs: number[];
       type: string;
     }[];
-    expect(plus.type).toBe("spliceprediction");
-    expect(plus.marks).toHaveLength(4);
-    expect(plus.cutOffs).toEqual([0.1, 0.25, 0.5]);
+    const plus = tracks.find(
+      (track) => track.name === "SpliceAI2 Δ, strongest sites, plus strand",
+    );
+    expect(plus?.type).toBe("spliceprediction");
+    expect(plus?.marks).toHaveLength(4);
+    expect(plus?.cutOffs).toEqual([0.1, 0.25, 0.5]);
+  });
+
+  test("a SpliceAI2 REF/ALT panel draws the two scores of the sites that its strand's Δ panel draws, as SpliceAI1's REF/ALT panel draws its own, with guide lines at SpliceAI2's cut-offs", () => {
+    const table = spliceai2Table(
+      create(PredictSpliceAi2ResponseSchema, {
+        answer: {
+          case: "precomputed",
+          value: {
+            scoreCutoff: 0.05,
+            strands: [
+              {
+                strand: -1,
+                acceptorLoss: [
+                  {
+                    deltaScore: 0.6,
+                    distance: -2,
+                    referenceScore: 0.9,
+                    alternateScore: 0.3,
+                  },
+                ],
+                donorLoss: [],
+                acceptorGain: [],
+                donorGain: [
+                  {
+                    deltaScore: 0.12,
+                    distance: 66,
+                    referenceScore: 0.01,
+                    alternateScore: 0.13,
+                  },
+                ],
+              },
+            ],
+          },
+        },
+        spliceai2Release: "9.9",
+      }),
+    );
+    const tracks = genomeTracks(
+      { ...SCORES, spliceai2: table },
+      DEFAULT_CHOICES,
+      null,
+      "sans-serif",
+    ) as unknown as (Partial<SplicePredictionConfig> & { name: string })[];
+    const panel = (name: string) => {
+      const found = tracks.find((track) => track.name === name);
+      if (found === undefined) throw new Error(`no panel ${name}`);
+      return found;
+    };
+    const refAlt = panel("SpliceAI2 REF/ALT, strongest sites, minus strand");
+    expect(refAlt.marks).toEqual([
+      { pos: 4998, letter: "A", ref: 0.9, alt: 0.3 },
+      { pos: 5066, letter: "D", ref: 0.01, alt: 0.13 },
+    ]);
+    expect({
+      mode: refAlt.mode,
+      strand: refAlt.strand,
+      chr: refAlt.chr,
+      cutOffs: refAlt.cutOffs,
+      axisLabel: refAlt.axisLabel,
+    }).toEqual({
+      mode: "raw",
+      strand: "-",
+      chr: "chr8",
+      cutOffs: [0.1, 0.25, 0.5],
+      axisLabel: "SpliceAI2",
+    });
+    expect(refAlt.height).toBe(panel("SpliceAI1 REF/ALT").height);
+    expect(
+      panel("SpliceAI2 Δ, strongest sites, minus strand").marks?.map(
+        (mark) => mark.pos,
+      ),
+    ).toEqual([4998, 5066]);
+  });
+
+  test("a strand with no site to draw has no SpliceAI2 REF/ALT panel, beside its Δ panel's strip that says so", () => {
+    const table = spliceai2Table(
+      create(PredictSpliceAi2ResponseSchema, {
+        answer: {
+          case: "computed",
+          value: {
+            strands: [
+              {
+                strand: 1,
+                acceptorLoss: effect(0, 14),
+                donorLoss: effect(0.004, 30),
+                acceptorGain: effect(0, 9),
+                donorGain: effect(0, 300),
+              },
+              {
+                strand: -1,
+                acceptorLoss: effect(0.6, -2),
+                donorLoss: effect(0, 30),
+                acceptorGain: effect(0, 9),
+                donorGain: effect(0, 300),
+              },
+            ],
+          },
+        },
+        spliceai2Release: "9.9",
+      }),
+    );
+    expect(
+      names(
+        genomeTracks(
+          { ...SCORES, spliceai2: table, spliceai: null, pangolin: null },
+          { ...DEFAULT_CHOICES, variant: false },
+          null,
+          "sans-serif",
+        ),
+      ),
+    ).toEqual([
+      "No SpliceAI2 site to draw, plus strand",
+      "SpliceAI2 REF/ALT, strongest sites, minus strand",
+      "SpliceAI2 Δ, strongest sites, minus strand",
+    ]);
+  });
+
+  test.each([
+    [
+      "its REF/ALT panels where they are switched off",
+      { spliceai2RefAlt: false },
+      [
+        "SpliceAI2 Δ, strongest sites, plus strand",
+        "SpliceAI2 Δ, strongest sites, minus strand",
+      ],
+    ],
+    [
+      "its Δ panels where they are switched off",
+      { spliceai2: false },
+      [
+        "SpliceAI2 REF/ALT, strongest sites, plus strand",
+        "SpliceAI2 REF/ALT, strongest sites, minus strand",
+      ],
+    ],
+  ])("SpliceAI2 is drawn without %s", (_, off, panels) => {
+    expect(
+      names(
+        genomeTracks(
+          { ...SCORES, spliceai: null, pangolin: null },
+          { ...DEFAULT_CHOICES, variant: false, ...off },
+          null,
+          "sans-serif",
+        ),
+      ),
+    ).toEqual(panels);
   });
 
   test("the panels of SpliceAI1 and Pangolin are shaded at the Broad Institute's cut-offs", () => {
@@ -323,7 +518,9 @@ describe("the tracks of the view", () => {
         ),
       ),
     ).toEqual([
+      "SpliceAI2 REF/ALT, strongest sites, plus strand",
       "SpliceAI2 Δ, strongest sites, plus strand",
+      "SpliceAI2 REF/ALT, strongest sites, minus strand",
       "SpliceAI2 Δ, strongest sites, minus strand",
       "SpliceAI1 Δ",
     ]);

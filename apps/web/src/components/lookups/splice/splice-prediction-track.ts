@@ -51,6 +51,13 @@
 //   (`LABEL_HEIGHT`), where the original measures a line of whichever font the canvas last had.
 // - Both letters of a site in a `raw` track are drawn on the site's x. The original moves the
 //   reference letter 2 pixels right where the two letters lie over each other.
+// - A `raw` or `reference` track has one scale for its letters, its guide lines and its axis
+//   (`scoreY`): the scores from 0 to 1 over the area less half a letter at either edge. The
+//   original draws the lines and the axis over the whole area and moves a letter that would leave
+//   the area back into it, so every score under about 0.07 or over about 0.93 has one height.
+// - The reference score's number in a `raw` track moves off the alternate letter where the
+//   original writes it over that letter, and the line that joins a site's two letters is worked
+//   out with them (`rawGlyphsOf`).
 // - The original's pop-up code and its unused jQuery import are gone: the view keeps igv.js's
 //   pop-ups off.
 
@@ -259,7 +266,29 @@ export function barOf(
   };
 }
 
-/** The two letters of one mark in a `raw` track, and the line between them. */
+/** Where a score lies down the area of a `raw` or a `reference` track, from the top of the track:
+ *  a score of 1 half a letter under the area's top and a score of 0 half a letter over its bottom,
+ *  so a letter at either end lies inside the area, and every score between has its own place. The
+ *  track's guide lines and its axis lie by the same scale. */
+function scoreY(
+  score: number,
+  area: Pick<ScoreArea, "top" | "height" | "labelHeight">,
+): number {
+  return (
+    area.top +
+    area.labelHeight +
+    (area.height - 2 * area.labelHeight) * (1 - score)
+  );
+}
+
+/** How far from the middle of a letter the middle of its number lies in a `raw` track, and how
+ *  much of that each of the two takes, in letter heights. */
+const RAW_NUMBER_OFFSET = 2.6;
+const RAW_GLYPH_ROOM = RAW_NUMBER_OFFSET / 2;
+
+/** The two letters of one mark in a `raw` track, the reference score's number and the line
+ *  between the letters. Both letters are drawn on `x`, the reference one over the alternate
+ *  one. */
 export interface RawGlyphs {
   x: number;
   /** Where the letter of each allele's score is drawn, from the top of the track. */
@@ -269,31 +298,39 @@ export interface RawGlyphs {
   refLabel: string;
   yRefLabel: number;
   rotation: number;
-  /** Whether the two letters are close enough to lie over each other, in which case no line joins
-   *  them. Both are drawn on `x`, the reference one over the alternate one. */
-  overlap: boolean;
+  /** The two ends of the dashed line that joins the letters, or null where they are too close
+   *  for one. */
+  join: { from: number; to: number } | null;
 }
 
-/** The glyphs of one mark in a `raw` track: a score of 1 is the area's top and a score of 0 its
- *  bottom, and a letter stays its own height from either. */
+/** The glyphs of one mark in a `raw` track, each letter at its score (`scoreY`). The reference
+ *  score's number stands beside the reference letter on the side of the area's middle. Where it
+ *  would lie on the alternate letter there, it stands on the letter's other side, or, where that
+ *  is outside the area, beyond the alternate letter. */
 export function rawGlyphsOf(
   mark: SpliceMark,
   strand: "+" | "-",
   area: ScoreArea,
 ): RawGlyphs {
-  const y = (score: number): number =>
-    area.top +
-    Math.min(
-      area.height - area.labelHeight,
-      Math.max(area.labelHeight, area.height * (1 - score)),
-    );
-  const yAlt = y(mark.alt);
-  const yRef = y(mark.ref);
-  const yRefLabel =
-    yRef - (mark.ref > 0.5 ? -1 : 1) * 1.3 * area.labelHeight * 2;
-  // The reference letter's nearer edge to the alternate one: its own place or its number's.
-  const yRefNearest =
-    Math.abs(yAlt - yRef) < Math.abs(yAlt - yRefLabel) ? yRef : yRefLabel;
+  const yAlt = scoreY(mark.alt, area);
+  const yRef = scoreY(mark.ref, area);
+  const offset = RAW_NUMBER_OFFSET * area.labelHeight;
+  const inward = mark.ref > 0.5 ? 1 : -1;
+  const onAlternate = (y: number): boolean =>
+    Math.abs(yAlt - y) < 2 * area.labelHeight;
+  const inside = (y: number): boolean =>
+    y >= scoreY(1, area) && y <= scoreY(0, area);
+  let yRefLabel = yRef + inward * offset;
+  if (onAlternate(yRefLabel)) {
+    const outward = yRef - inward * offset;
+    // A number that lies on the alternate letter has that letter on its own side of the
+    // reference letter, so the place beyond the alternate letter is further the same way.
+    yRefLabel = inside(outward) ? outward : yAlt + inward * offset;
+  }
+  // The line ends at the number where the number stands between the two letters.
+  const between = (yRefLabel - yAlt) * (yRefLabel - yRef) < 0;
+  const end = between ? yRefLabel : yRef;
+  const room = RAW_GLYPH_ROOM * area.labelHeight;
   return {
     x: markX(mark, strand, area.bpStart, area.bpPerPixel),
     yRef,
@@ -301,7 +338,10 @@ export function rawGlyphsOf(
     refLabel: String(Number(Math.abs(mark.ref).toFixed(2))),
     yRefLabel,
     rotation: letterRotation(mark.letter, round2(mark.alt - mark.ref) >= 0),
-    overlap: Math.abs(yAlt - yRefNearest) < 10,
+    join:
+      Math.abs(yAlt - end) > 2 * room
+        ? { from: Math.min(yAlt, end) + room, to: Math.max(yAlt, end) - room }
+        : null,
   };
 }
 
@@ -427,11 +467,20 @@ export function splicePredictionTrackClass(
       const height = pixelHeight - top;
       if (height < AXIS_FROM) return;
       const xAxis = pixelWidth - 6;
-      line(ctx, xAxis, top, xAxis, pixelHeight - 1, 1, AXIS_COLOUR, false);
-      for (const [y, value, baseline] of [
-        [top, this.dataRange.max, "top"],
-        [pixelHeight - 1, this.dataRange.min, "bottom"],
-      ] as const) {
+      const { min, max } = this.dataRange;
+      const area = { top, height, labelHeight: LABEL_HEIGHT };
+      const ends =
+        mode === "delta"
+          ? ([
+              [top, max, "top"],
+              [pixelHeight - 1, min, "bottom"],
+            ] as const)
+          : ([
+              [scoreY(max, area), max, "middle"],
+              [scoreY(min, area), min, "middle"],
+            ] as const);
+      line(ctx, xAxis, ends[0][0], xAxis, ends[1][0], 1, AXIS_COLOUR, false);
+      for (const [y, value, baseline] of ends) {
         line(ctx, xAxis - 5, y, xAxis, y, 1, AXIS_COLOUR, false);
         ctx.fillStyle = INK;
         ctx.font = `10px ${fontFamily}`;
@@ -479,22 +528,6 @@ export function splicePredictionTrackClass(
       ctx.fillStyle = "white";
       ctx.fillRect(0, options.pixelTop, pixelWidth, pixelHeight);
       const height = pixelHeight - top;
-      const across = (y: number, colour: string, dashed: boolean): void =>
-        line(ctx, 0, y, pixelWidth, y, 0.5, colour, dashed);
-
-      if (mode === "delta") {
-        across(top + height / 2, AXIS_COLOUR, false);
-      } else {
-        across(top, AXIS_COLOUR, false);
-        across(pixelHeight, AXIS_COLOUR, false);
-        cutOffs.forEach((cutOff, step) => {
-          across(top + height * (1 - cutOff), colours.steps[step], true);
-        });
-      }
-
-      const bpEnd = bpStart + pixelWidth * bpPerPixel + 1;
-      const letterFont = `10pt ${fontFamily}`;
-      const numberFont = `9pt ${fontFamily}`;
       const area: ScoreArea = {
         bpStart,
         bpPerPixel,
@@ -502,6 +535,22 @@ export function splicePredictionTrackClass(
         height,
         labelHeight: LABEL_HEIGHT,
       };
+      const across = (y: number, colour: string, dashed: boolean): void =>
+        line(ctx, 0, y, pixelWidth, y, 0.5, colour, dashed);
+
+      if (mode === "delta") {
+        across(top + height / 2, AXIS_COLOUR, false);
+      } else {
+        across(scoreY(1, area), AXIS_COLOUR, false);
+        across(scoreY(0, area), AXIS_COLOUR, false);
+        cutOffs.forEach((cutOff, step) => {
+          across(scoreY(cutOff, area), colours.steps[step], true);
+        });
+      }
+
+      const bpEnd = bpStart + pixelWidth * bpPerPixel + 1;
+      const letterFont = `10pt ${fontFamily}`;
+      const numberFont = `9pt ${fontFamily}`;
       for (const mark of options.features ?? []) {
         if (mark.end < bpStart || mark.start > bpEnd) continue;
         if (mode === "delta") {
@@ -555,18 +604,13 @@ export function splicePredictionTrackClass(
           numberFont,
           0,
         );
-        if (mode === "raw" && !glyphs.overlap) {
-          const nearest =
-            Math.abs(glyphs.yAlt - glyphs.yRef) <
-            Math.abs(glyphs.yAlt - glyphs.yRefLabel)
-              ? glyphs.yRef
-              : glyphs.yRefLabel;
+        if (mode === "raw" && glyphs.join !== null) {
           line(
             ctx,
             glyphs.x,
-            Math.min(glyphs.yAlt, nearest) + area.labelHeight * 1.3,
+            glyphs.join.from,
             glyphs.x,
-            Math.max(glyphs.yAlt, nearest) - area.labelHeight * 1.3,
+            glyphs.join.to,
             1,
             REFERENCE_COLOUR,
             true,

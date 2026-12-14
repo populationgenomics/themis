@@ -213,44 +213,117 @@ describe("the two letters of a raw track", () => {
     labelHeight: 6,
   };
 
-  test("stand at each allele's score, kept a letter's height from the area's edges", () => {
-    const glyphs = rawGlyphsOf(mark(1, 0, "A"), "+", view);
-    expect(glyphs.yRef).toBe(26);
-    expect(glyphs.yAlt).toBe(114);
-    expect(glyphs.overlap).toBe(false);
-    expect(glyphs.refLabel).toBe("1");
+  // The area runs from 20 to 120, and a letter of 6 pixels' half height at a score of 1 or 0 lies
+  // inside it: the scores from 1 to 0 run from 26 to 114, 88 pixels.
+  test.each([
+    [1, 26],
+    [0.5, 70],
+    [0.25, 92],
+    [0.06, 108.72],
+    [0.01, 113.12],
+    [0, 114],
+  ])(
+    "stand at each allele's score, each score at its own height: %p at %p",
+    (score, y) => {
+      const glyphs = rawGlyphsOf(mark(score, score, "A"), "+", view);
+      expect(glyphs.yRef).toBeCloseTo(y, 6);
+      expect(glyphs.yAlt).toBeCloseTo(y, 6);
+    },
+  );
+
+  test("state the reference score as their number", () => {
+    expect(rawGlyphsOf(mark(0.934, 0.2), "+", view).refLabel).toBe("0.93");
   });
 
-  test("overlap where the two scores are close", () => {
-    expect(rawGlyphsOf(mark(0.5, 0.52, "D"), "+", view).overlap).toBe(true);
+  test.each([
+    ["under a high reference score", mark(0.9, 0.1), 50.4],
+    ["over a low reference score", mark(0.4, 0.9), 63.2],
+    [
+      "on the reference letter's other side where it would lie on the alternate letter",
+      mark(0.3, 0.5),
+      103.2,
+    ],
+    [
+      "beyond the alternate letter where the reference letter's other side is under the area",
+      mark(0, 0.3),
+      72,
+    ],
+    [
+      "beyond the alternate letter where the reference letter's other side is over the area",
+      mark(1, 0.7),
+      68,
+    ],
+  ])("have the reference score's number %s", (_, one, y) => {
+    expect(rawGlyphsOf(one, "+", view).yRefLabel).toBeCloseTo(y, 6);
   });
 
-  test("put the reference score's number under a high score and over a low one", () => {
-    const high = rawGlyphsOf(mark(0.9, 0.1), "+", view);
-    expect(high.yRefLabel).toBeGreaterThan(high.yRef);
-    const low = rawGlyphsOf(mark(0.1, 0.9), "+", view);
-    expect(low.yRefLabel).toBeLessThan(low.yRef);
+  test("keep a gained site's number off its alternate letter, a letter's height or more away", () => {
+    const glyphs = rawGlyphsOf(mark(0, 0.06), "+", view);
+    expect(glyphs.yRef).toBeCloseTo(114, 6);
+    expect(glyphs.yAlt).toBeCloseTo(108.72, 6);
+    expect(glyphs.yRefLabel).toBeCloseTo(93.12, 6);
+  });
+
+  test.each([
+    [
+      "from the alternate letter to the number that stands between the letters",
+      mark(0.9, 0.1),
+      { from: 58.2, to: 97.4 },
+    ],
+    [
+      "from letter to letter where the number stands beyond the alternate letter",
+      mark(0, 0.3),
+      { from: 95.4, to: 106.2 },
+    ],
+  ])("are joined by a line %s", (_, one, join) => {
+    const glyphs = rawGlyphsOf(one, "+", view);
+    expect(glyphs.join?.from).toBeCloseTo(join.from, 6);
+    expect(glyphs.join?.to).toBeCloseTo(join.to, 6);
+  });
+
+  test.each([
+    ["the two scores are close", mark(0.5, 0.52, "D")],
+    ["the two scores are the same", mark(0.98, 0.98, "D")],
+  ])("are joined by no line where %s", (_, one) => {
+    expect(rawGlyphsOf(one, "+", view).join).toBeNull();
   });
 });
 
-/** One text a track wrote: where its middle is across the canvas, its baseline, and its colour. */
+/** One text a track wrote: where its middle is across the canvas, its baseline, its colour, and
+ *  the angle the canvas was turned by. */
 interface Written {
   text: string;
   x: number;
   baseline: number;
   colour: string;
+  turn: number;
 }
 
-/** A canvas that records each text written on it, as far as the track draws: the track moves the
- *  origin to a text's place, turns the canvas and writes at the origin. */
+/** One line a track drew: its two ends as [x, y], to two decimals, its colour, and whether it is
+ *  dashed. */
+interface Line {
+  from: [number, number];
+  to: [number, number];
+  colour: string;
+  dashed: boolean;
+}
+
+/** A canvas that records each text written on it and each line drawn on it, as far as the track
+ *  draws: the track moves the origin to a text's place, turns the canvas and writes at the
+ *  origin. */
 function recordingCanvas(): {
   context: CanvasRenderingContext2D;
   written: Written[];
+  lines: Line[];
 } {
   const written: Written[] = [];
+  const lines: Line[] = [];
+  const two = (value: number): number => Number(value.toFixed(2));
+  let from: [number, number] = [0, 0];
+  let dashed = false;
   let origin = { x: 0, y: 0 };
-  let turned = false;
-  const saved: { origin: { x: number; y: number }; turned: boolean }[] = [];
+  let turn = 0;
+  const saved: { origin: { x: number; y: number }; turn: number }[] = [];
   const context = {
     fillStyle: "",
     strokeStyle: "",
@@ -260,43 +333,56 @@ function recordingCanvas(): {
     lineWidth: 1,
     fillRect() {},
     beginPath() {},
-    moveTo() {},
-    lineTo() {},
+    moveTo(x: number, y: number) {
+      from = [two(x), two(y)];
+    },
+    lineTo(x: number, y: number) {
+      lines.push({
+        from,
+        to: [two(x), two(y)],
+        colour: this.strokeStyle,
+        dashed,
+      });
+    },
     stroke() {},
-    setLineDash() {},
+    setLineDash(pattern: number[]) {
+      dashed = pattern.length > 0;
+    },
     measureText: () => ({
       fontBoundingBoxAscent: 12,
       fontBoundingBoxDescent: 4,
     }),
     save() {
-      saved.push({ origin, turned });
+      saved.push({ origin, turn });
     },
     restore() {
       const before = saved.pop();
       if (before === undefined) throw new Error("nothing was saved");
-      ({ origin, turned } = before);
+      ({ origin, turn } = before);
     },
     translate(x: number, y: number) {
-      if (turned)
+      if (turn !== 0)
         throw new Error("the origin is moved before the canvas is turned");
       origin = { x: origin.x + x, y: origin.y + y };
     },
     rotate(angle: number) {
-      turned = turned || angle !== 0;
+      turn += angle;
     },
     fillText(text: string, x: number, y: number) {
       // A turned letter is written at the origin, where its middle then is.
       written.push({
         text,
-        x: origin.x + (turned ? 0 : x),
-        baseline: origin.y + (turned ? 0 : y),
+        x: origin.x + (turn !== 0 ? 0 : x),
+        baseline: origin.y + (turn !== 0 ? 0 : y),
         colour: this.fillStyle,
+        turn,
       });
     },
   };
   return {
     context: context as unknown as CanvasRenderingContext2D,
     written,
+    lines,
   };
 }
 
@@ -334,6 +420,11 @@ interface Track {
   height: number;
   getFeatures(chr: string, start: number, end: number): Promise<SpliceMark[]>;
   computePixelHeight(): number;
+  paintAxis(
+    context: CanvasRenderingContext2D,
+    pixelWidth: number,
+    pixelHeight: number,
+  ): void;
   draw(options: {
     context: CanvasRenderingContext2D;
     features: SpliceMark[];
@@ -345,15 +436,19 @@ interface Track {
   }): void;
 }
 
-/** What a track of `config` writes on a canvas 400 bases wide from base 800, one pixel a base. */
-async function writtenBy(
-  config: SplicePredictionConfig & { height: number },
-): Promise<Written[]> {
+function trackOf(config: SplicePredictionConfig & { height: number }): Track {
   const TrackClass = SPLICE_PREDICTION_TRACK.classFrom(
     FakeTrackBase as unknown as TrackBaseClass,
   );
-  const track = new TrackClass(config, null) as unknown as Track;
-  const { context, written } = recordingCanvas();
+  return new TrackClass(config, null) as unknown as Track;
+}
+
+/** What a track of `config` draws on a canvas 400 bases wide from base 800, one pixel a base. */
+async function drawnBy(
+  config: SplicePredictionConfig & { height: number },
+): Promise<{ written: Written[]; lines: Line[] }> {
+  const track = trackOf(config);
+  const { context, written, lines } = recordingCanvas();
   track.draw({
     context,
     features: await track.getFeatures(config.chr, 800, 1200),
@@ -363,7 +458,13 @@ async function writtenBy(
     pixelHeight: config.height,
     pixelTop: 0,
   });
-  return written;
+  return { written, lines };
+}
+
+async function writtenBy(
+  config: SplicePredictionConfig & { height: number },
+): Promise<Written[]> {
+  return (await drawnBy(config)).written;
 }
 
 describe("what a track writes on its canvas", () => {
@@ -403,6 +504,158 @@ describe("what a track writes on its canvas", () => {
     expect(
       written.filter((one) => one.text === "D").map((letter) => letter.x),
     ).toEqual([149, 149, 152, 152]);
+  });
+
+  // A track of 124 pixels under a strip of 24 has an area from 24 to 124. Half a letter is 6.7
+  // pixels, so the scores from 1 to 0 run from 30.7 to 117.3, 86.6 pixels.
+  test.each<[string, "raw" | "reference"]>([
+    ["A REF/ALT", "raw"],
+    ["A REF", "reference"],
+  ])(
+    "%s track rules the lines of 1 and 0 and a guide line at each cut-off, each at the height of a letter of that score",
+    async (_, mode) => {
+      const { written, lines } = await drawnBy({
+        ...CONFIG,
+        mode,
+        height: 124,
+        cutOffs: SPLICEAI2_CUT_OFFS,
+        marks: [mark(0.25, 0.25, "D", 1000)],
+      });
+      expect(lines).toEqual([
+        { from: [0, 30.7], to: [400, 30.7], colour: "#777777", dashed: false },
+        {
+          from: [0, 117.3],
+          to: [400, 117.3],
+          colour: "#777777",
+          dashed: false,
+        },
+        {
+          from: [0, 108.64],
+          to: [400, 108.64],
+          colour: "#4f8a5b",
+          dashed: true,
+        },
+        { from: [0, 95.65], to: [400, 95.65], colour: "#d9a21f", dashed: true },
+        { from: [0, 74], to: [400, 74], colour: "#c0392b", dashed: true },
+      ]);
+      // A letter on its side is written with its middle at its place.
+      const [letter] = written.filter((one) => one.text === "D");
+      expect(letter.baseline).toBeCloseTo(95.65, 6);
+    },
+  );
+
+  test("a REF/ALT track writes the letters of the scores 0 and 0.06 at two heights", async () => {
+    const written = await writtenBy({
+      ...CONFIG,
+      mode: "raw",
+      height: 124,
+      marks: [mark(0, 0.06, "D", 1000)],
+    });
+    const letters = written.filter((one) => one.text === "D");
+    expect(letters.map((letter) => letter.colour)).toEqual([
+      "#05d0d2",
+      "#0000B4",
+    ]);
+    expect(letters[0].baseline).toBeCloseTo(112.104, 6);
+    expect(letters[1].baseline).toBeCloseTo(117.3, 6);
+  });
+
+  // A donor whose score falls from 0.9 to 0.1: the reference letter at 39.36, the alternate letter
+  // at 108.64, and the number 17.42 pixels under the reference letter, at 56.78.
+  test("a REF/ALT track writes the reference score's number at the number's own place, beside the reference letter", async () => {
+    const written = await writtenBy({
+      ...CONFIG,
+      mode: "raw",
+      height: 124,
+      strand: "+",
+      marks: [mark(0.9, 0.1, "D", 1000)],
+    });
+    const [number] = written.filter((one) => one.text === "0.9");
+    expect(number.colour).toBe("#0000B4");
+    expect(number.x).toBe(200);
+    // An upright text of the recording canvas has its baseline 4 pixels under its middle.
+    expect(number.baseline).toBeCloseTo(60.78, 6);
+  });
+
+  test("a REF/ALT track joins the two letters of a site by a dashed line from the number to the alternate letter, clear of both", async () => {
+    const { lines } = await drawnBy({
+      ...CONFIG,
+      mode: "raw",
+      height: 124,
+      strand: "+",
+      marks: [mark(0.9, 0.1, "D", 1000)],
+    });
+    expect(lines.filter((line) => line.from[0] === line.to[0])).toEqual([
+      { from: [200, 65.49], to: [200, 99.93], colour: "#0000B4", dashed: true },
+    ]);
+  });
+
+  test("a REF track draws a site by its reference score alone: one upright letter with its number and no line, whatever the mark's other score", async () => {
+    const { written, lines } = await drawnBy({
+      ...CONFIG,
+      mode: "reference",
+      height: 124,
+      strand: "+",
+      marks: [mark(0.9, 0.1, "A", 1000)],
+    });
+    expect(written.map((one) => [one.text, one.colour, one.turn])).toEqual([
+      ["0.9", "#0000B4", 0],
+      ["A", "#0000B4", 0],
+    ]);
+    expect(lines.filter((line) => line.from[0] === line.to[0])).toEqual([]);
+  });
+
+  test("the axis of a REF/ALT track runs from the height of a letter of 1 to that of a letter of 0, with a tick and the number at each end", () => {
+    const track = trackOf({ ...CONFIG, mode: "raw", height: 124 });
+    const { context, written, lines } = recordingCanvas();
+    track.paintAxis(context, 50, 124);
+    expect(lines).toEqual([
+      { from: [44, 30.7], to: [44, 117.3], colour: "#777777", dashed: false },
+      { from: [39, 30.7], to: [44, 30.7], colour: "#777777", dashed: false },
+      { from: [39, 117.3], to: [44, 117.3], colour: "#777777", dashed: false },
+    ]);
+    expect(
+      written
+        .filter((one) => one.text === "1" || one.text === "0")
+        .map((one) => [one.text, one.baseline]),
+    ).toEqual([
+      ["1", 30.7],
+      ["0", 117.3],
+    ]);
+  });
+
+  test("the axis of a Δ track runs over the whole area, with a tick and the number at its top and at its bottom", () => {
+    const track = trackOf({ ...CONFIG, mode: "delta", height: 200 });
+    const { context, written, lines } = recordingCanvas();
+    track.paintAxis(context, 50, 200);
+    expect(lines).toEqual([
+      { from: [44, 24], to: [44, 199], colour: "#777777", dashed: false },
+      { from: [39, 24], to: [44, 24], colour: "#777777", dashed: false },
+      { from: [39, 199], to: [44, 199], colour: "#777777", dashed: false },
+    ]);
+    expect(
+      written
+        .filter((one) => one.text === "1" || one.text === "-1")
+        .map((one) => [one.text, one.baseline]),
+    ).toEqual([
+      ["1", 24],
+      ["-1", 199],
+    ]);
+  });
+
+  // An area of 176 pixels under a strip of 24: its middle is at 112, and a gain of 1 takes the 88
+  // pixels of half the area less the 33.5 that the letter and the number need.
+  test("a Δ track rules its zero line through the middle of its area, and a bar starts on that line", async () => {
+    const { lines } = await drawnBy({
+      ...CONFIG,
+      mode: "delta",
+      height: 200,
+      marks: [mark(0, 1, "A", 1000)],
+    });
+    expect(lines).toEqual([
+      { from: [0, 112], to: [400, 112], colour: "#777777", dashed: false },
+      { from: [200, 112], to: [200, 57.5], colour: "#c0392b", dashed: false },
+    ]);
   });
 
   test.each([

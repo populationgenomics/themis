@@ -97,6 +97,7 @@ export const GENCODE_VERSION = "v50";
 /** Which tracks the view shows. */
 export interface TrackChoices {
   variant: boolean;
+  spliceai2RefAlt: boolean;
   spliceai2: boolean;
   spliceaiRefAlt: boolean;
   spliceaiDelta: boolean;
@@ -119,6 +120,7 @@ export interface TrackChoices {
  *  MANE's gene models in place of the gene track that page reads from UCSC. */
 export const DEFAULT_CHOICES: TrackChoices = {
   variant: true,
+  spliceai2RefAlt: true,
   spliceai2: true,
   spliceaiRefAlt: true,
   spliceaiDelta: true,
@@ -238,6 +240,11 @@ export function pangolinMarks(
   });
 }
 
+/** The letter of a SpliceAI2 site: its effect is an acceptor's or a donor's. */
+function spliceai2Letter(effect: Spliceai2Marker["effect"]): "A" | "D" {
+  return effect === "acceptorLoss" || effect === "acceptorGain" ? "A" : "D";
+}
+
 /** The marks of SpliceAI2's sites on one strand, up to three for each effect: each site's change
  *  as the answer states it, drawn from zero. */
 export function spliceai2Marks(
@@ -248,16 +255,30 @@ export function spliceai2Marks(
     .filter((site) => site.strand === strand)
     .map((site) => ({
       pos: site.pos,
-      letter:
-        site.effect === "acceptorLoss" || site.effect === "acceptorGain"
-          ? ("A" as const)
-          : ("D" as const),
+      letter: spliceai2Letter(site.effect),
       ref: 0,
       alt: site.delta,
     }));
 }
 
-/** The sites of a SpliceAI2 answer that its panel draws: those whose change shows as 0.01 or
+/** The marks of SpliceAI2's sites on one strand for a REF/ALT panel, one for each site: the
+ *  site's score with the reference and with the alternate allele as the answer states them, which
+ *  are an acceptor's for a site of an acceptor's effect and a donor's for a site of a donor's. */
+export function spliceai2RefAltMarks(
+  sites: readonly Spliceai2Marker[],
+  strand: "+" | "-",
+): SpliceMark[] {
+  return sites
+    .filter((site) => site.strand === strand)
+    .map((site) => ({
+      pos: site.pos,
+      letter: spliceai2Letter(site.effect),
+      ref: site.referenceScore,
+      alt: site.alternateScore,
+    }));
+}
+
+/** The sites of a SpliceAI2 answer that its panels draw: those whose change shows as 0.01 or
  *  more, as for every bar of the view. */
 export function drawnSites(
   table: Spliceai2Table,
@@ -268,12 +289,51 @@ export function drawnSites(
   );
 }
 
-/** The name of the SpliceAI2 panel of one strand. */
+/** The marks of the SpliceAI2 REF/ALT panel of one strand, or null for a strand that has no such
+ *  panel because the panel would draw no site: a `raw` track has no short form that says so, as a
+ *  Δ panel has. */
+function spliceai2RefAltPanel(
+  sites: readonly Spliceai2Marker[],
+  strand: "+" | "-",
+): SpliceMark[] | null {
+  const marks = spliceai2RefAltMarks(sites, strand);
+  return drawnMarks(marks, "raw").length > 0 ? marks : null;
+}
+
+/** Whether a strand of a SpliceAI2 answer has a REF/ALT panel in the view. */
+export function hasSpliceai2RefAltPanel(
+  table: Spliceai2Table,
+  variantPos: number,
+): boolean {
+  const sites = drawnSites(table, variantPos);
+  return table.strands.some(
+    ({ strand }) => spliceai2RefAltPanel(sites, strand) !== null,
+  );
+}
+
+/** Whether the SpliceAI2 Δ panel of a strand of an answer has a bar. Where none has, each is the
+ *  short strip that says so. */
+export function hasSpliceai2DeltaBar(
+  table: Spliceai2Table,
+  variantPos: number,
+): boolean {
+  const sites = drawnSites(table, variantPos);
+  return table.strands.some(({ strand }) =>
+    hasDeltaBar(spliceai2Marks(sites, strand)),
+  );
+}
+
+/** The name of the SpliceAI2 Δ panel of one strand. */
 export function spliceai2TrackName(strand: "+" | "-"): string {
   return `SpliceAI2 Δ, strongest sites, ${strand === "+" ? "plus" : "minus"} strand`;
 }
 
-/** The name of the SpliceAI2 panel of a strand that has no site to draw. */
+/** The name of the SpliceAI2 REF/ALT panel of one strand. */
+export function spliceai2RefAltTrackName(strand: "+" | "-"): string {
+  return `SpliceAI2 REF/ALT, strongest sites, ${strand === "+" ? "plus" : "minus"} strand`;
+}
+
+/** The name of the SpliceAI2 Δ panel of a strand that has no site to draw. */
 export function spliceai2EmptyTrackName(strand: "+" | "-"): string {
   return `No SpliceAI2 site to draw, ${strand === "+" ? "plus" : "minus"} strand`;
 }
@@ -344,8 +404,7 @@ type Track = NonNullable<ReadsBrowserOptions["tracks"]>[number];
 export const NAME_STRIP = 24;
 
 /** The heights of the score panels, each with its strip: a Δ panel has the 200 pixels of the Broad
- *  Institute's page, and a REF/ALT panel that page's 100 pixels under the strip, so the three
- *  guide lines stay as far apart as there. */
+ *  Institute's page, and a REF/ALT panel that page's 100 pixels under the strip. */
 const DELTA_HEIGHT = 200;
 const RAW_HEIGHT = NAME_STRIP + 100;
 /** The height of a Δ panel that has no site to draw: its name over the zero line. */
@@ -373,6 +432,11 @@ function predictionTrack(
   });
 }
 
+/** Whether a Δ panel of `marks` draws a bar. */
+function hasDeltaBar(marks: readonly SpliceMark[]): boolean {
+  return drawnMarks(marks, "delta").length > 0;
+}
+
 /** A Δ panel under `name`. Where the panel would draw no site, it is a short strip under `empty`,
  *  which says so. */
 function deltaPanel(
@@ -381,7 +445,7 @@ function deltaPanel(
   config: Omit<PanelConfig, "mode">,
   fontFamily: string,
 ): OwnTrack {
-  const drawn = drawnMarks(config.marks, "delta").length > 0;
+  const drawn = hasDeltaBar(config.marks);
   return predictionTrack(
     drawn ? name : empty,
     drawn ? DELTA_HEIGHT : EMPTY_HEIGHT,
@@ -495,24 +559,45 @@ function variantPanels(
       }),
     );
   }
-  if (choices.spliceai2 && spliceai2 !== null) {
+  if (spliceai2 !== null) {
     const sites = drawnSites(spliceai2, asked.pos);
     for (const { strand } of spliceai2.strands) {
-      shown.push(
-        deltaPanel(
-          spliceai2TrackName(strand),
-          spliceai2EmptyTrackName(strand),
-          {
-            strand,
-            chr,
-            marks: spliceai2Marks(sites, strand),
-            cutOffs: SPLICEAI2_CUT_OFFS,
-            axisLabel: "SpliceAI2 Δ",
-            signedLabels: false,
-          },
-          fontFamily,
-        ),
-      );
+      const refAlt = spliceai2RefAltPanel(sites, strand);
+      if (choices.spliceai2RefAlt && refAlt !== null) {
+        shown.push(
+          predictionTrack(
+            spliceai2RefAltTrackName(strand),
+            RAW_HEIGHT,
+            {
+              mode: "raw",
+              strand,
+              chr,
+              marks: refAlt,
+              cutOffs: SPLICEAI2_CUT_OFFS,
+              axisLabel: "SpliceAI2",
+              signedLabels: false,
+            },
+            fontFamily,
+          ),
+        );
+      }
+      if (choices.spliceai2) {
+        shown.push(
+          deltaPanel(
+            spliceai2TrackName(strand),
+            spliceai2EmptyTrackName(strand),
+            {
+              strand,
+              chr,
+              marks: spliceai2Marks(sites, strand),
+              cutOffs: SPLICEAI2_CUT_OFFS,
+              axisLabel: "SpliceAI2 Δ",
+              signedLabels: false,
+            },
+            fontFamily,
+          ),
+        );
+      }
     }
   }
   if (spliceai?.positionsOf != null) {

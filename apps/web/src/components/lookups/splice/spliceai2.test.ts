@@ -246,12 +246,62 @@ describe("the sites of the genome view's panel", () => {
       ]),
     );
     const sites = spliceai2Sites(table, 1000);
-    expect(sites.filter((one) => one.strand === "+")).toEqual([
-      { pos: 1002, strand: "+", effect: "donorLoss", delta: -0.31 },
-      { pos: 1090, strand: "+", effect: "donorLoss", delta: -0.31 },
-      { pos: 600, strand: "+", effect: "donorLoss", delta: -0.06 },
-      { pos: 962, strand: "+", effect: "donorGain", delta: 0.12 },
+    expect(
+      sites
+        .filter((one) => one.strand === "+")
+        .map((one) => [one.pos, one.effect, one.delta]),
+    ).toEqual([
+      [1002, "donorLoss", -0.31],
+      [1090, "donorLoss", -0.31],
+      [600, "donorLoss", -0.06],
+      [962, "donorGain", 0.12],
     ]);
     expect(sites.filter((one) => one.strand === "-")).toHaveLength(12);
+  });
+
+  test("carry each site's score with the reference and with the alternate allele as the answer states them, a 0 too", () => {
+    const table = spliceai2Table(
+      precomputed([
+        {
+          strand: 1,
+          acceptorLoss: [
+            {
+              deltaScore: 0.7,
+              distance: 4,
+              referenceScore: 0.7,
+              alternateScore: 0,
+            },
+          ],
+          donorLoss: [],
+          acceptorGain: [],
+          donorGain: [
+            {
+              deltaScore: 0.12,
+              distance: -38,
+              referenceScore: 0.02,
+              alternateScore: 0.14,
+            },
+          ],
+        },
+      ]),
+    );
+    expect(spliceai2Sites(table, 1000)).toEqual([
+      {
+        pos: 1004,
+        strand: "+",
+        effect: "acceptorLoss",
+        delta: -0.7,
+        referenceScore: 0.7,
+        alternateScore: 0,
+      },
+      {
+        pos: 962,
+        strand: "+",
+        effect: "donorGain",
+        delta: 0.12,
+        referenceScore: 0.02,
+        alternateScore: 0.14,
+      },
+    ]);
   });
 });

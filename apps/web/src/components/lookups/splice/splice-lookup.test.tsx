@@ -2069,11 +2069,12 @@ describe("the splice look-up page", () => {
       const view = section(page, "genome-view");
       expect(
         [
+          "igv-spliceai2-ref-alt",
           "igv-spliceai2",
           "igv-spliceai-delta-scores",
           "igv-pangolin-delta-scores",
         ].map((name) => named(view, "INPUT", name).disabled),
-      ).toEqual([true, true, true]);
+      ).toEqual([true, true, true, true]);
 
       await React.act(async () =>
         click(page, button(page, "Show the genome view")),
@@ -2092,6 +2093,81 @@ describe("the splice look-up page", () => {
   });
 
   describe("the genome view", () => {
+    /** The page of the example variant with the genome view shown, after the boxes named in
+     *  `flipped` were clicked. */
+    async function shownView(
+      using: LookupServices,
+      flipped: string[] = [],
+    ): Promise<{ view: MiniElement; igv: ReturnType<typeof fakeIgv> }> {
+      globalThis.fetch = (async () =>
+        new Response("A", { status: 206 })) as unknown as typeof fetch;
+      const igv = fakeIgv();
+      const page = await mount(using, fakeAddress(EXAMPLE), igv);
+      for (const name of flipped) {
+        await React.act(async () => click(page, named(page, "INPUT", name)));
+      }
+      await React.act(async () =>
+        click(page, button(page, "Show the genome view")),
+      );
+      await settle();
+      return { view: section(page, "genome-view"), igv };
+    }
+
+    const legends = (view: MiniElement): (string | null)[] =>
+      all(view, (element) => element.hasAttribute("data-legend")).map(
+        (element) => element.getAttribute("data-legend"),
+      );
+
+    /** A precomputed answer with one site beyond the max distance of 500 and one within it. */
+    const FAR_SITE: OutcomeInit = {
+      outcome: {
+        case: "scores",
+        value: {
+          answer: {
+            case: "precomputed",
+            value: {
+              scoreCutoff: 0.05,
+              strands: [
+                {
+                  strand: -1,
+                  acceptorLoss: scored(0.5, -2, 0.71, 0.21),
+                  donorLoss: BELOW,
+                  acceptorGain: BELOW,
+                  donorGain: scored(0.1, 20_000, 0.01, 0.11),
+                },
+              ],
+            },
+          },
+          spliceai2Release: "8.7",
+        },
+      },
+    };
+
+    /** A precomputed answer with every effect below the cutoff, so no site has a position. */
+    const NO_SITE: OutcomeInit = {
+      outcome: {
+        case: "scores",
+        value: {
+          answer: {
+            case: "precomputed",
+            value: {
+              scoreCutoff: 0.05,
+              strands: [
+                {
+                  strand: -1,
+                  acceptorLoss: BELOW,
+                  donorLoss: BELOW,
+                  acceptorGain: BELOW,
+                  donorGain: BELOW,
+                },
+              ],
+            },
+          },
+          spliceai2Release: "8.7",
+        },
+      },
+    };
+
     test("is not created until it is asked for, and then has a panel for each model and SpliceAI2's first", async () => {
       globalThis.fetch = (async () =>
         new Response("A", { status: 206 })) as unknown as typeof fetch;
@@ -2107,6 +2183,7 @@ describe("the splice look-up page", () => {
       expect(igv.created).toHaveLength(1);
       expect(igv.created[0].tracks?.map((track) => track.name)).toEqual([
         "Variant",
+        "SpliceAI2 REF/ALT, strongest sites, minus strand",
         "SpliceAI2 Δ, strongest sites, minus strand",
         "SpliceAI1 REF/ALT",
         "SpliceAI1 Δ",
@@ -2115,26 +2192,177 @@ describe("the splice look-up page", () => {
       expect(igv.created[0].locus).toBe("chr8:140300419-140300977");
     });
 
-    test("says beside the view that SpliceAI2's panel shows up to three sites per effect and no profile", async () => {
+    test("is created without SpliceAI2's REF/ALT panel where that panel's box is unticked", async () => {
       globalThis.fetch = (async () =>
         new Response("A", { status: 206 })) as unknown as typeof fetch;
-      const page = await mount(services(), fakeAddress(EXAMPLE));
+      const igv = fakeIgv();
+      const page = await mount(services(), fakeAddress(EXAMPLE), igv);
 
+      await React.act(async () =>
+        click(page, named(page, "INPUT", "igv-spliceai2-ref-alt")),
+      );
       await React.act(async () =>
         click(page, button(page, "Show the genome view")),
       );
       await settle();
 
-      const legend = part(
-        section(page, "genome-view"),
-        "data-legend",
+      expect(igv.created[0].tracks?.map((track) => track.name)).toEqual([
+        "Variant",
+        "SpliceAI2 Δ, strongest sites, minus strand",
+        "SpliceAI1 REF/ALT",
+        "SpliceAI1 Δ",
+        "Pangolin Δ",
+      ]);
+    });
+
+    test("says beside the view that SpliceAI2's REF/ALT panel shows each site's two scores, an acceptor's or a donor's", async () => {
+      const { view } = await shownView(services());
+      expect(
+        part(view, "data-legend", "spliceai2-ref-alt").textContent,
+      ).toContain(
+        "This panel shows each site's score with either allele. A site of an acceptor effect is marked A and shows the acceptor scores. A site of a donor effect is marked D and shows the donor scores. A dark blue letter is drawn at the height of the score with the reference allele",
+      );
+    });
+
+    test("says nothing of SpliceAI2's REF/ALT panel where that panel's box is unticked", async () => {
+      const { view } = await shownView(services(), ["igv-spliceai2-ref-alt"]);
+      expect(legends(view)).toEqual([
+        "spliceai2-sites",
         "spliceai2",
+        "spliceai-ref-alt",
+        "spliceai-delta",
+        "pangolin-delta",
+      ]);
+    });
+
+    test("says of SpliceAI1's REF/ALT panel which positions it marks, what its letters and its number mean, and which transcript it is of", async () => {
+      const { view } = await shownView(services());
+      expect(part(view, "data-legend", "spliceai-ref-alt").textContent).toBe(
+        "The letters A (acceptor) and D (donor) mark each position that SpliceAI1 scores at 0.01 or more with either allele. A dark blue letter is drawn at the height of the score with the reference allele, and a cyan letter is drawn at the height of the score with the alternate allele. Where the two scores are the same, the dark blue letter covers the cyan letter. Where the alternate score is lower than the reference score, an A is upside down and the round side of a D points down. Otherwise an A is upright and the round side of a D points up. The dark blue number is the reference score. SpliceAI1 scored transcript ENST00000438773.4 (minus strand) within 500 bases of the variant.",
+      );
+    });
+
+    test.each(["spliceai2-ref-alt", "spliceai-ref-alt"])(
+      "says of the panel %s how each letter is turned by a fall and by a rise of its score",
+      async (legend) => {
+        const { view } = await shownView(services());
+        expect(part(view, "data-legend", legend).textContent).toContain(
+          "Where the alternate score is lower than the reference score, an A is upside down and the round side of a D points down. Otherwise an A is upright and the round side of a D points up.",
+        );
+      },
+    );
+
+    test.each([
+      ["both of SpliceAI2's panels are shown", []],
+      ["SpliceAI2's Δ panel is unticked", ["igv-spliceai2"]],
+      ["SpliceAI2's REF/ALT panel is unticked", ["igv-spliceai2-ref-alt"]],
+    ])(
+      "lists once the SpliceAI2 sites outside the opening view where %s",
+      async (_, flipped) => {
+        const { view } = await shownView(
+          services({ spliceai2: FAR_SITE }),
+          flipped,
+        );
+        expect(
+          all(
+            view,
+            (element) => element.getAttribute("data-part") === "outside",
+          ).map((element) => element.textContent),
+        ).toEqual([
+          "These sites are outside the opening view: Donor gain 0.10 at chr8:140,320,616 (20000 bp, minus strand).",
+        ]);
+      },
+    );
+
+    test("says nothing of SpliceAI2's sites where both of its panels are unticked", async () => {
+      const { view } = await shownView(services({ spliceai2: FAR_SITE }), [
+        "igv-spliceai2-ref-alt",
+        "igv-spliceai2",
+      ]);
+      expect(legends(view)).toEqual([
+        "spliceai-ref-alt",
+        "spliceai-delta",
+        "pangolin-delta",
+      ]);
+    });
+
+    test("says which sites SpliceAI2's panels draw where the Δ panel is unticked", async () => {
+      const { view } = await shownView(services(), ["igv-spliceai2"]);
+      const legend = part(view, "data-legend", "spliceai2-sites").textContent;
+      expect(legend).toContain(
+        "A SpliceAI2 panel shows up to three sites per effect on a strand, the strongest ones, so a panel has at most twelve sites.",
+      );
+      expect(legend).toContain(
+        "A site below the cut-off of the precomputed scores has no position, so the site has no marker. A panel does not draw a site whose change shows as 0.00.",
+      );
+    });
+
+    test("says that the sites of each strand are in panels of their own where SpliceAI2 answers for two strands", async () => {
+      const { view } = await shownView(services({ spliceai2: COMPUTED }));
+      expect(
+        part(view, "data-legend", "spliceai2-sites").textContent,
+      ).toContain(
+        "so a panel has at most twelve sites, and the sites of each strand are in panels of their own.",
+      );
+    });
+
+    test("says beside the view that SpliceAI2's REF/ALT panel is not drawn where the answer has no site to draw", async () => {
+      const { view, igv } = await shownView(services({ spliceai2: NO_SITE }));
+      expect(igv.created[0].tracks?.map((track) => track.name)).toEqual([
+        "Variant",
+        "No SpliceAI2 site to draw, minus strand",
+        "SpliceAI1 REF/ALT",
+        "SpliceAI1 Δ",
+        "Pangolin Δ",
+      ]);
+      expect(part(view, "data-legend", "spliceai2-ref-alt").textContent).toBe(
+        "SpliceAI2's answer has no site to draw, so the view does not draw this panel.",
+      );
+    });
+
+    test("says of SpliceAI2's Δ panel that it is a strip where the answer has no site to draw, and nothing of bars", async () => {
+      const { view } = await shownView(services({ spliceai2: NO_SITE }));
+      expect(part(view, "data-legend", "spliceai2").textContent).toBe(
+        "SpliceAI2's answer has no site to draw, so this panel is a short strip without bars.",
+      );
+    });
+
+    test("says of no SpliceAI2 panel which sites it draws where none is in the view: the Δ panel unticked and no site for the REF/ALT panel", async () => {
+      const { view, igv } = await shownView(services({ spliceai2: NO_SITE }), [
+        "igv-spliceai2",
+      ]);
+      expect(igv.created[0].tracks?.map((track) => track.name)).toEqual([
+        "Variant",
+        "SpliceAI1 REF/ALT",
+        "SpliceAI1 Δ",
+        "Pangolin Δ",
+      ]);
+      expect(legends(view)).toEqual([
+        "spliceai2-ref-alt",
+        "spliceai-ref-alt",
+        "spliceai-delta",
+        "pangolin-delta",
+      ]);
+      expect(part(view, "data-legend", "spliceai2-ref-alt").textContent).toBe(
+        "SpliceAI2's answer has no site to draw, so the view does not draw this panel.",
+      );
+    });
+
+    test("says nothing of a cut-off for a computed answer, which has none", async () => {
+      const { view } = await shownView(services({ spliceai2: COMPUTED }));
+      expect(part(view, "data-legend", "spliceai2-sites").textContent).toBe(
+        "A SpliceAI2 panel shows up to three sites per effect on a strand, the strongest ones, so a panel has at most twelve sites, and the sites of each strand are in panels of their own. SpliceAI2's answer has no scores for the other positions, so a panel is not a profile along the sequence. A panel does not draw a site whose change shows as 0.00.",
+      );
+    });
+
+    test("says beside the view that a SpliceAI2 panel shows up to three sites per effect and no profile", async () => {
+      const { view } = await shownView(services());
+      const legend = part(view, "data-legend", "spliceai2-sites");
+      expect(legend.textContent).toContain(
+        "A SpliceAI2 panel shows up to three sites per effect on a strand, the strongest ones, so a panel has at most twelve sites.",
       );
       expect(legend.textContent).toContain(
-        "This panel shows up to three sites per effect on a strand, the strongest ones, so a panel has at most twelve markers.",
-      );
-      expect(legend.textContent).toContain(
-        "so the panel is not a profile along the sequence",
+        "so a panel is not a profile along the sequence",
       );
     });
 
