@@ -224,7 +224,8 @@ or for a variant on the mitochondrial genome, which none of the page's predictor
  │ Visualizations                                                                                 │
  │  Score panels                  GTEx RNA, by tissue   SpliceAI1: precomputed    Reference       │
  │  [x] Variant                   [ ] blood  ...        [ ] gain ≥ 0.5  ...       [x] MANE genes  │
- │  [x] SpliceAI2 Δ, strongest sites                                              [ ] Gencode ... │
+ │  [x] SpliceAI2 REF & ALT, strongest sites                                      [ ] Gencode ... │
+ │  [x] SpliceAI2 Δ, strongest sites                                                              │
  │  [x] SpliceAI1 REF & ALT scores                                                                │
  │  [x] SpliceAI1 Δ scores                                                                        │
  │  [x] Pangolin Δ scores                                                                         │
@@ -492,30 +493,69 @@ variant changes by 0.01 or more, shaded at Broad's cut-offs, and a third panel s
 allele. A service states these positions for one transcript, and the legend says which. The panels are fed with the
 answers that the browser already holds for the tables.
 
-The SpliceAI2 panel draws less, because the answer holds less. For each strand it has a marker at every site of the
-answer, up to three for each effect and so at most twelve, shaded at SpliceAI2's cut-offs, and an answer with two
-strands gets two panels. It cannot draw a profile along the sequence, since the answer carries up to three sites for
-each effect and no score for the positions around them. An effect that is `< 0.05` has no position and so no marker, and
-like the other panels this one draws no change that shows as 0.00. The panel's name and its legend say that it shows the
-strongest sites, up to three per effect, so that nobody reads its bars as the whole prediction.
+SpliceAI2's panels draw less, because the answer holds less. An answer lists up to three sites for each effect, so at
+most twelve on a strand, and it carries no score for the positions around them. The view therefore cannot draw a profile
+along the sequence. It draws the sites of the answer, in two panels for each strand that has a site to draw, in the
+order of SpliceAI 1's two: the scores with each allele above, and the change below. An answer with two strands gets up
+to four panels. Each of the two kinds has its own entry in the view's list of score panels, so a curator can keep one
+and switch the other off.
+
+SpliceAI2's delta panel has a marker at every site of its strand, shaded at SpliceAI2's cut-offs. An effect that is
+`< 0.05` has no position and so no marker, and like the other panels this one draws no change that shows as 0.00.
+
+The change alone does not say how strong a site was before the variant. A donor loss of 0.3 at a site that scored 0.95
+with the reference allele leaves a site that still scores 0.65. The same loss at a site that scored 0.35 leaves 0.05. So
+the panel above the delta panel draws, at the sites that the delta panel marks, each site's score with the reference
+allele and its score with the alternate allele. These are the scores that the SpliceAI2 table shows on request, as the
+evidence service's answer states them. A site of an acceptor effect shows its acceptor scores and is marked A, and a
+site of a donor effect shows its donor scores and is marked D. The drawing is that of SpliceAI 1's panel: a dark blue
+letter at the reference score, labelled with that score, and a cyan letter at the alternate score. The guide lines of
+SpliceAI2's panel are at SpliceAI2's cut-offs, where the shades of the delta panel start.
+
+SpliceAI2's panel of the scores with each allele is drawn like SpliceAI 1's, and it shows fewer positions. SpliceAI 1's
+panel has a letter at every position that Broad's service scores at 0.01 or more with either allele, so it also shows
+the splice sites that the variant leaves alone. SpliceAI2's panel shows the sites of the answer and no others. Those are
+the strongest, up to three for an effect, and in an answer from the table of precomputed scores only the ones whose
+change is 0.05 or more. A curator therefore finds no untouched neighbouring site in it to hold a changed site against.
+The names of both SpliceAI2 panels say that they show the strongest sites, so that nobody reads their marks as the whole
+prediction. The legend has one entry on SpliceAI2's sites, which is shown with either panel. It says what holds for
+both: a panel has up to three sites for an effect, and it is not a profile along the sequence.
+
+A strand of the answer that has no site to draw gets the delta panel alone, which is then a short strip whose name says
+that there is no site.
 
 SpliceAI2 also looks much further from the variant than Broad's services are asked to. The view opens on the stretch
-that Broad's panels mark, and a SpliceAI2 site beyond the maximum distance does not widen it. The legend lists such a
-site with its position instead, so it is not lost and the other panels stay readable.
+that Broad's panels mark, and a SpliceAI2 site beyond the maximum distance does not widen it. The legend's entry on
+SpliceAI2's sites lists such a site with its position instead, so it is not lost and the other panels stay readable.
 
 For a position without alleles the view draws the position and one panel, SpliceAI 1's scores of the reference sequence,
 as Broad's page does.
 
-The port draws a panel differently from Broad's track in four places, each where Broad's page hides or blurs something.
+The port draws a panel differently from Broad's track in the following places, each where Broad's page hides or blurs
+something.
 
 - Every track keeps a strip at its top for its name and draws under the strip. The library writes a track's name over
   the track's top left corner, where a site can lie, and on Broad's page the name then covers the site.
 - A bar is as long as the room that its letter and its number leave in the panel, so no number is cut off. The delta
-  panels are as tall as Broad's, and the panel of the scores with each allele is as tall as Broad's under its strip.
-- In the panel of the scores with each allele, both letters of a site stand at the site's own position, the reference
+  panels are as tall as Broad's, and a panel of the scores with each allele is as tall as Broad's under its strip.
+- In a panel of the scores with each allele, both letters of a site stand at the site's own position, the reference
   letter over the alternate one. Broad's track moves the reference letter two pixels to the right where the two would
   lie on each other, and one site then reads as two sites side by side. Where the two scores are equal, the reference
   letter covers the alternate one, and the legend says so.
+- A panel of the scores with each allele has one scale for everything that it draws, and so has SpliceAI 1's panel for a
+  position without alleles. The scores from 0 to 1 are spread evenly over the panel's area less half a letter at the top
+  and at the bottom, and the letters, the guide lines, the lines of 0 and 1 and the axis all lie by that scale. Broad's
+  track draws its lines over the whole area and moves a letter that would leave the area back into it, so every score
+  below about 0.07 or above about 0.93 is drawn at one height. A site that scores 0 with the reference allele and 0.06
+  with the alternate allele then has its two letters on one spot, which reads as no change. By Illumina's equivalence a
+  SpliceAI2 score is about half the SpliceAI 1 score of the same strength, so more of the scores that a curator looks
+  for lie in that range. The cost is that the guide lines stand a little closer together than on Broad's page.
+- The number of the reference score stands beside the reference letter on the side of the panel's middle, as on Broad's
+  page, unless it would lie on the alternate letter there. In that case it stands on the other side of the reference
+  letter, or beyond the alternate letter where the other side is outside the area. Broad's track writes the number over
+  the alternate letter of an ordinary gained site, one that scores 0 with the reference allele and 0.3 with the
+  alternate allele. A dashed line joins a site's two letters, and it ends at the number where the number stands between
+  them.
 - A delta panel that has no site to draw is a strip whose name says so. At its full height it would be an empty band in
   the middle of the view.
 

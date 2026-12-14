@@ -865,9 +865,9 @@ version that the web app pins, so a change of that version means reading it agai
 
 One page of the workbench is served with a wider `connect-src`. The splice look-up page draws a genome view with the
 same library, over no participant's reads, and its browser fetches public splice predictions and annotation tracks from
-five sources outside Themis. Its policy lists those five and none of the library's hosts above, and the workbench keeps
-that policy from following a curator to any other page ([`splice-lookup.md`](splice-lookup.md) §"One document carries
-the wider policy").
+seven sources outside Themis. Its policy lists those seven and none of the library's hosts above, and the workbench
+keeps that policy from following a curator to any other page ([`splice-lookup.md`](splice-lookup.md) §"One document
+carries the wider policy").
 
 The view works offline ([`widget-browser.md`](../runbooks/widget-browser.md)).
 
