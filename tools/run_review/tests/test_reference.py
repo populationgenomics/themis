@@ -22,7 +22,7 @@ from tools.run_review.variant_classification import reference
 
 _MIGRATIONS_DIR = pathlib.Path(__file__).resolve().parents[3] / 'themis' / 'migrate' / 'migrations'
 _LOGINS: Mapping[str, str] = dict.fromkeys(
-    ('AUTH_DB_USER', 'WEB_DB_USER', 'INGEST_DB_USER', 'EVIDENCE_DB_USER'), 'seed@example.iam'
+    ('AUTH_DB_USER', 'WEB_DB_USER', 'INGEST_DB_USER', 'EVIDENCE_DB_USER', 'SESSION_STORE_DB_USER'), 'seed@example.iam'
 )
 
 

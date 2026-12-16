@@ -20,6 +20,7 @@ const DB_USERS: Readonly<Record<string, string>> = {
   WEB_DB_USER: "themis-web@example.iam",
   INGEST_DB_USER: "themis-ingest@example.iam",
   EVIDENCE_DB_USER: "themis-evidence@example.iam",
+  SESSION_STORE_DB_USER: "themis-session-store@example.iam",
 };
 
 let nextDatabaseId = 0;

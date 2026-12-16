@@ -42,6 +42,7 @@ from themis_infra import (
     screenshots,
     secrets,
     services_network,
+    session_store,
     sheaf,
     spliceai2,
     sql,
@@ -330,6 +331,12 @@ hello_service = hello.HelloService(
     auth_url=auth_service.url,
     services_net=services_net,
     opts=pulumi.ResourceOptions(depends_on=[base]),
+)
+# The login that holds the grants on the `session_store` schema, which the migrations apply to it by name.
+session_store_service = session_store.SessionStoreService(
+    project=project,
+    sql_instance=database.instance,
+    opts=pulumi.ResourceOptions(depends_on=[base, database]),
 )
 # The workspace repository's storage protocol, over a bucket of repositories of its own (sheaf-service.md).
 sheaf_service = sheaf.SheafService(
@@ -1121,6 +1128,9 @@ pulumi.export('evidence_sa_email', evidence_service.service_account_email)
 # The evidence SA's DB login — the ${EVIDENCE_DB_USER} the migrate step substitutes into the
 # litcache.crosswalk SELECT grant.
 pulumi.export('evidence_db_user', evidence_service.db_user)
+# The session store's DB login: the ${SESSION_STORE_DB_USER} the migrate step substitutes into the grants on the
+# `session_store` schema.
+pulumi.export('session_store_db_user', session_store_service.db_user)
 pulumi.export('clu_sa_email', automation_user.service_account_email)
 pulumi.export('semantic_scholar_secret_id', semantic_scholar.secret.secret_id)
 pulumi.export('openalex_secret_id', openalex.secret.secret_id)

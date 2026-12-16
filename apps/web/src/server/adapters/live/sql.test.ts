@@ -116,7 +116,9 @@ describe.skipIf(SKIP_WITHOUT_POSTGRES)("Sql against Postgres", () => {
   });
 
   beforeEach(async () => {
-    await db.adminPool.query("TRUNCATE session_context, analyses");
+    // CASCADE: session_store.sessions references analyses, and Postgres refuses to truncate a
+    // referenced table without every table that references it.
+    await db.adminPool.query("TRUNCATE session_context, analyses CASCADE");
   });
 
   afterEach(() => {

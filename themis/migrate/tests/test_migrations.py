@@ -167,6 +167,24 @@ def test_analysis_model_migration_is_one_statement() -> None:
     assert _command(statements[0]).startswith('ALTER TABLE analyses ADD COLUMN model_id text,')
 
 
+def test_session_store_migration_grants_to_one_login_and_refers_to_analyses_last() -> None:
+    store = next(m for m in migrate.discover(_MIGRATIONS_DIR) if m.name == 'session_store')
+    # Rendering raises on a placeholder without a value, so the one key here is the only login the file names.
+    rendered = migrate.render(store.sql, {'SESSION_STORE_DB_USER': 'themis-session-store@cpg-themis-dev.iam'})
+    assert '${' not in rendered
+    commands = [_command(s) for s in migrate.split_statements(rendered)]
+    # CREATE SCHEMA, 9 tables and their 19 indexes, 13 GRANTs, and the foreign key to analyses.
+    assert len(commands) == 43
+    assert commands[0] == 'CREATE SCHEMA session_store'
+    assert [c.split()[0] for c in commands[1:29]] == ['CREATE'] * 28
+    # Order, not just presence: a GRANT ahead of its table fails at deploy.
+    assert [c.split()[0] for c in commands[29:42]] == ['GRANT'] * 13
+    assert {c.rsplit(' TO ', 1)[1] for c in commands[29:42]} == {'"themis-session-store@cpg-themis-dev.iam"'}
+    # Last, so that the one statement that locks `analyses` is the one the transaction ends on.
+    assert [c for c in commands if 'public.analyses' in c and not c.startswith('GRANT')] == [commands[42]]
+    assert commands[42].startswith('ALTER TABLE session_store.sessions ADD FOREIGN KEY (analysis_id) REFERENCES')
+
+
 def test_deploy_provides_every_migration_substitution() -> None:
     """A `${VAR}` in a committed migration has an entry in every `THEMIS_MIGRATE_SUBSTITUTIONS` deploy passes."""
     workflow = yaml.safe_load(_DEPLOY_WORKFLOW.read_text('utf-8'))

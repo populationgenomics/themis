@@ -22,7 +22,7 @@ from themis.testing import postgres as postgres_db
 _MIGRATIONS_DIR = pathlib.Path(__file__).resolve().parents[2] / 'migrate' / 'migrations'
 # GRANT needs its grantee to exist; in the deploy these are Cloud SQL IAM users.
 _LOGINS: Mapping[str, str] = dict.fromkeys(
-    ('AUTH_DB_USER', 'WEB_DB_USER', 'INGEST_DB_USER', 'EVIDENCE_DB_USER'), 'seed@example.iam'
+    ('AUTH_DB_USER', 'WEB_DB_USER', 'INGEST_DB_USER', 'EVIDENCE_DB_USER', 'SESSION_STORE_DB_USER'), 'seed@example.iam'
 )
 
 # Field 2 of Assessment is `routing`, field 3 `verdict`; both length-delimited.

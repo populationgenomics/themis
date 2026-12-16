@@ -230,7 +230,7 @@ jobs:
           THEMIS_SQL_CONNECTION_NAME: ${{ steps.pulumi.outputs.sql_connection_name }}
           THEMIS_SQL_DATABASE: ${{ steps.pulumi.outputs.sql_database }}
           THEMIS_DB_USER: ${{ steps.pulumi.outputs.migrator_db_user }}
-          THEMIS_MIGRATE_SUBSTITUTIONS: '{"AUTH_DB_USER": "${{ steps.pulumi.outputs.auth_db_user }}", "WEB_DB_USER": "${{ steps.pulumi.outputs.web_db_user }}", "INGEST_DB_USER": "${{ steps.pulumi.outputs.ingest_db_user }}", "EVIDENCE_DB_USER": "${{ steps.pulumi.outputs.evidence_db_user }}"}'
+          THEMIS_MIGRATE_SUBSTITUTIONS: '{"AUTH_DB_USER": "${{ steps.pulumi.outputs.auth_db_user }}", "WEB_DB_USER": "${{ steps.pulumi.outputs.web_db_user }}", "INGEST_DB_USER": "${{ steps.pulumi.outputs.ingest_db_user }}", "EVIDENCE_DB_USER": "${{ steps.pulumi.outputs.evidence_db_user }}", "SESSION_STORE_DB_USER": "${{ steps.pulumi.outputs.session_store_db_user }}"}'
         run: uv run --locked --group migrate python -m themis.migrate
       # The agent is a control-plane resource on the Anthropic side, declared in
       # agents/analysis.agent.yaml and applied whole after the stack: the skills it carries
