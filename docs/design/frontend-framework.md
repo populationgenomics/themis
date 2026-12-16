@@ -105,11 +105,12 @@ coordination and idle compute cost.
 
 Instead, the web tier deploys as a single Cloud Run service built with Next.js `standalone` output
 ([`apps/web/next.config.ts`](../../apps/web/next.config.ts)) configured to scale to zero, with no standing background
-worker. After an idle gap, the first curator request waits for a cold start — about 5 to 7 seconds end to end on the
-development deployment in October 2026, which is acceptable — and once a curator opens an active session, periodic
-browser polling keeps the Cloud Run instance warm for the duration of their work. The cold start stays that short only
-while the startup probe checks every second and the server loads its cloud SDKs once per process rather than once per
-route.
+worker. Between visits, a scheduled ping keeps an instance in memory most of the time
+([`infrastructure.md`](infrastructure.md#a-ping-keeps-the-web-app-and-the-auth-service-in-memory)). When Cloud Run has
+stopped the instance anyway, the first curator request waits for a cold start — about 5 to 7 seconds end to end on the
+development deployment in October 2026 — and once a curator opens an active session, periodic browser polling keeps the
+Cloud Run instance warm for the duration of their work. The cold start stays that short only while the startup probe
+checks every second and the server loads its cloud SDKs once per process rather than once per route.
 
 ### Session observation
 
@@ -199,6 +200,12 @@ The proxy allowlists only the container liveness probe route (`/api/healthz` in
 the container, bypassing the load balancer and IAP, so it carries no JWT assertion. Allowlisting `/api/healthz` in the
 proxy does not expose it to the internet: Cloud Run ingress is locked to the load balancer, and only the IAP service
 agent holds `roles/run.invoker`. The web tier has no unauthenticated public surface.
+
+One route is admitted by a fixed identity where every other route asks `GetAccess`. Cloud Scheduler sends a ping to
+`/api/ping` every five minutes, and the route relays it to the auth service as a gRPC health check
+([`infrastructure.md`](infrastructure.md#the-path-of-a-ping)). Both layers verify the IAP assertion on that route as on
+any other, and each requires that it names the ping's service account. Nobody else is admitted to it, a person on the
+ACL included.
 
 Once authenticated, the verified email from the IAP JWT identifies the curator for comment attribution and audit logs.
 Project membership and the roles a curator holds on each Project come from the auth service's answer, and the BFF

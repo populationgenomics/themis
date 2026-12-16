@@ -823,7 +823,9 @@ Each boundary in the system applies the rules above through a concrete mechanism
   perimeter with a shared, request-scoped data-access interceptor that re-verifies the caller's IAP assertion on every
   RPC router method and asks the auth service again whether the caller is admitted
   ([`access-control.md`](access-control.md)). The `/healthz` endpoint (reached directly by Cloud Run's liveness probe
-  rather than through the load balancer) is the sole allowlisted exemption.
+  rather than through the load balancer) is the sole allowlisted exemption. The path of the scheduled ping is not an
+  exemption: it requires the same verified assertion and admits one service account, in place of the callers the ACL
+  admits ([`infrastructure.md`](infrastructure.md#who-may-send-a-ping)).
 - **Data-plane RPC authorization** ([`rpc-authorization.md`](rpc-authorization.md)) runs a server-wide gRPC interceptor
   (`AuthInterceptor`) that builds a verified authorization context per call (recording the calling service account, its
   `CallingAs` claim, the scoped Analysis session if present, and the approving user if present) and checks it against

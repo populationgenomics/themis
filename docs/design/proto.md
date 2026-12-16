@@ -349,6 +349,16 @@ building that ledger is ours to do). That refusal protects two live boundaries:
   message on disk ([`litcache-manifest.md`](litcache-manifest.md#the-bibliographic-record-metadatapb)), so renumbering
   `pubmed.proto` would corrupt existing stored records.
 
+#### A third-party service's client
+
+The web tier calls one service whose contract is not ours: the standard gRPC health service, which every Themis gRPC
+server registers and which the web tier's scheduled ping calls on the auth service
+([`infrastructure.md`](infrastructure.md#the-path-of-a-ping)). No proto of ours imports that contract, so nothing needs
+a copy of it in the module tree. [`tools/schema/regen.py`](../../tools/schema/regen.py) generates the web tier's
+TypeScript client straight from the gRPC project's module on the Buf Schema Registry, pinned to a commit, with the same
+`protobuf-es` template as every other contract. The Python services need no generated code for it, because the
+`grpcio-health-checking` wheel ships the stubs they register.
+
 ### Local code generation and committed stubs
 
 The obvious way to run `buf` code generation is through `buf generate` using remote plugins on the Buf Schema Registry

@@ -147,11 +147,11 @@ So those settings become stack config, and dev's file holds the values dev runs 
   the same on every tier ([Backups](#backups)). A tier change is an in-place update with a restart of a few minutes, and
   the database saturation alerts ([Alerting](#alerting)) are the signal for it. Prod also sets a maintenance window, so
   that the platform's updates restart the instance at a quiet hour.
-- **Minimum instances for the web app and the auth service.** Every request a curator makes passes through both, and
-  both scale to zero when idle, so a curator who opens prod after a quiet spell waits for the web app to start, and then
-  for the auth service it calls. A warm instance of each would remove that wait, but it costs more than the database:
-  the auth service keeps its CPU allocated, so a standing instance is billed at the full instance rate. Prod starts at
-  zero, as dev runs, and the setting is there for when curators notice the wait.
+- **Minimum instances for the web app and the auth service.** A minimum of one keeps an instance of a service running at
+  all times, for about 27 US dollars a month for the web app and 14 for the auth service. Both stacks stay at zero, and
+  a ping keeps an instance of each in memory for under 20 cents
+  ([A ping keeps the web app and the auth service in memory](#a-ping-keeps-the-web-app-and-the-auth-service-in-memory)).
+  The setting is there for a stack that wants the guarantee a minimum gives and a ping does not.
 - **Maximum instances on the services that hold database connections.** Each service caps its own instance count, and
   each instance keeps a pool of connections. The tier admits a fixed number of connections, so the caps have to be sized
   against it. The shared-core tier admits 25, and the auth service and the web app at their caps claim most of those.
@@ -186,6 +186,7 @@ environment, with the hostname of each.
 flowchart TB
   browser["Curator browser"]
   operator["Maintainer laptop<br/>as themis-clu"]
+  scheduler["Cloud Scheduler<br/>as the ping account"]
   ma["Anthropic<br/>(Managed Agents, Messages API)"]
   slack["Slack"]
   registry["The site's sample registry"]
@@ -216,6 +217,7 @@ flowchart TB
   browser -->|"/"| lb
   ma -->|"/webhooks/anthropic<br/>Cloud Armor: Anthropic's range only"| lb
   operator -->|"operator routes, IAP admits themis-clu"| lb
+  scheduler -->|"the ping, every five minutes"| lb
   lb --> web
   lb --> disp
   lb --> evid
@@ -270,6 +272,8 @@ Every public route reaches a Cloud Run service through the load balancer:
 - Curators reach the web app at `/`. IAP is enabled on the web app's Cloud Run service, not on the load balancer, and
   admits any signed-in Google account. The auth service then decides what that account may see from the ACL
   ([`access-control.md`](access-control.md)).
+- Cloud Scheduler sends a ping to the web app every five minutes, on the path a curator's browser takes
+  ([A ping keeps the web app and the auth service in memory](#a-ping-keeps-the-web-app-and-the-auth-service-in-memory)).
 - Anthropic delivers its "run started" webhook to the dispatcher at `/webhooks/anthropic`. Anthropic cannot present a
   Google credential, so this route has no IAP. A Cloud Armor policy admits only Anthropic's published outbound range,
   and the dispatcher checks each delivery's signature. The dispatcher accepts traffic only from the load balancer and
@@ -317,6 +321,143 @@ and for the place of a sample's aligned reads. For a member of the Project it re
 for from the site's dataset storage, and for any admitted person those of the reference genome from the resources
 bucket, and it streams the bytes to the browser, which reads neither store itself
 ([`access-control.md`](access-control.md) §"The web tier serves a family's reads to a member of the Project").
+
+### A ping keeps the web app and the auth service in memory
+
+Every request a curator makes passes through the web app and then the auth service, and both scale to zero when nobody
+uses them. A curator who opens Themis after a quiet spell therefore waits for the web app to start, and then for the
+auth service that the web app calls. Cloud Run records how long each new instance takes to start. On the development
+deployment, over the 14 days to 11 December 2026:
+
+| Service      | Instances started | Median start | 95th percentile |
+| ------------ | ----------------- | ------------ | --------------- |
+| web app      | 157               | 4.2 s        | 6.4 s           |
+| auth service | 112               | 6.7 s        | 8.3 s           |
+
+The two starts happen one after the other, so a first request that finds both services stopped waits about eleven
+seconds at the medians.
+
+The obvious remedy is a minimum of one instance for each service. Cloud Run then keeps one instance running at all
+times, and no other setting promises that. What speaks against it is the price of an instance that sits idle nearly all
+day. In the price tier of the Sydney region, an idle minimum instance costs 0.0000035 US dollars for each vCPU-second
+and the same for each GiB-second of memory ([Cloud Run pricing](https://cloud.google.com/run/pricing)). The web app's
+instance has 1 vCPU and 2 GiB, which comes to about 27 dollars for a month of 30 days. The auth service's has 1 vCPU and
+512 MiB, which comes to about 14. That is 41 dollars a month for each environment. Leaving both services at zero costs
+nothing and keeps the eleven seconds.
+
+A ping sits between the two. Cloud Run does not stop an instance the moment its last request ends. To avoid cold starts
+it "might keep instances idle" after they finish handling requests, for "up to 15 minutes"
+([About instance autoscaling](https://docs.cloud.google.com/run/docs/about-instance-autoscaling)). For a service with a
+minimum of zero under request-based billing, that waiting is free: "Idle instances that are not minimum instances are
+not charged" ([Cloud Run pricing](https://cloud.google.com/run/pricing)). So a request that arrives well inside those
+fifteen minutes keeps an instance of each service in memory, and the deployment pays for the fraction of a second that
+the request takes. Cloud Scheduler sends one every five minutes, which puts three pings into every fifteen minutes.
+
+Keeping the instances is all the ping does. In particular the auth service does not rely on it to keep its copy of the
+ACL current: each instance reads the ACL itself, before any answer for which its last read is more than a minute old
+([`access-control.md`](access-control.md#one-copy-of-the-acl-failing-closed)). So after a quiet spell, a curator's first
+request to a kept instance waits for one read of the ACL, typically 0.06 seconds, where it would otherwise wait for two
+starts.
+
+A ping gives no guarantee, because idle instances "can be shut down at any time"
+([Billing settings](https://docs.cloud.google.com/run/docs/configuring/billing-settings)). When Cloud Run stops the
+instance anyway, the next ping starts a new one, so a curator meets a cold start only if their request arrives before
+that ping, within five minutes. The ping also keeps one instance, so an instance that Cloud Run adds under load still
+starts cold. The other services stay as they are, because no other service is on the path of every request.
+
+#### The path of a ping
+
+One ping serves both services, in the order in which a curator's request passes them:
+
+```mermaid
+sequenceDiagram
+  participant cs as Cloud Scheduler
+  participant iap as load balancer + IAP
+  participant web as web app
+  participant auth as auth service
+  cs->>iap: POST /api/ping, every five minutes<br/>authorization: ID token of the ping account,<br/>aud = the OAuth client IAP signs people in through
+  iap->>web: the request, with IAP's signed assertion<br/>naming the ping account
+  web->>web: verify the assertion,<br/>require the ping account
+  web->>auth: grpc.health.v1.Health/Check, over the services VPC,<br/>with the web app's own ID token
+  auth-->>web: SERVING
+  web-->>cs: 200
+```
+
+The obvious layout is one ping for each service, sent straight to it. For the web app that is the first half of the
+figure. For the auth service it fails, and the network is not what stops it. Cloud Run counts Cloud Scheduler as an
+internal source when the job is in the service's own project and calls its `run.app` URL
+([Restrict network endpoint ingress](https://docs.cloud.google.com/run/docs/securing/ingress)), so the auth service's
+internal-only ingress would admit the request. What stops it is the protocol. Cloud Scheduler sends an HTTP request and
+reads the HTTP status of the answer, and the auth service's one port serves gRPC. The gRPC server library that the
+service runs on resets an HTTP/2 request that lacks the `te: trailers` header, answers an HTTP/1.1 request with nothing
+an HTTP/1.1 client can read, and answers a call that failed with the HTTP status 200, which is all that Cloud Scheduler
+would read. Google documents no gRPC target for Cloud Scheduler, and does not say what a container that serves HTTP/2
+receives when the client spoke HTTP/1.1. A second port for plain HTTP is not available either, because a Cloud Run
+service exposes a single port.
+
+So the ping needs a caller that speaks gRPC to the auth service, and the web app is one already: it asks the auth
+service about every request it serves. The web app relays the ping as a call to the standard gRPC health service. The
+auth service serves that service already, because Cloud Run's startup probe calls it, and its admission check exempts it
+([`rpc-authorization.md`](rpc-authorization.md)). So the ping adds no rpc to the auth service's contract, and the call
+makes the service do nothing but answer. It travels over the connection that the web app uses for a curator's requests,
+with the same ID token, so the ping also keeps those two ready.
+
+The relay has a cost. The auth service's ping depends on the web app, so while the web app is down or failing, no ping
+reaches the auth service, and the auth service may be stopped. A curator loses nothing by that, since the same curator
+cannot reach Themis without the web app. The sandbox worker and the data-plane services call the auth service without
+the web app, and they wait for its start as they do today.
+
+#### Who may send a ping
+
+The ping changes none of the ingress rules in [`security.md`](security.md#ingress-from-the-public-internet). It enters
+as a browser does, through the load balancer and past IAP. IAP on the web app admits any Google account, service
+accounts included, and it accepts a Google-issued ID token from a service account when the token's audience is the OAuth
+client that IAP signs people in through
+([Programmatic authentication](https://docs.cloud.google.com/iap/docs/authentication-howto)). Cloud Scheduler mints that
+token as a service account that exists only for the ping. The account holds no IAM role, on either service or on the
+project.
+
+Past IAP, the web app's perimeter decides who is admitted. On every other path it asks the auth service whether the ACL
+admits the caller. On the ping's path it requires that IAP's verified assertion names the ping account, and it refuses
+every other caller, a person on the ACL included. So the one thing the path lets a caller do is make the web app send a
+health check to the auth service, and it admits no caller but that account. Someone who obtained a token of the account
+could send pings until the token expires, and each would cost the two services one cheap request.
+
+A ping that IAP refuses raises no alert: nothing but the wait for a cold start depends on the ping. A ping that fails
+inside the web app is a 5xx answer like any other. At one every five minutes it stays well under what the web app's
+alert for 5xx answers pages on, which is more than five in five minutes, so a failing ping does not page by itself. The
+job's own record shows how its last run ended ([`../runbooks/access-control.md`](../runbooks/access-control.md)).
+
+#### What the ping costs
+
+A month of 30 days has 8,640 pings. Each one is a request to the web app and a request to the auth service, and neither
+does more than answer, so each is billed the minimum: Cloud Run rounds the time an instance spends on requests up to the
+next 100 milliseconds. Active time in the Sydney tier costs 0.0000336 dollars for each vCPU-second and 0.0000035 for
+each GiB-second.
+
+| Item                                      | US dollars a month |
+| ----------------------------------------- | ------------------ |
+| Web app: 864 s at 1 vCPU and 2 GiB        | 0.04               |
+| Auth service: 864 s at 1 vCPU and 512 MiB | 0.03               |
+| 17,280 requests at 0.40 dollars a million | 0.01               |
+| One Cloud Scheduler job                   | 0.10               |
+| Total                                     | 0.17               |
+
+That is under 20 cents a month for each environment, against 41 dollars for two minimum instances, and before the
+monthly free allowances that Google applies to a billing account. If each ping held both instances for a full second, it
+would be 76 cents. Cloud Run also charges for the time an instance takes to start, which the estimate leaves out,
+because a start happens only when Cloud Run stopped the instance, and that request would otherwise have been a
+curator's.
+
+The figure depends on two settings of each service, and the program's tests hold both
+([`infra/tests/`](../../infra/tests/)):
+
+- **A minimum of zero instances.** A minimum instance is charged at the idle rate whether or not a ping arrives, so with
+  a minimum of one the ping buys nothing.
+- **Request-based billing.** Under instance-based billing, instances "are charged for the entire lifecycle of each
+  instance, even when there are no incoming requests", and a ping every five minutes means that the lifecycle does not
+  end. At the Sydney tier's instance-based rates that is about 59 dollars a month for the auth service and 68 for the
+  web app. This is why the auth service reads its ACL inside requests and on no timer.
 
 ### Audit logging
 
@@ -516,9 +657,10 @@ billing stays disabled, which includes the Cloud SQL instance and its backups. S
 after the budget trips. The GCP budget also does not cover Anthropic: what prod's agent can spend is capped by the prod
 workspace's spend limit, and tracked by the cost monitor ([`cost-monitoring.md`](cost-monitoring.md)).
 
-Cloud Run services and jobs scale to zero when idle in both environments. The standing cost is resources that run
-whether or not anyone uses Themis, chiefly the Cloud SQL instance and the load balancer, and it is about the same in
-both.
+Cloud Run services and jobs scale to zero when idle in both environments. The ping holds an instance of the web app and
+of the auth service in memory, and Cloud Run charges for those two only while they answer it
+([What the ping costs](#what-the-ping-costs)). The standing cost is resources that run whether or not anyone uses
+Themis, chiefly the Cloud SQL instance and the load balancer, and it is about the same in both.
 
 ### Real data in prod
 
@@ -617,6 +759,11 @@ partial isolation inside one project. Schema migrations stay forward-only and re
 
 ## Open questions
 
+- Whether IAP admits Cloud Scheduler's token on the web app. Google documents each half, that Cloud Scheduler mints an
+  ID token for a chosen audience and that IAP accepts one whose audience is its OAuth client, and no page describes the
+  two together. A deployment settles it with its first ping.
+- How often Cloud Run stops an instance that is pinged every five minutes. The count of instance starts on a deployment
+  with the ping, against the counts above, answers it, and says whether a shorter period would be worth its cost.
 - Whether the organization enables some Data Access audit logs above the project. Dev's project has no audit config of
   its own, and only an org admin can check the organization's. The audit module is needed either way, so that the
   project's coverage does not depend on a setting outside it.

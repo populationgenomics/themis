@@ -354,14 +354,17 @@ if that configuration is wrong.
 The web tier checks twice, as [`security.md`](security.md) requires. The perimeter in `proxy.ts` runs on every path and
 denies by default. One path is exempt, the health check, because the platform's probe reaches the container directly and
 carries no assertion. Every other path needs a valid assertion with an admitted caller behind it, or the request is
-refused. The data seam, `userContext`, verifies the assertion again and asks `GetAccess` again where data is read. The
-two checks do not share an answer, because the data seam's check exists to hold when the perimeter has been bypassed,
-and so it cannot rely on what the perimeter learned. A request therefore costs up to two `GetAccess` calls.
+refused. On one of them the admitted caller is fixed instead of read from the ACL: the path of the scheduled ping
+accepts only the service account that Cloud Scheduler sends the ping as, and it does nothing except send a health check
+to the auth service ([`infrastructure.md`](infrastructure.md#a-ping-keeps-the-web-app-and-the-auth-service-in-memory)).
+The data seam, `userContext`, verifies the assertion again and asks `GetAccess` again where data is read. The two checks
+do not share an answer, because the data seam's check exists to hold when the perimeter has been bypassed, and so it
+cannot rely on what the perimeter learned. A request therefore costs up to two `GetAccess` calls.
 
 Themis keeps no session of its own. IAP's cookie is IAP's, and the web tier learns the caller afresh from each request's
 assertion. The auth service decides on every request what that person may reach, so revoking access is an edit to the
-ACL: removing a person ends their access about a minute after the auth service reads the new version, however long their
-IAP session still runs.
+ACL: removing a person ends their access within about a minute of the new version being written, however long their IAP
+session still runs.
 
 An alternative is to have the auth service verify the assertion too, so that a compromised web tier could not invent
 identities. That buys nothing. The web tier is already trusted with more than identity: it calls backend services as
@@ -941,10 +944,52 @@ tier serves a family's reads to a member of the Project).
 
 ### One copy of the ACL, failing closed
 
-The auth service loads the ACL when it starts and refuses to start without a valid one. It then checks for a new version
-about once a minute, validates it, and swaps it in whole. Both rpcs answer from whichever copy is current, so within one
-instance of the service there is never a moment where one rpc sees the new ACL and the other the old. Instances refresh
-independently, so two of them can disagree for up to a minute.
+The auth service loads the ACL when it starts and refuses to start without a valid one. From then on it has to notice
+new versions, because a removal at the site takes effect only when the service has read the version that carries it.
+
+The obvious way to notice is a task in each instance that reads the secret once a minute, whether or not a request is in
+progress. Such a task needs CPU between requests. Cloud Run provides that only under instance-based billing, where an
+instance is charged for every second that it exists. Under request-based billing an instance is charged only while it
+handles a request, and once a request has finished, "the instance's access to CPU will be disabled or severely limited"
+([General development tips](https://docs.cloud.google.com/run/docs/tips/general)). The task would stop running whenever
+the instance is idle.
+
+The billing mode matters because the deployment keeps an instance of the auth service in memory with a ping every five
+minutes, so that a curator does not wait for the service to start
+([`infrastructure.md`](infrastructure.md#a-ping-keeps-the-web-app-and-the-auth-service-in-memory)). An instance kept
+that way costs a few cents a month under request-based billing and about 59 US dollars under instance-based billing. So
+the service runs under request-based billing, and it reads the ACL on no timer.
+
+It reads the ACL inside the requests that need it. Each instance records when it last read the secret. A call to
+`GetAccess` or `ResolveSession` looks at that time first, and if the last read started more than a minute ago, the
+instance reads the latest version before it answers. It validates the version and swaps it in whole. Both rpcs answer
+from whichever copy is current, so within one instance of the service there is never a moment where one rpc sees the new
+ACL and the other the old.
+
+A read is one call to Secret Manager, `AccessSecretVersion`. On the development deployment, over the seven days to 12
+December 2026, the project made about 2,700 such calls, with a median of 56 milliseconds, a 95th percentile of 125 and a
+99th of 204. So the request that finds the last read overdue typically waits about 0.06 seconds, and an instance makes
+at most one read a minute. After a quiet spell this is all that the first request waits for when the ping has kept the
+instance, against about four and seven seconds for the web tier and the auth service to start.
+
+An instance makes one read at a time, and the requests that arrive while it runs wait for it. They answer from its
+result unless the read stood still, which is the case described below. A read does not end when the request that started
+it is cancelled, because other requests may be waiting for it and a caller may cancel its request at any moment. A read
+that has not finished after ten seconds is abandoned as failed.
+
+This limits how long a removal takes. Every read is dated from the moment it started. An access decision follows a read
+of the secret that started about a minute earlier at most, and a decision that finds the last read older than that waits
+for a new one first. So, while the secret can be read, a removal takes effect on an instance about a minute after the
+site wrote it. It is the delay that a task sleeping a minute between reads would give. It holds for each instance by
+itself, however many instances the service has scaled out to, because nothing outside an instance takes part: no timer,
+and not the ping, which reaches one instance at a time and only keeps it in memory.
+
+The date matters on an instance whose last request has gone while a read was in flight. The instance has no CPU then,
+and the read can stand still for minutes, until a ping or a request brings the CPU back. When it ends, it is already
+overdue, so the next decision reads again. A decision that was waiting for that read reads again as well: a request
+looks at the date of the read it waited for before it answers, and the requests that waited together share the one new
+read. A decision waits for two reads at most, so the minute is what an instance keeps to in normal operation, and an
+instance that loses its CPU during two reads in a row can answer one decision from an older copy.
 
 The obvious rule for a failed read is to deny at once, which is safe but brittle: a hiccup of a few seconds in Secret
 Manager would lock everyone out. Trusting the last good copy forever is the opposite failure, because a removed person
@@ -953,20 +998,35 @@ good copy, and once that copy is older than a staleness limit, it refuses every 
 new version that fails validation is treated the same way as an unreadable one, and raises an alert, because the writer
 has published something wrong.
 
-Take two cases. Secret Manager is unreachable for two minutes: requests keep working on the copy from before the outage.
-The writer adds a version in which one member's address has capital letters: the version is rejected, the previous copy
-stays in force, and the alert names the rule it broke.
+A failed read still counts, so the next one is due a minute later. During an outage of Secret Manager an instance
+therefore attempts one read a minute. The requests that arrive during that attempt wait for it, for up to ten seconds,
+and for the rest of the minute nobody waits.
 
-The last good copy lives in the memory of a running instance. An instance that starts while the latest version is
-invalid has nothing to fall back on and refuses to start, so if no instance is running when a bad version is added (the
-service scales to zero when idle), the next request finds the service down until the writer adds a valid one. The alert
-reads a count of rejections the service records as a metric, and an instance that refuses to start records and exports
-its rejection before it exits, so a refused cold start raises the alert too. Keeping an instance running at all times
-would close the gap, and so would a fallback at start to an earlier version, which the writer would then have to keep.
-Neither is worth its cost while the alert reaches the writer and a fix is one corrected version.
+Take two cases. Secret Manager is unreachable for two minutes while curators work: requests keep working on the copy
+from before the outage, a few of them after a wait. The writer adds a version in which one member's address has capital
+letters: the version is rejected, the previous copy stays in force, and the alert names the rule it broke.
+
+The staleness limit counts from the last good read, and an instance that only pings reach reads nothing. A curator's
+first request of the morning can therefore meet an instance whose copy is many hours old, well past the limit. That
+request reads first, as every request does after a minute, and normally answers from the new copy. If that one read
+fails, the instance has nothing recent enough to answer from and refuses, and while it is in that state every request
+tries the read again instead of waiting out the minute. A starting instance is in the same position: an instance that
+starts while the latest version is invalid has nothing to fall back on and refuses to start. So when a bad version is
+added while nobody uses Themis, the next request is refused until the writer adds a valid one, whether an instance was
+kept in memory or not.
+
+The alert reads a metric on which the service records every read's outcome, and an instance that refuses to start
+records and exports its rejection before it exits, so a refused cold start raises the alert too. The service records no
+outcome for a read that fails after it stood still on an instance without CPU, because that failure shows nothing about
+the ACL and the next decision reads again. Because reads happen only in requests, a bad version is noticed when Themis
+is next used and not before. For the same reason the alert stays open after a read that failed for a moment, until the
+next request reads again. A fallback to an earlier version would close the gap, and the writer would then have to keep
+that version. It is not worth its cost while the alert reaches the writer and a fix is one corrected version.
 
 The cost is that a removal takes up to a minute to apply in normal operation, and cannot apply at all during an outage
-until the limit is reached; and that a bad version can stop the service outright when no instance holds a good copy.
+until the limit is reached; and that a bad version can stop the service outright when no instance holds a recent good
+copy. Reading inside requests adds a cost of its own: once a minute on each instance, the requests that find the last
+read overdue wait for a read, typically 0.06 seconds and up to ten seconds when Secret Manager does not answer.
 
 ### The site owns the ACL's secret
 
@@ -1106,6 +1166,19 @@ the fixture's ACL is seeded the way the rest of the fixture is.
   on both paths. It lost because a Project is one dataset at the site, with its own entry in the ACL, its own storage
   and its own read grant (§The agent reads its Project's dataset as files). Hundreds of instances would mean hundreds of
   datasets, each a governance step at the site, and the shared background genomes would be copied into each of them.
+- **A task in each instance of the auth service that reads the ACL every minute.** No request would ever wait for a
+  read, and a bad version would be noticed within a minute on any running instance. It lost on what it costs to keep an
+  instance in memory: the task needs instance-based billing, under which the instance that the ping keeps is charged
+  around the clock, about 59 US dollars a month against a few cents (§One copy of the ACL, failing closed).
+- **The ping as the read.** The ping would arrive every minute and the web tier would relay it to the auth service as a
+  call that reads the ACL, so that the read happens in a request nobody waits for. It lost because one ping reaches one
+  instance. With two instances, the one that the pings miss would keep admitting a removed person, so every request
+  would have to check the age of the copy regardless. With that check in place, all the ping's read saves is 0.06
+  seconds for one request a minute. For that it would need an rpc of its own on the auth service, a schedule of a minute
+  where five keep the instance, and an answer to what the rpc reports when a version is rejected.
+- **Asking Secret Manager whether the version changed before reading it.** The service could fetch the version's
+  metadata and read the payload only when a new version exists. It lost because the question is one round trip to Secret
+  Manager as well, and the ACL is small, so the read it would save costs the same as the question.
 
 ### A reads service that holds the storage grant
 
@@ -1173,6 +1246,15 @@ this service.
   a family's reads to a member of the Project). Whether a site's files hold such slices has not been checked. A CRAM's
   index lists the length and the span of every slice, so reading a dataset's indexes answers it without reading a CRAM.
   If they do, the limit is raised to cover them, or the view gets a sentence of its own for the refusal.
+- **The clock under request-based billing.** An instance measures the age of its last read and of its copy on its
+  monotonic clock. Both limits assume that this clock keeps running while Cloud Run withholds CPU from an idle instance,
+  which Google's documentation does not state either way. If the clock stood still, an instance that wakes after ten
+  idle minutes would take its copy for a fresh one. Comparing the monotonic clock with the wall clock across an idle
+  spell on a deployed instance settles it.
+- **Metrics under request-based billing.** The alert for a rejected version reads a metric that the auth service exports
+  on a timer, and the timer runs only while a request gives the instance CPU, a ping at the latest. The evidence and
+  sheaf services export the same way under the same billing. How long after a rejection the alert posts on a quiet
+  deployment has not been measured.
 - **The staleness limit.** It should be long enough to ride out a Secret Manager outage and short enough that a stale
   ACL is not trusted for long. A value in the tens of minutes is the starting point.
 
