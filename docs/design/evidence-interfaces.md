@@ -218,15 +218,10 @@ Sharing a deployment has two operational consequences on this surface ([`service
   caller admission (`admits_caller`; see [`rpc-authorization.md`](rpc-authorization.md)). The sandbox agent reaches only
   the methods listed on the hatch's allowlist, derived per RPC from `option (themis.rpc.admits_caller) = CALLER_AGENT`
   on its proto declaration ([`sandbox-rpc-exposure.md`](sandbox-rpc-exposure.md)).
-- **`gene_disease`, the reference release and the SpliceAI2 score table are startup dependencies of the entire
-  process.** Request failures isolate per RPC, but startup is shared. `GeneDisease.DescribeGene` loads four reference
-  objects from GCS before serving, the release-backed RPCs open the reference release's store and genome
-  ([`reference-data.md`](reference-data.md) §"Who reads it"), and `Splice.PredictSpliceAi2` reads the manifest of the
-  pinned score table; if any of them cannot be read, the container refuses to start, which is the intended behaviour and
-  no defect in the startup probe. Starting with an unreadable gene-disease store would answer "absent" for every
-  gene-disease query, and an absence there is scored evidence. The same holds for the score table, where a missing row
-  means a score below 0.05. The table's files are not read at the start. The service opens a chromosome's file at the
-  first lookup on that chromosome, so a start costs one small object.
+- **The interfaces share the start of the process.** Request failures isolate per RPC, but an interface that cannot
+  build its backend stops the whole container from starting. Whatever one interface does at start is also waited for by
+  the first caller of every other interface on a new instance, which decides when the interfaces that answer from
+  reference data read it ([below](#reference-data-is-checked-at-start-and-loaded-by-the-first-call-that-needs-it)).
 
 A source gets a deployment of its own only when the shared one cannot carry it: dedicated model weights, hardware that
 the shared instances lack, large reference data, or heavy compute. SpliceAI2's model is the one such case. It needs a
@@ -241,6 +236,215 @@ giving a source a deployment because the split would be tidier. The test is stil
 carry, and it can carry every lookup of a public database. The next candidates are a local dbNSFP query service and
 `ensembl-vep`, both for their reference data. Each deployment of its own costs an image, a cold start and a caller
 identity, and this one also runs outside Australia ([`security.md`](security.md#one-service-runs-outside-australia)).
+
+### Reference data is checked at start and loaded by the first call that needs it
+
+Most interfaces hold nothing but the shared HTTP client, so building them at start costs nothing. Four RPCs answer from
+reference data in the resources bucket, and that data comes in three sets.
+
+`GeneDisease.DescribeGene` joins four tables that it reads whole from the bucket and holds in memory
+([below](#goal-is-the-gene-disease-relationship-valid-and-by-what-mechanism)). `Variant.Locate` and
+`Transcript.GetStructureFromRelease` read the pinned RefSeq release, which is a store of transcript records and a
+genome. Opening the store loads its key and interval tables into memory ([`reference-data.md`](reference-data.md) §"Who
+reads it"). On the deployed service each of these two loads takes about two seconds, and together they hold about 540
+MiB ([Appendix](#appendix-start-up-and-load-measurements)).
+
+`Splice.PredictSpliceAi2` reads the same release and a third set, the table of precomputed SpliceAI2 scores
+([below](#two-tiers-behind-one-method)). The service never holds that table in memory. A look-up reads a few rows of one
+chromosome's file by range.
+
+The obvious place for the two loads is the start of the process, before the port opens. That has one strong property. A
+revision whose data is missing or unreadable never becomes ready, so its deploy fails and Cloud Run keeps the previous
+revision serving. The property matters more here than in most services, because an absence is scored evidence in two of
+the three sets. A service that started without its gene-disease tables and answered "no source curates this gene" for
+every gene would hand the agent wrong findings that look like valid ones. The score table has the same hazard, because a
+substitution without a row is answered as a score below 0.05 ([below](#preconditions-run-before-either-tier)).
+
+What breaks loading at start is who waits for it. The service scales to zero, so the first call after an idle period
+waits for a new instance, and it waits for everything that instance does before it opens its port. Take a curator who
+opens a paper in the web app ten minutes after the last call. The page calls `literature`, which reads neither the
+tables nor the release, and with both loads at start that request would wait about four more seconds for data it never
+uses. The same holds for an agent whose first call is a gnomAD look-up, or a splice prediction that the score table
+answers.
+
+So the service splits the work by what it costs. At start it checks that the pinned data is in the bucket, which takes a
+few small requests. It loads the data on the first call that needs it.
+
+```
+a new instance                     first DescribeGene             a second DescribeGene,
+                                                                  one second later
+check: the four objects exist           │                               │
+check: the release's files              │                               │
+check: the score table's manifest       │                               │
+port opens                              ▼                               ▼
+                                   the load starts              waits for the same load
+                                   on a worker thread                   │
+                                        │                               │
+                                   the tables are in memory ────────────┤
+                                        ▼                               ▼
+                                     answers                         answers
+
+                                   every later call: an in-memory join, no read of the bucket
+```
+
+#### At start: the data is where it is pinned
+
+The check keeps the property that made loading at start attractive, for the faults a deploy is most likely to meet: a
+bucket that lacks the data, a pin that names a build the bucket does not hold, and a service account that cannot read
+the bucket.
+
+- For the gene-disease tables, the service asks the bucket for the metadata of each of the four objects. A missing
+  object stops the start.
+- For the release, the service opens the genome. That reads the genome's catalogue, a small file, and compares the
+  checksum that Cloud Storage records for the sequence file with the one the catalogue states. The service then reads
+  the store's manifest, and compares the recorded checksum of every shard and of both index files with the manifest. It
+  also requires the store and the genome to be on the same assembly, and the catalogue to name every chromosome that a
+  splice request can name. None of this reads a sequence or a table.
+- For the score table, the service reads the manifest under the pinned prefix, which is one small object. The tool that
+  copies a table into a bucket checks every file first and writes the manifest last
+  ([`reference-data.md`](reference-data.md#the-spliceai2-score-table-is-built-outside-themis)), so a manifest under the
+  prefix means that the whole copy arrived. The service requires the manifest to be the one that the prefix is named
+  for, and to describe the release of the scores that its code is written for. It asks the bucket for none of the
+  table's other files.
+
+The service sets up one storage client and makes its own requests to the bucket through it, in the three checks and in
+the loads after them. The package that reads the release, hgvs-weaver-data, reads the release's files itself and takes
+their recorded checksums through the same client.
+
+A failed check ends the process before the port opens. The startup probe then fails, the deploy fails, and the previous
+revision keeps serving. The first bring-up of an environment is ordered around this check
+([`deployment.md`](deployment.md#bringing-up-a-fresh-environment)).
+
+#### On the first call: one load per instance
+
+The first `DescribeGene` downloads and parses the four tables. The store is opened by the first call that reads it: a
+`Locate`, a `GetStructureFromRelease`, or a `PredictSpliceAi2` for a variant that has to be computed.
+
+`PredictSpliceAi2` reads the release in two ways, and only one of them needs the store. Every call compares the
+request's reference allele with the genome ([below](#preconditions-run-before-either-tier)). The start check has opened
+the genome already, and the comparison reads a few bases by range. A computed answer also lists the genes on each
+strand, and those come from the store ([below](#tier-two-computes-what-the-table-lacks)). So a variant that the score
+table answers opens no store. The first variant that the model service computes opens it, unless a `Locate` or a
+`GetStructureFromRelease` came first.
+
+The score table follows the same rule at a smaller scale. The first look-up on a chromosome opens that chromosome's
+file, which reads the part of the file that says where each range of positions lies. The first look-up of all also reads
+the small file of gene intervals. Each of these is a read of part of one file, and the service keeps what it read. The
+rows themselves are read for each look-up.
+
+A load runs inside the request that needs it. Cloud Run gives this service CPU only while it handles a request, so a
+load started in the background once the port is open would stall until some request arrived.
+
+A load runs on a worker thread, so the event loop keeps answering other calls while the load reads and parses.
+
+Every caller that arrives while a load runs waits for that same load. An agent often issues several calls at once, and
+two first calls must not each download and parse the tables. A caller that gives up, because its deadline passed, does
+not stop the load, so the callers behind it still get its result. The opening of a score file is shared among its
+callers in the same way.
+
+A call that the service can refuse without the data starts no load. A request for a transcript on GRCh37 is refused at
+once, because the pinned release is on GRCh38.
+
+#### A load that fails is a fault, and the next call tries again
+
+A failed load ends the call `UNAVAILABLE`, whichever data it was: the gene-disease tables, the store, or a file of the
+score table. The status text says which data the service could not load, that nothing was looked up, and that the next
+call tries again. It is one short sentence, because the agent reads it. The call never ends `NOT_FOUND` and never
+returns an empty answer, for the same reason that the start check exists: tables that are not loaded must not read as
+tables that lack the gene, and a score file that did not open must not read as a file without the row
+([below](#an-upstreams-no-record-is-a-finding-and-gets-its-own-status)). The cause goes to the service's log and stays
+out of the status text, because it can name a bucket and a path. The log also names the data that failed, down to the
+file, so a maintainer can locate the fault from that entry.
+
+A read of reference data while a call is answered is no load, and it fails in the same way. Such reads are the rows of a
+score file, the genome's bases for the check of the reference allele, and a record of the opened store. The call ends
+`UNAVAILABLE` with the same kind of text, and the next call reads again. The rule covers the read alone. A check of the
+request runs before it, so a position past the end of a chromosome or an unknown transcript keeps its own status.
+
+One kind of read is outside the rule. `Variant.Locate` places a variant through hgvs-weaver, which reads the store and
+the genome itself and reports a failed read with the error that it also uses for an accession that the data lacks. A
+storage fault there still ends as an item that `Locate` could not place ([open question](#open-questions)).
+
+The service does not remember the failure. The next call that needs the data starts a new load. The alternative is a
+failure that sticks until the instance is replaced, so that every later call fails at once, without repeating the work.
+It lost because nothing replaces an instance that keeps receiving calls. One dropped connection to the bucket would then
+fail every `DescribeGene` on that instance until the next deploy. With a new load per call, a fault that passes is gone
+on the next call. The sandbox's retry helper reissues a call that ended `UNAVAILABLE`, so the agent's code usually sees
+no failure at all. A fault that does not pass costs one load per call: each call waits as long as the load takes to
+fail, and at most one load runs at a time, because callers share it. `UNAVAILABLE` is one of the statuses that the alert
+on server faults counts ([`alerts.py`](../../infra/themis_infra/alerts.py)), so a load that keeps failing pages a
+maintainer.
+
+The service does not tell a fault that passes from one that stays. A table that does not parse, or a score file that
+does not match its manifest, ends the call `UNAVAILABLE` as a dropped connection does, although no later call clears it.
+The obvious refinement gives such a fault a status that is not retried. It would need a list of the errors that can
+pass, for each library that reads the bucket, and an error that the list places wrongly would turn a fault that passes
+into a refusal that the caller does not retry. The cost of one status for both is small: the retry helper stops after a
+fixed number of attempts, and the alert pages a maintainer either way.
+
+#### What a first call costs
+
+| Data                          | Loaded by the first                                                  | Load on dev          | Held in memory |
+| ----------------------------- | -------------------------------------------------------------------- | -------------------- | -------------- |
+| The four gene-disease tables  | `DescribeGene`                                                       | about 2 s            | about 390 MiB  |
+| The RefSeq store's two tables | `Locate`, `GetStructureFromRelease` or a computed `PredictSpliceAi2` | 1.9 s (1.6 to 3.1 s) | about 150 MiB  |
+
+Both loads fit the service's deadline for one RPC many times over
+([below](#every-handler-is-bounded-and-the-bound-is-a-status)): that deadline is over a minute. The sandbox's own
+default deadline for a call is longer than the service's, so a slow first call ends with the service's answer and not
+with a timeout on the caller's side.
+
+A computed `PredictSpliceAi2` has a shorter budget inside that deadline, and the steps before the model service's call
+come out of it. Where such a call is the one that opens the store, the open takes about two of those seconds, and three
+in the slowest open measured. The budget still does what it is sized for, which is to fit a start of the model service
+after a full wait for a turn ([below](#every-handler-is-bounded-and-the-bound-is-a-status)): the slowest start measured
+on dev left a margin several times as long as that open.
+
+The web app calls two RPCs of this service. `literature` reads none of this data. The splice look-up page calls
+`PredictSpliceAi2` ([`splice-lookup.md`](splice-lookup.md)), so a look-up of a variant that has to be computed can be
+the call that opens the store.
+
+A new instance has two vCPUs while it starts and for ten seconds after, and one from then on
+([`cloud_run.py`](../../infra/themis_infra/cloud_run.py)). A load on the call that started the instance therefore
+usually runs with two, which is the condition the figures in the table were measured under. A first call that comes
+later has one vCPU, shared with whatever else the instance is answering.
+
+Each of the two loads writes its duration to the log, and so do the start checks of the tables and of the release, so
+the figures for the deployed service can be read from its log.
+
+#### What the split gives up
+
+A deploy does not prove that the data loads, so a fault in the content of the data shows on a first call and not at the
+deploy.
+
+One such fault is a gene-disease table that this revision's parsers reject, such as a table with a renamed column. The
+weekly refresh job runs every fresh table through the same parsers before it writes the object, so the bucket holds a
+rejected table only when the service's revision and the job's revision disagree about the format. The HGNC set is pinned
+to one release, so the service can come to reject it only through a change of that pin.
+
+The other is a store that passes its file checks and still does not open. The package that reads a store,
+hgvs-weaver-data, opens it in one step: its constructor checks the files and then loads the tables, and it offers no way
+to do only the first. So the service makes the file checks itself at start, with the package's manifest reader and the
+storage client, and the package repeats them when it opens the store. What the package can find only by reading the
+shards and the tables stays with the load. Examples are shards that hold a different number of records from the one the
+manifest states, a key file without one of its four key tables, and an interval table on another assembly. Each can
+happen only to a store whose files match their recorded checksums and are wrong all the same, which means a defect in
+the builder that wrote it.
+
+In both cases the first call for that data fails on every new instance, with the status above and a page. For the store,
+that includes every splice prediction that has to be computed. With the loads at start, Cloud Run would have kept the
+previous revision serving. Here a maintainer has to roll the revision back.
+
+The score table's start check is thinner than the other two. The service reads the manifest and takes it that the files
+listed there are in the bucket, because the copy tool wrote the manifest last. A file that was removed or replaced after
+the copy shows at the first look-up on its chromosome, where the service holds the file to the columns that its code
+expects and to the row count that the manifest states. That look-up ends with the status above.
+
+A memory limit that is too small for the loads shows in the same place. The instance is killed during a first call, and
+the deploy that set the limit succeeds.
+
+The split also moves a wait. On each instance, the first caller of `DescribeGene` and the first caller that needs the
+store wait about two seconds longer than the callers after them.
 
 ### The rpc surface
 
@@ -840,16 +1044,17 @@ per gene, which shapes `GeneDisease.DescribeGene`.
 **RPCs.** `GeneDisease.DescribeGene`.
 
 **What the upstreams give, and what has to be remapped.** Unlike the variant-level goals, gene-disease validity has no
-per-variant API to wrap. Its three sources are gene-level datasets — ClinGen gene-validity, ClinGen dosage sensitivity
-and GenCC submissions — so the interface loads all three at startup from a GCS bucket and answers every lookup as an
-in-memory join. **Every table is keyed by HGNC ID**, which remains stable across gene symbol retirements and
+per-variant API to wrap. Its three sources are gene-level datasets: ClinGen gene-validity, ClinGen dosage sensitivity
+and GenCC submissions. So the interface loads all three from a GCS bucket into memory, on its first call
+([above](#reference-data-is-checked-at-start-and-loaded-by-the-first-call-that-needs-it)), and answers every lookup as
+an in-memory join. **Every table is keyed by HGNC ID**, which remains stable across gene symbol retirements and
 reassignments; the request takes the HGNC ID alone and carries no symbol field that could drift from it. (ClinVar
 remains symbol-keyed because its upstream API searches by symbol.)
 
 An HGNC ID is opaque, so a caller that sends the wrong one would read another gene's records as its own. The response
-therefore names the gene, and the interface loads a fourth object at startup to do it: the HGNC complete set, read from
-the reference mirror at a pinned release. The symbol returned is the one HGNC approves for the ID, and the caller
-compares it with the symbol of the gene it meant.
+therefore names the gene, and the interface loads a fourth object with the three tables to do it: the HGNC complete set,
+read from the reference mirror at a pinned release. The symbol returned is the one HGNC approves for the ID, and the
+caller compares it with the symbol of the gene it meant.
 
 Comparing against the approved symbol alone would mislead for a gene that HGNC has renamed. HGNC approves `IFT54` for
 `HGNC:17861`, while ClinGen still records that gene as `TRAF3IP1`, and a caller's own symbol can come from an annotation
@@ -896,10 +1101,10 @@ The backend pins the release in its code, and the pin moves in a later merge tha
 reason the convert worker's reference builds do ([`infrastructure.md`](infrastructure.md#data-prod-starts-with)): a
 service that reads a release before the reference build has mirrored it fails to start.
 
-**Loading from a GCS bucket rather than downloading from upstreams at startup keeps a scale-to-zero service viable.**
-GenCC's download endpoint caps near twenty requests a day, which cold-start churn would quickly exhaust. A weekly
-refresh Cloud Run Job is therefore the only process that touches those upstream hosts, and the `evidence` service reads
-the three tables that the job writes to GCS.
+**Loading from a GCS bucket rather than downloading from upstreams keeps a scale-to-zero service viable.** Every new
+instance loads the tables once, and GenCC's download endpoint caps near twenty requests a day, which that churn would
+quickly exhaust. A weekly refresh Cloud Run Job is therefore the only process that touches those upstream hosts, and the
+`evidence` service reads the three tables that the job writes to GCS.
 
 The three tables are stored in GCS verbatim, fetched with conditional `GET` requests so unchanged files are not
 rewritten.
@@ -908,10 +1113,10 @@ In the same run the job writes a snapshot of PanelApp Australia. The agent reads
 `GeneDisease.DescribeGene` reads nothing from it
 ([below](#the-refresh-job-also-writes-a-snapshot-of-panelapp-australia)).
 
-A request reaches no upstream. The answer is a join over the four objects in memory, so the RPC has no network
-dependency of its own. It refuses a malformed identifier and one that names no gene. It also fails a request for a gene
-whose rows it cannot state as records, which are a row with no mode term and a classification outside the vocabulary the
-library knows, because dropping such a row would hide a curation.
+A request reaches no upstream. The answer is a join over the four objects in memory, so once an instance has loaded them
+the RPC has no network dependency of its own. It refuses a malformed identifier and one that names no gene. It also
+fails a request for a gene whose rows it cannot state as records, which are a row with no mode term and a classification
+outside the vocabulary the library knows, because dropping such a row would hide a curation.
 
 **The service matches no disease. The agent states which curation it relies on.** The obvious design lets the caller
 name the disease and has the service return the curations on it. A MONDO identifier is exact, the ontology states which
@@ -1796,11 +2001,34 @@ and guest stubs are generated ([`sandbox-rpc-exposure.md`](sandbox-rpc-exposure.
   MONDO has retired it, written by the weekly refresh job into the reference tables. That passes the test the match
   failed, because it states the ontology's relation and leaves its bearing to the reader, and it needs no network at
   request time. Until it exists the agent states the relation between two terms from its own knowledge, and nothing
-  checks that statement. Deferred until a run shows that the agent lacks the relation, at the cost of one more mandatory
-  startup object in GCS.
+  checks that statement. Deferred until a run shows that the agent lacks the relation, at the cost of one more object in
+  GCS that the service cannot start without.
 - **Mounting the GCS reference bucket via Cloud Run FUSE** instead of using the `google-cloud-storage` client library.
   We chose the client library because it matches repository convention, adds no deploy-time volume mount lifecycle, and
-  reads the four small reference files once into memory at startup.
+  reads the four small reference files once into memory.
+
+### Start-up and reference data
+
+- **Keeping one instance running.** A minimum of one instance removes the whole cold start for every caller, which is
+  more than this design does: besides the two loads it removes the container's start and the Python imports, a median of
+  about eight seconds on dev ([Appendix](#appendix-start-up-and-load-measurements)). With an instance always up, both
+  loads could also run at start, and a deploy would then prove that the data loads. It costs a standing charge in every
+  environment: an idle instance of 1 vCPU and 2 GiB is about US$19 per 30 days at Cloud Run's Tier 1 list rates, and
+  Sydney is a Tier 2 region, where the rates are higher. Not taken while the split is enough, because the split costs
+  nothing to run. It stays the option to take if the rest of the cold start proves too slow for the web app's literature
+  look-ups, and it would cover the first instance only, so an instance added under load would still start cold.
+- **Starting the loads in the background once the port is open.** The first caller of `DescribeGene` would then wait for
+  the rest of a load and not for all of it. Rejected because the service has CPU only while it handles a request, so a
+  background load makes progress only while some other call is being answered, and because every instance would then
+  hold 540 MiB whether or not a caller ever asks for a gene or a transcript.
+- **A warm-up call from the web app.** The page would call a cheap RPC when it loads, so that the instance starts before
+  the curator opens a paper. It hides the start only when the curator pauses first, it does nothing for the agent, and
+  it makes the page depend on how another service starts.
+- **Lazy imports for the import share of the start.** Python 3.15 can defer a module's import to its first use
+  ([PEP 810](https://peps.python.org/pep-0810/)), which would shorten the part of the start that this design leaves
+  alone. It is independent of the split and not taken yet: it needs the images on Python 3.15, which waits for 3.15
+  wheels of hgvs-weaver and seq-smith. A missing module would also fail on first use and not at start, which is the
+  trade described above without a cheap check to keep at start.
 
 ### Exon relevance
 
@@ -1875,3 +2103,48 @@ to them live in [`svcv4-interpretations.md`](svcv4-interpretations.md).
 - Whether NCBI's GRCh38 and the Broad Institute's hg38 file differ outside the pseudoautosomal regions of chrY has not
   been checked. Where they do, a variant that the table lacks has no SpliceAI2 score at all, because the model service
   cannot compute one ([above](#tier-two-computes-what-the-table-lacks)).
+- **What the start checks cost on the deployed service.** From a laptop the checks of the gene-disease tables and of the
+  release took about four seconds, most of it the set-up of a storage client for each, and about one second once the
+  clients were connected ([Appendix](#appendix-start-up-and-load-measurements)). The service sets up one client for all
+  three sets. On Cloud Run the credential comes from the metadata server and the bucket is in the same region, so the
+  figure should be well under a second, and it has not been measured there.
+- **A failed read under hgvs-weaver ends as a variant that could not be placed.** `Variant.Locate` reports, for each
+  variant, either its position or the reason it could not be placed, and it takes hgvs-weaver's errors as such reasons.
+  hgvs-weaver raises one error for a read that failed and for an accession that the data lacks, and it keeps no trace of
+  the cause. So a storage fault during a placement comes back as an unplaced variant, with the error's text, where every
+  other read of reference data ends the call `UNAVAILABLE`
+  ([above](#a-load-that-fails-is-a-fault-and-the-next-call-tries-again)). Telling the two apart needs a distinct error
+  from hgvs-weaver, or readers of the store and the genome that note a failed read for the call that made it.
+- **Whether hgvs-weaver-data should check a store apart from opening it.** The service repeats the package's file checks
+  at start because the package offers them only as part of opening a store ([above](#what-the-split-gives-up)). A
+  function in the package that reads the manifest and checks every file against it, which the package's constructor
+  would call, would let the service drop its copy and would keep the two from drifting apart. Checking the key and
+  interval tables at start as well would mean reading them, which is the cost the split avoids.
+
+## Appendix: start-up and load measurements
+
+The dev deployment runs the service with 1 vCPU, raised to two while an instance starts. The figures below are read from
+the logs of 39 instances that started between 13 November and 10 December 2026, and each of those instances ran both
+loads during its start, which is how the loads were timed.
+
+| Span                                                         | Median | Range         |
+| ------------------------------------------------------------ | ------ | ------------- |
+| Cloud Run starts the instance, to the first successful probe | 11.9 s | 5.7 to 21.7 s |
+| Cloud Run starts the instance, to the store's open beginning | 8.3 s  | 2.0 to 16.4 s |
+| The store's open                                             | 1.9 s  | 1.6 to 3.1 s  |
+| The store is open, to the first successful probe             | 2.2 s  | 1.6 to 5.1 s  |
+
+The second row is mostly the container's start and the Python imports, which the split leaves alone. The service logged
+no line for the load of the gene-disease tables, so the last row only bounds that load from above: the row also holds
+the registration of the remaining interfaces and up to a second of waiting for the next probe.
+
+From a laptop against the dev bucket, the store opened in 2.6 to 3.4 seconds over three runs, and the tables loaded in
+3.4 to 3.8 seconds. The start checks took 3.8 seconds there: 2.1 for the release and 1.3 for the tables, with the rest
+spent creating the first storage client. With the clients already connected, the release's checks took 0.8 seconds and
+the four metadata requests for the tables 0.25 seconds. These figures leave out the read of the score table's manifest,
+which is one more small object. They were taken with a storage client for each of the two sets, where the service sets
+up one for all three.
+
+The memory figures are the ones that the deployment's memory limit is sized from
+([`evidence.py`](../../infra/themis_infra/evidence.py)): about 390 MiB resident for the parsed gene-disease tables, with
+a peak of about 430 MiB while they parse, and about 150 MiB for the store's tables.

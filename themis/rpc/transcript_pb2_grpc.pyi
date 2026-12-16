@@ -61,8 +61,8 @@ class TranscriptStub:
     """The same table from the pinned RefSeq release the evidence service holds, rather than a live
     VariantValidator call: the answer for a given release never changes, and versions the release
     has replaced are answered too. The positions Variant.Locate reports are on this table. Only the
-    builds whose release the service has opened are answered; any other fails with
-    FAILED_PRECONDITION. See GetStructureResponse.
+    builds that the deployment serves are answered; any other fails with FAILED_PRECONDITION. See
+    GetStructureResponse.
     """
     AssessExonRelevance: _grpc.UnaryUnaryMultiCallable[_transcript_pb2.AssessExonRelevanceRequest, _transcript_pb2.AssessExonRelevanceResponse]
     """GTEx + gnomAD pext/constraint + ClinVar density + VariantValidator (the exon table, and the
@@ -82,8 +82,8 @@ class TranscriptAsyncStub(TranscriptStub):
     """The same table from the pinned RefSeq release the evidence service holds, rather than a live
     VariantValidator call: the answer for a given release never changes, and versions the release
     has replaced are answered too. The positions Variant.Locate reports are on this table. Only the
-    builds whose release the service has opened are answered; any other fails with
-    FAILED_PRECONDITION. See GetStructureResponse.
+    builds that the deployment serves are answered; any other fails with FAILED_PRECONDITION. See
+    GetStructureResponse.
     """
     AssessExonRelevance: _aio.UnaryUnaryMultiCallable[_transcript_pb2.AssessExonRelevanceRequest, _transcript_pb2.AssessExonRelevanceResponse]  # type: ignore[assignment]
     """GTEx + gnomAD pext/constraint + ClinVar density + VariantValidator (the exon table, and the
@@ -112,8 +112,8 @@ class TranscriptServicer(metaclass=_abc_1.ABCMeta):
         """The same table from the pinned RefSeq release the evidence service holds, rather than a live
         VariantValidator call: the answer for a given release never changes, and versions the release
         has replaced are answered too. The positions Variant.Locate reports are on this table. Only the
-        builds whose release the service has opened are answered; any other fails with
-        FAILED_PRECONDITION. See GetStructureResponse.
+        builds that the deployment serves are answered; any other fails with FAILED_PRECONDITION. See
+        GetStructureResponse.
         """
 
     @_abc_1.abstractmethod

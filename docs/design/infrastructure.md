@@ -297,9 +297,9 @@ both sides of the Australian border, which the figure above leaves out
 
 The jobs run to completion and nobody calls them over HTTP. The dispatcher claims each new session's work from Anthropic
 and starts one sandbox worker execution for it, handing the worker the credentials it needs to receive the session's
-tool calls. Cloud Scheduler starts the gene-disease refresh, which writes the dumps the evidence service loads at
-startup and the PanelApp Australia snapshot that the sandbox worker serves, and the cost exporter and cost report, which
-read Anthropic's usage and post to Slack. The reference build job starts after a prod deploy that changed the reference
+tool calls. Cloud Scheduler starts the gene-disease refresh, which writes the dumps the evidence service loads and the
+PanelApp Australia snapshot that the sandbox worker serves, and the cost exporter and cost report, which read
+Anthropic's usage and post to Slack. The reference build job starts after a prod deploy that changed the reference
 mirror's manifest, or by hand, and builds the reference stores, the genomes and the phenotype term table from the
 mirror. The convert worker is a service, but nothing calls it except the Cloud Tasks queues the evidence service fills.
 It reads the reference stores straight from the resources bucket when it validates a paper's variants. Literature

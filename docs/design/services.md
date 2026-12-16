@@ -177,9 +177,12 @@ once per process:
   service-account ID token without requiring a session.
 - **Shared HTTP client (`httpx2.AsyncClient`):** provides a single connection pool across interfaces that query external
   HTTP endpoints.
-- The resources bucket and the pinned RefSeq release are opened once for the image, when the first live adapter asks for
-  them at registration, so a fixture deployment opens neither. The variant, transcript and splice interfaces read the
-  one opened release, and the splice interface reads the SpliceAI2 score table through the bucket's storage client.
+- The resources bucket is opened once for the image, and the pinned RefSeq release is checked once, when the first live
+  adapter asks for them at registration. A fixture deployment does neither. The variant, transcript and splice
+  interfaces share the one checked release, and the first call that reads its store opens it
+  ([`evidence-interfaces.md`](evidence-interfaces.md#reference-data-is-checked-at-start-and-loaded-by-the-first-call-that-needs-it)).
+  The splice and gene_disease interfaces read the SpliceAI2 score table and the gene-disease tables through the bucket's
+  storage client.
 - **Process lifetime stack (`contextlib.AsyncExitStack`):** owns long-lived read-only handles opened by interface
   adapters during `register`. On `SIGTERM` a data-plane service stops taking calls, gives in-flight ones a short grace
   and flushes its metrics and spans, all inside the ten seconds Cloud Run allows; the exit stack unwinds after that, so
@@ -201,7 +204,9 @@ Grouping interfaces into one Cloud Run service trades independent scaling and IA
 - **Shared instance scaling and statelessness:** Cloud Run scales whole container instances (`min_instance_count=0`).
   Load on one interface scales out all interfaces together, and concurrent calls across interfaces share each instance's
   event loop and memory. Every interface must therefore remain stateless across requests; only read-only handles opened
-  at startup or deterministic in-memory fixture corpora seeded from the environment may persist across calls.
+  at startup, read-only reference data loaded once by the first call that needs it
+  ([`evidence-interfaces.md`](evidence-interfaces.md#reference-data-is-checked-at-start-and-loaded-by-the-first-call-that-needs-it)),
+  or deterministic in-memory fixture corpora seeded from the environment may persist across calls.
 - **Shared Cloud Run IAM boundary:** `roles/run.invoker` is granted on the Cloud Run service as a whole, so any caller
   permitted to invoke the deployment can reach every gRPC service registered inside it at the IAM layer. Separating
   callers with different trust postures requires a separate Cloud Run deployment, not another interface subpackage.

@@ -579,10 +579,9 @@ new pass of the reference build derives the table that the lookup needs: each id
 obsolete, the one term that replaces it, where the release names exactly one, and the alternative ids that the ontology
 has merged into it. The table lies under a prefix named for the release and a build id, as the reference stores and
 genomes do ([`infrastructure.md`](infrastructure.md#data-prod-starts-with)), and the service pins the build that it
-loads. The service loads that table when it starts and does not start without it, as the evidence service does with its
-dumps. A newer release is taken by pinning it. The alternative is to copy the file into the service's image at build. It
-would spare the service a read at startup, and it would be a second way of pinning a third-party file, with its own
-record of the release and the digest.
+loads. The service loads that table when it starts and does not start without it. A newer release is taken by pinning
+it. The alternative is to copy the file into the service's image at build. It would spare the service a read at startup,
+and it would be a second way of pinning a third-party file, with its own record of the release and the digest.
 
 A recorded term is never dropped or rewritten, whatever the release says about it:
 

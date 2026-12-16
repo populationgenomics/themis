@@ -54,7 +54,8 @@ class SpliceStub:
     """SpliceAI2's scores for one GRCh38 variant: Illumina's precomputed scores where they hold the
     variant, else a run of the model. A computed answer takes seconds, and longer after a time
     without calls, when the model's service starts first. The model computes one answer at a time.
-      UNAVAILABLE: the call's turn at the model did not come in time, and nothing was computed.
+      UNAVAILABLE: nothing was computed: the call's turn at the model did not come in time, or
+        the service could not load its data.
       FAILED_PRECONDITION: a chrY position inside a pseudoautosomal region, whose sequence is
         chrX's. The message states the chrX position of the same base.
       NOT_FOUND: a variant the file does not hold, within about 98,304 bases of an end of its
@@ -73,7 +74,8 @@ class SpliceAsyncStub(SpliceStub):
     """SpliceAI2's scores for one GRCh38 variant: Illumina's precomputed scores where they hold the
     variant, else a run of the model. A computed answer takes seconds, and longer after a time
     without calls, when the model's service starts first. The model computes one answer at a time.
-      UNAVAILABLE: the call's turn at the model did not come in time, and nothing was computed.
+      UNAVAILABLE: nothing was computed: the call's turn at the model did not come in time, or
+        the service could not load its data.
       FAILED_PRECONDITION: a chrY position inside a pseudoautosomal region, whose sequence is
         chrX's. The message states the chrX position of the same base.
       NOT_FOUND: a variant the file does not hold, within about 98,304 bases of an end of its
@@ -95,7 +97,8 @@ class SpliceServicer(metaclass=_abc_1.ABCMeta):
         """SpliceAI2's scores for one GRCh38 variant: Illumina's precomputed scores where they hold the
         variant, else a run of the model. A computed answer takes seconds, and longer after a time
         without calls, when the model's service starts first. The model computes one answer at a time.
-          UNAVAILABLE: the call's turn at the model did not come in time, and nothing was computed.
+          UNAVAILABLE: nothing was computed: the call's turn at the model did not come in time, or
+            the service could not load its data.
           FAILED_PRECONDITION: a chrY position inside a pseudoautosomal region, whose sequence is
             chrX's. The message states the chrX position of the same base.
           NOT_FOUND: a variant the file does not hold, within about 98,304 bases of an end of its

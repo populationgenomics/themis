@@ -535,10 +535,11 @@ The obvious procedure is a first `pulumi up` with a public placeholder image, le
 fails on an empty project. The program uses each service's currently running image unless told otherwise, and there is
 no running service to look up. Giving every service the placeholder does not rescue it either: the gRPC services probe
 the gRPC health service at startup, the placeholder serves plain HTTP, and they never become ready. The evidence service
-adds an ordering constraint, because it loads the gene–disease dumps at startup and fails its startup probe if they are
-missing, and the job that writes them runs weekly. The same job writes the PanelApp Australia snapshots, and the sandbox
-worker starts no session while the bucket holds none ([`sandbox-worker.md`](sandbox-worker.md#reference-data)). The
-SpliceAI2 score table binds both services in the same way, and no job writes it: a person copies it into the bucket
+adds an ordering constraint, because it checks at startup that the gene-disease dumps are in the bucket and fails its
+startup probe if they are missing, and the job that writes them runs weekly. The same job writes the PanelApp Australia
+snapshots, and the sandbox worker starts no session while the bucket holds none
+([`sandbox-worker.md`](sandbox-worker.md#reference-data)). The SpliceAI2 score table binds both services in the same
+way, and no job writes it: a person copies it into the bucket
 ([`reference-data.md`](reference-data.md#the-spliceai2-score-table-is-built-outside-themis)).
 
 So the first bring-up is a script, run once per environment, that builds the environment from the registry outwards:

@@ -404,14 +404,17 @@ A call can also fail without saying anything about the variant, and the table's 
 
 | What happened                                                    | What the table's place says                                      |
 | ---------------------------------------------------------------- | ---------------------------------------------------------------- |
-| The model was busy with other variants for too long              | The model is busy, or its service could not be reached           |
-| A service behind the answer could not be reached                 | The same, because the two arrive under one status                |
+| The model was busy with other variants for too long              | The model is busy, or its service could not answer just now      |
+| The evidence service could not load the data behind the answer   | The same, because the three arrive under one status              |
+| A service behind the answer could not be reached                 | The same                                                         |
 | The evidence service gave up at its deadline, as on a slow start | No answer in time, which happens while the model starts          |
 | Anything else                                                    | Themis could not get the answer, and the operator's logs say why |
 
 The model service scores one variant at a time, for agents and curators alike, which is where the first row comes from.
-A busy model and an unreachable service share a status on the way to the browser, so the page cannot tell them apart and
-does not claim to.
+The second row is the evidence service's reference data, which it loads on the first call that needs it
+([`evidence-interfaces.md`](evidence-interfaces.md#a-load-that-fails-is-a-fault-and-the-next-call-tries-again)). A busy
+model, data that did not load and an unreachable service share a status on the way to the browser, so the page cannot
+tell them apart and does not claim to.
 
 ### The other scores
 

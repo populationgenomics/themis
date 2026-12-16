@@ -109,12 +109,12 @@ If Cloud Run refuses the service for lack of GPU quota, the `up` fails. Check th
 the console (`NvidiaL4GpuAllocNoZonalRedundancyPerProjectRegion`), and run the tool again once it is granted.
 
 The evidence service and the sandbox worker both depend on the first execution of `themis-gene-disease-refresh`, which
-otherwise runs weekly. The evidence service loads the gene-disease dumps when it starts, and fails its startup probe
-without them. The sandbox worker picks a PanelApp Australia snapshot from the resources bucket each time it starts work
-on a session, and no session can start while the bucket holds no snapshot: the worker's log then says that the bucket
-holds no snapshot of reference data `panelapp-australia`. An execution of the job succeeds only after it has written the
-dumps and a snapshot, so the tool's check for a succeeded execution covers both. In an environment whose bucket holds no
-snapshot, run the job once and wait for it:
+otherwise runs weekly. The evidence service checks for the gene-disease dumps when it starts, and fails its startup
+probe without them. The sandbox worker picks a PanelApp Australia snapshot from the resources bucket each time it starts
+work on a session, and no session can start while the bucket holds no snapshot: the worker's log then says that the
+bucket holds no snapshot of reference data `panelapp-australia`. An execution of the job succeeds only after it has
+written the dumps and a snapshot, so the tool's check for a succeeded execution covers both. In an environment whose
+bucket holds no snapshot, run the job once and wait for it:
 
 ```sh
 gcloud run jobs execute themis-gene-disease-refresh --wait --region=australia-southeast1 --project=<project>

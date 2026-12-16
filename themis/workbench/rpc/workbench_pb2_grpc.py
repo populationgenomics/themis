@@ -284,8 +284,8 @@ class WorkbenchServicer:
         Project. Three of the service's statuses are statements about the variant and reach the caller
         inside the answer, as `not_scored`. Two failures reach the caller under their own codes, and
         every other one is masked as INTERNAL:
-        UNAVAILABLE: the model's service was busy with other variants for too long; asking again
-        later may succeed.
+        UNAVAILABLE: the model's service was busy with other variants for too long, or the evidence
+        service could not load its data; asking again later may succeed.
         DEADLINE_EXCEEDED: the evidence service gave up at its deadline, as it does when the model's
         service takes too long to start; asking again may succeed.
         """

@@ -337,7 +337,7 @@ export type LocateRequest = Message<"themis.rpc.variant.LocateRequest"> & {
   transcript: string;
 
   /**
-   * "GRCh38". A build whose release the service has not opened fails with FAILED_PRECONDITION, as
+   * "GRCh38". A build that the deployment does not serve fails with FAILED_PRECONDITION, as
    * does a target the release holds but cannot place variants on: one it has replaced or suppressed,
    * one with no protein or no closed CDS, one it places nowhere on the build, one placed only on a
    * scaffold or patch, or one placed on more than one chromosome, as in the pseudoautosomal regions.

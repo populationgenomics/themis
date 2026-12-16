@@ -364,8 +364,10 @@ holds no credential, and the worker holds no bucket credential ([`sandbox-worker
 inside the guest cannot open a bucket prefix. Getting the files onto the guest's filesystem would mean either building
 about a gigabyte per assembly into every image, or keeping a host-side copy current beside every worker for a read-only
 bind. Neither is needed for what the agent asks of the data, which is a handful of transcripts and variants per
-analysis. The evidence service already reads the resources bucket, so it opens the RefSeq store and the genome for
-GRCh38 at startup and answers two RPCs from them.
+analysis. The evidence service already reads the resources bucket, so it holds the RefSeq store and the genome for
+GRCh38 open and answers two RPCs from them. It checks at its start that both are whole in the bucket, and it opens the
+store, which loads the store's tables, on the first call that reads the store
+([`evidence-interfaces.md`](evidence-interfaces.md#reference-data-is-checked-at-start-and-loaded-by-the-first-call-that-needs-it)).
 
 - **`Transcript.GetStructureFromRelease`** answers the question `Transcript.GetStructure` answers, the exon table in
   genomic, `n.` and `c.` coordinates, in the same response shape, but reads it from the release. Its answer for a given

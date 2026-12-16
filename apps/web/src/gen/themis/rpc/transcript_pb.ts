@@ -1138,8 +1138,8 @@ export const Transcript: GenService<{
    * The same table from the pinned RefSeq release the evidence service holds, rather than a live
    * VariantValidator call: the answer for a given release never changes, and versions the release
    * has replaced are answered too. The positions Variant.Locate reports are on this table. Only the
-   * builds whose release the service has opened are answered; any other fails with
-   * FAILED_PRECONDITION. See GetStructureResponse.
+   * builds that the deployment serves are answered; any other fails with FAILED_PRECONDITION. See
+   * GetStructureResponse.
    *
    * @generated from rpc themis.rpc.transcript.Transcript.GetStructureFromRelease
    */
