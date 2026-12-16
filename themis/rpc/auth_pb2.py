@@ -25,7 +25,7 @@ _sym_db = _symbol_database.Default()
 from themis.rpc import sandbox_options_pb2 as themis_dot_rpc_dot_sandbox__options__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x15themis/rpc/auth.proto\x12\x0fthemis.rpc.auth\x1a themis/rpc/sandbox_options.proto\",\n\x13ResolveTokenRequest\x12\x15\n\rsession_token\x18\x01 \x01(\t\"@\n\x0cProjectGrant\x12\n\n\x02id\x18\x01 \x01(\t\x12$\n\x05roles\x18\x02 \x03(\x0e\x32\x15.themis.rpc.auth.Role\"\xcb\x01\n\x0eSessionContext\x12\x13\n\x0b\x61nalysis_id\x18\x02 \x01(\t\x12.\n\x07project\x18\x03 \x01(\x0b\x32\x1d.themis.rpc.auth.ProjectGrant\x12.\n\ndata_scope\x18\x06 \x01(\x0b\x32\x1a.themis.rpc.auth.DataScope\x12\x32\n\x0c\x63linvar_mask\x18\x07 \x01(\x0b\x32\x1c.themis.rpc.auth.ClinVarMaskJ\x04\x08\x01\x10\x02R\nproject_id\"\x1f\n\tDataScope\x12\x12\n\nfamily_ids\x18\x01 \x03(\t\"\xcc\x01\n\x0b\x43linVarMask\x12=\n\x0esmall_variants\x18\x01 \x03(\x0b\x32%.themis.rpc.auth.ClinVarMask.Interval\x12\x42\n\x13structural_variants\x18\x02 \x03(\x0b\x32%.themis.rpc.auth.ClinVarMask.Interval\x1a:\n\x08Interval\x12\x12\n\nchromosome\x18\x01 \x01(\t\x12\r\n\x05start\x18\x02 \x01(\r\x12\x0b\n\x03\x65nd\x18\x03 \x01(\r\"!\n\x10GetAccessRequest\x12\r\n\x05\x65mail\x18\x01 \x01(\t\"D\n\x11GetAccessResponse\x12/\n\x08projects\x18\x01 \x03(\x0b\x32\x1d.themis.rpc.auth.ProjectGrant\"O\n\x0b\x43\x61llerClaim\x12)\n\ncalling_as\x18\x01 \x01(\x0e\x32\x15.themis.rpc.CallingAs\x12\x15\n\rsession_token\x18\x02 \x01(\t*@\n\x04Role\x12\x14\n\x10ROLE_UNSPECIFIED\x10\x00\x12\x10\n\x0cROLE_MANAGER\x10\x01\x12\x10\n\x0cROLE_CURATOR\x10\x02\x32\xba\x01\n\x04\x41uth\x12Y\n\tGetAccess\x12!.themis.rpc.auth.GetAccessRequest\x1a\".themis.rpc.auth.GetAccessResponse\"\x05\xa2\xb5\x18\x01\x01\x12W\n\x0eResolveSession\x12$.themis.rpc.auth.ResolveTokenRequest\x1a\x1f.themis.rpc.auth.SessionContextb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x15themis/rpc/auth.proto\x12\x0fthemis.rpc.auth\x1a themis/rpc/sandbox_options.proto\",\n\x13ResolveTokenRequest\x12\x15\n\rsession_token\x18\x01 \x01(\t\"@\n\x0cProjectGrant\x12\n\n\x02id\x18\x01 \x01(\t\x12$\n\x05roles\x18\x02 \x03(\x0e\x32\x15.themis.rpc.auth.Role\"\xcb\x01\n\x0eSessionContext\x12\x13\n\x0b\x61nalysis_id\x18\x02 \x01(\t\x12.\n\x07project\x18\x03 \x01(\x0b\x32\x1d.themis.rpc.auth.ProjectGrant\x12.\n\ndata_scope\x18\x06 \x01(\x0b\x32\x1a.themis.rpc.auth.DataScope\x12\x32\n\x0c\x63linvar_mask\x18\x07 \x01(\x0b\x32\x1c.themis.rpc.auth.ClinVarMaskJ\x04\x08\x01\x10\x02R\nproject_id\"\x1f\n\tDataScope\x12\x12\n\nfamily_ids\x18\x01 \x03(\t\"\xcc\x01\n\x0b\x43linVarMask\x12=\n\x0esmall_variants\x18\x01 \x03(\x0b\x32%.themis.rpc.auth.ClinVarMask.Interval\x12\x42\n\x13structural_variants\x18\x02 \x03(\x0b\x32%.themis.rpc.auth.ClinVarMask.Interval\x1a:\n\x08Interval\x12\x12\n\nchromosome\x18\x01 \x01(\t\x12\r\n\x05start\x18\x02 \x01(\r\x12\x0b\n\x03\x65nd\x18\x03 \x01(\r\"!\n\x10GetAccessRequest\x12\r\n\x05\x65mail\x18\x01 \x01(\t\"D\n\x11GetAccessResponse\x12/\n\x08projects\x18\x01 \x03(\x0b\x32\x1d.themis.rpc.auth.ProjectGrant\"y\n\x0b\x43\x61llerClaim\x12)\n\ncalling_as\x18\x01 \x01(\x0e\x32\x15.themis.rpc.CallingAs\x12\x15\n\rsession_token\x18\x02 \x01(\t\x12\x18\n\x0blease_epoch\x18\x03 \x01(\x04H\x00\x88\x01\x01\x42\x0e\n\x0c_lease_epoch*@\n\x04Role\x12\x14\n\x10ROLE_UNSPECIFIED\x10\x00\x12\x10\n\x0cROLE_MANAGER\x10\x01\x12\x10\n\x0cROLE_CURATOR\x10\x02\x32\xba\x01\n\x04\x41uth\x12Y\n\tGetAccess\x12!.themis.rpc.auth.GetAccessRequest\x1a\".themis.rpc.auth.GetAccessResponse\"\x05\xa2\xb5\x18\x01\x01\x12W\n\x0eResolveSession\x12$.themis.rpc.auth.ResolveTokenRequest\x1a\x1f.themis.rpc.auth.SessionContextb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -34,8 +34,8 @@ if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
   _globals['_AUTH'].methods_by_name['GetAccess']._loaded_options = None
   _globals['_AUTH'].methods_by_name['GetAccess']._serialized_options = b'\242\265\030\001\001'
-  _globals['_ROLE']._serialized_start=820
-  _globals['_ROLE']._serialized_end=884
+  _globals['_ROLE']._serialized_start=862
+  _globals['_ROLE']._serialized_end=926
   _globals['_RESOLVETOKENREQUEST']._serialized_start=76
   _globals['_RESOLVETOKENREQUEST']._serialized_end=120
   _globals['_PROJECTGRANT']._serialized_start=122
@@ -53,7 +53,7 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_GETACCESSRESPONSE']._serialized_start=669
   _globals['_GETACCESSRESPONSE']._serialized_end=737
   _globals['_CALLERCLAIM']._serialized_start=739
-  _globals['_CALLERCLAIM']._serialized_end=818
-  _globals['_AUTH']._serialized_start=887
-  _globals['_AUTH']._serialized_end=1073
+  _globals['_CALLERCLAIM']._serialized_end=860
+  _globals['_AUTH']._serialized_start=929
+  _globals['_AUTH']._serialized_end=1115
 # @@protoc_insertion_point(module_scope)

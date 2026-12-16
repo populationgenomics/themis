@@ -81,6 +81,11 @@ class WorkbenchStub:
                 request_serializer=themis_dot_workbench_dot_models_dot_workbench__pb2.InterruptRequest.SerializeToString,
                 response_deserializer=themis_dot_workbench_dot_models_dot_workbench__pb2.InterruptResponse.FromString,
                 _registered_method=True)
+        self.ReadStoredConversation = channel.unary_unary(
+                '/themis.workbench.rpc.Workbench/ReadStoredConversation',
+                request_serializer=themis_dot_workbench_dot_rpc_dot_workbench__pb2.ReadStoredConversationRequest.SerializeToString,
+                response_deserializer=themis_dot_workbench_dot_rpc_dot_workbench__pb2.StoredConversation.FromString,
+                _registered_method=True)
         self.ReadWorkspaceRefDoc = channel.unary_unary(
                 '/themis.workbench.rpc.Workbench/ReadWorkspaceRefDoc',
                 request_serializer=themis_dot_workbench_dot_rpc_dot_workbench__pb2.ReadWorkspaceRefDocRequest.SerializeToString,
@@ -142,8 +147,11 @@ class WorkbenchServicer:
         raise NotImplementedError('Method not implemented!')
 
     def CreateAnalysis(self, request, context):
-        """Create an Analysis in the named Project and kick off its run. Mints an id and a backend
-        session, so it is not idempotent and must not be auto-retried by a caller.
+        """Create an Analysis in the named Project and store its kickoff for the agent loop, which
+        starts a worker. Mints an id and a session id, so it is not idempotent and must not be
+        auto-retried by a caller. A create that fails can leave an Analysis in the Project's list
+        whose kickoff was not stored. The first Poll or ReadStoredConversation of such an Analysis
+        stores it, so the Analysis starts when it is first opened.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -157,31 +165,55 @@ class WorkbenchServicer:
         raise NotImplementedError('Method not implemented!')
 
     def Poll(self, request, context):
-        """One liveness tick: the whole projected event stream and the workspace branch's tip.
+        """One liveness tick: the lines of the coordinator's conversation after the caller's cursor, what
+        is in motion beside them, and the workspace branch's tip. A session storage that a newer build
+        of the agent loop has written than this deployment's web tier reads is masked as INTERNAL,
+        until the web tier runs the newer build.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def GetThread(self, request, context):
-        """One spawned thread's own conversation — its instruction, narration and tool calls, in the same
-        projection the coordinator's stream is in. A read: it advances nothing.
+        """One sub-agent's own conversation after the caller's cursor: its brief, narration and tool
+        calls, in the same projection the coordinator's stream is in, with its own live state.
+        NOT_FOUND for a thread that the Analysis's session storage does not hold. FAILED_PRECONDITION
+        for an Analysis that has no session storage, in a message for the curator.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def Steer(self, request, context):
-        """Append a curator turn to a running Analysis's session — the same `user.message` send that seeds
-        a new one.
+        """Store a curator turn for the Analysis's agent loop, and make sure that a worker is running
+        to take it. No turn is refused because the agent is busy. Idempotent on the request's
+        `request_id`. A call that fails can have stored the turn, in which case a Poll shows it as
+        queued and a repeat of the same request stores nothing new. FAILED_PRECONDITION for an
+        Analysis that has no session storage, in a message for the curator.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def Interrupt(self, request, context):
-        """Halt a running Analysis's current step: the in-flight tool call is closed with an error result
-        and the session goes idle, ready for the curator's next turn.
+        """Stop the agent's turn in the Analysis: the run of the coordinator's conversation and of every
+        sub-agent is aborted, a tool call in flight ends with an error result, what the model had
+        streamed of an answer is kept as a line, and a sub-agent's report that was on its way is not
+        handed over. Stores nothing where no work of the agent's turn is left
+        (docs/design/agent-runtime.md, "The agent's turn"), and the reply says whether the call stored
+        an interrupt. FAILED_PRECONDITION for an Analysis that has no session storage, in a message
+        for the curator.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ReadStoredConversation(self, request, context):
+        """One conversation of an Analysis as its session storage holds it, with the state of the
+        session: the read of a tool that collects a run and decides whether the run has ended
+        (docs/design/run-review-loop.md). No page calls it. Under the membership check of every other
+        method. NOT_FOUND for a thread that the Analysis's session storage does not hold, and
+        FAILED_PRECONDITION for an Analysis that has no session storage.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -330,6 +362,11 @@ def add_WorkbenchServicer_to_server(servicer, server):
                     servicer.Interrupt,
                     request_deserializer=themis_dot_workbench_dot_models_dot_workbench__pb2.InterruptRequest.FromString,
                     response_serializer=themis_dot_workbench_dot_models_dot_workbench__pb2.InterruptResponse.SerializeToString,
+            ),
+            'ReadStoredConversation': grpc.unary_unary_rpc_method_handler(
+                    servicer.ReadStoredConversation,
+                    request_deserializer=themis_dot_workbench_dot_rpc_dot_workbench__pb2.ReadStoredConversationRequest.FromString,
+                    response_serializer=themis_dot_workbench_dot_rpc_dot_workbench__pb2.StoredConversation.SerializeToString,
             ),
             'ReadWorkspaceRefDoc': grpc.unary_unary_rpc_method_handler(
                     servicer.ReadWorkspaceRefDoc,
@@ -568,6 +605,33 @@ class Workbench:
             '/themis.workbench.rpc.Workbench/Interrupt',
             themis_dot_workbench_dot_models_dot_workbench__pb2.InterruptRequest.SerializeToString,
             themis_dot_workbench_dot_models_dot_workbench__pb2.InterruptResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ReadStoredConversation(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/themis.workbench.rpc.Workbench/ReadStoredConversation',
+            themis_dot_workbench_dot_rpc_dot_workbench__pb2.ReadStoredConversationRequest.SerializeToString,
+            themis_dot_workbench_dot_rpc_dot_workbench__pb2.StoredConversation.FromString,
             options,
             channel_credentials,
             insecure,

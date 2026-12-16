@@ -13,7 +13,8 @@ here instead, because this file's messages may be deleted when their rpcs retire
 file's may not. The paper read methods reuse the literature proto's messages directly, and the
 workspace-repository methods reuse the sheaf proto's replies: each of those surfaces is itself the
 BFF↔frontend view model, so there is no second envelope to define. The SpliceAI2 look-up reuses
-the splice proto's request and answer, and declares the one envelope it needs here.
+the splice proto's request and answer, and declares the one envelope it needs here. The read of a
+stored conversation declares its messages here too, as its own rpc's.
 """
 
 from collections import abc as _abc
@@ -63,24 +64,48 @@ class WorkbenchStub:
     create/list.
     """
     CreateAnalysis: _grpc.UnaryUnaryMultiCallable[_workbench_pb2.CreateAnalysisRequest, _workbench_pb2.CreateAnalysisResponse]
-    """Create an Analysis in the named Project and kick off its run. Mints an id and a backend
-    session, so it is not idempotent and must not be auto-retried by a caller.
+    """Create an Analysis in the named Project and store its kickoff for the agent loop, which
+    starts a worker. Mints an id and a session id, so it is not idempotent and must not be
+    auto-retried by a caller. A create that fails can leave an Analysis in the Project's list
+    whose kickoff was not stored. The first Poll or ReadStoredConversation of such an Analysis
+    stores it, so the Analysis starts when it is first opened.
     """
     ListAnalyses: _grpc.UnaryUnaryMultiCallable[_workbench_pb2.ListAnalysesRequest, _workbench_pb2.ListAnalysesResponse]
     """The Project's prior Analyses, newest first — what the session switcher browses."""
     Poll: _grpc.UnaryUnaryMultiCallable[_workbench_pb2.PollRequest, _workbench_pb2.PollResponse]
-    """One liveness tick: the whole projected event stream and the workspace branch's tip."""
+    """One liveness tick: the lines of the coordinator's conversation after the caller's cursor, what
+    is in motion beside them, and the workspace branch's tip. A session storage that a newer build
+    of the agent loop has written than this deployment's web tier reads is masked as INTERNAL,
+    until the web tier runs the newer build.
+    """
     GetThread: _grpc.UnaryUnaryMultiCallable[_workbench_pb2.ThreadRequest, _workbench_pb2.ThreadResponse]
-    """One spawned thread's own conversation — its instruction, narration and tool calls, in the same
-    projection the coordinator's stream is in. A read: it advances nothing.
+    """One sub-agent's own conversation after the caller's cursor: its brief, narration and tool
+    calls, in the same projection the coordinator's stream is in, with its own live state.
+    NOT_FOUND for a thread that the Analysis's session storage does not hold. FAILED_PRECONDITION
+    for an Analysis that has no session storage, in a message for the curator.
     """
     Steer: _grpc.UnaryUnaryMultiCallable[_workbench_pb2.SteerRequest, _workbench_pb2.SteerResponse]
-    """Append a curator turn to a running Analysis's session — the same `user.message` send that seeds
-    a new one.
+    """Store a curator turn for the Analysis's agent loop, and make sure that a worker is running
+    to take it. No turn is refused because the agent is busy. Idempotent on the request's
+    `request_id`. A call that fails can have stored the turn, in which case a Poll shows it as
+    queued and a repeat of the same request stores nothing new. FAILED_PRECONDITION for an
+    Analysis that has no session storage, in a message for the curator.
     """
     Interrupt: _grpc.UnaryUnaryMultiCallable[_workbench_pb2.InterruptRequest, _workbench_pb2.InterruptResponse]
-    """Halt a running Analysis's current step: the in-flight tool call is closed with an error result
-    and the session goes idle, ready for the curator's next turn.
+    """Stop the agent's turn in the Analysis: the run of the coordinator's conversation and of every
+    sub-agent is aborted, a tool call in flight ends with an error result, what the model had
+    streamed of an answer is kept as a line, and a sub-agent's report that was on its way is not
+    handed over. Stores nothing where no work of the agent's turn is left
+    (docs/design/agent-runtime.md, "The agent's turn"), and the reply says whether the call stored
+    an interrupt. FAILED_PRECONDITION for an Analysis that has no session storage, in a message
+    for the curator.
+    """
+    ReadStoredConversation: _grpc.UnaryUnaryMultiCallable[_workbench_pb2_1.ReadStoredConversationRequest, _workbench_pb2_1.StoredConversation]
+    """One conversation of an Analysis as its session storage holds it, with the state of the
+    session: the read of a tool that collects a run and decides whether the run has ended
+    (docs/design/run-review-loop.md). No page calls it. Under the membership check of every other
+    method. NOT_FOUND for a thread that the Analysis's session storage does not hold, and
+    FAILED_PRECONDITION for an Analysis that has no session storage.
     """
     ReadWorkspaceRefDoc: _grpc.UnaryUnaryMultiCallable[_workbench_pb2_1.ReadWorkspaceRefDocRequest, _sheaf_pb2.RefDocSnapshot]
     """The Analysis's workspace repository's ref document and generation, which the browser's copy of
@@ -174,24 +199,48 @@ class WorkbenchAsyncStub(WorkbenchStub):
     create/list.
     """
     CreateAnalysis: _aio.UnaryUnaryMultiCallable[_workbench_pb2.CreateAnalysisRequest, _workbench_pb2.CreateAnalysisResponse]  # type: ignore[assignment]
-    """Create an Analysis in the named Project and kick off its run. Mints an id and a backend
-    session, so it is not idempotent and must not be auto-retried by a caller.
+    """Create an Analysis in the named Project and store its kickoff for the agent loop, which
+    starts a worker. Mints an id and a session id, so it is not idempotent and must not be
+    auto-retried by a caller. A create that fails can leave an Analysis in the Project's list
+    whose kickoff was not stored. The first Poll or ReadStoredConversation of such an Analysis
+    stores it, so the Analysis starts when it is first opened.
     """
     ListAnalyses: _aio.UnaryUnaryMultiCallable[_workbench_pb2.ListAnalysesRequest, _workbench_pb2.ListAnalysesResponse]  # type: ignore[assignment]
     """The Project's prior Analyses, newest first — what the session switcher browses."""
     Poll: _aio.UnaryUnaryMultiCallable[_workbench_pb2.PollRequest, _workbench_pb2.PollResponse]  # type: ignore[assignment]
-    """One liveness tick: the whole projected event stream and the workspace branch's tip."""
+    """One liveness tick: the lines of the coordinator's conversation after the caller's cursor, what
+    is in motion beside them, and the workspace branch's tip. A session storage that a newer build
+    of the agent loop has written than this deployment's web tier reads is masked as INTERNAL,
+    until the web tier runs the newer build.
+    """
     GetThread: _aio.UnaryUnaryMultiCallable[_workbench_pb2.ThreadRequest, _workbench_pb2.ThreadResponse]  # type: ignore[assignment]
-    """One spawned thread's own conversation — its instruction, narration and tool calls, in the same
-    projection the coordinator's stream is in. A read: it advances nothing.
+    """One sub-agent's own conversation after the caller's cursor: its brief, narration and tool
+    calls, in the same projection the coordinator's stream is in, with its own live state.
+    NOT_FOUND for a thread that the Analysis's session storage does not hold. FAILED_PRECONDITION
+    for an Analysis that has no session storage, in a message for the curator.
     """
     Steer: _aio.UnaryUnaryMultiCallable[_workbench_pb2.SteerRequest, _workbench_pb2.SteerResponse]  # type: ignore[assignment]
-    """Append a curator turn to a running Analysis's session — the same `user.message` send that seeds
-    a new one.
+    """Store a curator turn for the Analysis's agent loop, and make sure that a worker is running
+    to take it. No turn is refused because the agent is busy. Idempotent on the request's
+    `request_id`. A call that fails can have stored the turn, in which case a Poll shows it as
+    queued and a repeat of the same request stores nothing new. FAILED_PRECONDITION for an
+    Analysis that has no session storage, in a message for the curator.
     """
     Interrupt: _aio.UnaryUnaryMultiCallable[_workbench_pb2.InterruptRequest, _workbench_pb2.InterruptResponse]  # type: ignore[assignment]
-    """Halt a running Analysis's current step: the in-flight tool call is closed with an error result
-    and the session goes idle, ready for the curator's next turn.
+    """Stop the agent's turn in the Analysis: the run of the coordinator's conversation and of every
+    sub-agent is aborted, a tool call in flight ends with an error result, what the model had
+    streamed of an answer is kept as a line, and a sub-agent's report that was on its way is not
+    handed over. Stores nothing where no work of the agent's turn is left
+    (docs/design/agent-runtime.md, "The agent's turn"), and the reply says whether the call stored
+    an interrupt. FAILED_PRECONDITION for an Analysis that has no session storage, in a message
+    for the curator.
+    """
+    ReadStoredConversation: _aio.UnaryUnaryMultiCallable[_workbench_pb2_1.ReadStoredConversationRequest, _workbench_pb2_1.StoredConversation]  # type: ignore[assignment]
+    """One conversation of an Analysis as its session storage holds it, with the state of the
+    session: the read of a tool that collects a run and decides whether the run has ended
+    (docs/design/run-review-loop.md). No page calls it. Under the membership check of every other
+    method. NOT_FOUND for a thread that the Analysis's session storage does not hold, and
+    FAILED_PRECONDITION for an Analysis that has no session storage.
     """
     ReadWorkspaceRefDoc: _aio.UnaryUnaryMultiCallable[_workbench_pb2_1.ReadWorkspaceRefDocRequest, _sheaf_pb2.RefDocSnapshot]  # type: ignore[assignment]
     """The Analysis's workspace repository's ref document and generation, which the browser's copy of
@@ -294,8 +343,11 @@ class WorkbenchServicer(metaclass=_abc_1.ABCMeta):
         request: _workbench_pb2.CreateAnalysisRequest,
         context: _ServicerContext,
     ) -> _typing.Union[_workbench_pb2.CreateAnalysisResponse, _abc.Awaitable[_workbench_pb2.CreateAnalysisResponse]]:
-        """Create an Analysis in the named Project and kick off its run. Mints an id and a backend
-        session, so it is not idempotent and must not be auto-retried by a caller.
+        """Create an Analysis in the named Project and store its kickoff for the agent loop, which
+        starts a worker. Mints an id and a session id, so it is not idempotent and must not be
+        auto-retried by a caller. A create that fails can leave an Analysis in the Project's list
+        whose kickoff was not stored. The first Poll or ReadStoredConversation of such an Analysis
+        stores it, so the Analysis starts when it is first opened.
         """
 
     @_abc_1.abstractmethod
@@ -312,7 +364,11 @@ class WorkbenchServicer(metaclass=_abc_1.ABCMeta):
         request: _workbench_pb2.PollRequest,
         context: _ServicerContext,
     ) -> _typing.Union[_workbench_pb2.PollResponse, _abc.Awaitable[_workbench_pb2.PollResponse]]:
-        """One liveness tick: the whole projected event stream and the workspace branch's tip."""
+        """One liveness tick: the lines of the coordinator's conversation after the caller's cursor, what
+        is in motion beside them, and the workspace branch's tip. A session storage that a newer build
+        of the agent loop has written than this deployment's web tier reads is masked as INTERNAL,
+        until the web tier runs the newer build.
+        """
 
     @_abc_1.abstractmethod
     def GetThread(
@@ -320,8 +376,10 @@ class WorkbenchServicer(metaclass=_abc_1.ABCMeta):
         request: _workbench_pb2.ThreadRequest,
         context: _ServicerContext,
     ) -> _typing.Union[_workbench_pb2.ThreadResponse, _abc.Awaitable[_workbench_pb2.ThreadResponse]]:
-        """One spawned thread's own conversation — its instruction, narration and tool calls, in the same
-        projection the coordinator's stream is in. A read: it advances nothing.
+        """One sub-agent's own conversation after the caller's cursor: its brief, narration and tool
+        calls, in the same projection the coordinator's stream is in, with its own live state.
+        NOT_FOUND for a thread that the Analysis's session storage does not hold. FAILED_PRECONDITION
+        for an Analysis that has no session storage, in a message for the curator.
         """
 
     @_abc_1.abstractmethod
@@ -330,8 +388,11 @@ class WorkbenchServicer(metaclass=_abc_1.ABCMeta):
         request: _workbench_pb2.SteerRequest,
         context: _ServicerContext,
     ) -> _typing.Union[_workbench_pb2.SteerResponse, _abc.Awaitable[_workbench_pb2.SteerResponse]]:
-        """Append a curator turn to a running Analysis's session — the same `user.message` send that seeds
-        a new one.
+        """Store a curator turn for the Analysis's agent loop, and make sure that a worker is running
+        to take it. No turn is refused because the agent is busy. Idempotent on the request's
+        `request_id`. A call that fails can have stored the turn, in which case a Poll shows it as
+        queued and a repeat of the same request stores nothing new. FAILED_PRECONDITION for an
+        Analysis that has no session storage, in a message for the curator.
         """
 
     @_abc_1.abstractmethod
@@ -340,8 +401,26 @@ class WorkbenchServicer(metaclass=_abc_1.ABCMeta):
         request: _workbench_pb2.InterruptRequest,
         context: _ServicerContext,
     ) -> _typing.Union[_workbench_pb2.InterruptResponse, _abc.Awaitable[_workbench_pb2.InterruptResponse]]:
-        """Halt a running Analysis's current step: the in-flight tool call is closed with an error result
-        and the session goes idle, ready for the curator's next turn.
+        """Stop the agent's turn in the Analysis: the run of the coordinator's conversation and of every
+        sub-agent is aborted, a tool call in flight ends with an error result, what the model had
+        streamed of an answer is kept as a line, and a sub-agent's report that was on its way is not
+        handed over. Stores nothing where no work of the agent's turn is left
+        (docs/design/agent-runtime.md, "The agent's turn"), and the reply says whether the call stored
+        an interrupt. FAILED_PRECONDITION for an Analysis that has no session storage, in a message
+        for the curator.
+        """
+
+    @_abc_1.abstractmethod
+    def ReadStoredConversation(
+        self,
+        request: _workbench_pb2_1.ReadStoredConversationRequest,
+        context: _ServicerContext,
+    ) -> _typing.Union[_workbench_pb2_1.StoredConversation, _abc.Awaitable[_workbench_pb2_1.StoredConversation]]:
+        """One conversation of an Analysis as its session storage holds it, with the state of the
+        session: the read of a tool that collects a run and decides whether the run has ended
+        (docs/design/run-review-loop.md). No page calls it. Under the membership check of every other
+        method. NOT_FOUND for a thread that the Analysis's session storage does not hold, and
+        FAILED_PRECONDITION for an Analysis that has no session storage.
         """
 
     @_abc_1.abstractmethod

@@ -21,7 +21,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file themis/workbench/models/workbench.proto.
  */
 export const file_themis_workbench_models_workbench: GenFile = /*@__PURE__*/
-  fileDesc("Cid0aGVtaXMvd29ya2JlbmNoL21vZGVscy93b3JrYmVuY2gucHJvdG8SIXRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaCIZCglOYXJyYXRpb24SDAoEdGV4dBgBIAEoCSIuCgpUb29sUmVzdWx0Eg4KBm91dHB1dBgBIAEoCRIQCghpc19lcnJvchgCIAEoCCJXCghEaWZmTGluZRI9CgRraW5kGAEgASgOMi8udGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLkRpZmZMaW5lS2luZBIMCgR0ZXh0GAIgASgJIvYBCghUb29sQ2FsbBIMCgRuYW1lGAEgASgJEg4KBmludGVudBgCIAEoCRIPCgdjb21tYW5kGAMgASgJEj0KBnJlc3VsdBgEIAEoCzItLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5Ub29sUmVzdWx0EkEKCGxhbmd1YWdlGAUgASgOMi8udGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLlRvb2xMYW5ndWFnZRI5CgRkaWZmGAYgAygLMisudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLkRpZmZMaW5lIlcKB1JlZnVzYWwSFQoIY2F0ZWdvcnkYASABKAlIAIgBARIYCgtleHBsYW5hdGlvbhgCIAEoCUgBiAEBQgsKCV9jYXRlZ29yeUIOCgxfZXhwbGFuYXRpb24iogEKCFN1YkFnZW50EhEKCXRocmVhZF9pZBgBIAEoCRJBCgZzdGF0dXMYAiABKA4yMS50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guU3ViQWdlbnRTdGF0dXMSEwoGcHJvbXB0GAMgASgJSACIAQESFAoHc3VtbWFyeRgEIAEoCUgBiAEBQgkKB19wcm9tcHRCCgoIX3N1bW1hcnkingMKEUNvbnZlcnNhdGlvbkV2ZW50EgoKAmlkGAEgASgJEi8KC29jY3VycmVkX2F0GAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBJBCglhc3Npc3RhbnQYAiABKAsyLC50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guTmFycmF0aW9uSAASPAoEdXNlchgDIAEoCzIsLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5OYXJyYXRpb25IABI7CgR0b29sGAQgASgLMisudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLlRvb2xDYWxsSAASQAoJc3ViX2FnZW50GAYgASgLMisudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLlN1YkFnZW50SAASPQoHcmVmdXNhbBgHIAEoCzIqLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5SZWZ1c2FsSABCDQoEa2luZBIFukgCCAEiIQoHUHJvamVjdBIKCgJpZBgBIAEoCUoECAIQA1IEbmFtZSKkAwobVmFyaWFudENsYXNzaWZpY2F0aW9uSW5wdXRzEn4KCnRyYW5zY3JpcHQYASABKAlCarpIZ7oBXwoUdHJhbnNjcmlwdC5ub25fYmxhbmsSMnRyYW5zY3JpcHQgbXVzdCBjb250YWluIGEgbm9uLXdoaXRlc3BhY2UgY2hhcmFjdGVyGhN0aGlzLm1hdGNoZXMoJ1xcUycpcgMY/wEScgoGaGd2c19jGAIgASgJQmK6SF+6AVcKEGhndnNfYy5ub25fYmxhbmsSLmhndnNfYyBtdXN0IGNvbnRhaW4gYSBub24td2hpdGVzcGFjZSBjaGFyYWN0ZXIaE3RoaXMubWF0Y2hlcygnXFxTJylyAxj/ARKQAQoQY2xpbmljYWxfY29udGV4dBgDIAEoCUJ2ukhzugFrChpjbGluaWNhbF9jb250ZXh0Lm5vbl9ibGFuaxI4Y2xpbmljYWxfY29udGV4dCBtdXN0IGNvbnRhaW4gYSBub24td2hpdGVzcGFjZSBjaGFyYWN0ZXIaE3RoaXMubWF0Y2hlcygnXFxTJylyAxiQTiKEAQoORnJlZUZvcm1JbnB1dHMScgoGcHJvbXB0GAEgASgJQmK6SF+6AVcKEHByb21wdC5ub25fYmxhbmsSLnByb21wdCBtdXN0IGNvbnRhaW4gYSBub24td2hpdGVzcGFjZSBjaGFyYWN0ZXIaE3RoaXMubWF0Y2hlcygnXFxTJylyAxiQTiKXAwoSQ2FzZUFuYWx5c2lzSW5wdXRzEi8KCWZhbWlseV9pZBgBIAEoCUIcukgZchcyFV5bQS1aYS16MC05Xy1dezEsNjR9JBKJAQoMa2lja29mZl9ib2R5GAIgASgJQm66SGu6AWMKFmtpY2tvZmZfYm9keS5ub25fYmxhbmsSNGtpY2tvZmZfYm9keSBtdXN0IGNvbnRhaW4gYSBub24td2hpdGVzcGFjZSBjaGFyYWN0ZXIaE3RoaXMubWF0Y2hlcygnXFxTJylyAxiQTkgAiAEBEpsBChJmYW1pbHlfZXh0ZXJuYWxfaWQYAyABKAlCerpId7oBbwocZmFtaWx5X2V4dGVybmFsX2lkLm5vbl9ibGFuaxI6ZmFtaWx5X2V4dGVybmFsX2lkIG11c3QgY29udGFpbiBhIG5vbi13aGl0ZXNwYWNlIGNoYXJhY3RlchoTdGhpcy5tYXRjaGVzKCdcXFMnKXIDGP8BSAGIAQFCDwoNX2tpY2tvZmZfYm9keUIVChNfZmFtaWx5X2V4dGVybmFsX2lkIp0CCg5BbmFseXNpc0lucHV0cxJgChZ2YXJpYW50X2NsYXNzaWZpY2F0aW9uGAEgASgLMj4udGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLlZhcmlhbnRDbGFzc2lmaWNhdGlvbklucHV0c0gAEkYKCWZyZWVfZm9ybRgCIAEoCzIxLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5GcmVlRm9ybUlucHV0c0gAEk4KDWNhc2VfYW5hbHlzaXMYAyABKAsyNS50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guQ2FzZUFuYWx5c2lzSW5wdXRzSABCEQoIc2NlbmFyaW8SBbpIAggBIroCCghBbmFseXNpcxIKCgJpZBgBIAEoCRISCgpzZXNzaW9uX2lkGAIgASgJEhIKCnByb2plY3RfaWQYAyABKAkSLgoKY3JlYXRlZF9hdBgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASSQoGaW5wdXRzGAYgASgLMjEudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLkFuYWx5c2lzSW5wdXRzQga6SAPIAQESFQoIbW9kZWxfaWQYByABKAlIAIgBARI5CgZlZmZvcnQYCCABKA4yKS50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guRWZmb3J0EhIKCmNyZWF0ZWRfYnkYCSABKAlCCwoJX21vZGVsX2lkSgQIBBAFUgZwcm9tcHQi5gMKFUNyZWF0ZUFuYWx5c2lzUmVxdWVzdBIbCgpwcm9qZWN0X2lkGAIgASgJQge6SARyAhABEkkKBmlucHV0cxgDIAEoCzIxLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5BbmFseXNpc0lucHV0c0IGukgDyAEBEkAKCmRhdGFfc2NvcGUYBSABKAsyLC50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guRGF0YVNjb3BlEkQKDGNsaW52YXJfbWFzaxgGIAEoCzIuLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5DbGluVmFyTWFzaxJ9Cghtb2RlbF9pZBgHIAEoCUJmukhjugFbChJtb2RlbF9pZC5ub25fYmxhbmsSMG1vZGVsX2lkIG11c3QgY29udGFpbiBhIG5vbi13aGl0ZXNwYWNlIGNoYXJhY3RlchoTdGhpcy5tYXRjaGVzKCdcXFMnKXIDGP8BSACIAQESQwoGZWZmb3J0GAggASgOMikudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLkVmZm9ydEIIukgFggECEAFCCwoJX21vZGVsX2lkSgQIARACUgZwcm9tcHQiRwoJRGF0YVNjb3BlEjoKCmZhbWlseV9pZHMYASADKAlCJrpII5IBIBCAAhgBIhlyFzIVXltBLVphLXowLTlfLV17MSw2NH0kIqcDCgtDbGluVmFyTWFzaxJaCg5zbWFsbF92YXJpYW50cxgBIAMoCzI3LnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5DbGluVmFyTWFzay5JbnRlcnZhbEIJukgGkgEDEIACEl8KE3N0cnVjdHVyYWxfdmFyaWFudHMYAiADKAsyNy50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guQ2xpblZhck1hc2suSW50ZXJ2YWxCCbpIBpIBAxCAAhraAQoISW50ZXJ2YWwSOwoKY2hyb21vc29tZRgBIAEoCUInukgkciIyIF5jaHIoWzEtOV18MVswLTldfDJbMC0yXXxYfFl8TSkkEhYKBXN0YXJ0GAIgASgNQge6SAQqAigBEgsKA2VuZBgDIAEoDTpsukhpGmcKKWNsaW52YXJfbWFzay5pbnRlcnZhbC5zdGFydF9ub3RfYWZ0ZXJfZW5kEiJzdGFydCBtdXN0IG5vdCBiZSBncmVhdGVyIHRoYW4gZW5kGhZ0aGlzLnN0YXJ0IDw9IHRoaXMuZW5kIlQKD0NsaW5WYXJNYXNrU2l6ZRIdChVzbWFsbF92YXJpYW50X2VudHJpZXMYASABKA0SIgoac3RydWN0dXJhbF92YXJpYW50X2VudHJpZXMYAiABKA0ilAIKFkNyZWF0ZUFuYWx5c2lzUmVzcG9uc2USCgoCaWQYASABKAkSQAoKZGF0YV9zY29wZRgEIAEoCzIsLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5EYXRhU2NvcGUSTQoRY2xpbnZhcl9tYXNrX3NpemUYBSABKAsyMi50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guQ2xpblZhck1hc2tTaXplEhUKCG1vZGVsX2lkGAYgASgJSACIAQESOQoGZWZmb3J0GAcgASgOMikudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLkVmZm9ydEILCglfbW9kZWxfaWQiMgoTTGlzdEFuYWx5c2VzUmVxdWVzdBIbCgpwcm9qZWN0X2lkGAEgASgJQge6SARyAhABIlUKFExpc3RBbmFseXNlc1Jlc3BvbnNlEj0KCGFuYWx5c2VzGAEgAygLMisudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLkFuYWx5c2lzIhUKE0xpc3RQcm9qZWN0c1JlcXVlc3QiVAoUTGlzdFByb2plY3RzUmVzcG9uc2USPAoIcHJvamVjdHMYASADKAsyKi50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guUHJvamVjdCIrCgtQb2xsUmVxdWVzdBIcCgthbmFseXNpc19pZBgBIAEoCUIHukgEcgIQASLEAQoMUG9sbFJlc3BvbnNlEkQKBmV2ZW50cxgBIAMoCzI0LnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5Db252ZXJzYXRpb25FdmVudBJOCg13b3Jrc3BhY2VfdGlwGAMgASgLMi8udGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLldvcmtzcGFjZVRpcEIGukgDyAEBSgQIAhADUhh3b3JraW5nX2RvY3VtZW50X3ZlcnNpb24izgEKDFdvcmtzcGFjZVRpcBInCgZjb21taXQYASABKAlCFbpIEnIQMg5eWzAtOWEtZl17NDB9JEgAEisKCW5vX2NvbW1pdBgCIAEoCzIWLmdvb2dsZS5wcm90b2J1Zi5FbXB0eUgAEi0KC3VuYXZhaWxhYmxlGAMgASgLMhYuZ29vZ2xlLnByb3RvYnVmLkVtcHR5SAASKQoHZGFtYWdlZBgEIAEoCzIWLmdvb2dsZS5wcm90b2J1Zi5FbXB0eUgAQg4KBXN0YXRlEgW6SAIIASJJCg1UaHJlYWRSZXF1ZXN0EhwKC2FuYWx5c2lzX2lkGAEgASgJQge6SARyAhABEhoKCXRocmVhZF9pZBgCIAEoCUIHukgEcgIQASJWCg5UaHJlYWRSZXNwb25zZRJECgZldmVudHMYASADKAsyNC50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guQ29udmVyc2F0aW9uRXZlbnQimgEKDFN0ZWVyUmVxdWVzdBIcCgthbmFseXNpc19pZBgBIAEoCUIHukgEcgIQARJsCgR0ZXh0GAIgASgJQl66SFu6AVMKDnRleHQubm9uX2JsYW5rEix0ZXh0IG11c3QgY29udGFpbiBhIG5vbi13aGl0ZXNwYWNlIGNoYXJhY3RlchoTdGhpcy5tYXRjaGVzKCdcXFMnKXIDGJBOIg8KDVN0ZWVyUmVzcG9uc2UiMAoQSW50ZXJydXB0UmVxdWVzdBIcCgthbmFseXNpc19pZBgBIAEoCUIHukgEcgIQASITChFJbnRlcnJ1cHRSZXNwb25zZSI9Cg9Xb3JraW5nRG9jdW1lbnQSGAoHdmVyc2lvbhgBIAEoBUIHukgEGgIoARIQCghtYXJrZG93bhgCIAEoCSJaCg9Eb2N1bWVudFJlcXVlc3QSHAoLYW5hbHlzaXNfaWQYASABKAlCB7pIBHICEAESHQoHdmVyc2lvbhgCIAEoBUIHukgEGgIoAUgAiAEBQgoKCF92ZXJzaW9uIlgKEERvY3VtZW50UmVzcG9uc2USRAoIZG9jdW1lbnQYASABKAsyMi50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guV29ya2luZ0RvY3VtZW50KrIBCgxUb29sTGFuZ3VhZ2USHQoZVE9PTF9MQU5HVUFHRV9VTlNQRUNJRklFRBAAEhgKFFRPT0xfTEFOR1VBR0VfUFlUSE9OEAESFwoTVE9PTF9MQU5HVUFHRV9TSEVMTBACEhoKFlRPT0xfTEFOR1VBR0VfTUFSS0RPV04QAxIWChJUT09MX0xBTkdVQUdFX0pTT04QBBIcChhUT09MX0xBTkdVQUdFX1RZUEVTQ1JJUFQQBSqAAQoMRGlmZkxpbmVLaW5kEh4KGkRJRkZfTElORV9LSU5EX1VOU1BFQ0lGSUVEEAASGgoWRElGRl9MSU5FX0tJTkRfQ09OVEVYVBABEhoKFkRJRkZfTElORV9LSU5EX1JFTU9WRUQQAhIYChRESUZGX0xJTkVfS0lORF9BRERFRBADKqQBCg5TdWJBZ2VudFN0YXR1cxIgChxTVUJfQUdFTlRfU1RBVFVTX1VOU1BFQ0lGSUVEEAASHAoYU1VCX0FHRU5UX1NUQVRVU19SVU5OSU5HEAESGQoVU1VCX0FHRU5UX1NUQVRVU19JRExFEAISGQoVU1VCX0FHRU5UX1NUQVRVU19ET05FEAMSHAoYU1VCX0FHRU5UX1NUQVRVU19SRUZVU0VEEAQqdgoGRWZmb3J0EhYKEkVGRk9SVF9VTlNQRUNJRklFRBAAEg4KCkVGRk9SVF9MT1cQARIRCg1FRkZPUlRfTUVESVVNEAISDwoLRUZGT1JUX0hJR0gQAxIQCgxFRkZPUlRfWEhJR0gQBBIOCgpFRkZPUlRfTUFYEAViBnByb3RvMw", [file_buf_validate_validate, file_google_protobuf_empty, file_google_protobuf_timestamp]);
+  fileDesc("Cid0aGVtaXMvd29ya2JlbmNoL21vZGVscy93b3JrYmVuY2gucHJvdG8SIXRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaCIZCglOYXJyYXRpb24SDAoEdGV4dBgBIAEoCSIuCgpUb29sUmVzdWx0Eg4KBm91dHB1dBgBIAEoCRIQCghpc19lcnJvchgCIAEoCCJXCghEaWZmTGluZRI9CgRraW5kGAEgASgOMi8udGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLkRpZmZMaW5lS2luZBIMCgR0ZXh0GAIgASgJIosCCghUb29sQ2FsbBIMCgRuYW1lGAEgASgJEg4KBmludGVudBgCIAEoCRIPCgdjb21tYW5kGAMgASgJEkEKBnJlc3VsdBgEIAEoCzItLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5Ub29sUmVzdWx0QgIYARJBCghsYW5ndWFnZRgFIAEoDjIvLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5Ub29sTGFuZ3VhZ2USOQoEZGlmZhgGIAMoCzIrLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5EaWZmTGluZRIPCgdjYWxsX2lkGAcgASgJImgKDlRvb2xDYWxsUmVzdWx0Eg8KB2NhbGxfaWQYASABKAkSRQoGcmVzdWx0GAIgASgLMi0udGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLlRvb2xSZXN1bHRCBrpIA8gBASJXCgdSZWZ1c2FsEhUKCGNhdGVnb3J5GAEgASgJSACIAQESGAoLZXhwbGFuYXRpb24YAiABKAlIAYgBAUILCglfY2F0ZWdvcnlCDgoMX2V4cGxhbmF0aW9uIrcBCghTdWJBZ2VudBIRCgl0aHJlYWRfaWQYASABKAkSQQoGc3RhdHVzGAIgASgOMjEudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLlN1YkFnZW50U3RhdHVzEhMKBnByb21wdBgDIAEoCUgAiAEBEhgKB3N1bW1hcnkYBCABKAlCAhgBSAGIAQESDwoHY2FsbF9pZBgFIAEoCUIJCgdfcHJvbXB0QgoKCF9zdW1tYXJ5IksKDlN1YkFnZW50UmVwb3J0EhEKCXRocmVhZF9pZBgBIAEoCRIOCgZhbnN3ZXIYAiABKAkSFgoOYW5zd2VyX2N1dF9vZmYYAyABKAgi+gIKCkF0dGVtcHRFbmQSRAoGcmVhc29uGAEgASgOMjQudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLkF0dGVtcHRFbmQuUmVhc29uEhMKBmRldGFpbBgCIAEoCUgAiAEBIoUCCgZSZWFzb24SFgoSUkVBU09OX1VOU1BFQ0lGSUVEEAASEgoOUkVBU09OX1JFRlVTRUQQARIRCg1SRUFTT05fRkFJTEVEEAISFgoSUkVBU09OX0lOVEVSUlVQVEVEEAMSFwoTUkVBU09OX09VVFBVVF9MSU1JVBAEEhgKFFJFQVNPTl9SRVNUQVJUX0xJTUlUEAUSEwoPUkVBU09OX05PX01PREVMEAYSEgoOUkVBU09OX0ZBVUxURUQQBxITCg9SRUFTT05fT1JQSEFORUQQCBIVChFSRUFTT05fVFVSTl9MSU1JVBAJEhwKGFJFQVNPTl9OT1RISU5HX1RPX0FOU1dFUhAKQgkKB19kZXRhaWwiwQEKBk1hcmtlchI8CgRraW5kGAEgASgOMi4udGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLk1hcmtlci5LaW5kEhMKBmRldGFpbBgCIAEoCUgAiAEBIlkKBEtpbmQSFAoQS0lORF9VTlNQRUNJRklFRBAAEhMKD0tJTkRfQ09NUEFDVElPThABEg4KCktJTkRfUkVTRVQQAhIWChJLSU5EX1VOS05PV05fRU5UUlkQA0IJCgdfZGV0YWlsIqkEChFDb252ZXJzYXRpb25FdmVudBIKCgJpZBgBIAEoCRIvCgtvY2N1cnJlZF9hdBgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASQQoJYXNzaXN0YW50GAIgASgLMiwudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLk5hcnJhdGlvbkgAEjwKBHVzZXIYAyABKAsyLC50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guTmFycmF0aW9uSAASOwoEdG9vbBgEIAEoCzIrLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5Ub29sQ2FsbEgAEkQKCXN1Yl9hZ2VudBgGIAEoCzIrLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5TdWJBZ2VudEICGAFIABJBCgdyZWZ1c2FsGAcgASgLMioudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLlJlZnVzYWxCAhgBSAASRAoLYXR0ZW1wdF9lbmQYCCABKAsyLS50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guQXR0ZW1wdEVuZEgAEjsKBm1hcmtlchgJIAEoCzIpLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5NYXJrZXJIAEINCgRraW5kEgW6SAIIASL+AQoJTGl2ZVN0YXRlEhwKD3N0cmVhbWVkX2Fuc3dlchgBIAEoCUgAiAEBEk8KDXJ1bm5pbmdfdG9vbHMYAiADKAsyOC50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guTGl2ZVN0YXRlLlJ1bm5pbmdUb29sEj4KB3J1bl9lbmQYAyABKAsyLS50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guQXR0ZW1wdEVuZBouCgtSdW5uaW5nVG9vbBIPCgdjYWxsX2lkGAEgASgJEg4KBm91dHB1dBgCIAEoCUISChBfc3RyZWFtZWRfYW5zd2VyIiYKClF1ZXVlZFR1cm4SCgoCaWQYASABKAkSDAoEdGV4dBgCIAEoCSI7Cg9VbmRlbGl2ZXJlZFR1cm4SCgoCaWQYASABKAkSDAoEdGV4dBgCIAEoCRIOCgZyZWFzb24YAyABKAki3gEKDFdvcmtlck5vdGljZRJCCgRraW5kGAEgASgOMjQudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLldvcmtlck5vdGljZS5LaW5kEhMKBmRldGFpbBgCIAEoCUgAiAEBImoKBEtpbmQSFAoQS0lORF9VTlNQRUNJRklFRBAAEhUKEUtJTkRfU1RBUlRfRkFJTEVEEAESFwoTS0lORF9TVEFSVF9HSVZFTl9VUBACEhwKGEtJTkRfV09SS1NQQUNFX05PVF9TQVZFRBADQgkKB19kZXRhaWwiIQoHUHJvamVjdBIKCgJpZBgBIAEoCUoECAIQA1IEbmFtZSKkAwobVmFyaWFudENsYXNzaWZpY2F0aW9uSW5wdXRzEn4KCnRyYW5zY3JpcHQYASABKAlCarpIZ7oBXwoUdHJhbnNjcmlwdC5ub25fYmxhbmsSMnRyYW5zY3JpcHQgbXVzdCBjb250YWluIGEgbm9uLXdoaXRlc3BhY2UgY2hhcmFjdGVyGhN0aGlzLm1hdGNoZXMoJ1xcUycpcgMY/wEScgoGaGd2c19jGAIgASgJQmK6SF+6AVcKEGhndnNfYy5ub25fYmxhbmsSLmhndnNfYyBtdXN0IGNvbnRhaW4gYSBub24td2hpdGVzcGFjZSBjaGFyYWN0ZXIaE3RoaXMubWF0Y2hlcygnXFxTJylyAxj/ARKQAQoQY2xpbmljYWxfY29udGV4dBgDIAEoCUJ2ukhzugFrChpjbGluaWNhbF9jb250ZXh0Lm5vbl9ibGFuaxI4Y2xpbmljYWxfY29udGV4dCBtdXN0IGNvbnRhaW4gYSBub24td2hpdGVzcGFjZSBjaGFyYWN0ZXIaE3RoaXMubWF0Y2hlcygnXFxTJylyAxiQTiKEAQoORnJlZUZvcm1JbnB1dHMScgoGcHJvbXB0GAEgASgJQmK6SF+6AVcKEHByb21wdC5ub25fYmxhbmsSLnByb21wdCBtdXN0IGNvbnRhaW4gYSBub24td2hpdGVzcGFjZSBjaGFyYWN0ZXIaE3RoaXMubWF0Y2hlcygnXFxTJylyAxiQTiKXAwoSQ2FzZUFuYWx5c2lzSW5wdXRzEi8KCWZhbWlseV9pZBgBIAEoCUIcukgZchcyFV5bQS1aYS16MC05Xy1dezEsNjR9JBKJAQoMa2lja29mZl9ib2R5GAIgASgJQm66SGu6AWMKFmtpY2tvZmZfYm9keS5ub25fYmxhbmsSNGtpY2tvZmZfYm9keSBtdXN0IGNvbnRhaW4gYSBub24td2hpdGVzcGFjZSBjaGFyYWN0ZXIaE3RoaXMubWF0Y2hlcygnXFxTJylyAxiQTkgAiAEBEpsBChJmYW1pbHlfZXh0ZXJuYWxfaWQYAyABKAlCerpId7oBbwocZmFtaWx5X2V4dGVybmFsX2lkLm5vbl9ibGFuaxI6ZmFtaWx5X2V4dGVybmFsX2lkIG11c3QgY29udGFpbiBhIG5vbi13aGl0ZXNwYWNlIGNoYXJhY3RlchoTdGhpcy5tYXRjaGVzKCdcXFMnKXIDGP8BSAGIAQFCDwoNX2tpY2tvZmZfYm9keUIVChNfZmFtaWx5X2V4dGVybmFsX2lkIp0CCg5BbmFseXNpc0lucHV0cxJgChZ2YXJpYW50X2NsYXNzaWZpY2F0aW9uGAEgASgLMj4udGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLlZhcmlhbnRDbGFzc2lmaWNhdGlvbklucHV0c0gAEkYKCWZyZWVfZm9ybRgCIAEoCzIxLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5GcmVlRm9ybUlucHV0c0gAEk4KDWNhc2VfYW5hbHlzaXMYAyABKAsyNS50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guQ2FzZUFuYWx5c2lzSW5wdXRzSABCEQoIc2NlbmFyaW8SBbpIAggBIroCCghBbmFseXNpcxIKCgJpZBgBIAEoCRISCgpzZXNzaW9uX2lkGAIgASgJEhIKCnByb2plY3RfaWQYAyABKAkSLgoKY3JlYXRlZF9hdBgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASSQoGaW5wdXRzGAYgASgLMjEudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLkFuYWx5c2lzSW5wdXRzQga6SAPIAQESFQoIbW9kZWxfaWQYByABKAlIAIgBARI5CgZlZmZvcnQYCCABKA4yKS50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guRWZmb3J0EhIKCmNyZWF0ZWRfYnkYCSABKAlCCwoJX21vZGVsX2lkSgQIBBAFUgZwcm9tcHQi5gMKFUNyZWF0ZUFuYWx5c2lzUmVxdWVzdBIbCgpwcm9qZWN0X2lkGAIgASgJQge6SARyAhABEkkKBmlucHV0cxgDIAEoCzIxLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5BbmFseXNpc0lucHV0c0IGukgDyAEBEkAKCmRhdGFfc2NvcGUYBSABKAsyLC50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guRGF0YVNjb3BlEkQKDGNsaW52YXJfbWFzaxgGIAEoCzIuLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5DbGluVmFyTWFzaxJ9Cghtb2RlbF9pZBgHIAEoCUJmukhjugFbChJtb2RlbF9pZC5ub25fYmxhbmsSMG1vZGVsX2lkIG11c3QgY29udGFpbiBhIG5vbi13aGl0ZXNwYWNlIGNoYXJhY3RlchoTdGhpcy5tYXRjaGVzKCdcXFMnKXIDGP8BSACIAQESQwoGZWZmb3J0GAggASgOMikudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLkVmZm9ydEIIukgFggECEAFCCwoJX21vZGVsX2lkSgQIARACUgZwcm9tcHQiRwoJRGF0YVNjb3BlEjoKCmZhbWlseV9pZHMYASADKAlCJrpII5IBIBCAAhgBIhlyFzIVXltBLVphLXowLTlfLV17MSw2NH0kIqcDCgtDbGluVmFyTWFzaxJaCg5zbWFsbF92YXJpYW50cxgBIAMoCzI3LnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5DbGluVmFyTWFzay5JbnRlcnZhbEIJukgGkgEDEIACEl8KE3N0cnVjdHVyYWxfdmFyaWFudHMYAiADKAsyNy50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guQ2xpblZhck1hc2suSW50ZXJ2YWxCCbpIBpIBAxCAAhraAQoISW50ZXJ2YWwSOwoKY2hyb21vc29tZRgBIAEoCUInukgkciIyIF5jaHIoWzEtOV18MVswLTldfDJbMC0yXXxYfFl8TSkkEhYKBXN0YXJ0GAIgASgNQge6SAQqAigBEgsKA2VuZBgDIAEoDTpsukhpGmcKKWNsaW52YXJfbWFzay5pbnRlcnZhbC5zdGFydF9ub3RfYWZ0ZXJfZW5kEiJzdGFydCBtdXN0IG5vdCBiZSBncmVhdGVyIHRoYW4gZW5kGhZ0aGlzLnN0YXJ0IDw9IHRoaXMuZW5kIlQKD0NsaW5WYXJNYXNrU2l6ZRIdChVzbWFsbF92YXJpYW50X2VudHJpZXMYASABKA0SIgoac3RydWN0dXJhbF92YXJpYW50X2VudHJpZXMYAiABKA0ilAIKFkNyZWF0ZUFuYWx5c2lzUmVzcG9uc2USCgoCaWQYASABKAkSQAoKZGF0YV9zY29wZRgEIAEoCzIsLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5EYXRhU2NvcGUSTQoRY2xpbnZhcl9tYXNrX3NpemUYBSABKAsyMi50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guQ2xpblZhck1hc2tTaXplEhUKCG1vZGVsX2lkGAYgASgJSACIAQESOQoGZWZmb3J0GAcgASgOMikudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLkVmZm9ydEILCglfbW9kZWxfaWQiMgoTTGlzdEFuYWx5c2VzUmVxdWVzdBIbCgpwcm9qZWN0X2lkGAEgASgJQge6SARyAhABIlUKFExpc3RBbmFseXNlc1Jlc3BvbnNlEj0KCGFuYWx5c2VzGAEgAygLMisudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLkFuYWx5c2lzIhUKE0xpc3RQcm9qZWN0c1JlcXVlc3QiVAoUTGlzdFByb2plY3RzUmVzcG9uc2USPAoIcHJvamVjdHMYASADKAsyKi50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guUHJvamVjdCJbCgtQb2xsUmVxdWVzdBIcCgthbmFseXNpc19pZBgBIAEoCUIHukgEcgIQARIjCgZjdXJzb3IYAiABKARCDrpICzIJGP////////8PSACIAQFCCQoHX2N1cnNvciKnBgoMUG9sbFJlc3BvbnNlEkQKBmV2ZW50cxgBIAMoCzI0LnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5Db252ZXJzYXRpb25FdmVudBJOCg13b3Jrc3BhY2VfdGlwGAMgASgLMi8udGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLldvcmtzcGFjZVRpcEIGukgDyAEBEkcKDHRvb2xfcmVzdWx0cxgEIAMoCzIxLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5Ub29sQ2FsbFJlc3VsdBJMChFzdWJfYWdlbnRfcmVwb3J0cxgFIAMoCzIxLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5TdWJBZ2VudFJlcG9ydBITCgZjdXJzb3IYBiABKARIAIgBARJCCgRsaXZlGAcgASgLMiwudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLkxpdmVTdGF0ZUIGukgDyAEBEkMKDHF1ZXVlZF90dXJucxgIIAMoCzItLnRoZW1pcy53b3JrYmVuY2gubW9kZWxzLndvcmtiZW5jaC5RdWV1ZWRUdXJuEhkKEW1vcmVfcXVldWVkX3R1cm5zGAkgASgIEk0KEXVuZGVsaXZlcmVkX3R1cm5zGAogAygLMjIudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLlVuZGVsaXZlcmVkVHVybhI/CgpzdWJfYWdlbnRzGAsgAygLMisudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLlN1YkFnZW50EkYKDXdvcmtlcl9ub3RpY2UYDCABKAsyLy50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guV29ya2VyTm90aWNlEhQKDG1vcmVfZW50cmllcxgNIAEoCBIYChBhZ2VudF90dXJuX2dvaW5nGA4gASgIQgkKB19jdXJzb3JKBAgCEANSGHdvcmtpbmdfZG9jdW1lbnRfdmVyc2lvbiLOAQoMV29ya3NwYWNlVGlwEicKBmNvbW1pdBgBIAEoCUIVukgSchAyDl5bMC05YS1mXXs0MH0kSAASKwoJbm9fY29tbWl0GAIgASgLMhYuZ29vZ2xlLnByb3RvYnVmLkVtcHR5SAASLQoLdW5hdmFpbGFibGUYAyABKAsyFi5nb29nbGUucHJvdG9idWYuRW1wdHlIABIpCgdkYW1hZ2VkGAQgASgLMhYuZ29vZ2xlLnByb3RvYnVmLkVtcHR5SABCDgoFc3RhdGUSBbpIAggBInkKDVRocmVhZFJlcXVlc3QSHAoLYW5hbHlzaXNfaWQYASABKAlCB7pIBHICEAESGgoJdGhyZWFkX2lkGAIgASgJQge6SARyAhABEiMKBmN1cnNvchgDIAEoBEIOukgLMgkY/////////w9IAIgBAUIJCgdfY3Vyc29yIpkCCg5UaHJlYWRSZXNwb25zZRJECgZldmVudHMYASADKAsyNC50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guQ29udmVyc2F0aW9uRXZlbnQSRwoMdG9vbF9yZXN1bHRzGAIgAygLMjEudGhlbWlzLndvcmtiZW5jaC5tb2RlbHMud29ya2JlbmNoLlRvb2xDYWxsUmVzdWx0EhMKBmN1cnNvchgDIAEoBEgAiAEBEkIKBGxpdmUYBCABKAsyLC50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guTGl2ZVN0YXRlQga6SAPIAQESFAoMbW9yZV9lbnRyaWVzGAUgASgIQgkKB19jdXJzb3IiuAEKDFN0ZWVyUmVxdWVzdBIcCgthbmFseXNpc19pZBgBIAEoCUIHukgEcgIQARJsCgR0ZXh0GAIgASgJQl66SFu6AVMKDnRleHQubm9uX2JsYW5rEix0ZXh0IG11c3QgY29udGFpbiBhIG5vbi13aGl0ZXNwYWNlIGNoYXJhY3RlchoTdGhpcy5tYXRjaGVzKCdcXFMnKXIDGJBOEhwKCnJlcXVlc3RfaWQYAyABKAlCCLpIBXIDsAEBIg8KDVN0ZWVyUmVzcG9uc2UiYgoQSW50ZXJydXB0UmVxdWVzdBIcCgthbmFseXNpc19pZBgBIAEoCUIHukgEcgIQARIhCgpyZXF1ZXN0X2lkGAIgASgJQgi6SAVyA7ABAUgAiAEBQg0KC19yZXF1ZXN0X2lkIiMKEUludGVycnVwdFJlc3BvbnNlEg4KBnN0b3JlZBgBIAEoCCI9Cg9Xb3JraW5nRG9jdW1lbnQSGAoHdmVyc2lvbhgBIAEoBUIHukgEGgIoARIQCghtYXJrZG93bhgCIAEoCSJaCg9Eb2N1bWVudFJlcXVlc3QSHAoLYW5hbHlzaXNfaWQYASABKAlCB7pIBHICEAESHQoHdmVyc2lvbhgCIAEoBUIHukgEGgIoAUgAiAEBQgoKCF92ZXJzaW9uIlgKEERvY3VtZW50UmVzcG9uc2USRAoIZG9jdW1lbnQYASABKAsyMi50aGVtaXMud29ya2JlbmNoLm1vZGVscy53b3JrYmVuY2guV29ya2luZ0RvY3VtZW50KrIBCgxUb29sTGFuZ3VhZ2USHQoZVE9PTF9MQU5HVUFHRV9VTlNQRUNJRklFRBAAEhgKFFRPT0xfTEFOR1VBR0VfUFlUSE9OEAESFwoTVE9PTF9MQU5HVUFHRV9TSEVMTBACEhoKFlRPT0xfTEFOR1VBR0VfTUFSS0RPV04QAxIWChJUT09MX0xBTkdVQUdFX0pTT04QBBIcChhUT09MX0xBTkdVQUdFX1RZUEVTQ1JJUFQQBSqAAQoMRGlmZkxpbmVLaW5kEh4KGkRJRkZfTElORV9LSU5EX1VOU1BFQ0lGSUVEEAASGgoWRElGRl9MSU5FX0tJTkRfQ09OVEVYVBABEhoKFkRJRkZfTElORV9LSU5EX1JFTU9WRUQQAhIYChRESUZGX0xJTkVfS0lORF9BRERFRBADKsEBCg5TdWJBZ2VudFN0YXR1cxIgChxTVUJfQUdFTlRfU1RBVFVTX1VOU1BFQ0lGSUVEEAASHAoYU1VCX0FHRU5UX1NUQVRVU19SVU5OSU5HEAESGQoVU1VCX0FHRU5UX1NUQVRVU19JRExFEAISGQoVU1VCX0FHRU5UX1NUQVRVU19ET05FEAMSHAoYU1VCX0FHRU5UX1NUQVRVU19SRUZVU0VEEAQSGwoXU1VCX0FHRU5UX1NUQVRVU19GQUlMRUQQBSp2CgZFZmZvcnQSFgoSRUZGT1JUX1VOU1BFQ0lGSUVEEAASDgoKRUZGT1JUX0xPVxABEhEKDUVGRk9SVF9NRURJVU0QAhIPCgtFRkZPUlRfSElHSBADEhAKDEVGRk9SVF9YSElHSBAEEg4KCkVGRk9SVF9NQVgQBWIGcHJvdG8z", [file_buf_validate_validate, file_google_protobuf_empty, file_google_protobuf_timestamp]);
 
 /**
  * An agent (coordinator or sub-agent) narration turn, or a user kickoff/steer turn: a GitHub-flavoured
@@ -103,8 +103,7 @@ export const DiffLineSchema: GenMessage<DiffLine> = /*@__PURE__*/
  * shell tool's model-stated intent, else a prebuilt tool's well-known target field, else the name —
  * and is never empty. The body a row reveals on expand is EITHER `command`, the body text in
  * `language`, OR `diff`, a replacement line by line: never both, and neither where the body is
- * empty text. `result` is absent until the call returns. (agent-output-rendering.md, "The projection
- * decides how a tool call looks".)
+ * empty text. (agent-output-rendering.md, "The projection decides how a tool call looks".)
  *
  * @generated from message themis.workbench.models.workbench.ToolCall
  */
@@ -125,7 +124,12 @@ export type ToolCall = Message<"themis.workbench.models.workbench.ToolCall"> & {
   command: string;
 
   /**
-   * @generated from field: themis.workbench.models.workbench.ToolResult result = 4;
+   * Never set: a call's result is a later entry of the transcript, so it arrives apart from the
+   * row, in `tool_results` of the reply that covers that entry. A later change of this contract
+   * deletes the field.
+   *
+   * @generated from field: themis.workbench.models.workbench.ToolResult result = 4 [deprecated = true];
+   * @deprecated
    */
   result?: ToolResult | undefined;
 
@@ -138,6 +142,15 @@ export type ToolCall = Message<"themis.workbench.models.workbench.ToolCall"> & {
    * @generated from field: repeated themis.workbench.models.workbench.DiffLine diff = 6;
    */
   diff: DiffLine[];
+
+  /**
+   * The id the model gave the call, unique in its conversation. A caller joins three things to the
+   * row by it: the call's result (`ToolCallResult`), its output while it runs (`RunningTool`), and
+   * the sub-agent it started (`SubAgent.call_id`).
+   *
+   * @generated from field: string call_id = 7;
+   */
+  callId: string;
 };
 
 /**
@@ -148,12 +161,36 @@ export const ToolCallSchema: GenMessage<ToolCall> = /*@__PURE__*/
   messageDesc(file_themis_workbench_models_workbench, 3);
 
 /**
- * A turn that ended because the model's response was refused under Anthropic's Usage Policy — one
- * line of the stream of the thread that refused, where the turn stopped. Both fields are upstream's
- * and absent where upstream reports none. `category` is the policy category verbatim (`cyber`,
- * `bio`, …): upstream adds values over time, so it is an open string rather than an enum this build
- * would have to know. `explanation` is prose for a reader, never parsed. (conversation-view.md, "A
- * refused turn is a line of its own".)
+ * The result of one tool call, apart from the call's row: the entry that holds it is stored after
+ * the entry that holds the call, and can arrive in a later reply. A caller attaches it to the row
+ * with the same `call_id` and draws no line for it. (conversation-view.md, "Each entry maps to
+ * lines of the stream".)
+ *
+ * @generated from message themis.workbench.models.workbench.ToolCallResult
+ */
+export type ToolCallResult = Message<"themis.workbench.models.workbench.ToolCallResult"> & {
+  /**
+   * @generated from field: string call_id = 1;
+   */
+  callId: string;
+
+  /**
+   * @generated from field: themis.workbench.models.workbench.ToolResult result = 2;
+   */
+  result?: ToolResult | undefined;
+};
+
+/**
+ * Describes the message themis.workbench.models.workbench.ToolCallResult.
+ * Use `create(ToolCallResultSchema)` to create a new message.
+ */
+export const ToolCallResultSchema: GenMessage<ToolCallResult> = /*@__PURE__*/
+  messageDesc(file_themis_workbench_models_workbench, 4);
+
+/**
+ * The type of `ConversationEvent.refusal`, which is never set: a refused response is an
+ * `AttemptEnd` line with REASON_REFUSED. The message stays while that member does, and after it
+ * only because this file's messages are not deleted.
  *
  * @generated from message themis.workbench.models.workbench.Refusal
  */
@@ -174,20 +211,21 @@ export type Refusal = Message<"themis.workbench.models.workbench.Refusal"> & {
  * Use `create(RefusalSchema)` to create a new message.
  */
 export const RefusalSchema: GenMessage<Refusal> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 4);
+  messageDesc(file_themis_workbench_models_workbench, 5);
 
 /**
- * A thread the coordinator spawned, folded to one line of the stream: `prompt`, the coordinator's
- * first message to it; `summary`, the last message it returned; and where it stands. Each text is
- * absent until it lands, never empty — an empty string means a message that carried no text block,
- * a distinct state. The card's event id IS the thread id: `sthr_`-prefixed, disjoint from the
- * `sevt_` event-id space. The thread's own narration and tool calls are not here; `GetThread`
- * fetches them. (conversation-view.md, "A spawned thread folds to one card".)
+ * A sub-agent the coordinator started, as the card that a caller draws on the row of the tool call
+ * that started it. A reply states every sub-agent of the conversation each time, with its status as
+ * the reply's snapshot has it. The sub-agent's own narration and tool calls are not here;
+ * `GetThread` reads them. (conversation-view.md, "A sub-agent is one card".)
  *
  * @generated from message themis.workbench.models.workbench.SubAgent
  */
 export type SubAgent = Message<"themis.workbench.models.workbench.SubAgent"> & {
   /**
+   * The sub-agent's conversation, as `ThreadRequest.thread_id` takes it and
+   * `SubAgentReport.thread_id` states it.
+   *
    * @generated from field: string thread_id = 1;
    */
   threadId: string;
@@ -198,14 +236,30 @@ export type SubAgent = Message<"themis.workbench.models.workbench.SubAgent"> & {
   status: SubAgentStatus;
 
   /**
+   * The brief that the coordinator started the sub-agent with, in full. Always set in a
+   * `PollResponse.sub_agents` entry.
+   *
    * @generated from field: optional string prompt = 3;
    */
   prompt?: string | undefined;
 
   /**
-   * @generated from field: optional string summary = 4;
+   * Never set: a sub-agent's answer is an entry of the coordinator's conversation, so it arrives
+   * as a `SubAgentReport` in the reply that covers that entry. A later change of this contract
+   * deletes the field.
+   *
+   * @generated from field: optional string summary = 4 [deprecated = true];
+   * @deprecated
    */
   summary?: string | undefined;
+
+  /**
+   * The `ToolCall.call_id` of the call that started the sub-agent. A start call that failed has no
+   * sub-agent and stays a tool row.
+   *
+   * @generated from field: string call_id = 5;
+   */
+  callId: string;
 };
 
 /**
@@ -213,17 +267,255 @@ export type SubAgent = Message<"themis.workbench.models.workbench.SubAgent"> & {
  * Use `create(SubAgentSchema)` to create a new message.
  */
 export const SubAgentSchema: GenMessage<SubAgent> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 5);
+  messageDesc(file_themis_workbench_models_workbench, 6);
+
+/**
+ * A sub-agent's answer as it reached the coordinator's conversation. It draws no line: a caller
+ * shows the text of a sub-agent's newest report as the answer on that sub-agent's card.
+ * (conversation-view.md, "A sub-agent is one card".)
+ *
+ * @generated from message themis.workbench.models.workbench.SubAgentReport
+ */
+export type SubAgentReport = Message<"themis.workbench.models.workbench.SubAgentReport"> & {
+  /**
+   * The `SubAgent.thread_id` of the sub-agent that answered.
+   *
+   * @generated from field: string thread_id = 1;
+   */
+  threadId: string;
+
+  /**
+   * The sub-agent's final answer of the run that the report closes, as markdown.
+   *
+   * @generated from field: string answer = 2;
+   */
+  answer: string;
+
+  /**
+   * Whether the model's reply stopped at its output limit, so that `answer` ends before the reply
+   * was complete. A caller says so under the answer on the card.
+   *
+   * @generated from field: bool answer_cut_off = 3;
+   */
+  answerCutOff: boolean;
+};
+
+/**
+ * Describes the message themis.workbench.models.workbench.SubAgentReport.
+ * Use `create(SubAgentReportSchema)` to create a new message.
+ */
+export const SubAgentReportSchema: GenMessage<SubAgentReport> = /*@__PURE__*/
+  messageDesc(file_themis_workbench_models_workbench, 7);
+
+/**
+ * How a model response ended when it ended without an answer and without a tool call to wait for:
+ * one line of the stream, directly under whatever the response had produced.
+ * (conversation-view.md, "An attempt that did not finish is a line of its own".) In
+ * `LiveState.run_end` it says how a run ended that left no such line.
+ *
+ * @generated from message themis.workbench.models.workbench.AttemptEnd
+ */
+export type AttemptEnd = Message<"themis.workbench.models.workbench.AttemptEnd"> & {
+  /**
+   * @generated from field: themis.workbench.models.workbench.AttemptEnd.Reason reason = 1;
+   */
+  reason: AttemptEnd_Reason;
+
+  /**
+   * Plain text for a reader, never markdown and never parsed: an explanation can hold a URL that
+   * the reader needs. Unset where the stored response holds none.
+   *
+   * @generated from field: optional string detail = 2;
+   */
+  detail?: string | undefined;
+};
+
+/**
+ * Describes the message themis.workbench.models.workbench.AttemptEnd.
+ * Use `create(AttemptEndSchema)` to create a new message.
+ */
+export const AttemptEndSchema: GenMessage<AttemptEnd> = /*@__PURE__*/
+  messageDesc(file_themis_workbench_models_workbench, 8);
+
+/**
+ * Why the response or the run ended. 0 is what a caller's build reads for a reason it does not
+ * know, and also what the projection emits for a stored ending that its own build does not know.
+ *
+ * @generated from enum themis.workbench.models.workbench.AttemptEnd.Reason
+ */
+export enum AttemptEnd_Reason {
+  /**
+   * @generated from enum value: REASON_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * The model refused under Anthropic's Usage Policy. `detail` is the provider's explanation, or
+   * the standard sentence of the provider library where the provider sent none.
+   *
+   * @generated from enum value: REASON_REFUSED = 1;
+   */
+  REFUSED = 1,
+
+  /**
+   * The model request failed. `detail` is the error text. The agent loop retries a failed
+   * request, so lines of the stream can follow this one.
+   *
+   * @generated from enum value: REASON_FAILED = 2;
+   */
+  FAILED = 2,
+
+  /**
+   * The response was cut short by an interrupt or by the end of the process that ran it. The
+   * text that had arrived is the narration above the line.
+   *
+   * @generated from enum value: REASON_INTERRUPTED = 3;
+   */
+  INTERRUPTED = 3,
+
+  /**
+   * The response reached the model's output limit.
+   *
+   * @generated from enum value: REASON_OUTPUT_LIMIT = 4;
+   */
+  OUTPUT_LIMIT = 4,
+
+  /**
+   * The agent loop gave the run up, because the process that ran it died at the same step
+   * several times in a row. `detail` says which step, and how often. The run's turns got no
+   * answer, and nothing follows until a new message starts a run.
+   *
+   * @generated from enum value: REASON_RESTART_LIMIT = 5;
+   */
+  RESTART_LIMIT = 5,
+
+  /**
+   * The agent loop had no model for the run: none is configured for the conversation, or the
+   * configured one is not available. `detail` is the agent loop's sentence, which gives the model.
+   *
+   * @generated from enum value: REASON_NO_MODEL = 6;
+   */
+  NO_MODEL = 6,
+
+  /**
+   * The run's task threw where the agent loop cannot recover, or the session storage rejected
+   * its commit. `detail` is the error text.
+   *
+   * @generated from enum value: REASON_FAULTED = 7;
+   */
+  FAULTED = 7,
+
+  /**
+   * The run's task was ended because the agent loop's build has no task definition that could
+   * take it. `detail` is the agent loop's term for why, such as `missing_task`.
+   *
+   * @generated from enum value: REASON_ORPHANED = 8;
+   */
+  ORPHANED = 8,
+
+  /**
+   * The run reached the conversation's limit of tool rounds. The round that reached the limit
+   * ran its tools. `detail` is the number of rounds, as `40 turns`.
+   *
+   * @generated from enum value: REASON_TURN_LIMIT = 9;
+   */
+  TURN_LIMIT = 9,
+
+  /**
+   * The run sent no request, because the conversation did not end in a turn or in tool results
+   * that the model would answer. No `detail`.
+   *
+   * @generated from enum value: REASON_NOTHING_TO_ANSWER = 10;
+   */
+  NOTHING_TO_ANSWER = 10,
+}
+
+/**
+ * Describes the enum themis.workbench.models.workbench.AttemptEnd.Reason.
+ */
+export const AttemptEnd_ReasonSchema: GenEnum<AttemptEnd_Reason> = /*@__PURE__*/
+  enumDesc(file_themis_workbench_models_workbench, 8, 0);
+
+/**
+ * A point of the conversation where the model's context changed, or an entry that the projection
+ * cannot draw: one line of the stream. (conversation-view.md, "Each entry maps to lines of the
+ * stream".)
+ *
+ * @generated from message themis.workbench.models.workbench.Marker
+ */
+export type Marker = Message<"themis.workbench.models.workbench.Marker"> & {
+  /**
+   * @generated from field: themis.workbench.models.workbench.Marker.Kind kind = 1;
+   */
+  kind: Marker_Kind;
+
+  /**
+   * Plain text. Unset where the entry holds none.
+   *
+   * @generated from field: optional string detail = 2;
+   */
+  detail?: string | undefined;
+};
+
+/**
+ * Describes the message themis.workbench.models.workbench.Marker.
+ * Use `create(MarkerSchema)` to create a new message.
+ */
+export const MarkerSchema: GenMessage<Marker> = /*@__PURE__*/
+  messageDesc(file_themis_workbench_models_workbench, 9);
+
+/**
+ * What the marker stands for. 0 is what a caller's build reads for a kind it does not know.
+ *
+ * @generated from enum themis.workbench.models.workbench.Marker.Kind
+ */
+export enum Marker_Kind {
+  /**
+   * @generated from enum value: KIND_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * The conversation grew too long for the model's context. From here on the model is sent a
+   * summary in place of the entries before this point, which stay in the stream. `detail` is the
+   * summary.
+   *
+   * @generated from enum value: KIND_COMPACTION = 1;
+   */
+  COMPACTION = 1,
+
+  /**
+   * The model's context starts over here without a summary. `detail` is the text handed over to
+   * the new context, where there is one.
+   *
+   * @generated from enum value: KIND_RESET = 2;
+   */
+  RESET = 2,
+
+  /**
+   * An entry of a kind that the projection's build does not know, as a newer agent loop can
+   * write during a deploy. `detail` is the stored name of the kind.
+   *
+   * @generated from enum value: KIND_UNKNOWN_ENTRY = 3;
+   */
+  UNKNOWN_ENTRY = 3,
+}
+
+/**
+ * Describes the enum themis.workbench.models.workbench.Marker.Kind.
+ */
+export const Marker_KindSchema: GenEnum<Marker_Kind> = /*@__PURE__*/
+  enumDesc(file_themis_workbench_models_workbench, 9, 0);
 
 /**
  * One line of the projected conversation stream. A oneof over its variants, so kind-iff-payload is
- * structural and a caller can surface it as a tagged union. `id` is stable across polls: replace by
- * id, never append. `occurred_at` orders the stream, total and stable — sorted by stamp, with the
- * listing's relative order kept between equal stamps; an event upstream left unstamped inherits the
- * stamp before it, or the first stamp after it where the unstamped run leads the stream. There is
- * no per-turn agent attribution; the `sub_agent` card is the attribution. A thinking variant is
- * deferred. (conversation-view.md, "The stream carries five kinds of line, ordered by their
- * stamps".)
+ * structural and a caller can surface it as a tagged union. A line is projected from one entry of
+ * the transcript and never changes, so a caller appends the lines of a reply to those it holds.
+ * `id` is unique within its conversation. The lines of a reply are in the order of their entries,
+ * which is the order in which the agent loop stored them, and the lines of one entry keep the
+ * order they have inside it. `occurred_at` is the time that the line's entry records; nothing is
+ * ordered by it. The model's thinking has no line. (conversation-view.md, "Each entry maps to
+ * lines of the stream".)
  *
  * @generated from message themis.workbench.models.workbench.ConversationEvent
  */
@@ -243,34 +535,62 @@ export type ConversationEvent = Message<"themis.workbench.models.workbench.Conve
    */
   kind: {
     /**
+     * The text of a model response.
+     *
      * @generated from field: themis.workbench.models.workbench.Narration assistant = 2;
      */
     value: Narration;
     case: "assistant";
   } | {
     /**
+     * A message a person sent, in the coordinator's conversation: the kickoff, or a steer. In a
+     * sub-agent's conversation, a message the coordinator sent it.
+     *
      * @generated from field: themis.workbench.models.workbench.Narration user = 3;
      */
     value: Narration;
     case: "user";
   } | {
     /**
+     * A tool call the model asked for.
+     *
      * @generated from field: themis.workbench.models.workbench.ToolCall tool = 4;
      */
     value: ToolCall;
     case: "tool";
   } | {
     /**
-     * @generated from field: themis.workbench.models.workbench.SubAgent sub_agent = 6;
+     * Never set: a sub-agent is no line of its own. A caller draws the card on the row of the
+     * tool call that started it, from `PollResponse.sub_agents`. A later change of this contract
+     * deletes the member.
+     *
+     * @generated from field: themis.workbench.models.workbench.SubAgent sub_agent = 6 [deprecated = true];
+     * @deprecated
      */
     value: SubAgent;
     case: "subAgent";
   } | {
     /**
-     * @generated from field: themis.workbench.models.workbench.Refusal refusal = 7;
+     * Never set: a refused response is an `attempt_end` line. A later change of this contract
+     * deletes the member.
+     *
+     * @generated from field: themis.workbench.models.workbench.Refusal refusal = 7 [deprecated = true];
+     * @deprecated
      */
     value: Refusal;
     case: "refusal";
+  } | {
+    /**
+     * @generated from field: themis.workbench.models.workbench.AttemptEnd attempt_end = 8;
+     */
+    value: AttemptEnd;
+    case: "attemptEnd";
+  } | {
+    /**
+     * @generated from field: themis.workbench.models.workbench.Marker marker = 9;
+     */
+    value: Marker;
+    case: "marker";
   } | { case: undefined; value?: undefined };
 };
 
@@ -279,7 +599,214 @@ export type ConversationEvent = Message<"themis.workbench.models.workbench.Conve
  * Use `create(ConversationEventSchema)` to create a new message.
  */
 export const ConversationEventSchema: GenMessage<ConversationEvent> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 6);
+  messageDesc(file_themis_workbench_models_workbench, 10);
+
+/**
+ * What is still in motion in one conversation, as a reply's snapshot has it. A caller replaces
+ * what the reply before said. (conversation-view.md, "A poll reads one snapshot".)
+ *
+ * @generated from message themis.workbench.models.workbench.LiveState
+ */
+export type LiveState = Message<"themis.workbench.models.workbench.LiveState"> & {
+  /**
+   * The text of the answer that the model is streaming, as far as storage has it. Unset while no
+   * answer is being streamed. A caller draws it under the lines it holds.
+   *
+   * @generated from field: optional string streamed_answer = 1;
+   */
+  streamedAnswer?: string | undefined;
+
+  /**
+   * The calls of the current round of tools that have not returned.
+   *
+   * @generated from field: repeated themis.workbench.models.workbench.LiveState.RunningTool running_tools = 2;
+   */
+  runningTools: LiveState_RunningTool[];
+
+  /**
+   * How the conversation's newest run ended, where it ended without an answer and no line of the
+   * stream says why: the agent loop stores such an end beside the transcript and not as an entry.
+   * Unset after a run that answered, and once the agent loop has started a later run. A caller
+   * draws it under the lines it holds, as it draws an `attempt_end` line. It states the end of
+   * one conversation's run. It is the end of the agent's turn only while
+   * `PollResponse.agent_turn_going` is unset: the agent loop can start a run for what waits
+   * behind the ended one, and a sub-agent can still be at work.
+   *
+   * @generated from field: themis.workbench.models.workbench.AttemptEnd run_end = 3;
+   */
+  runEnd?: AttemptEnd | undefined;
+};
+
+/**
+ * Describes the message themis.workbench.models.workbench.LiveState.
+ * Use `create(LiveStateSchema)` to create a new message.
+ */
+export const LiveStateSchema: GenMessage<LiveState> = /*@__PURE__*/
+  messageDesc(file_themis_workbench_models_workbench, 11);
+
+/**
+ * The output so far of a tool call that is running. A call that has returned is not listed: its
+ * result is in `tool_results`, in this reply or an earlier one.
+ *
+ * @generated from message themis.workbench.models.workbench.LiveState.RunningTool
+ */
+export type LiveState_RunningTool = Message<"themis.workbench.models.workbench.LiveState.RunningTool"> & {
+  /**
+   * The `ToolCall.call_id` of the row to show the output in.
+   *
+   * @generated from field: string call_id = 1;
+   */
+  callId: string;
+
+  /**
+   * What the call has printed so far; empty for a call that has printed nothing.
+   *
+   * @generated from field: string output = 2;
+   */
+  output: string;
+};
+
+/**
+ * Describes the message themis.workbench.models.workbench.LiveState.RunningTool.
+ * Use `create(LiveState_RunningToolSchema)` to create a new message.
+ */
+export const LiveState_RunningToolSchema: GenMessage<LiveState_RunningTool> = /*@__PURE__*/
+  messageDesc(file_themis_workbench_models_workbench, 11, 0);
+
+/**
+ * A turn that is stored and that no run has taken yet: a kickoff or a steer that waits for a
+ * worker, or one that the agent loop holds behind its current round of tool calls. A caller draws
+ * it under the stream as queued. (conversation-view.md, "A sent turn is queued until the run takes
+ * it".)
+ *
+ * @generated from message themis.workbench.models.workbench.QueuedTurn
+ */
+export type QueuedTurn = Message<"themis.workbench.models.workbench.QueuedTurn"> & {
+  /**
+   * Unique among the queued turns of one reply. The id of one turn can differ between two replies.
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string text = 2;
+   */
+  text: string;
+};
+
+/**
+ * Describes the message themis.workbench.models.workbench.QueuedTurn.
+ * Use `create(QueuedTurnSchema)` to create a new message.
+ */
+export const QueuedTurnSchema: GenMessage<QueuedTurn> = /*@__PURE__*/
+  messageDesc(file_themis_workbench_models_workbench, 12);
+
+/**
+ * A kickoff or a steer that the agent loop could not take, with the reason it stored. A caller
+ * draws it under the stream as the curator's own turn, marked as not delivered.
+ * (conversation-view.md, "A turn that could not be delivered".)
+ *
+ * @generated from message themis.workbench.models.workbench.UndeliveredTurn
+ */
+export type UndeliveredTurn = Message<"themis.workbench.models.workbench.UndeliveredTurn"> & {
+  /**
+   * Unique among the undelivered turns of one reply, and the same in every reply.
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string text = 2;
+   */
+  text: string;
+
+  /**
+   * Plain text that the agent loop wrote for a curator.
+   *
+   * @generated from field: string reason = 3;
+   */
+  reason: string;
+};
+
+/**
+ * Describes the message themis.workbench.models.workbench.UndeliveredTurn.
+ * Use `create(UndeliveredTurnSchema)` to create a new message.
+ */
+export const UndeliveredTurnSchema: GenMessage<UndeliveredTurn> = /*@__PURE__*/
+  messageDesc(file_themis_workbench_models_workbench, 13);
+
+/**
+ * What the session store knows about the Analysis's workers that a curator has to see, stated
+ * only while no worker holds the Analysis. (conversation-view.md, "Whether the agent's turn is
+ * going".)
+ *
+ * @generated from message themis.workbench.models.workbench.WorkerNotice
+ */
+export type WorkerNotice = Message<"themis.workbench.models.workbench.WorkerNotice"> & {
+  /**
+   * @generated from field: themis.workbench.models.workbench.WorkerNotice.Kind kind = 1;
+   */
+  kind: WorkerNotice_Kind;
+
+  /**
+   * The reason that the worker recorded, as plain text. Unset where none is recorded.
+   *
+   * @generated from field: optional string detail = 2;
+   */
+  detail?: string | undefined;
+};
+
+/**
+ * Describes the message themis.workbench.models.workbench.WorkerNotice.
+ * Use `create(WorkerNoticeSchema)` to create a new message.
+ */
+export const WorkerNoticeSchema: GenMessage<WorkerNotice> = /*@__PURE__*/
+  messageDesc(file_themis_workbench_models_workbench, 14);
+
+/**
+ * What happened. 0 is what a caller's build reads for a kind it does not know.
+ *
+ * @generated from enum themis.workbench.models.workbench.WorkerNotice.Kind
+ */
+export enum WorkerNotice_Kind {
+  /**
+   * @generated from enum value: KIND_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * The last start of a worker failed. Another start is tried, so `agent_turn_going` can be set
+   * beside this notice.
+   *
+   * @generated from enum value: KIND_START_FAILED = 1;
+   */
+  START_FAILED = 1,
+
+  /**
+   * Several starts in a row failed, and no further one is tried until a new message arrives.
+   * The agent's turn has ended with that, so `agent_turn_going` is not set, although a turn can
+   * still be queued and a run can still be stored.
+   *
+   * @generated from enum value: KIND_START_GIVEN_UP = 2;
+   */
+  START_GIVEN_UP = 2,
+
+  /**
+   * The last worker could not push the workspace when it ended. The commits that the agent had
+   * not pushed by then were not saved, and the working document is as it was last pushed.
+   *
+   * @generated from enum value: KIND_WORKSPACE_NOT_SAVED = 3;
+   */
+  WORKSPACE_NOT_SAVED = 3,
+}
+
+/**
+ * Describes the enum themis.workbench.models.workbench.WorkerNotice.Kind.
+ */
+export const WorkerNotice_KindSchema: GenEnum<WorkerNotice_Kind> = /*@__PURE__*/
+  enumDesc(file_themis_workbench_models_workbench, 14, 0);
 
 /**
  * A Project the user belongs to — the access/data boundary an Analysis is bound to (GLOSSARY). A
@@ -299,7 +826,7 @@ export type Project = Message<"themis.workbench.models.workbench.Project"> & {
  * Use `create(ProjectSchema)` to create a new message.
  */
 export const ProjectSchema: GenMessage<Project> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 7);
+  messageDesc(file_themis_workbench_models_workbench, 15);
 
 /**
  * The inputs of a variant-classification Analysis: which variant, on which transcript, in what
@@ -334,7 +861,7 @@ export type VariantClassificationInputs = Message<"themis.workbench.models.workb
  * Use `create(VariantClassificationInputsSchema)` to create a new message.
  */
 export const VariantClassificationInputsSchema: GenMessage<VariantClassificationInputs> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 8);
+  messageDesc(file_themis_workbench_models_workbench, 16);
 
 /**
  * The inputs of an Analysis a curator states in their own words — the scenario for work no structured
@@ -354,7 +881,7 @@ export type FreeFormInputs = Message<"themis.workbench.models.workbench.FreeForm
  * Use `create(FreeFormInputsSchema)` to create a new message.
  */
 export const FreeFormInputsSchema: GenMessage<FreeFormInputs> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 9);
+  messageDesc(file_themis_workbench_models_workbench, 17);
 
 /**
  * The inputs of a case analysis: the analysis of one family's case
@@ -406,7 +933,7 @@ export type CaseAnalysisInputs = Message<"themis.workbench.models.workbench.Case
  * Use `create(CaseAnalysisInputsSchema)` to create a new message.
  */
 export const CaseAnalysisInputsSchema: GenMessage<CaseAnalysisInputs> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 10);
+  messageDesc(file_themis_workbench_models_workbench, 18);
 
 /**
  * What an Analysis was asked to do: the scenario, and the inputs that scenario takes. Exactly one
@@ -445,12 +972,16 @@ export type AnalysisInputs = Message<"themis.workbench.models.workbench.Analysis
  * Use `create(AnalysisInputsSchema)` to create a new message.
  */
 export const AnalysisInputsSchema: GenMessage<AnalysisInputs> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 11);
+  messageDesc(file_themis_workbench_models_workbench, 19);
 
 /**
  * An Analysis: a collaborative working session bound to a Project (GLOSSARY). `session_id` is the
- * backend session the agent runs in, minted at create. The kickoff text the agent receives is
- * rendered from `inputs` and is not carried here: the conversation is where what was sent is read.
+ * id of the session the agent works in, which the web tier mints at create; the Analysis's session
+ * storage and the refs of its workspace repository are kept under it. An Analysis whose
+ * conversation is not in session storage has an id of another form
+ * (conversation-view.md, "An Analysis without session storage"). The kickoff text the agent
+ * receives is rendered from `inputs` and is not carried here: the conversation is where what was
+ * sent is read.
  *
  * @generated from message themis.workbench.models.workbench.Analysis
  */
@@ -481,20 +1012,22 @@ export type Analysis = Message<"themis.workbench.models.workbench.Analysis"> & {
   inputs?: AnalysisInputs | undefined;
 
   /**
-   * The model the Analysis's session runs on, by the provider's id, as the provider's record of
-   * the session states it at creation. Unset for an Analysis created before this was stored, and
-   * for a run the platform does not hold. A label for people: nothing is looked up by it. Read by
-   * the Project page's list, which shows it with the Analysis.
+   * The model the Analysis's conversations ask for, by the provider's id: the one its create
+   * request stated, or the deployment's default. Unset for an Analysis created before this was
+   * stored, and for a run the platform does not hold. A response can come from another model
+   * where the provider fell back to one, which the stored response states and this field does not
+   * (docs/design/agent-runtime.md, "The model that answered"). Read by the Project page's list,
+   * which shows it with the Analysis, and by the kickoff, which carries it to the agent loop.
    *
    * @generated from field: optional string model_id = 7;
    */
   modelId?: string | undefined;
 
   /**
-   * The effort level the session runs at, read from the same record. EFFORT_UNSPECIFIED where
-   * `model_id` is unset, where the provider's record states no level, and where it states a level
-   * this contract does not name. Read by the Project page's list, which shows it beside the
-   * model.
+   * The effort level the Analysis's conversations ask for: the one its create request stated, or
+   * the deployment's default level. EFFORT_UNSPECIFIED where `model_id` is unset, and where the
+   * stored level is one this contract does not name. Read by the Project page's list, which shows
+   * it beside the model, and by the kickoff.
    *
    * @generated from field: themis.workbench.models.workbench.Effort effort = 8;
    */
@@ -515,7 +1048,7 @@ export type Analysis = Message<"themis.workbench.models.workbench.Analysis"> & {
  * Use `create(AnalysisSchema)` to create a new message.
  */
 export const AnalysisSchema: GenMessage<Analysis> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 12);
+  messageDesc(file_themis_workbench_models_workbench, 20);
 
 /**
  * The create request: the scenario inputs to run, and the Project the analysis lands in. Inputs
@@ -560,23 +1093,22 @@ export type CreateAnalysisRequest = Message<"themis.workbench.models.workbench.C
 
   /**
    * The model the Analysis runs on, by the provider's id: one of the models the deployment
-   * offers. Unset, the Analysis runs on the deployment's default model. An id the deployment
-   * does not offer is INVALID_ARGUMENT, and so is one the provider refuses, with the provider's
-   * reason. The ids a deployment offers are the ids the provider reports for a session, so a
-   * choice the deployment honours comes back in the reply as the id the request stated. Where
-   * set it is non-blank and at most 255 characters; the deployment's list is the only other
-   * rule. A deployment that cannot apply a choice of model or effort refuses a request that
-   * states this field or `effort`, as INVALID_ARGUMENT.
+   * offers. Unset, the Analysis runs on the deployment's default model, the first of its list. An
+   * id the deployment does not offer is INVALID_ARGUMENT, in a message that repeats no id of the
+   * list. A choice the deployment honours comes back in the reply as the id the request stated.
+   * Where set it is non-blank and at most 255 characters; the deployment's list is the only other
+   * rule.
    *
    * @generated from field: optional string model_id = 7;
    */
   modelId?: string | undefined;
 
   /**
-   * The effort level the Analysis runs at. EFFORT_UNSPECIFIED, it runs at the level the
-   * deployment's agent declares. Stated without `model_id`, the level applies to the default
-   * model. A level the provider refuses for the model is INVALID_ARGUMENT with the provider's
-   * reason: this contract holds no table of which model takes which level.
+   * The effort level the Analysis runs at. EFFORT_UNSPECIFIED, it runs at the deployment's
+   * default level. Stated without `model_id`, the level applies to the default model. This
+   * contract holds no table of which model takes which level, and the create sends nothing to the
+   * provider, so a level that the model does not take shows itself at the run's first model
+   * request (docs/design/agent-runtime.md, "The model and effort of an Analysis").
    *
    * @generated from field: themis.workbench.models.workbench.Effort effort = 8;
    */
@@ -588,7 +1120,7 @@ export type CreateAnalysisRequest = Message<"themis.workbench.models.workbench.C
  * Use `create(CreateAnalysisRequestSchema)` to create a new message.
  */
 export const CreateAnalysisRequestSchema: GenMessage<CreateAnalysisRequest> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 13);
+  messageDesc(file_themis_workbench_models_workbench, 21);
 
 /**
  * A data scope as a create request states it and as its reply echoes it: the families the agent
@@ -616,7 +1148,7 @@ export type DataScope = Message<"themis.workbench.models.workbench.DataScope"> &
  * Use `create(DataScopeSchema)` to create a new message.
  */
 export const DataScopeSchema: GenMessage<DataScope> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 14);
+  messageDesc(file_themis_workbench_models_workbench, 22);
 
 /**
  * A ClinVar mask as a create request states it: the positions on the GRCh38 reference genome at
@@ -650,7 +1182,7 @@ export type ClinVarMask = Message<"themis.workbench.models.workbench.ClinVarMask
  * Use `create(ClinVarMaskSchema)` to create a new message.
  */
 export const ClinVarMaskSchema: GenMessage<ClinVarMask> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 15);
+  messageDesc(file_themis_workbench_models_workbench, 23);
 
 /**
  * A stretch of one chromosome, counted from 1 with both ends included.
@@ -685,7 +1217,7 @@ export type ClinVarMask_Interval = Message<"themis.workbench.models.workbench.Cl
  * Use `create(ClinVarMask_IntervalSchema)` to create a new message.
  */
 export const ClinVarMask_IntervalSchema: GenMessage<ClinVarMask_Interval> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 15, 0);
+  messageDesc(file_themis_workbench_models_workbench, 23, 0);
 
 /**
  * How many entries each list of a stored ClinVar mask holds. A reply carries the sizes and none of
@@ -710,7 +1242,7 @@ export type ClinVarMaskSize = Message<"themis.workbench.models.workbench.ClinVar
  * Use `create(ClinVarMaskSizeSchema)` to create a new message.
  */
 export const ClinVarMaskSizeSchema: GenMessage<ClinVarMaskSize> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 16);
+  messageDesc(file_themis_workbench_models_workbench, 24);
 
 /**
  * The create reply: the minted analysis id, which the client puts in the URL, and what the
@@ -725,8 +1257,11 @@ export const ClinVarMaskSizeSchema: GenMessage<ClinVarMaskSize> = /*@__PURE__*/
  * field drops the field without an error, so a caller that set the field compares the reply with
  * its request (docs/design/sandbox-rpc-exposure.md, "The ClinVar mask").
  *
- * The reply also states the model and the effort level the session runs on, as the deployment
- * records them on the Analysis (`model_id`, `effort`).
+ * The reply also states the model and the effort level the Analysis's conversations ask for, as
+ * the deployment records them on the Analysis (`model_id`, `effort`).
+ *
+ * When the reply arrives, the kickoff is stored for the agent loop, so a Poll shows it as a queued
+ * turn until a worker has taken it.
  *
  * @generated from message themis.workbench.models.workbench.CreateAnalysisResponse
  */
@@ -776,7 +1311,7 @@ export type CreateAnalysisResponse = Message<"themis.workbench.models.workbench.
  * Use `create(CreateAnalysisResponseSchema)` to create a new message.
  */
 export const CreateAnalysisResponseSchema: GenMessage<CreateAnalysisResponse> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 17);
+  messageDesc(file_themis_workbench_models_workbench, 25);
 
 /**
  * The Project whose Analyses to list.
@@ -795,7 +1330,7 @@ export type ListAnalysesRequest = Message<"themis.workbench.models.workbench.Lis
  * Use `create(ListAnalysesRequestSchema)` to create a new message.
  */
 export const ListAnalysesRequestSchema: GenMessage<ListAnalysesRequest> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 18);
+  messageDesc(file_themis_workbench_models_workbench, 26);
 
 /**
  * The prior Analyses the session browser lists, newest first.
@@ -814,7 +1349,7 @@ export type ListAnalysesResponse = Message<"themis.workbench.models.workbench.Li
  * Use `create(ListAnalysesResponseSchema)` to create a new message.
  */
 export const ListAnalysesResponseSchema: GenMessage<ListAnalysesResponse> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 19);
+  messageDesc(file_themis_workbench_models_workbench, 27);
 
 /**
  * The request for the caller's Projects. Empty: the caller is the verified identity on the request,
@@ -830,7 +1365,7 @@ export type ListProjectsRequest = Message<"themis.workbench.models.workbench.Lis
  * Use `create(ListProjectsRequestSchema)` to create a new message.
  */
 export const ListProjectsRequestSchema: GenMessage<ListProjectsRequest> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 20);
+  messageDesc(file_themis_workbench_models_workbench, 28);
 
 /**
  * The Projects the user belongs to — the app-bar's Project selector.
@@ -849,10 +1384,10 @@ export type ListProjectsResponse = Message<"themis.workbench.models.workbench.Li
  * Use `create(ListProjectsResponseSchema)` to create a new message.
  */
 export const ListProjectsResponseSchema: GenMessage<ListProjectsResponse> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 21);
+  messageDesc(file_themis_workbench_models_workbench, 29);
 
 /**
- * The Analysis to poll.
+ * The Analysis to poll, and how far the caller has read its coordinator's conversation.
  *
  * @generated from message themis.workbench.models.workbench.PollRequest
  */
@@ -861,6 +1396,14 @@ export type PollRequest = Message<"themis.workbench.models.workbench.PollRequest
    * @generated from field: string analysis_id = 1;
    */
   analysisId: string;
+
+  /**
+   * The `PollResponse.cursor` of the last reply that the caller applied. Unset on a caller's first
+   * poll, which reads the conversation from its first entry.
+   *
+   * @generated from field: optional uint64 cursor = 2;
+   */
+  cursor?: bigint | undefined;
 };
 
 /**
@@ -868,16 +1411,25 @@ export type PollRequest = Message<"themis.workbench.models.workbench.PollRequest
  * Use `create(PollRequestSchema)` to create a new message.
  */
 export const PollRequestSchema: GenMessage<PollRequest> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 22);
+  messageDesc(file_themis_workbench_models_workbench, 30);
 
 /**
- * One poll tick. `events` is the whole projected stream every tick: replace by id, never append.
- * There is no since-cursor to pass — the upstream event log offers none.
+ * One poll tick of the coordinator's conversation, read from one snapshot of the Analysis's
+ * session storage. The reply has two parts. `events`, `tool_results` and `sub_agent_reports` come
+ * from the transcript entries after the request's cursor: a caller appends them to what it holds
+ * and keeps `cursor` for its next poll. Every other field describes the present and replaces what
+ * the reply before said. A caller that sends two polls with one cursor applies one of the replies.
+ * (conversation-view.md, "Poll".)
+ *
+ * For an Analysis that has no session storage, the reply has `workspace_tip` and nothing else
+ * (conversation-view.md, "An Analysis without session storage").
  *
  * @generated from message themis.workbench.models.workbench.PollResponse
  */
 export type PollResponse = Message<"themis.workbench.models.workbench.PollResponse"> & {
   /**
+   * The lines of the entries after the request's cursor.
+   *
    * @generated from field: repeated themis.workbench.models.workbench.ConversationEvent events = 1;
    */
   events: ConversationEvent[];
@@ -889,6 +1441,93 @@ export type PollResponse = Message<"themis.workbench.models.workbench.PollRespon
    * @generated from field: themis.workbench.models.workbench.WorkspaceTip workspace_tip = 3;
    */
   workspaceTip?: WorkspaceTip | undefined;
+
+  /**
+   * The results of the entries after the request's cursor, in their order. The row of a result's
+   * call is in `events` of this reply or of an earlier one.
+   *
+   * @generated from field: repeated themis.workbench.models.workbench.ToolCallResult tool_results = 4;
+   */
+  toolResults: ToolCallResult[];
+
+  /**
+   * The sub-agents' reports among the entries after the request's cursor, in their order.
+   *
+   * @generated from field: repeated themis.workbench.models.workbench.SubAgentReport sub_agent_reports = 5;
+   */
+  subAgentReports: SubAgentReport[];
+
+  /**
+   * The id of the last entry that this reply covers, whether or not the entry drew a line: the
+   * request's cursor where no entry is newer. Unset while the conversation has no entry.
+   *
+   * @generated from field: optional uint64 cursor = 6;
+   */
+  cursor?: bigint | undefined;
+
+  /**
+   * The answer being streamed and the output of the running tool calls.
+   *
+   * @generated from field: themis.workbench.models.workbench.LiveState live = 7;
+   */
+  live?: LiveState | undefined;
+
+  /**
+   * The turns that wait for the run to take them, in the order they were sent.
+   *
+   * @generated from field: repeated themis.workbench.models.workbench.QueuedTurn queued_turns = 8;
+   */
+  queuedTurns: QueuedTurn[];
+
+  /**
+   * Whether messages wait that `queued_turns` does not show. The session store bounds how many
+   * unread messages one reply lists and lists the oldest, so the newer ones appear once a worker
+   * has taken the older ones. A caller says that more are waiting, since it cannot say how many.
+   *
+   * @generated from field: bool more_queued_turns = 9;
+   */
+  moreQueuedTurns: boolean;
+
+  /**
+   * The newest turns that could not be delivered, oldest first.
+   *
+   * @generated from field: repeated themis.workbench.models.workbench.UndeliveredTurn undelivered_turns = 10;
+   */
+  undeliveredTurns: UndeliveredTurn[];
+
+  /**
+   * Every sub-agent that the coordinator has started, in the order they were started.
+   *
+   * @generated from field: repeated themis.workbench.models.workbench.SubAgent sub_agents = 11;
+   */
+  subAgents: SubAgent[];
+
+  /**
+   * Unset while a worker holds the Analysis, and while the session store has nothing to report.
+   *
+   * @generated from field: themis.workbench.models.workbench.WorkerNotice worker_notice = 12;
+   */
+  workerNotice?: WorkerNotice | undefined;
+
+  /**
+   * Whether the conversation has entries after `cursor`. A reply covers at most one page of the
+   * entries after the request's cursor, so a caller reads a long conversation with several polls:
+   * while this is set, it polls again at once from `cursor`. The row of a call in `events` can
+   * then be without its result, which a later reply carries, and every field that describes the
+   * present does so as in any other reply.
+   *
+   * @generated from field: bool more_entries = 13;
+   */
+  moreEntries: boolean;
+
+  /**
+   * Whether the agent's turn is going: a conversation of the Analysis has a run, a sub-agent's
+   * report is on its way to the coordinator, or a message or a queued input waits that a run will
+   * take up without a new message from the curator. (agent-runtime.md, "The agent's turn".)
+   *
+   * @generated from field: bool agent_turn_going = 14;
+   */
+  agentTurnGoing: boolean;
 };
 
 /**
@@ -896,7 +1535,7 @@ export type PollResponse = Message<"themis.workbench.models.workbench.PollRespon
  * Use `create(PollResponseSchema)` to create a new message.
  */
 export const PollResponseSchema: GenMessage<PollResponse> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 23);
+  messageDesc(file_themis_workbench_models_workbench, 31);
 
 /**
  * Where a Poll found the workspace's collaborative branch. Exactly one member is set: read the state
@@ -952,12 +1591,12 @@ export type WorkspaceTip = Message<"themis.workbench.models.workbench.WorkspaceT
  * Use `create(WorkspaceTipSchema)` to create a new message.
  */
 export const WorkspaceTipSchema: GenMessage<WorkspaceTip> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 24);
+  messageDesc(file_themis_workbench_models_workbench, 32);
 
 /**
- * The spawned thread whose own conversation to fetch. No field names a session: it is read off the
- * authorized analysis row, so a thread id the caller's own session does not hold answers NOT_FOUND,
- * exactly as an unknown analysis does.
+ * The sub-agent whose own conversation to read, and how far the caller has read it. No field names
+ * a session: it is read off the authorized analysis row, so a thread id that the Analysis's own
+ * session storage does not hold answers NOT_FOUND, exactly as an unknown analysis does.
  *
  * @generated from message themis.workbench.models.workbench.ThreadRequest
  */
@@ -968,9 +1607,19 @@ export type ThreadRequest = Message<"themis.workbench.models.workbench.ThreadReq
   analysisId: string;
 
   /**
+   * A `SubAgent.thread_id` of the Analysis.
+   *
    * @generated from field: string thread_id = 2;
    */
   threadId: string;
+
+  /**
+   * The `ThreadResponse.cursor` of the last reply that the caller applied for this thread. Unset
+   * on the caller's first read of it.
+   *
+   * @generated from field: optional uint64 cursor = 3;
+   */
+  cursor?: bigint | undefined;
 };
 
 /**
@@ -978,21 +1627,55 @@ export type ThreadRequest = Message<"themis.workbench.models.workbench.ThreadReq
  * Use `create(ThreadRequestSchema)` to create a new message.
  */
 export const ThreadRequestSchema: GenMessage<ThreadRequest> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 25);
+  messageDesc(file_themis_workbench_models_workbench, 33);
 
 /**
- * A spawned thread's own stream, in the same projection the coordinator's is in: the coordinator's
- * instruction is the thread's `user` turn, and its tool calls carry the same derived label, body and
- * language. `events` never carries a `sub_agent` card — delegation is one level deep — so a caller
- * may treat one as an error. (conversation-view.md, "GetThread".)
+ * A sub-agent's own stream, in the same projection the coordinator's is in and read the same way:
+ * `events` and `tool_results` are appended, `cursor` is kept, and `live` replaces what the reply
+ * before said. The coordinator's brief is the `user` turn at the top, and each further message it
+ * sent the sub-agent is a `user` turn where it arrived. A sub-agent starts no sub-agents, so the
+ * reply has no cards. (conversation-view.md, "GetThread".)
  *
  * @generated from message themis.workbench.models.workbench.ThreadResponse
  */
 export type ThreadResponse = Message<"themis.workbench.models.workbench.ThreadResponse"> & {
   /**
+   * The lines of the entries after the request's cursor.
+   *
    * @generated from field: repeated themis.workbench.models.workbench.ConversationEvent events = 1;
    */
   events: ConversationEvent[];
+
+  /**
+   * The results of the entries after the request's cursor, in their order.
+   *
+   * @generated from field: repeated themis.workbench.models.workbench.ToolCallResult tool_results = 2;
+   */
+  toolResults: ToolCallResult[];
+
+  /**
+   * The id of the last entry that this reply covers: the request's cursor where no entry is
+   * newer. Unset while the conversation has no entry.
+   *
+   * @generated from field: optional uint64 cursor = 3;
+   */
+  cursor?: bigint | undefined;
+
+  /**
+   * The sub-agent's own streamed answer and running tool output.
+   *
+   * @generated from field: themis.workbench.models.workbench.LiveState live = 4;
+   */
+  live?: LiveState | undefined;
+
+  /**
+   * Whether the conversation has entries after `cursor`, as `PollResponse.more_entries` says it
+   * of the coordinator's conversation. A reply covers at most one page of the entries after the
+   * request's cursor: while this is set, the caller reads again at once from `cursor`.
+   *
+   * @generated from field: bool more_entries = 5;
+   */
+  moreEntries: boolean;
 };
 
 /**
@@ -1000,12 +1683,14 @@ export type ThreadResponse = Message<"themis.workbench.models.workbench.ThreadRe
  * Use `create(ThreadResponseSchema)` to create a new message.
  */
 export const ThreadResponseSchema: GenMessage<ThreadResponse> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 26);
+  messageDesc(file_themis_workbench_models_workbench, 34);
 
 /**
- * A curator turn appended to a running Analysis — an answer, a correction, a constraint the run must
+ * A curator turn for the Analysis's agent — an answer, a correction, a constraint the run must
  * respect. Prose and nothing else: what the turn settles is the agent's to record in the working
- * document, never a field here. `text` is non-blank and bounded, like every prose field.
+ * document, never a field here. `text` is non-blank and bounded, like every prose field. The turn
+ * is accepted whatever the agent is doing: one sent during a run joins the run after its current
+ * round of tool calls, and one sent to an Analysis that no worker serves starts one.
  * (conversation-view.md, "Steer".)
  *
  * @generated from message themis.workbench.models.workbench.SteerRequest
@@ -1020,6 +1705,15 @@ export type SteerRequest = Message<"themis.workbench.models.workbench.SteerReque
    * @generated from field: string text = 2;
    */
   text: string;
+
+  /**
+   * The caller's id for this turn, a UUID that it makes up. The call is idempotent on it: a second
+   * call with the same id and the same text stores nothing new, so a caller whose reply was lost
+   * sends the same request again. The same id with another text fails, and stores nothing.
+   *
+   * @generated from field: string request_id = 3;
+   */
+  requestId: string;
 };
 
 /**
@@ -1027,11 +1721,11 @@ export type SteerRequest = Message<"themis.workbench.models.workbench.SteerReque
  * Use `create(SteerRequestSchema)` to create a new message.
  */
 export const SteerRequestSchema: GenMessage<SteerRequest> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 27);
+  messageDesc(file_themis_workbench_models_workbench, 35);
 
 /**
- * The steer reply. Empty: the turn is accepted, and the poll is what surfaces it and whatever the
- * agent does with it.
+ * The steer reply. Empty: the turn is stored, and the poll is what surfaces it, first as a queued
+ * turn and then as a line of the stream.
  *
  * @generated from message themis.workbench.models.workbench.SteerResponse
  */
@@ -1043,12 +1737,17 @@ export type SteerResponse = Message<"themis.workbench.models.workbench.SteerResp
  * Use `create(SteerResponseSchema)` to create a new message.
  */
 export const SteerResponseSchema: GenMessage<SteerResponse> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 28);
+  messageDesc(file_themis_workbench_models_workbench, 36);
 
 /**
- * Halt the Analysis's current step: the run stops what it is doing and goes idle, ready for the
- * curator's next turn. Against a run that is already idle it is a no-op, so it is safe to send
- * while a step is completing.
+ * Stop the agent's turn in the Analysis. A stop is due while work of the turn is left
+ * (agent-runtime.md, "The agent's turn"). The agent loop then aborts the run of the coordinator's
+ * conversation and of every sub-agent that has one, and a sub-agent's report that was on its way
+ * is not handed over. The turn has ended as stopped, and what is queued waits for the curator's
+ * next message. Work can be left also where the turn has ended because no worker is started for
+ * it any more, and a stop is due then too: the interrupt is a new message, so a worker is started
+ * for it. Where no work is left, the call stores nothing, so it is safe to send while the turn is
+ * ending.
  *
  * @generated from message themis.workbench.models.workbench.InterruptRequest
  */
@@ -1057,6 +1756,17 @@ export type InterruptRequest = Message<"themis.workbench.models.workbench.Interr
    * @generated from field: string analysis_id = 1;
    */
   analysisId: string;
+
+  /**
+   * The caller's id for this interrupt, a UUID that it makes up, under which the interrupt is
+   * stored. A caller whose reply was lost sends the same request again: once an interrupt is
+   * stored under the id, a repeat stores nothing new and answers `stored` as true, whether the
+   * interrupt still waits for a worker or a worker has taken it. Unset: every call is an interrupt
+   * of its own.
+   *
+   * @generated from field: optional string request_id = 2;
+   */
+  requestId?: string | undefined;
 };
 
 /**
@@ -1064,14 +1774,24 @@ export type InterruptRequest = Message<"themis.workbench.models.workbench.Interr
  * Use `create(InterruptRequestSchema)` to create a new message.
  */
 export const InterruptRequestSchema: GenMessage<InterruptRequest> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 29);
+  messageDesc(file_themis_workbench_models_workbench, 37);
 
 /**
- * The interrupt reply. Empty: the poll is what surfaces the halted step.
+ * The interrupt reply. The poll is what surfaces the stopped turn.
  *
  * @generated from message themis.workbench.models.workbench.InterruptResponse
  */
 export type InterruptResponse = Message<"themis.workbench.models.workbench.InterruptResponse"> & {
+  /**
+   * Whether an interrupt is stored for this request: this call stored one for the agent loop, or
+   * an earlier call under the same `request_id` did. False where none is stored: no work of the
+   * agent's turn was left, or an interrupt under another id waits for a worker and no kickoff or
+   * steer waits behind it.
+   * Run-review reads it, and records that a round interrupted a run only where it is true.
+   *
+   * @generated from field: bool stored = 1;
+   */
+  stored: boolean;
 };
 
 /**
@@ -1079,7 +1799,7 @@ export type InterruptResponse = Message<"themis.workbench.models.workbench.Inter
  * Use `create(InterruptResponseSchema)` to create a new message.
  */
 export const InterruptResponseSchema: GenMessage<InterruptResponse> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 30);
+  messageDesc(file_themis_workbench_models_workbench, 38);
 
 /**
  * A produced working document: its version and markdown body.
@@ -1103,7 +1823,7 @@ export type WorkingDocument = Message<"themis.workbench.models.workbench.Working
  * Use `create(WorkingDocumentSchema)` to create a new message.
  */
 export const WorkingDocumentSchema: GenMessage<WorkingDocument> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 31);
+  messageDesc(file_themis_workbench_models_workbench, 39);
 
 /**
  * The working document to fetch. `version` absent asks for the current document; naming a version
@@ -1128,7 +1848,7 @@ export type DocumentRequest = Message<"themis.workbench.models.workbench.Documen
  * Use `create(DocumentRequestSchema)` to create a new message.
  */
 export const DocumentRequestSchema: GenMessage<DocumentRequest> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 32);
+  messageDesc(file_themis_workbench_models_workbench, 40);
 
 /**
  * The working document as a produced/not-produced result. `document` unset is the not-produced
@@ -1148,7 +1868,7 @@ export type DocumentResponse = Message<"themis.workbench.models.workbench.Docume
  * Use `create(DocumentResponseSchema)` to create a new message.
  */
 export const DocumentResponseSchema: GenMessage<DocumentResponse> = /*@__PURE__*/
-  messageDesc(file_themis_workbench_models_workbench, 33);
+  messageDesc(file_themis_workbench_models_workbench, 41);
 
 /**
  * The syntax a tool call's `command` is written in. UNSPECIFIED where that text is not one lexable
@@ -1229,12 +1949,11 @@ export const DiffLineKindSchema: GenEnum<DiffLineKind> = /*@__PURE__*/
   enumDesc(file_themis_workbench_models_workbench, 1);
 
 /**
- * The display state of a spawned thread. RUNNING: working, and what a thread that has reported no
- * status yet reads as. IDLE: returned to the coordinator, awaiting its next instruction. DONE:
- * finished. REFUSED: idle because its last response was refused under Anthropic's Usage Policy; the
- * thread's own stream carries the `refusal` line saying why. The projection never emits 0, but a
- * caller can still receive it — an unknown status *name* decodes to 0 under a proto3-JSON parse —
- * and renders it as its neutral unknown state.
+ * Where a sub-agent's conversation stands. A sub-agent's conversation never terminates: the
+ * coordinator can send it a further message from any status but RUNNING, which puts it back to
+ * RUNNING. The projection never emits 0, but a caller can still receive it — an unknown status
+ * *name* decodes to 0 under a proto3-JSON parse — and renders it as its neutral unknown state.
+ * (conversation-view.md, "A sub-agent is one card".)
  *
  * @generated from enum themis.workbench.models.workbench.SubAgentStatus
  */
@@ -1245,24 +1964,50 @@ export enum SubAgentStatus {
   UNSPECIFIED = 0,
 
   /**
+   * A run is going. Also a sub-agent whose conversation has no live state yet, while a worker
+   * serves the Analysis.
+   *
    * @generated from enum value: SUB_AGENT_STATUS_RUNNING = 1;
    */
   RUNNING = 1,
 
   /**
+   * No run is going, and the last run ended with an answer, which the sub-agent reported to the
+   * coordinator. Also a sub-agent that has had no run: its brief has not been handed over yet, or a
+   * stop or an interrupt came before the hand-over.
+   *
    * @generated from enum value: SUB_AGENT_STATUS_IDLE = 2;
    */
   IDLE = 2,
 
   /**
+   * No run is going, and the last run was aborted: the coordinator stopped the sub-agent, or a
+   * curator's interrupt did. Also a sub-agent whose conversation has no live state while no worker
+   * serves the Analysis, since nothing is left that would start its first run.
+   *
    * @generated from enum value: SUB_AGENT_STATUS_DONE = 3;
    */
   DONE = 3,
 
   /**
+   * No run is going, and the last run ended because the model's response was refused under
+   * Anthropic's Usage Policy. Emitted only where the stored state of the sub-agent's conversation
+   * tells a refusal from another failed request without a read of its entries. Where it does not,
+   * a refused sub-agent reads as FAILED, and the last line of its own stream says that it was
+   * refused.
+   *
    * @generated from enum value: SUB_AGENT_STATUS_REFUSED = 4;
    */
   REFUSED = 4,
+
+  /**
+   * No run is going, and the last run ended without an answer for another reason: the model
+   * request kept failing, or the agent loop ended the run at one of its limits. The sub-agent's
+   * own stream ends in the line that says why.
+   *
+   * @generated from enum value: SUB_AGENT_STATUS_FAILED = 5;
+   */
+  FAILED = 5,
 }
 
 /**

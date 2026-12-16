@@ -3,7 +3,8 @@
 // the compiled descriptor. Nothing about who may call is declared a second time in code. Naming
 // `CALLER_AGENT` is also what exposes an rpc to the sandbox agent: `regen` reads it to generate the
 // hatch allowlist, the guest's accessors, and the guest's contract tree
-// (docs/design/sandbox-rpc-exposure.md).
+// (docs/design/sandbox-rpc-exposure.md). A second option, `harness_hatch`, marks the rpcs on the
+// hatch of the harness that runs the agent loop (docs/design/agent-harness.md).
 //
 // A principal is two things: a service account, verified from the ID token Cloud Run forwards and
 // forgeable by nobody, and what that account says it is calling as, honoured because the account is
@@ -22,7 +23,7 @@ import { file_google_protobuf_descriptor } from "@bufbuild/protobuf/wkt";
  * Describes the file themis/rpc/sandbox_options.proto.
  */
 export const file_themis_rpc_sandbox_options: GenFile = /*@__PURE__*/
-  fileDesc("CiB0aGVtaXMvcnBjL3NhbmRib3hfb3B0aW9ucy5wcm90bxIKdGhlbWlzLnJwYyp5CglDYWxsaW5nQXMSGgoWQ0FMTElOR19BU19VTlNQRUNJRklFRBAAEhMKD0NBTExJTkdfQVNfU0VMRhABEhwKGENBTExJTkdfQVNfQUdFTlRfU0VTU0lPThACEh0KGUNBTExJTkdfQVNfV09SS0VSX1NFU1NJT04QAyr7AQoGQ2FsbGVyEhYKEkNBTExFUl9VTlNQRUNJRklFRBAAEiIKCkNBTExFUl9XRUIQARoS0rUYCnRoZW1pcy13ZWLYtRgBEiIKCkNBTExFUl9DTFUQAhoS0rUYCnRoZW1pcy1jbHXYtRgBEiwKDENBTExFUl9BR0VOVBADGhrStRgSdGhlbWlzLXNhbmRib3gtam9i2LUYAhI1ChVDQUxMRVJfU0FOREJPWF9XT1JLRVIQBBoa0rUYEnRoZW1pcy1zYW5kYm94LWpvYti1GAMSLAoPQ0FMTEVSX0VWSURFTkNFEAUaF9K1GA90aGVtaXMtZXZpZGVuY2XYtRgBOkIKCmFjY291bnRfaWQSIS5nb29nbGUucHJvdG9idWYuRW51bVZhbHVlT3B0aW9ucxjahgMgASgJUglhY2NvdW50SWQ6WQoKY2FsbGluZ19hcxIhLmdvb2dsZS5wcm90b2J1Zi5FbnVtVmFsdWVPcHRpb25zGNuGAyABKA4yFS50aGVtaXMucnBjLkNhbGxpbmdBc1IJY2FsbGluZ0FzOlkKDWFkbWl0c19jYWxsZXISHi5nb29nbGUucHJvdG9idWYuTWV0aG9kT3B0aW9ucxjUhgMgAygOMhIudGhlbWlzLnJwYy5DYWxsZXJSDGFkbWl0c0NhbGxlcmIGcHJvdG8z", [file_google_protobuf_descriptor]);
+  fileDesc("CiB0aGVtaXMvcnBjL3NhbmRib3hfb3B0aW9ucy5wcm90bxIKdGhlbWlzLnJwYyp5CglDYWxsaW5nQXMSGgoWQ0FMTElOR19BU19VTlNQRUNJRklFRBAAEhMKD0NBTExJTkdfQVNfU0VMRhABEhwKGENBTExJTkdfQVNfQUdFTlRfU0VTU0lPThACEh0KGUNBTExJTkdfQVNfV09SS0VSX1NFU1NJT04QAyqtAgoGQ2FsbGVyEhYKEkNBTExFUl9VTlNQRUNJRklFRBAAEiIKCkNBTExFUl9XRUIQARoS0rUYCnRoZW1pcy13ZWLYtRgBEiIKCkNBTExFUl9DTFUQAhoS0rUYCnRoZW1pcy1jbHXYtRgBEiwKDENBTExFUl9BR0VOVBADGhrStRgSdGhlbWlzLXNhbmRib3gtam9i2LUYAhI1ChVDQUxMRVJfU0FOREJPWF9XT1JLRVIQBBoa0rUYEnRoZW1pcy1zYW5kYm94LWpvYti1GAMSLAoPQ0FMTEVSX0VWSURFTkNFEAUaF9K1GA90aGVtaXMtZXZpZGVuY2XYtRgBEjAKEUNBTExFUl9ESVNQQVRDSEVSEAYaGdK1GBF0aGVtaXMtZGlzcGF0Y2hlcti1GAE6QgoKYWNjb3VudF9pZBIhLmdvb2dsZS5wcm90b2J1Zi5FbnVtVmFsdWVPcHRpb25zGNqGAyABKAlSCWFjY291bnRJZDpZCgpjYWxsaW5nX2FzEiEuZ29vZ2xlLnByb3RvYnVmLkVudW1WYWx1ZU9wdGlvbnMY24YDIAEoDjIVLnRoZW1pcy5ycGMuQ2FsbGluZ0FzUgljYWxsaW5nQXM6WQoNYWRtaXRzX2NhbGxlchIeLmdvb2dsZS5wcm90b2J1Zi5NZXRob2RPcHRpb25zGNSGAyADKA4yEi50aGVtaXMucnBjLkNhbGxlclIMYWRtaXRzQ2FsbGVyOkUKDWhhcm5lc3NfaGF0Y2gSHi5nb29nbGUucHJvdG9idWYuTWV0aG9kT3B0aW9ucxjVhgMgASgIUgxoYXJuZXNzSGF0Y2hiBnByb3RvMw", [file_google_protobuf_descriptor]);
 
 /**
  * What a call says its caller is calling as. The claim rides as metadata the caller sets; the callee
@@ -81,7 +82,8 @@ export enum Caller {
 
   /**
    * The web tier's runtime account: the BFF, calling on the browser's behalf. It presents no session,
-   * except that it names, in a self claim, the session whose workspace repository a sheaf rpc acts on.
+   * except that it names, in a self claim, the session of the Analysis that a sheaf rpc or a session
+   * store rpc acts on.
    *
    * @generated from enum value: CALLER_WEB = 1;
    */
@@ -123,6 +125,15 @@ export enum Caller {
    * @generated from enum value: CALLER_EVIDENCE = 5;
    */
   EVIDENCE = 5,
+
+  /**
+   * The dispatcher's runtime account, which starts executions of the sandbox job. It calls as itself.
+   * For the wake decision of one Analysis it names that Analysis's session in a self claim, as the
+   * web tier does. It derives the token from the session id, which it can do for every session.
+   *
+   * @generated from enum value: CALLER_DISPATCHER = 6;
+   */
+  DISPATCHER = 6,
 }
 
 /**
@@ -159,4 +170,19 @@ export const calling_as: GenExtension<EnumValueOptions, CallingAs> = /*@__PURE__
  */
 export const admits_caller: GenExtension<MethodOptions, Caller[]> = /*@__PURE__*/
   extDesc(file_themis_rpc_sandbox_options, 2);
+
+/**
+ * The rpc is on the harness's hatch, the Unix-socket gRPC server that the sandbox worker serves to
+ * the sandbox of the harness. `regen` generates that hatch's allowlist from this mark
+ * (tools/schema/harness_hatch.py), and the hatch answers a path off the list with
+ * PERMISSION_DENIED. Absent means false. The mark says where a call may enter and admits nobody at
+ * a callee. The worker serves a marked rpc itself, or it forwards the call to a data-plane service
+ * as `CALLER_SANDBOX_WORKER` with its own session token, so a marked rpc of such a service names
+ * that caller. No marked rpc names `CALLER_AGENT`: the agent's guest and the harness reach
+ * disjoint sets of rpcs. 50005 is in descriptor.proto's 50000–99999 range.
+ *
+ * @generated from extension: bool harness_hatch = 50005;
+ */
+export const harness_hatch: GenExtension<MethodOptions, boolean> = /*@__PURE__*/
+  extDesc(file_themis_rpc_sandbox_options, 3);
 

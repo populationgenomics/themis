@@ -23,6 +23,7 @@ _sym_db = _symbol_database.Default()
 
 
 from buf.validate import validate_pb2 as buf_dot_validate_dot_validate__pb2
+from google.protobuf import timestamp_pb2 as google_dot_protobuf_dot_timestamp__pb2
 from themis.rpc import literature_pb2 as themis_dot_rpc_dot_literature__pb2
 from themis.rpc import sample_metadata_pb2 as themis_dot_rpc_dot_sample__metadata__pb2
 from themis.rpc import sheaf_pb2 as themis_dot_rpc_dot_sheaf__pb2
@@ -30,7 +31,7 @@ from themis.rpc import splice_pb2 as themis_dot_rpc_dot_splice__pb2
 from themis.workbench.models import workbench_pb2 as themis_dot_workbench_dot_models_dot_workbench__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n$themis/workbench/rpc/workbench.proto\x12\x14themis.workbench.rpc\x1a\x1b\x62uf/validate/validate.proto\x1a\x1bthemis/rpc/literature.proto\x1a themis/rpc/sample_metadata.proto\x1a\x16themis/rpc/sheaf.proto\x1a\x17themis/rpc/splice.proto\x1a\'themis/workbench/models/workbench.proto\":\n\x1aReadWorkspaceRefDocRequest\x12\x1c\n\x0b\x61nalysis_id\x18\x01 \x01(\tB\x07\xbaH\x04r\x02\x10\x01\"9\n\x19ListWorkspacePacksRequest\x12\x1c\n\x0b\x61nalysis_id\x18\x01 \x01(\tB\x07\xbaH\x04r\x02\x10\x01\"\xb4\x02\n\x17PublishWorkspaceRequest\x12\x1c\n\x0b\x61nalysis_id\x18\x01 \x01(\tB\x07\xbaH\x04r\x02\x10\x01\x12\x37\n\x06intent\x18\x02 \x01(\x0b\x32\x1f.themis.rpc.sheaf.PublishIntentB\x06\xbaH\x03\xc8\x01\x01\x12\x1e\n\npack_bytes\x18\x03 \x03(\x0c\x42\n\xbaH\x07\x92\x01\x04\x08\x01\x10\x01:\xa1\x01\xbaH\x9d\x01\x1a\x9a\x01\n)publish_workspace.pack_bytes_match_intent\x12;pack_bytes must carry exactly the packs the intent declares\x1a\x30size(this.pack_bytes) == size(this.intent.packs)\"\xfa\x01\n\x12SpliceAi2NotScored\x12K\n\x06reason\x18\x01 \x01(\x0e\x32/.themis.workbench.rpc.SpliceAi2NotScored.ReasonB\n\xbaH\x07\x82\x01\x04\x10\x01 \x00\x12\x17\n\x06\x64\x65tail\x18\x02 \x01(\tB\x07\xbaH\x04r\x02\x10\x01\"~\n\x06Reason\x12\x16\n\x12REASON_UNSPECIFIED\x10\x00\x12\x1a\n\x16REASON_VARIANT_INVALID\x10\x01\x12\x1e\n\x1aREASON_POSITION_NOT_SERVED\x10\x02\x12 \n\x1cREASON_POSITION_NOT_SCORABLE\x10\x03\"\xa3\x01\n\x10SpliceAi2Outcome\x12=\n\x06scores\x18\x01 \x01(\x0b\x32+.themis.rpc.splice.PredictSpliceAi2ResponseH\x00\x12>\n\nnot_scored\x18\x02 \x01(\x0b\x32(.themis.workbench.rpc.SpliceAi2NotScoredH\x00\x42\x10\n\x07outcome\x12\x05\xbaH\x02\x08\x01\x32\xc8\r\n\tWorkbench\x12\x7f\n\x0cListProjects\x12\x36.themis.workbench.models.workbench.ListProjectsRequest\x1a\x37.themis.workbench.models.workbench.ListProjectsResponse\x12\x85\x01\n\x0e\x43reateAnalysis\x12\x38.themis.workbench.models.workbench.CreateAnalysisRequest\x1a\x39.themis.workbench.models.workbench.CreateAnalysisResponse\x12\x7f\n\x0cListAnalyses\x12\x36.themis.workbench.models.workbench.ListAnalysesRequest\x1a\x37.themis.workbench.models.workbench.ListAnalysesResponse\x12g\n\x04Poll\x12..themis.workbench.models.workbench.PollRequest\x1a/.themis.workbench.models.workbench.PollResponse\x12p\n\tGetThread\x12\x30.themis.workbench.models.workbench.ThreadRequest\x1a\x31.themis.workbench.models.workbench.ThreadResponse\x12j\n\x05Steer\x12/.themis.workbench.models.workbench.SteerRequest\x1a\x30.themis.workbench.models.workbench.SteerResponse\x12v\n\tInterrupt\x12\x33.themis.workbench.models.workbench.InterruptRequest\x1a\x34.themis.workbench.models.workbench.InterruptResponse\x12i\n\x13ReadWorkspaceRefDoc\x12\x30.themis.workbench.rpc.ReadWorkspaceRefDocRequest\x1a .themis.rpc.sheaf.RefDocSnapshot\x12j\n\x12ListWorkspacePacks\x12/.themis.workbench.rpc.ListWorkspacePacksRequest\x1a#.themis.rpc.sheaf.ListPacksResponse\x12\x64\n\x10PublishWorkspace\x12-.themis.workbench.rpc.PublishWorkspaceRequest\x1a!.themis.rpc.sheaf.PublishResponse\x12^\n\rDescribePaper\x12+.themis.rpc.literature.DescribePaperRequest\x1a .themis.rpc.literature.PaperInfo\x12U\n\x06Locate\x12$.themis.rpc.literature.LocateRequest\x1a%.themis.rpc.literature.LocateResponse\x12\x86\x01\n\x13ListProjectFamilies\x12\x36.themis.rpc.sample_metadata.ListProjectFamiliesRequest\x1a\x37.themis.rpc.sample_metadata.ListProjectFamiliesResponse\x12\x8c\x01\n\x15\x44\x65scribeProjectFamily\x12\x38.themis.rpc.sample_metadata.DescribeProjectFamilyRequest\x1a\x39.themis.rpc.sample_metadata.DescribeProjectFamilyResponse\x12\x66\n\x10PredictSpliceAi2\x12*.themis.rpc.splice.PredictSpliceAi2Request\x1a&.themis.workbench.rpc.SpliceAi2Outcomeb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n$themis/workbench/rpc/workbench.proto\x12\x14themis.workbench.rpc\x1a\x1b\x62uf/validate/validate.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1bthemis/rpc/literature.proto\x1a themis/rpc/sample_metadata.proto\x1a\x16themis/rpc/sheaf.proto\x1a\x17themis/rpc/splice.proto\x1a\'themis/workbench/models/workbench.proto\":\n\x1aReadWorkspaceRefDocRequest\x12\x1c\n\x0b\x61nalysis_id\x18\x01 \x01(\tB\x07\xbaH\x04r\x02\x10\x01\"9\n\x19ListWorkspacePacksRequest\x12\x1c\n\x0b\x61nalysis_id\x18\x01 \x01(\tB\x07\xbaH\x04r\x02\x10\x01\"\xb4\x02\n\x17PublishWorkspaceRequest\x12\x1c\n\x0b\x61nalysis_id\x18\x01 \x01(\tB\x07\xbaH\x04r\x02\x10\x01\x12\x37\n\x06intent\x18\x02 \x01(\x0b\x32\x1f.themis.rpc.sheaf.PublishIntentB\x06\xbaH\x03\xc8\x01\x01\x12\x1e\n\npack_bytes\x18\x03 \x03(\x0c\x42\n\xbaH\x07\x92\x01\x04\x08\x01\x10\x01:\xa1\x01\xbaH\x9d\x01\x1a\x9a\x01\n)publish_workspace.pack_bytes_match_intent\x12;pack_bytes must carry exactly the packs the intent declares\x1a\x30size(this.pack_bytes) == size(this.intent.packs)\"\x9c\x01\n\x1dReadStoredConversationRequest\x12\x1c\n\x0b\x61nalysis_id\x18\x01 \x01(\tB\x07\xbaH\x04r\x02\x10\x01\x12\x1f\n\tthread_id\x18\x02 \x01(\tB\x07\xbaH\x04r\x02\x10\x01H\x00\x88\x01\x01\x12#\n\x06\x63ursor\x18\x03 \x01(\x04\x42\x0e\xbaH\x0b\x32\t\x18\xff\xff\xff\xff\xff\xff\xff\x0fH\x01\x88\x01\x01\x42\x0c\n\n_thread_idB\t\n\x07_cursor\"\xac\x06\n\x12StoredSessionState\x12L\n\x0clast_outcome\x18\x01 \x01(\x0b\x32\x36.themis.workbench.rpc.StoredSessionState.WorkerOutcome\x12\x1b\n\x13start_limit_reached\x18\x02 \x01(\x08\x12H\n\x0blease_state\x18\x03 \x01(\x0e\x32\x33.themis.workbench.rpc.StoredSessionState.LeaseState\x12>\n\x06\x62uilds\x18\x04 \x03(\x0b\x32..themis.workbench.rpc.StoredSessionState.Build\x1a\xce\x01\n\x05\x42uild\x12)\n\x05since\x18\x01 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12\x14\n\x0cimage_commit\x18\x02 \x01(\t\x12\x17\n\x0flibrary_version\x18\x03 \x01(\t\x12\x44\n\x06skills\x18\x04 \x03(\x0b\x32\x34.themis.workbench.rpc.StoredSessionState.Build.Skill\x1a%\n\x05Skill\x12\x0c\n\x04name\x18\x01 \x01(\t\x12\x0e\n\x06\x64igest\x18\x02 \x01(\t\x1a\xbd\x01\n\rWorkerOutcome\x12I\n\x04kind\x18\x01 \x01(\x0e\x32;.themis.workbench.rpc.StoredSessionState.WorkerOutcome.Kind\x12\x0e\n\x06\x64\x65tail\x18\x02 \x01(\t\"Q\n\x04Kind\x12\x14\n\x10KIND_UNSPECIFIED\x10\x00\x12\x15\n\x11KIND_START_FAILED\x10\x01\x12\x1c\n\x18KIND_WORKSPACE_NOT_SAVED\x10\x02\"\x8f\x01\n\nLeaseState\x12\x1b\n\x17LEASE_STATE_UNSPECIFIED\x10\x00\x12\x1b\n\x17LEASE_STATE_NOT_GRANTED\x10\x01\x12\x14\n\x10LEASE_STATE_LIVE\x10\x02\x12\x18\n\x14LEASE_STATE_RELEASED\x10\x03\x12\x17\n\x13LEASE_STATE_EXPIRED\x10\x04\"\xe9\x06\n\tAgentTurn\x12\x36\n\x05going\x18\x01 \x01(\x0b\x32%.themis.workbench.rpc.AgentTurn.GoingH\x00\x12<\n\x08\x61nswered\x18\x02 \x01(\x0b\x32(.themis.workbench.rpc.AgentTurn.AnsweredH\x00\x12:\n\x07stopped\x18\x03 \x01(\x0b\x32\'.themis.workbench.rpc.AgentTurn.StoppedH\x00\x12\x38\n\x06\x66\x61iled\x18\x04 \x01(\x0b\x32&.themis.workbench.rpc.AgentTurn.FailedH\x00\x12\x41\n\x0bnot_started\x18\x05 \x01(\x0b\x32*.themis.workbench.rpc.AgentTurn.NotStartedH\x00\x1a\x07\n\x05Going\x1a\n\n\x08\x41nswered\x1a\t\n\x07Stopped\x1a\x85\x02\n\x06\x46\x61iled\x12\x46\n\nrun_failed\x18\x01 \x01(\x0b\x32\x30.themis.workbench.rpc.AgentTurn.Failed.RunFailedH\x00\x12M\n\x0estart_given_up\x18\x02 \x01(\x0b\x32\x33.themis.workbench.rpc.AgentTurn.Failed.StartGivenUpH\x00\x1a\x44\n\tRunFailed\x12\x17\n\x06reason\x18\x01 \x01(\tB\x07\xbaH\x04r\x02\x10\x01\x12\x13\n\x06\x64\x65tail\x18\x02 \x01(\tH\x00\x88\x01\x01\x42\t\n\x07_detail\x1a\x0e\n\x0cStartGivenUpB\x0e\n\x05\x63\x61use\x12\x05\xbaH\x02\x08\x01\x1a\xf4\x01\n\nNotStarted\x12Q\n\x0estart_given_up\x18\x01 \x01(\x0b\x32\x37.themis.workbench.rpc.AgentTurn.NotStarted.StartGivenUpH\x00\x12R\n\x0ekickoff_failed\x18\x02 \x01(\x0b\x32\x38.themis.workbench.rpc.AgentTurn.NotStarted.KickoffFailedH\x00\x1a\x0e\n\x0cStartGivenUp\x1a\x1f\n\rKickoffFailed\x12\x0e\n\x06reason\x18\x01 \x01(\tB\x0e\n\x05\x63\x61use\x12\x05\xbaH\x02\x08\x01\x42\x0e\n\x05state\x12\x05\xbaH\x02\x08\x01\"\xc8\x02\n\x12StoredConversation\x12\x0f\n\x07\x65ntries\x18\x01 \x03(\t\x12\x13\n\x06\x63ursor\x18\x02 \x01(\x04H\x00\x88\x01\x01\x12\x14\n\x0cmore_entries\x18\x03 \x01(\x08\x12\x15\n\x08settings\x18\x04 \x01(\tH\x01\x88\x01\x01\x12\x17\n\nlive_state\x18\x05 \x01(\tH\x02\x88\x01\x01\x12\x12\n\nthread_ids\x18\x06 \x03(\t\x12\x41\n\x07session\x18\x07 \x01(\x0b\x32(.themis.workbench.rpc.StoredSessionStateB\x06\xbaH\x03\xc8\x01\x01\x12\x13\n\x0bsubmissions\x18\x08 \x03(\t\x12\x33\n\nagent_turn\x18\t \x01(\x0b\x32\x1f.themis.workbench.rpc.AgentTurnB\t\n\x07_cursorB\x0b\n\t_settingsB\r\n\x0b_live_state\"\xfa\x01\n\x12SpliceAi2NotScored\x12K\n\x06reason\x18\x01 \x01(\x0e\x32/.themis.workbench.rpc.SpliceAi2NotScored.ReasonB\n\xbaH\x07\x82\x01\x04\x10\x01 \x00\x12\x17\n\x06\x64\x65tail\x18\x02 \x01(\tB\x07\xbaH\x04r\x02\x10\x01\"~\n\x06Reason\x12\x16\n\x12REASON_UNSPECIFIED\x10\x00\x12\x1a\n\x16REASON_VARIANT_INVALID\x10\x01\x12\x1e\n\x1aREASON_POSITION_NOT_SERVED\x10\x02\x12 \n\x1cREASON_POSITION_NOT_SCORABLE\x10\x03\"\xa3\x01\n\x10SpliceAi2Outcome\x12=\n\x06scores\x18\x01 \x01(\x0b\x32+.themis.rpc.splice.PredictSpliceAi2ResponseH\x00\x12>\n\nnot_scored\x18\x02 \x01(\x0b\x32(.themis.workbench.rpc.SpliceAi2NotScoredH\x00\x42\x10\n\x07outcome\x12\x05\xbaH\x02\x08\x01\x32\xc1\x0e\n\tWorkbench\x12\x7f\n\x0cListProjects\x12\x36.themis.workbench.models.workbench.ListProjectsRequest\x1a\x37.themis.workbench.models.workbench.ListProjectsResponse\x12\x85\x01\n\x0e\x43reateAnalysis\x12\x38.themis.workbench.models.workbench.CreateAnalysisRequest\x1a\x39.themis.workbench.models.workbench.CreateAnalysisResponse\x12\x7f\n\x0cListAnalyses\x12\x36.themis.workbench.models.workbench.ListAnalysesRequest\x1a\x37.themis.workbench.models.workbench.ListAnalysesResponse\x12g\n\x04Poll\x12..themis.workbench.models.workbench.PollRequest\x1a/.themis.workbench.models.workbench.PollResponse\x12p\n\tGetThread\x12\x30.themis.workbench.models.workbench.ThreadRequest\x1a\x31.themis.workbench.models.workbench.ThreadResponse\x12j\n\x05Steer\x12/.themis.workbench.models.workbench.SteerRequest\x1a\x30.themis.workbench.models.workbench.SteerResponse\x12v\n\tInterrupt\x12\x33.themis.workbench.models.workbench.InterruptRequest\x1a\x34.themis.workbench.models.workbench.InterruptResponse\x12w\n\x16ReadStoredConversation\x12\x33.themis.workbench.rpc.ReadStoredConversationRequest\x1a(.themis.workbench.rpc.StoredConversation\x12i\n\x13ReadWorkspaceRefDoc\x12\x30.themis.workbench.rpc.ReadWorkspaceRefDocRequest\x1a .themis.rpc.sheaf.RefDocSnapshot\x12j\n\x12ListWorkspacePacks\x12/.themis.workbench.rpc.ListWorkspacePacksRequest\x1a#.themis.rpc.sheaf.ListPacksResponse\x12\x64\n\x10PublishWorkspace\x12-.themis.workbench.rpc.PublishWorkspaceRequest\x1a!.themis.rpc.sheaf.PublishResponse\x12^\n\rDescribePaper\x12+.themis.rpc.literature.DescribePaperRequest\x1a .themis.rpc.literature.PaperInfo\x12U\n\x06Locate\x12$.themis.rpc.literature.LocateRequest\x1a%.themis.rpc.literature.LocateResponse\x12\x86\x01\n\x13ListProjectFamilies\x12\x36.themis.rpc.sample_metadata.ListProjectFamiliesRequest\x1a\x37.themis.rpc.sample_metadata.ListProjectFamiliesResponse\x12\x8c\x01\n\x15\x44\x65scribeProjectFamily\x12\x38.themis.rpc.sample_metadata.DescribeProjectFamilyRequest\x1a\x39.themis.rpc.sample_metadata.DescribeProjectFamilyResponse\x12\x66\n\x10PredictSpliceAi2\x12*.themis.rpc.splice.PredictSpliceAi2Request\x1a&.themis.workbench.rpc.SpliceAi2Outcomeb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -49,24 +50,76 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_PUBLISHWORKSPACEREQUEST'].fields_by_name['pack_bytes']._serialized_options = b'\272H\007\222\001\004\010\001\020\001'
   _globals['_PUBLISHWORKSPACEREQUEST']._loaded_options = None
   _globals['_PUBLISHWORKSPACEREQUEST']._serialized_options = b'\272H\235\001\032\232\001\n)publish_workspace.pack_bytes_match_intent\022;pack_bytes must carry exactly the packs the intent declares\0320size(this.pack_bytes) == size(this.intent.packs)'
+  _globals['_READSTOREDCONVERSATIONREQUEST'].fields_by_name['analysis_id']._loaded_options = None
+  _globals['_READSTOREDCONVERSATIONREQUEST'].fields_by_name['analysis_id']._serialized_options = b'\272H\004r\002\020\001'
+  _globals['_READSTOREDCONVERSATIONREQUEST'].fields_by_name['thread_id']._loaded_options = None
+  _globals['_READSTOREDCONVERSATIONREQUEST'].fields_by_name['thread_id']._serialized_options = b'\272H\004r\002\020\001'
+  _globals['_READSTOREDCONVERSATIONREQUEST'].fields_by_name['cursor']._loaded_options = None
+  _globals['_READSTOREDCONVERSATIONREQUEST'].fields_by_name['cursor']._serialized_options = b'\272H\0132\t\030\377\377\377\377\377\377\377\017'
+  _globals['_AGENTTURN_FAILED_RUNFAILED'].fields_by_name['reason']._loaded_options = None
+  _globals['_AGENTTURN_FAILED_RUNFAILED'].fields_by_name['reason']._serialized_options = b'\272H\004r\002\020\001'
+  _globals['_AGENTTURN_FAILED'].oneofs_by_name['cause']._loaded_options = None
+  _globals['_AGENTTURN_FAILED'].oneofs_by_name['cause']._serialized_options = b'\272H\002\010\001'
+  _globals['_AGENTTURN_NOTSTARTED'].oneofs_by_name['cause']._loaded_options = None
+  _globals['_AGENTTURN_NOTSTARTED'].oneofs_by_name['cause']._serialized_options = b'\272H\002\010\001'
+  _globals['_AGENTTURN'].oneofs_by_name['state']._loaded_options = None
+  _globals['_AGENTTURN'].oneofs_by_name['state']._serialized_options = b'\272H\002\010\001'
+  _globals['_STOREDCONVERSATION'].fields_by_name['session']._loaded_options = None
+  _globals['_STOREDCONVERSATION'].fields_by_name['session']._serialized_options = b'\272H\003\310\001\001'
   _globals['_SPLICEAI2NOTSCORED'].fields_by_name['reason']._loaded_options = None
   _globals['_SPLICEAI2NOTSCORED'].fields_by_name['reason']._serialized_options = b'\272H\007\202\001\004\020\001 \000'
   _globals['_SPLICEAI2NOTSCORED'].fields_by_name['detail']._loaded_options = None
   _globals['_SPLICEAI2NOTSCORED'].fields_by_name['detail']._serialized_options = b'\272H\004r\002\020\001'
   _globals['_SPLICEAI2OUTCOME'].oneofs_by_name['outcome']._loaded_options = None
   _globals['_SPLICEAI2OUTCOME'].oneofs_by_name['outcome']._serialized_options = b'\272H\002\010\001'
-  _globals['_READWORKSPACEREFDOCREQUEST']._serialized_start=244
-  _globals['_READWORKSPACEREFDOCREQUEST']._serialized_end=302
-  _globals['_LISTWORKSPACEPACKSREQUEST']._serialized_start=304
-  _globals['_LISTWORKSPACEPACKSREQUEST']._serialized_end=361
-  _globals['_PUBLISHWORKSPACEREQUEST']._serialized_start=364
-  _globals['_PUBLISHWORKSPACEREQUEST']._serialized_end=672
-  _globals['_SPLICEAI2NOTSCORED']._serialized_start=675
-  _globals['_SPLICEAI2NOTSCORED']._serialized_end=925
-  _globals['_SPLICEAI2NOTSCORED_REASON']._serialized_start=799
-  _globals['_SPLICEAI2NOTSCORED_REASON']._serialized_end=925
-  _globals['_SPLICEAI2OUTCOME']._serialized_start=928
-  _globals['_SPLICEAI2OUTCOME']._serialized_end=1091
-  _globals['_WORKBENCH']._serialized_start=1094
-  _globals['_WORKBENCH']._serialized_end=2830
+  _globals['_READWORKSPACEREFDOCREQUEST']._serialized_start=277
+  _globals['_READWORKSPACEREFDOCREQUEST']._serialized_end=335
+  _globals['_LISTWORKSPACEPACKSREQUEST']._serialized_start=337
+  _globals['_LISTWORKSPACEPACKSREQUEST']._serialized_end=394
+  _globals['_PUBLISHWORKSPACEREQUEST']._serialized_start=397
+  _globals['_PUBLISHWORKSPACEREQUEST']._serialized_end=705
+  _globals['_READSTOREDCONVERSATIONREQUEST']._serialized_start=708
+  _globals['_READSTOREDCONVERSATIONREQUEST']._serialized_end=864
+  _globals['_STOREDSESSIONSTATE']._serialized_start=867
+  _globals['_STOREDSESSIONSTATE']._serialized_end=1679
+  _globals['_STOREDSESSIONSTATE_BUILD']._serialized_start=1135
+  _globals['_STOREDSESSIONSTATE_BUILD']._serialized_end=1341
+  _globals['_STOREDSESSIONSTATE_BUILD_SKILL']._serialized_start=1304
+  _globals['_STOREDSESSIONSTATE_BUILD_SKILL']._serialized_end=1341
+  _globals['_STOREDSESSIONSTATE_WORKEROUTCOME']._serialized_start=1344
+  _globals['_STOREDSESSIONSTATE_WORKEROUTCOME']._serialized_end=1533
+  _globals['_STOREDSESSIONSTATE_WORKEROUTCOME_KIND']._serialized_start=1452
+  _globals['_STOREDSESSIONSTATE_WORKEROUTCOME_KIND']._serialized_end=1533
+  _globals['_STOREDSESSIONSTATE_LEASESTATE']._serialized_start=1536
+  _globals['_STOREDSESSIONSTATE_LEASESTATE']._serialized_end=1679
+  _globals['_AGENTTURN']._serialized_start=1682
+  _globals['_AGENTTURN']._serialized_end=2555
+  _globals['_AGENTTURN_GOING']._serialized_start=1998
+  _globals['_AGENTTURN_GOING']._serialized_end=2005
+  _globals['_AGENTTURN_ANSWERED']._serialized_start=2007
+  _globals['_AGENTTURN_ANSWERED']._serialized_end=2017
+  _globals['_AGENTTURN_STOPPED']._serialized_start=2019
+  _globals['_AGENTTURN_STOPPED']._serialized_end=2028
+  _globals['_AGENTTURN_FAILED']._serialized_start=2031
+  _globals['_AGENTTURN_FAILED']._serialized_end=2292
+  _globals['_AGENTTURN_FAILED_RUNFAILED']._serialized_start=2192
+  _globals['_AGENTTURN_FAILED_RUNFAILED']._serialized_end=2260
+  _globals['_AGENTTURN_FAILED_STARTGIVENUP']._serialized_start=2262
+  _globals['_AGENTTURN_FAILED_STARTGIVENUP']._serialized_end=2276
+  _globals['_AGENTTURN_NOTSTARTED']._serialized_start=2295
+  _globals['_AGENTTURN_NOTSTARTED']._serialized_end=2539
+  _globals['_AGENTTURN_NOTSTARTED_STARTGIVENUP']._serialized_start=2262
+  _globals['_AGENTTURN_NOTSTARTED_STARTGIVENUP']._serialized_end=2276
+  _globals['_AGENTTURN_NOTSTARTED_KICKOFFFAILED']._serialized_start=2492
+  _globals['_AGENTTURN_NOTSTARTED_KICKOFFFAILED']._serialized_end=2523
+  _globals['_STOREDCONVERSATION']._serialized_start=2558
+  _globals['_STOREDCONVERSATION']._serialized_end=2886
+  _globals['_SPLICEAI2NOTSCORED']._serialized_start=2889
+  _globals['_SPLICEAI2NOTSCORED']._serialized_end=3139
+  _globals['_SPLICEAI2NOTSCORED_REASON']._serialized_start=3013
+  _globals['_SPLICEAI2NOTSCORED_REASON']._serialized_end=3139
+  _globals['_SPLICEAI2OUTCOME']._serialized_start=3142
+  _globals['_SPLICEAI2OUTCOME']._serialized_end=3305
+  _globals['_WORKBENCH']._serialized_start=3308
+  _globals['_WORKBENCH']._serialized_end=5165
 # @@protoc_insertion_point(module_scope)

@@ -10,12 +10,14 @@
 // file's may not. The paper read methods reuse the literature proto's messages directly, and the
 // workspace-repository methods reuse the sheaf proto's replies: each of those surfaces is itself the
 // BFF↔frontend view model, so there is no second envelope to define. The SpliceAI2 look-up reuses
-// the splice proto's request and answer, and declares the one envelope it needs here.
+// the splice proto's request and answer, and declares the one envelope it needs here. The read of a
+// stored conversation declares its messages here too, as its own rpc's.
 syntax = "proto3";
 
 package themis.workbench.rpc;
 
 import "buf/validate/validate.proto";
+import "google/protobuf/timestamp.proto";
 import "themis/rpc/literature.proto";
 import "themis/rpc/sample_metadata.proto";
 import "themis/rpc/sheaf.proto";
@@ -53,6 +55,203 @@ message PublishWorkspaceRequest {
     (buf.validate.field).repeated.min_items = 1,
     (buf.validate.field).repeated.max_items = 1
   ];
+}
+
+// One conversation of an Analysis to read as session storage holds it, and how far the caller has
+// read it.
+message ReadStoredConversationRequest {
+  string analysis_id = 1 [(buf.validate.field).string.min_len = 1];
+  // The conversation of a sub-agent, by a `thread_ids` entry of the coordinator's reply. Unset:
+  // the coordinator's conversation.
+  optional string thread_id = 2 [(buf.validate.field).string.min_len = 1];
+  // The `cursor` of the last reply that the caller read for this conversation. Unset: from the
+  // conversation's first entry.
+  optional uint64 cursor = 3 [(buf.validate.field).uint64.lte = 9007199254740991];
+}
+
+// What the session store knows about an Analysis's worker (docs/design/session-store.md, "What the
+// web tier reads"), and which builds of the job's image wrote the session.
+message StoredSessionState {
+  // The state of the newest lease on the Analysis. 0 is what a caller's build reads for a state
+  // it does not know.
+  enum LeaseState {
+    LEASE_STATE_UNSPECIFIED = 0;
+    // No worker has taken a lease yet.
+    LEASE_STATE_NOT_GRANTED = 1;
+    // A worker holds the lease, and it has not expired.
+    LEASE_STATE_LIVE = 2;
+    // The worker released the lease, after its agent loop had reported that nothing was left to
+    // run.
+    LEASE_STATE_RELEASED = 3;
+    // The lease expired without a release: the worker died or stalled. Whatever its agent loop was
+    // running is unfinished, and the session store has another worker started for it, unless
+    // `start_limit_reached` says that it has stopped starting workers.
+    LEASE_STATE_EXPIRED = 4;
+  }
+
+  // One build of the job's image whose agent loop opened the session.
+  message Build {
+    // One skill of the image.
+    message Skill {
+      string name = 1;
+      // The digest of the skill's directory.
+      string digest = 2;
+    }
+
+    // When an agent loop of this build first opened the session after a loop of another build, or
+    // as the first one.
+    google.protobuf.Timestamp since = 1;
+    // The commit that the job's image was built from.
+    string image_commit = 2;
+    // The version of the agent loop's library in the image.
+    string library_version = 3;
+    // The skills of the image, in ascending order of name.
+    repeated Skill skills = 4;
+  }
+
+  // The outcome that the last worker recorded.
+  message WorkerOutcome {
+    // What went wrong. 0 is what a caller's build reads for a kind it does not know.
+    enum Kind {
+      KIND_UNSPECIFIED = 0;
+      // The worker ended before its agent loop ran.
+      KIND_START_FAILED = 1;
+      // The worker's last push of the workspace failed, so the commits that the agent had not
+      // pushed by then are not in the repository.
+      KIND_WORKSPACE_NOT_SAVED = 2;
+    }
+    Kind kind = 1;
+    // The reason that the worker gave.
+    string detail = 2;
+  }
+
+  // Unset when the last worker recorded nothing, and after a later worker took the lease.
+  WorkerOutcome last_outcome = 1;
+  // Whether the session store has stopped starting workers for the Analysis, after several starts
+  // in a row without progress. It starts one again for a new message. Run-review reads this to
+  // tell an expired lease that a later worker will release from one that no worker will.
+  bool start_limit_reached = 2;
+  LeaseState lease_state = 3;
+  // The builds that wrote the session, oldest first: an entry was written under the last build
+  // whose `since` is not after the entry's time. Empty until an agent loop has opened the session.
+  repeated Build builds = 4;
+}
+
+// The state of the agent's turn in an Analysis, from one snapshot of its session storage. The turn
+// is going while a conversation of the Analysis has a run, a sub-agent's report is on its way to the
+// coordinator, or a message or a queued input waits that a run will take up without a new message
+// from the curator. Otherwise it has ended, in one of four ways, and each ending holds what is
+// known of it and nothing else. (docs/design/agent-runtime.md, "The agent's turn".)
+//
+// An ending does not say that the workspace is saved: the worker pushes it and releases the lease
+// afterwards, which `StoredSessionState.lease_state` and `last_outcome` tell. The run-review tools
+// read every case and collect a round's run by the ending and the session's state.
+message AgentTurn {
+  // The turn is going.
+  message Going {}
+
+  // The turn has ended: the coordinator's newest run ended with an answer.
+  message Answered {}
+
+  // The turn has ended: an interrupt stopped the agent. Work of the turn was left when the agent
+  // loop took the interrupt. What is queued waits for the curator's next message.
+  message Stopped {}
+
+  // The turn has ended without an answer, and no interrupt stopped it, after a run had taken the
+  // Analysis's first message up.
+  message Failed {
+    // The coordinator's newest run ended without an answer, and no work of the turn is left.
+    message RunFailed {
+      // The reason with which the run ended, in the vocabulary of the agent loop's library. The
+      // run-review tools record it as the reason of the failed run.
+      string reason = 1 [(buf.validate.field).string.min_len = 1];
+      // What the library stored with the run's reason, which the run-review tools record beside
+      // it. Unset where the library stored nothing.
+      optional string detail = 2;
+    }
+
+    // The session store has stopped starting workers for the Analysis while work of the turn was
+    // left. The run-review tools read it as a run that no worker will release.
+    message StartGivenUp {}
+
+    oneof cause {
+      option (buf.validate.oneof).required = true;
+
+      RunFailed run_failed = 1;
+      StartGivenUp start_given_up = 2;
+    }
+  }
+
+  // The turn has ended before a run began: no run took the Analysis's first message up. The
+  // run-review tools record either cause as a failed run.
+  message NotStarted {
+    // The session store has stopped starting workers for the Analysis while the message waits.
+    message StartGivenUp {}
+
+    // The agent loop acknowledged the message as failed.
+    message KickoffFailed {
+      // The reason that the agent loop stored with the message, which the run-review tools record.
+      string reason = 1;
+    }
+
+    oneof cause {
+      option (buf.validate.oneof).required = true;
+
+      StartGivenUp start_given_up = 1;
+      KickoffFailed kickoff_failed = 2;
+    }
+  }
+
+  oneof state {
+    option (buf.validate.oneof).required = true;
+
+    Going going = 1;
+    Answered answered = 2;
+    Stopped stopped = 3;
+    Failed failed = 4;
+    NotStarted not_started = 5;
+  }
+}
+
+// One conversation as session storage holds it: the records as the agent loop wrote them, with
+// nothing projected for display. A record or a document value travels as JSON text in the form of
+// the agent loop's library. The contract carries the text and defines none of its fields, and a
+// caller reads it against the library version that the run's image pins
+// (docs/design/run-review-loop.md, "What is collected").
+message StoredConversation {
+  // The entry records after the request's cursor, oldest first. An entry holds what a line of
+  // the stream leaves out: how a model response ended, its usage and the model that answered, the
+  // model's thinking, each change of the system prompt, and the summary of a compaction.
+  repeated string entries = 1;
+  // The id of the last entry in `entries`: the request's cursor where the reply holds none. Unset
+  // while the conversation has no entry.
+  optional uint64 cursor = 2;
+  // Whether entries behind `cursor` are stored. The caller reads on from `cursor`. The other
+  // fields are whole in every reply.
+  bool more_entries = 3;
+  // The value of the conversation's settings document, which holds the model and the effort level
+  // that the conversation asks for. Unset where the conversation has none.
+  optional string settings = 4;
+  // The value of the conversation's live state document. It says whether a run is going and, until
+  // the next run starts, why the newest run ended without an answer. Unset where the conversation
+  // has none.
+  optional string live_state = 5;
+  // The conversations of the sub-agents that this conversation started, in the order they were
+  // started, each as `ReadStoredConversationRequest.thread_id` takes it. A sub-agent's
+  // conversation has none.
+  repeated string thread_ids = 6;
+  // The state of the Analysis's session, which is the same whichever conversation was asked for.
+  StoredSessionState session = 7 [(buf.validate.field).required = true];
+  // Every submission record of the conversation, oldest first, each as it is stored at the time
+  // of the read. A submission is the library's record of one input to the conversation: a turn of
+  // the curator, a sub-agent's report, or a run that continues without a new message. Its text
+  // says whether the input waits, is in a run, was answered, or ended without an answer and why.
+  repeated string submissions = 8;
+  // The state of the agent's turn in the Analysis, on the reply for the coordinator's conversation.
+  // Unset there while the Analysis's first message is not stored, so that the agent has no turn,
+  // and unset on the reply for a sub-agent's conversation. The run-review tools read from it
+  // whether a round's run has ended, and how.
+  AgentTurn agent_turn = 9;
 }
 
 // Why the evidence service's Splice.PredictSpliceAi2 gave no scores for a variant. Each reason is one
@@ -103,27 +302,50 @@ service Workbench {
   // create/list.
   rpc ListProjects(themis.workbench.models.workbench.ListProjectsRequest) returns (themis.workbench.models.workbench.ListProjectsResponse);
 
-  // Create an Analysis in the named Project and kick off its run. Mints an id and a backend
-  // session, so it is not idempotent and must not be auto-retried by a caller.
+  // Create an Analysis in the named Project and store its kickoff for the agent loop, which
+  // starts a worker. Mints an id and a session id, so it is not idempotent and must not be
+  // auto-retried by a caller. A create that fails can leave an Analysis in the Project's list
+  // whose kickoff was not stored. The first Poll or ReadStoredConversation of such an Analysis
+  // stores it, so the Analysis starts when it is first opened.
   rpc CreateAnalysis(themis.workbench.models.workbench.CreateAnalysisRequest) returns (themis.workbench.models.workbench.CreateAnalysisResponse);
 
   // The Project's prior Analyses, newest first — what the session switcher browses.
   rpc ListAnalyses(themis.workbench.models.workbench.ListAnalysesRequest) returns (themis.workbench.models.workbench.ListAnalysesResponse);
 
-  // One liveness tick: the whole projected event stream and the workspace branch's tip.
+  // One liveness tick: the lines of the coordinator's conversation after the caller's cursor, what
+  // is in motion beside them, and the workspace branch's tip. A session storage that a newer build
+  // of the agent loop has written than this deployment's web tier reads is masked as INTERNAL,
+  // until the web tier runs the newer build.
   rpc Poll(themis.workbench.models.workbench.PollRequest) returns (themis.workbench.models.workbench.PollResponse);
 
-  // One spawned thread's own conversation — its instruction, narration and tool calls, in the same
-  // projection the coordinator's stream is in. A read: it advances nothing.
+  // One sub-agent's own conversation after the caller's cursor: its brief, narration and tool
+  // calls, in the same projection the coordinator's stream is in, with its own live state.
+  // NOT_FOUND for a thread that the Analysis's session storage does not hold. FAILED_PRECONDITION
+  // for an Analysis that has no session storage, in a message for the curator.
   rpc GetThread(themis.workbench.models.workbench.ThreadRequest) returns (themis.workbench.models.workbench.ThreadResponse);
 
-  // Append a curator turn to a running Analysis's session — the same `user.message` send that seeds
-  // a new one.
+  // Store a curator turn for the Analysis's agent loop, and make sure that a worker is running
+  // to take it. No turn is refused because the agent is busy. Idempotent on the request's
+  // `request_id`. A call that fails can have stored the turn, in which case a Poll shows it as
+  // queued and a repeat of the same request stores nothing new. FAILED_PRECONDITION for an
+  // Analysis that has no session storage, in a message for the curator.
   rpc Steer(themis.workbench.models.workbench.SteerRequest) returns (themis.workbench.models.workbench.SteerResponse);
 
-  // Halt a running Analysis's current step: the in-flight tool call is closed with an error result
-  // and the session goes idle, ready for the curator's next turn.
+  // Stop the agent's turn in the Analysis: the run of the coordinator's conversation and of every
+  // sub-agent is aborted, a tool call in flight ends with an error result, what the model had
+  // streamed of an answer is kept as a line, and a sub-agent's report that was on its way is not
+  // handed over. Stores nothing where no work of the agent's turn is left
+  // (docs/design/agent-runtime.md, "The agent's turn"), and the reply says whether the call stored
+  // an interrupt. FAILED_PRECONDITION for an Analysis that has no session storage, in a message
+  // for the curator.
   rpc Interrupt(themis.workbench.models.workbench.InterruptRequest) returns (themis.workbench.models.workbench.InterruptResponse);
+
+  // One conversation of an Analysis as its session storage holds it, with the state of the
+  // session: the read of a tool that collects a run and decides whether the run has ended
+  // (docs/design/run-review-loop.md). No page calls it. Under the membership check of every other
+  // method. NOT_FOUND for a thread that the Analysis's session storage does not hold, and
+  // FAILED_PRECONDITION for an Analysis that has no session storage.
+  rpc ReadStoredConversation(ReadStoredConversationRequest) returns (StoredConversation);
 
   // The Analysis's workspace repository's ref document and generation, which the browser's copy of
   // the repository hydrates from (docs/design/workbench-workspace.md). Relays the sheaf service's

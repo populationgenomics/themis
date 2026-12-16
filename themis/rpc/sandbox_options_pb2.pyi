@@ -20,6 +20,7 @@ class Caller(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     CALLER_AGENT: _ClassVar[Caller]
     CALLER_SANDBOX_WORKER: _ClassVar[Caller]
     CALLER_EVIDENCE: _ClassVar[Caller]
+    CALLER_DISPATCHER: _ClassVar[Caller]
 CALLING_AS_UNSPECIFIED: CallingAs
 CALLING_AS_SELF: CallingAs
 CALLING_AS_AGENT_SESSION: CallingAs
@@ -30,9 +31,12 @@ CALLER_CLU: Caller
 CALLER_AGENT: Caller
 CALLER_SANDBOX_WORKER: Caller
 CALLER_EVIDENCE: Caller
+CALLER_DISPATCHER: Caller
 ACCOUNT_ID_FIELD_NUMBER: _ClassVar[int]
 account_id: _descriptor.FieldDescriptor
 CALLING_AS_FIELD_NUMBER: _ClassVar[int]
 calling_as: _descriptor.FieldDescriptor
 ADMITS_CALLER_FIELD_NUMBER: _ClassVar[int]
 admits_caller: _descriptor.FieldDescriptor
+HARNESS_HATCH_FIELD_NUMBER: _ClassVar[int]
+harness_hatch: _descriptor.FieldDescriptor

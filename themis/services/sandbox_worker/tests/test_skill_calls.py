@@ -4,7 +4,10 @@ A skill's text is the model's account of the callable surface, and nothing gener
 a skill that names an rpc the hatch refuses, or an accessor `services` does not define, sends a session into
 `PERMISSION_DENIED` or an `AttributeError` that no test here would see. A skill names an rpc bare as often as
 qualified — `PollFullTexts`, `Validate` — so every capitalised token in the text is read against the name of every
-rpc any `themis.rpc` contract declares, and one that is an rpc's name has to be on the generated allowlist.
+rpc any `themis.rpc` contract declares, and one that is an rpc's name has to be on the generated allowlist. A token
+of one word is read that way only where the skill writes it as code, in a code span or a fenced block: in prose it
+is an English word, and "Commit and push" tells the agent to use git, where `Commit` is also an rpc of the session
+store.
 
 That reading passes over a name no contract declares, which is the name of an rpc that does not exist yet. An rpc is
 named for what it does, a verb and its object, so a token that opens with the verb of a declared rpc and names more
@@ -58,8 +61,18 @@ def _capitalised(skill: pathlib.Path) -> set[str]:
     return set(_CAPITALISED.findall(skill_markdown.text(skill)))
 
 
+def _written_as_code(skill: pathlib.Path) -> str:
+    parts: list[str] = []
+    for source in skill_markdown.files(skill):
+        parts.extend(block.text for block in skill_markdown.blocks(source))
+        parts.extend(skill_markdown.code_spans(source))
+    return '\n'.join(parts)
+
+
 def _rpcs_named(skill: pathlib.Path) -> set[str]:
-    return _capitalised(skill) & _every_rpc_name()
+    as_code = set(_CAPITALISED.findall(_written_as_code(skill)))
+    of_several_words = {token for token in _capitalised(skill) if len(_humps(token)) > 1}
+    return (as_code | of_several_words) & _every_rpc_name()
 
 
 def _named_like_an_rpc(skill: pathlib.Path) -> set[str]:

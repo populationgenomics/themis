@@ -148,7 +148,8 @@ export function useThread(
 export function useSteer(analysisId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (text: string) => workbench.steer({ analysisId, text }),
+    mutationFn: (text: string) =>
+      workbench.steer({ analysisId, text, requestId: crypto.randomUUID() }),
     onSuccess: () =>
       queryClient.invalidateQueries({ queryKey: ["poll", analysisId] }),
   });

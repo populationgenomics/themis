@@ -23,7 +23,8 @@ Fully local — no BSR remote plugins:
 4. The sandbox agent-exposure surface, from the ``agent_exposed`` option in the same descriptor set:
    the hatch allowlist and the guest's accessors (``tools.schema.agent_exposed``), and the guest's
    contract tree — the exposed protos cut to the marked rpcs and the types they reach, with stubs
-   protoc generates from those cut sources (``tools.schema.guest_contract``).
+   protoc generates from those cut sources (``tools.schema.guest_contract``). The allowlist of the
+   harness's hatch comes from the ``harness_hatch`` option in the same set (``tools.schema.harness_hatch``).
 5. ``apps/web/buf.gen.yaml`` — protobuf-es (TypeScript) via the app's local
    ``@bufbuild/protoc-gen-es`` plugin, written to ``apps/web/src/gen/``. The web tier has no wheel to
    read the copied schema's types from, so this pass covers it like any other proto. A second run of
@@ -53,7 +54,7 @@ from grpc_tools import protoc
 from grus.models import pedigree_pb2
 from pubmed_proto import pubmed_pb2
 
-from tools.schema import agent_exposed, guest_contract
+from tools.schema import agent_exposed, guest_contract, harness_hatch
 
 _REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 # grpcio-tools' bundled well-known-type protos (descriptor.proto, timestamp.proto, …). The
@@ -167,6 +168,8 @@ def main() -> int:
         services = agent_exposed.generate(image)
         print('schema/regen: guest contract tree (the marked rpcs, cut from the exported sources, and their stubs)')
         guest_contract.generate(image, export, services=services)
+        print("schema/regen: the harness's hatch (allowlist)")
+        harness_hatch.generate(image)
 
     print('schema/regen: protobuf-es stubs (apps/web)')
     es = ['buf', 'generate', '--template', 'apps/web/buf.gen.yaml']

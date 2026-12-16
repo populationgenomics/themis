@@ -79,9 +79,11 @@ class GetAccessResponse(_message.Message):
     def __init__(self, projects: _Optional[_Iterable[_Union[ProjectGrant, _Mapping]]] = ...) -> None: ...
 
 class CallerClaim(_message.Message):
-    __slots__ = ("calling_as", "session_token")
+    __slots__ = ("calling_as", "session_token", "lease_epoch")
     CALLING_AS_FIELD_NUMBER: _ClassVar[int]
     SESSION_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    LEASE_EPOCH_FIELD_NUMBER: _ClassVar[int]
     calling_as: _sandbox_options_pb2.CallingAs
     session_token: str
-    def __init__(self, calling_as: _Optional[_Union[_sandbox_options_pb2.CallingAs, str]] = ..., session_token: _Optional[str] = ...) -> None: ...
+    lease_epoch: int
+    def __init__(self, calling_as: _Optional[_Union[_sandbox_options_pb2.CallingAs, str]] = ..., session_token: _Optional[str] = ..., lease_epoch: _Optional[int] = ...) -> None: ...

@@ -89,6 +89,12 @@ export const workbenchService: ServiceImpl<typeof Workbench> = {
     return {};
   },
 
+  // Declared ahead of the adapter that serves it: every call fails, whoever makes it.
+  async readStoredConversation(_request, ctx) {
+    requireUserContext(ctx);
+    throw new Error("ReadStoredConversation has no implementation");
+  },
+
   async readWorkspaceRefDoc(request, ctx) {
     const { backend } = requireUserContext(ctx);
     return backend.readWorkspaceRefDoc(request.analysisId, ctx.signal);

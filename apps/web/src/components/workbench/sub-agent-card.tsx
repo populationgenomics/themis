@@ -48,6 +48,11 @@ const STATUS: Readonly<Partial<Record<SubAgentStatus, StatusStyle>>> = {
     pill: "border-error-border bg-error-bg text-error-text",
     dot: "bg-error-text",
   },
+  [SubAgentStatus.FAILED]: {
+    label: "failed",
+    pill: "border-error-border bg-error-bg text-error-text",
+    dot: "bg-error-text",
+  },
 };
 
 /** A status this build predates names no state it can draw. */

@@ -128,6 +128,11 @@ message CallerClaim {
   // scoped to; one that does not resolve is no binding, and the member is not satisfied. Shaped as
   // `ResolveTokenRequest.session_token` is.
   string session_token = 2;
+  // The epoch of the writer lease that the caller holds on the session, for the session store's
+  // writer-side rpcs (themis/rpc/session_store.proto). The sandbox worker sets it on its own calls
+  // and on the calls it forwards from the harness, so no request of those rpcs has a field for it.
+  // Every other callee ignores it.
+  optional uint64 lease_epoch = 3;
 }
 
 // The auth service: what a person may reach, and what a session token grants.

@@ -62,6 +62,8 @@ interface Globals {
   __themisComposition?: unknown;
 }
 const globals = globalThis as typeof globalThis & Globals;
+/** A request id for a turn whose test does not turn on it. */
+const TURN = "3c2b1a09-8f7e-4d6c-b5a4-1e2d3c4b5a69";
 let savedBackend: string | undefined;
 let savedGate: Gate | undefined;
 let savedComposition: unknown;
@@ -347,6 +349,7 @@ describe("the served surface", () => {
     const steer = await call("Steer", {
       analysisId: id,
       text: "Treat the exon as clinically relevant.",
+      requestId: "5b0e7c1e-3f1d-4a5b-9c7e-2d6f8a901b23",
     });
     expect(steer.status).toBe(200);
 
@@ -381,12 +384,20 @@ describe("the served surface", () => {
     // Refused as the state it is — actionable, never the masked internal error. The
     // Connect code is the discriminator the composer keys on; the protocol carries
     // failed_precondition over a plain 400.
-    const refused = await call("Steer", { analysisId: id, text: "Most" });
+    const refused = await call("Steer", {
+      analysisId: id,
+      text: "Most",
+      requestId: "0d9a4b7c-52e1-4f3a-8b6d-7c1e2f3a4b5c",
+    });
     expect(refused.status).toBe(400);
     expect(refused.body?.code).toBe("failed_precondition");
 
     expect((await call("Interrupt", { analysisId: id })).status).toBe(200);
-    const steer = await call("Steer", { analysisId: id, text: "Most" });
+    const steer = await call("Steer", {
+      analysisId: id,
+      text: "Most",
+      requestId: "9e8d7c6b-5a49-4382-9716-0f1e2d3c4b5a",
+    });
     expect(steer.status).toBe(200);
 
     const { body } = await call("Poll", { analysisId: id });
@@ -400,9 +411,20 @@ describe("the served surface", () => {
   });
 
   test.each([
-    ["a blank turn", { analysisId: "an_1", text: "   \n " }],
-    ["a turn past its bound", { analysisId: "an_1", text: "x".repeat(10_001) }],
-    ["a turn naming no analysis", { analysisId: "", text: "Most" }],
+    ["a blank turn", { analysisId: "an_1", text: "   \n ", requestId: TURN }],
+    [
+      "a turn past its bound",
+      { analysisId: "an_1", text: "x".repeat(10_001), requestId: TURN },
+    ],
+    [
+      "a turn naming no analysis",
+      { analysisId: "", text: "Most", requestId: TURN },
+    ],
+    ["a turn without a request id", { analysisId: "an_1", text: "Most" }],
+    [
+      "a turn whose request id is no UUID",
+      { analysisId: "an_1", text: "Most", requestId: "turn-1" },
+    ],
   ])("%s is invalid_argument, not a masked 500", async (_name, message) => {
     // Validation sits outside the error mask, so a caller's own malformed message comes
     // back describing itself rather than as a generic internal error.
@@ -1787,12 +1809,14 @@ describe("failures reaching the client", () => {
     const absent = await call("Steer", {
       analysisId: "an_never_existed",
       text: "Most",
+      requestId: TURN,
     });
     expect(absent.status).toBe(404);
     expect(absent.body?.code).toBe("not_found");
     const foreign = await call("Steer", {
       analysisId: "an_someone_elses",
       text: "Most",
+      requestId: TURN,
     });
     expect(foreign.status).toBe(absent.status);
     expect(foreign.body).toEqual(absent.body);

@@ -59,75 +59,275 @@ message DiffLine {
 // shell tool's model-stated intent, else a prebuilt tool's well-known target field, else the name —
 // and is never empty. The body a row reveals on expand is EITHER `command`, the body text in
 // `language`, OR `diff`, a replacement line by line: never both, and neither where the body is
-// empty text. `result` is absent until the call returns. (agent-output-rendering.md, "The projection
-// decides how a tool call looks".)
+// empty text. (agent-output-rendering.md, "The projection decides how a tool call looks".)
 message ToolCall {
   string name = 1;
   string intent = 2;
   string command = 3;
-  ToolResult result = 4;
+  // Never set: a call's result is a later entry of the transcript, so it arrives apart from the
+  // row, in `tool_results` of the reply that covers that entry. A later change of this contract
+  // deletes the field.
+  ToolResult result = 4 [deprecated = true];
   ToolLanguage language = 5;
   repeated DiffLine diff = 6;
+  // The id the model gave the call, unique in its conversation. A caller joins three things to the
+  // row by it: the call's result (`ToolCallResult`), its output while it runs (`RunningTool`), and
+  // the sub-agent it started (`SubAgent.call_id`).
+  string call_id = 7;
 }
 
-// The display state of a spawned thread. RUNNING: working, and what a thread that has reported no
-// status yet reads as. IDLE: returned to the coordinator, awaiting its next instruction. DONE:
-// finished. REFUSED: idle because its last response was refused under Anthropic's Usage Policy; the
-// thread's own stream carries the `refusal` line saying why. The projection never emits 0, but a
-// caller can still receive it — an unknown status *name* decodes to 0 under a proto3-JSON parse —
-// and renders it as its neutral unknown state.
+// The result of one tool call, apart from the call's row: the entry that holds it is stored after
+// the entry that holds the call, and can arrive in a later reply. A caller attaches it to the row
+// with the same `call_id` and draws no line for it. (conversation-view.md, "Each entry maps to
+// lines of the stream".)
+message ToolCallResult {
+  string call_id = 1;
+  ToolResult result = 2 [(buf.validate.field).required = true];
+}
+
+// Where a sub-agent's conversation stands. A sub-agent's conversation never terminates: the
+// coordinator can send it a further message from any status but RUNNING, which puts it back to
+// RUNNING. The projection never emits 0, but a caller can still receive it — an unknown status
+// *name* decodes to 0 under a proto3-JSON parse — and renders it as its neutral unknown state.
+// (conversation-view.md, "A sub-agent is one card".)
 enum SubAgentStatus {
   SUB_AGENT_STATUS_UNSPECIFIED = 0;
+  // A run is going. Also a sub-agent whose conversation has no live state yet, while a worker
+  // serves the Analysis.
   SUB_AGENT_STATUS_RUNNING = 1;
+  // No run is going, and the last run ended with an answer, which the sub-agent reported to the
+  // coordinator. Also a sub-agent that has had no run: its brief has not been handed over yet, or a
+  // stop or an interrupt came before the hand-over.
   SUB_AGENT_STATUS_IDLE = 2;
+  // No run is going, and the last run was aborted: the coordinator stopped the sub-agent, or a
+  // curator's interrupt did. Also a sub-agent whose conversation has no live state while no worker
+  // serves the Analysis, since nothing is left that would start its first run.
   SUB_AGENT_STATUS_DONE = 3;
+  // No run is going, and the last run ended because the model's response was refused under
+  // Anthropic's Usage Policy. Emitted only where the stored state of the sub-agent's conversation
+  // tells a refusal from another failed request without a read of its entries. Where it does not,
+  // a refused sub-agent reads as FAILED, and the last line of its own stream says that it was
+  // refused.
   SUB_AGENT_STATUS_REFUSED = 4;
+  // No run is going, and the last run ended without an answer for another reason: the model
+  // request kept failing, or the agent loop ended the run at one of its limits. The sub-agent's
+  // own stream ends in the line that says why.
+  SUB_AGENT_STATUS_FAILED = 5;
 }
 
-// A turn that ended because the model's response was refused under Anthropic's Usage Policy — one
-// line of the stream of the thread that refused, where the turn stopped. Both fields are upstream's
-// and absent where upstream reports none. `category` is the policy category verbatim (`cyber`,
-// `bio`, …): upstream adds values over time, so it is an open string rather than an enum this build
-// would have to know. `explanation` is prose for a reader, never parsed. (conversation-view.md, "A
-// refused turn is a line of its own".)
+// The type of `ConversationEvent.refusal`, which is never set: a refused response is an
+// `AttemptEnd` line with REASON_REFUSED. The message stays while that member does, and after it
+// only because this file's messages are not deleted.
 message Refusal {
   optional string category = 1;
   optional string explanation = 2;
 }
 
-// A thread the coordinator spawned, folded to one line of the stream: `prompt`, the coordinator's
-// first message to it; `summary`, the last message it returned; and where it stands. Each text is
-// absent until it lands, never empty — an empty string means a message that carried no text block,
-// a distinct state. The card's event id IS the thread id: `sthr_`-prefixed, disjoint from the
-// `sevt_` event-id space. The thread's own narration and tool calls are not here; `GetThread`
-// fetches them. (conversation-view.md, "A spawned thread folds to one card".)
+// A sub-agent the coordinator started, as the card that a caller draws on the row of the tool call
+// that started it. A reply states every sub-agent of the conversation each time, with its status as
+// the reply's snapshot has it. The sub-agent's own narration and tool calls are not here;
+// `GetThread` reads them. (conversation-view.md, "A sub-agent is one card".)
 message SubAgent {
+  // The sub-agent's conversation, as `ThreadRequest.thread_id` takes it and
+  // `SubAgentReport.thread_id` states it.
   string thread_id = 1;
   SubAgentStatus status = 2;
+  // The brief that the coordinator started the sub-agent with, in full. Always set in a
+  // `PollResponse.sub_agents` entry.
   optional string prompt = 3;
-  optional string summary = 4;
+  // Never set: a sub-agent's answer is an entry of the coordinator's conversation, so it arrives
+  // as a `SubAgentReport` in the reply that covers that entry. A later change of this contract
+  // deletes the field.
+  optional string summary = 4 [deprecated = true];
+  // The `ToolCall.call_id` of the call that started the sub-agent. A start call that failed has no
+  // sub-agent and stays a tool row.
+  string call_id = 5;
+}
+
+// A sub-agent's answer as it reached the coordinator's conversation. It draws no line: a caller
+// shows the text of a sub-agent's newest report as the answer on that sub-agent's card.
+// (conversation-view.md, "A sub-agent is one card".)
+message SubAgentReport {
+  // The `SubAgent.thread_id` of the sub-agent that answered.
+  string thread_id = 1;
+  // The sub-agent's final answer of the run that the report closes, as markdown.
+  string answer = 2;
+  // Whether the model's reply stopped at its output limit, so that `answer` ends before the reply
+  // was complete. A caller says so under the answer on the card.
+  bool answer_cut_off = 3;
+}
+
+// How a model response ended when it ended without an answer and without a tool call to wait for:
+// one line of the stream, directly under whatever the response had produced.
+// (conversation-view.md, "An attempt that did not finish is a line of its own".) In
+// `LiveState.run_end` it says how a run ended that left no such line.
+message AttemptEnd {
+  // Why the response or the run ended. 0 is what a caller's build reads for a reason it does not
+  // know, and also what the projection emits for a stored ending that its own build does not know.
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    // The model refused under Anthropic's Usage Policy. `detail` is the provider's explanation, or
+    // the standard sentence of the provider library where the provider sent none.
+    REASON_REFUSED = 1;
+    // The model request failed. `detail` is the error text. The agent loop retries a failed
+    // request, so lines of the stream can follow this one.
+    REASON_FAILED = 2;
+    // The response was cut short by an interrupt or by the end of the process that ran it. The
+    // text that had arrived is the narration above the line.
+    REASON_INTERRUPTED = 3;
+    // The response reached the model's output limit.
+    REASON_OUTPUT_LIMIT = 4;
+    // The agent loop gave the run up, because the process that ran it died at the same step
+    // several times in a row. `detail` says which step, and how often. The run's turns got no
+    // answer, and nothing follows until a new message starts a run.
+    REASON_RESTART_LIMIT = 5;
+    // The agent loop had no model for the run: none is configured for the conversation, or the
+    // configured one is not available. `detail` is the agent loop's sentence, which gives the model.
+    REASON_NO_MODEL = 6;
+    // The run's task threw where the agent loop cannot recover, or the session storage rejected
+    // its commit. `detail` is the error text.
+    REASON_FAULTED = 7;
+    // The run's task was ended because the agent loop's build has no task definition that could
+    // take it. `detail` is the agent loop's term for why, such as `missing_task`.
+    REASON_ORPHANED = 8;
+    // The run reached the conversation's limit of tool rounds. The round that reached the limit
+    // ran its tools. `detail` is the number of rounds, as `40 turns`.
+    REASON_TURN_LIMIT = 9;
+    // The run sent no request, because the conversation did not end in a turn or in tool results
+    // that the model would answer. No `detail`.
+    REASON_NOTHING_TO_ANSWER = 10;
+  }
+  Reason reason = 1;
+  // Plain text for a reader, never markdown and never parsed: an explanation can hold a URL that
+  // the reader needs. Unset where the stored response holds none.
+  optional string detail = 2;
+}
+
+// A point of the conversation where the model's context changed, or an entry that the projection
+// cannot draw: one line of the stream. (conversation-view.md, "Each entry maps to lines of the
+// stream".)
+message Marker {
+  // What the marker stands for. 0 is what a caller's build reads for a kind it does not know.
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    // The conversation grew too long for the model's context. From here on the model is sent a
+    // summary in place of the entries before this point, which stay in the stream. `detail` is the
+    // summary.
+    KIND_COMPACTION = 1;
+    // The model's context starts over here without a summary. `detail` is the text handed over to
+    // the new context, where there is one.
+    KIND_RESET = 2;
+    // An entry of a kind that the projection's build does not know, as a newer agent loop can
+    // write during a deploy. `detail` is the stored name of the kind.
+    KIND_UNKNOWN_ENTRY = 3;
+  }
+  Kind kind = 1;
+  // Plain text. Unset where the entry holds none.
+  optional string detail = 2;
 }
 
 // One line of the projected conversation stream. A oneof over its variants, so kind-iff-payload is
-// structural and a caller can surface it as a tagged union. `id` is stable across polls: replace by
-// id, never append. `occurred_at` orders the stream, total and stable — sorted by stamp, with the
-// listing's relative order kept between equal stamps; an event upstream left unstamped inherits the
-// stamp before it, or the first stamp after it where the unstamped run leads the stream. There is
-// no per-turn agent attribution; the `sub_agent` card is the attribution. A thinking variant is
-// deferred. (conversation-view.md, "The stream carries five kinds of line, ordered by their
-// stamps".)
+// structural and a caller can surface it as a tagged union. A line is projected from one entry of
+// the transcript and never changes, so a caller appends the lines of a reply to those it holds.
+// `id` is unique within its conversation. The lines of a reply are in the order of their entries,
+// which is the order in which the agent loop stored them, and the lines of one entry keep the
+// order they have inside it. `occurred_at` is the time that the line's entry records; nothing is
+// ordered by it. The model's thinking has no line. (conversation-view.md, "Each entry maps to
+// lines of the stream".)
 message ConversationEvent {
   string id = 1;
   google.protobuf.Timestamp occurred_at = 5;
   oneof kind {
     option (buf.validate.oneof).required = true;
 
+    // The text of a model response.
     Narration assistant = 2;
+    // A message a person sent, in the coordinator's conversation: the kickoff, or a steer. In a
+    // sub-agent's conversation, a message the coordinator sent it.
     Narration user = 3;
+    // A tool call the model asked for.
     ToolCall tool = 4;
-    SubAgent sub_agent = 6;
-    Refusal refusal = 7;
+    // Never set: a sub-agent is no line of its own. A caller draws the card on the row of the
+    // tool call that started it, from `PollResponse.sub_agents`. A later change of this contract
+    // deletes the member.
+    SubAgent sub_agent = 6 [deprecated = true];
+    // Never set: a refused response is an `attempt_end` line. A later change of this contract
+    // deletes the member.
+    Refusal refusal = 7 [deprecated = true];
+    AttemptEnd attempt_end = 8;
+    Marker marker = 9;
   }
+}
+
+// What is still in motion in one conversation, as a reply's snapshot has it. A caller replaces
+// what the reply before said. (conversation-view.md, "A poll reads one snapshot".)
+message LiveState {
+  // The output so far of a tool call that is running. A call that has returned is not listed: its
+  // result is in `tool_results`, in this reply or an earlier one.
+  message RunningTool {
+    // The `ToolCall.call_id` of the row to show the output in.
+    string call_id = 1;
+    // What the call has printed so far; empty for a call that has printed nothing.
+    string output = 2;
+  }
+
+  // The text of the answer that the model is streaming, as far as storage has it. Unset while no
+  // answer is being streamed. A caller draws it under the lines it holds.
+  optional string streamed_answer = 1;
+  // The calls of the current round of tools that have not returned.
+  repeated RunningTool running_tools = 2;
+  // How the conversation's newest run ended, where it ended without an answer and no line of the
+  // stream says why: the agent loop stores such an end beside the transcript and not as an entry.
+  // Unset after a run that answered, and once the agent loop has started a later run. A caller
+  // draws it under the lines it holds, as it draws an `attempt_end` line. It states the end of
+  // one conversation's run. It is the end of the agent's turn only while
+  // `PollResponse.agent_turn_going` is unset: the agent loop can start a run for what waits
+  // behind the ended one, and a sub-agent can still be at work.
+  AttemptEnd run_end = 3;
+}
+
+// A turn that is stored and that no run has taken yet: a kickoff or a steer that waits for a
+// worker, or one that the agent loop holds behind its current round of tool calls. A caller draws
+// it under the stream as queued. (conversation-view.md, "A sent turn is queued until the run takes
+// it".)
+message QueuedTurn {
+  // Unique among the queued turns of one reply. The id of one turn can differ between two replies.
+  string id = 1;
+  string text = 2;
+}
+
+// A kickoff or a steer that the agent loop could not take, with the reason it stored. A caller
+// draws it under the stream as the curator's own turn, marked as not delivered.
+// (conversation-view.md, "A turn that could not be delivered".)
+message UndeliveredTurn {
+  // Unique among the undelivered turns of one reply, and the same in every reply.
+  string id = 1;
+  string text = 2;
+  // Plain text that the agent loop wrote for a curator.
+  string reason = 3;
+}
+
+// What the session store knows about the Analysis's workers that a curator has to see, stated
+// only while no worker holds the Analysis. (conversation-view.md, "Whether the agent's turn is
+// going".)
+message WorkerNotice {
+  // What happened. 0 is what a caller's build reads for a kind it does not know.
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    // The last start of a worker failed. Another start is tried, so `agent_turn_going` can be set
+    // beside this notice.
+    KIND_START_FAILED = 1;
+    // Several starts in a row failed, and no further one is tried until a new message arrives.
+    // The agent's turn has ended with that, so `agent_turn_going` is not set, although a turn can
+    // still be queued and a run can still be stored.
+    KIND_START_GIVEN_UP = 2;
+    // The last worker could not push the workspace when it ended. The commits that the agent had
+    // not pushed by then were not saved, and the working document is as it was last pushed.
+    KIND_WORKSPACE_NOT_SAVED = 3;
+  }
+  Kind kind = 1;
+  // The reason that the worker recorded, as plain text. Unset where none is recorded.
+  optional string detail = 2;
 }
 
 // A Project the user belongs to — the access/data boundary an Analysis is bound to (GLOSSARY). A
@@ -251,23 +451,29 @@ enum Effort {
 }
 
 // An Analysis: a collaborative working session bound to a Project (GLOSSARY). `session_id` is the
-// backend session the agent runs in, minted at create. The kickoff text the agent receives is
-// rendered from `inputs` and is not carried here: the conversation is where what was sent is read.
+// id of the session the agent works in, which the web tier mints at create; the Analysis's session
+// storage and the refs of its workspace repository are kept under it. An Analysis whose
+// conversation is not in session storage has an id of another form
+// (conversation-view.md, "An Analysis without session storage"). The kickoff text the agent
+// receives is rendered from `inputs` and is not carried here: the conversation is where what was
+// sent is read.
 message Analysis {
   string id = 1;
   string session_id = 2;
   string project_id = 3;
   google.protobuf.Timestamp created_at = 5;
   AnalysisInputs inputs = 6 [(buf.validate.field).required = true];
-  // The model the Analysis's session runs on, by the provider's id, as the provider's record of
-  // the session states it at creation. Unset for an Analysis created before this was stored, and
-  // for a run the platform does not hold. A label for people: nothing is looked up by it. Read by
-  // the Project page's list, which shows it with the Analysis.
+  // The model the Analysis's conversations ask for, by the provider's id: the one its create
+  // request stated, or the deployment's default. Unset for an Analysis created before this was
+  // stored, and for a run the platform does not hold. A response can come from another model
+  // where the provider fell back to one, which the stored response states and this field does not
+  // (docs/design/agent-runtime.md, "The model that answered"). Read by the Project page's list,
+  // which shows it with the Analysis, and by the kickoff, which carries it to the agent loop.
   optional string model_id = 7;
-  // The effort level the session runs at, read from the same record. EFFORT_UNSPECIFIED where
-  // `model_id` is unset, where the provider's record states no level, and where it states a level
-  // this contract does not name. Read by the Project page's list, which shows it beside the
-  // model.
+  // The effort level the Analysis's conversations ask for: the one its create request stated, or
+  // the deployment's default level. EFFORT_UNSPECIFIED where `model_id` is unset, and where the
+  // stored level is one this contract does not name. Read by the Project page's list, which shows
+  // it beside the model, and by the kickoff.
   Effort effort = 8;
   // The email address of the account that created the Analysis, as the web tier verified it from
   // the creator's sign-in. Every member of the Analysis's Project reads it. Read by the Project
@@ -298,13 +504,11 @@ message CreateAnalysisRequest {
   // states a non-empty one, as INVALID_ARGUMENT.
   ClinVarMask clinvar_mask = 6;
   // The model the Analysis runs on, by the provider's id: one of the models the deployment
-  // offers. Unset, the Analysis runs on the deployment's default model. An id the deployment
-  // does not offer is INVALID_ARGUMENT, and so is one the provider refuses, with the provider's
-  // reason. The ids a deployment offers are the ids the provider reports for a session, so a
-  // choice the deployment honours comes back in the reply as the id the request stated. Where
-  // set it is non-blank and at most 255 characters; the deployment's list is the only other
-  // rule. A deployment that cannot apply a choice of model or effort refuses a request that
-  // states this field or `effort`, as INVALID_ARGUMENT.
+  // offers. Unset, the Analysis runs on the deployment's default model, the first of its list. An
+  // id the deployment does not offer is INVALID_ARGUMENT, in a message that repeats no id of the
+  // list. A choice the deployment honours comes back in the reply as the id the request stated.
+  // Where set it is non-blank and at most 255 characters; the deployment's list is the only other
+  // rule.
   optional string model_id = 7 [
     (buf.validate.field).cel = {
       id: "model_id.non_blank"
@@ -313,10 +517,11 @@ message CreateAnalysisRequest {
     },
     (buf.validate.field).string.max_len = 255
   ];
-  // The effort level the Analysis runs at. EFFORT_UNSPECIFIED, it runs at the level the
-  // deployment's agent declares. Stated without `model_id`, the level applies to the default
-  // model. A level the provider refuses for the model is INVALID_ARGUMENT with the provider's
-  // reason: this contract holds no table of which model takes which level.
+  // The effort level the Analysis runs at. EFFORT_UNSPECIFIED, it runs at the deployment's
+  // default level. Stated without `model_id`, the level applies to the default model. This
+  // contract holds no table of which model takes which level, and the create sends nothing to the
+  // provider, so a level that the model does not take shows itself at the run's first model
+  // request (docs/design/agent-runtime.md, "The model and effort of an Analysis").
   Effort effort = 8 [(buf.validate.field).enum.defined_only = true];
 
   reserved 1;
@@ -389,8 +594,11 @@ message ClinVarMaskSize {
 // field drops the field without an error, so a caller that set the field compares the reply with
 // its request (docs/design/sandbox-rpc-exposure.md, "The ClinVar mask").
 //
-// The reply also states the model and the effort level the session runs on, as the deployment
-// records them on the Analysis (`model_id`, `effort`).
+// The reply also states the model and the effort level the Analysis's conversations ask for, as
+// the deployment records them on the Analysis (`model_id`, `effort`).
+//
+// When the reply arrives, the kickoff is stored for the agent loop, so a Poll shows it as a queued
+// turn until a worker has taken it.
 message CreateAnalysisResponse {
   string id = 1;
   // The Analysis's data scope: the request's, or the scenario's default where the request stated
@@ -428,18 +636,61 @@ message ListProjectsResponse {
   repeated Project projects = 1;
 }
 
-// The Analysis to poll.
+// The Analysis to poll, and how far the caller has read its coordinator's conversation.
 message PollRequest {
   string analysis_id = 1 [(buf.validate.field).string.min_len = 1];
+  // The `PollResponse.cursor` of the last reply that the caller applied. Unset on a caller's first
+  // poll, which reads the conversation from its first entry.
+  optional uint64 cursor = 2 [(buf.validate.field).uint64.lte = 9007199254740991];
 }
 
-// One poll tick. `events` is the whole projected stream every tick: replace by id, never append.
-// There is no since-cursor to pass — the upstream event log offers none.
+// One poll tick of the coordinator's conversation, read from one snapshot of the Analysis's
+// session storage. The reply has two parts. `events`, `tool_results` and `sub_agent_reports` come
+// from the transcript entries after the request's cursor: a caller appends them to what it holds
+// and keeps `cursor` for its next poll. Every other field describes the present and replaces what
+// the reply before said. A caller that sends two polls with one cursor applies one of the replies.
+// (conversation-view.md, "Poll".)
+//
+// For an Analysis that has no session storage, the reply has `workspace_tip` and nothing else
+// (conversation-view.md, "An Analysis without session storage").
 message PollResponse {
+  // The lines of the entries after the request's cursor.
   repeated ConversationEvent events = 1;
   // The workspace repository's collaborative branch, read from its ref document on every tick. Which
   // branch is the collaborative one is open (docs/design/workbench-workspace.md, Open questions).
   WorkspaceTip workspace_tip = 3 [(buf.validate.field).required = true];
+  // The results of the entries after the request's cursor, in their order. The row of a result's
+  // call is in `events` of this reply or of an earlier one.
+  repeated ToolCallResult tool_results = 4;
+  // The sub-agents' reports among the entries after the request's cursor, in their order.
+  repeated SubAgentReport sub_agent_reports = 5;
+  // The id of the last entry that this reply covers, whether or not the entry drew a line: the
+  // request's cursor where no entry is newer. Unset while the conversation has no entry.
+  optional uint64 cursor = 6;
+  // The answer being streamed and the output of the running tool calls.
+  LiveState live = 7 [(buf.validate.field).required = true];
+  // The turns that wait for the run to take them, in the order they were sent.
+  repeated QueuedTurn queued_turns = 8;
+  // Whether messages wait that `queued_turns` does not show. The session store bounds how many
+  // unread messages one reply lists and lists the oldest, so the newer ones appear once a worker
+  // has taken the older ones. A caller says that more are waiting, since it cannot say how many.
+  bool more_queued_turns = 9;
+  // The newest turns that could not be delivered, oldest first.
+  repeated UndeliveredTurn undelivered_turns = 10;
+  // Every sub-agent that the coordinator has started, in the order they were started.
+  repeated SubAgent sub_agents = 11;
+  // Unset while a worker holds the Analysis, and while the session store has nothing to report.
+  WorkerNotice worker_notice = 12;
+  // Whether the conversation has entries after `cursor`. A reply covers at most one page of the
+  // entries after the request's cursor, so a caller reads a long conversation with several polls:
+  // while this is set, it polls again at once from `cursor`. The row of a call in `events` can
+  // then be without its result, which a later reply carries, and every field that describes the
+  // present does so as in any other reply.
+  bool more_entries = 13;
+  // Whether the agent's turn is going: a conversation of the Analysis has a run, a sub-agent's
+  // report is on its way to the coordinator, or a message or a queued input waits that a run will
+  // take up without a new message from the curator. (agent-runtime.md, "The agent's turn".)
+  bool agent_turn_going = 14;
 
   reserved 2;
   reserved "working_document_version";
@@ -466,25 +717,44 @@ message WorkspaceTip {
   }
 }
 
-// The spawned thread whose own conversation to fetch. No field names a session: it is read off the
-// authorized analysis row, so a thread id the caller's own session does not hold answers NOT_FOUND,
-// exactly as an unknown analysis does.
+// The sub-agent whose own conversation to read, and how far the caller has read it. No field names
+// a session: it is read off the authorized analysis row, so a thread id that the Analysis's own
+// session storage does not hold answers NOT_FOUND, exactly as an unknown analysis does.
 message ThreadRequest {
   string analysis_id = 1 [(buf.validate.field).string.min_len = 1];
+  // A `SubAgent.thread_id` of the Analysis.
   string thread_id = 2 [(buf.validate.field).string.min_len = 1];
+  // The `ThreadResponse.cursor` of the last reply that the caller applied for this thread. Unset
+  // on the caller's first read of it.
+  optional uint64 cursor = 3 [(buf.validate.field).uint64.lte = 9007199254740991];
 }
 
-// A spawned thread's own stream, in the same projection the coordinator's is in: the coordinator's
-// instruction is the thread's `user` turn, and its tool calls carry the same derived label, body and
-// language. `events` never carries a `sub_agent` card — delegation is one level deep — so a caller
-// may treat one as an error. (conversation-view.md, "GetThread".)
+// A sub-agent's own stream, in the same projection the coordinator's is in and read the same way:
+// `events` and `tool_results` are appended, `cursor` is kept, and `live` replaces what the reply
+// before said. The coordinator's brief is the `user` turn at the top, and each further message it
+// sent the sub-agent is a `user` turn where it arrived. A sub-agent starts no sub-agents, so the
+// reply has no cards. (conversation-view.md, "GetThread".)
 message ThreadResponse {
+  // The lines of the entries after the request's cursor.
   repeated ConversationEvent events = 1;
+  // The results of the entries after the request's cursor, in their order.
+  repeated ToolCallResult tool_results = 2;
+  // The id of the last entry that this reply covers: the request's cursor where no entry is
+  // newer. Unset while the conversation has no entry.
+  optional uint64 cursor = 3;
+  // The sub-agent's own streamed answer and running tool output.
+  LiveState live = 4 [(buf.validate.field).required = true];
+  // Whether the conversation has entries after `cursor`, as `PollResponse.more_entries` says it
+  // of the coordinator's conversation. A reply covers at most one page of the entries after the
+  // request's cursor: while this is set, the caller reads again at once from `cursor`.
+  bool more_entries = 5;
 }
 
-// A curator turn appended to a running Analysis — an answer, a correction, a constraint the run must
+// A curator turn for the Analysis's agent — an answer, a correction, a constraint the run must
 // respect. Prose and nothing else: what the turn settles is the agent's to record in the working
-// document, never a field here. `text` is non-blank and bounded, like every prose field.
+// document, never a field here. `text` is non-blank and bounded, like every prose field. The turn
+// is accepted whatever the agent is doing: one sent during a run joins the run after its current
+// round of tool calls, and one sent to an Analysis that no worker serves starts one.
 // (conversation-view.md, "Steer".)
 message SteerRequest {
   string analysis_id = 1 [(buf.validate.field).string.min_len = 1];
@@ -496,21 +766,43 @@ message SteerRequest {
     },
     (buf.validate.field).string.max_len = 10000
   ];
+  // The caller's id for this turn, a UUID that it makes up. The call is idempotent on it: a second
+  // call with the same id and the same text stores nothing new, so a caller whose reply was lost
+  // sends the same request again. The same id with another text fails, and stores nothing.
+  string request_id = 3 [(buf.validate.field).string.uuid = true];
 }
 
-// The steer reply. Empty: the turn is accepted, and the poll is what surfaces it and whatever the
-// agent does with it.
+// The steer reply. Empty: the turn is stored, and the poll is what surfaces it, first as a queued
+// turn and then as a line of the stream.
 message SteerResponse {}
 
-// Halt the Analysis's current step: the run stops what it is doing and goes idle, ready for the
-// curator's next turn. Against a run that is already idle it is a no-op, so it is safe to send
-// while a step is completing.
+// Stop the agent's turn in the Analysis. A stop is due while work of the turn is left
+// (agent-runtime.md, "The agent's turn"). The agent loop then aborts the run of the coordinator's
+// conversation and of every sub-agent that has one, and a sub-agent's report that was on its way
+// is not handed over. The turn has ended as stopped, and what is queued waits for the curator's
+// next message. Work can be left also where the turn has ended because no worker is started for
+// it any more, and a stop is due then too: the interrupt is a new message, so a worker is started
+// for it. Where no work is left, the call stores nothing, so it is safe to send while the turn is
+// ending.
 message InterruptRequest {
   string analysis_id = 1 [(buf.validate.field).string.min_len = 1];
+  // The caller's id for this interrupt, a UUID that it makes up, under which the interrupt is
+  // stored. A caller whose reply was lost sends the same request again: once an interrupt is
+  // stored under the id, a repeat stores nothing new and answers `stored` as true, whether the
+  // interrupt still waits for a worker or a worker has taken it. Unset: every call is an interrupt
+  // of its own.
+  optional string request_id = 2 [(buf.validate.field).string.uuid = true];
 }
 
-// The interrupt reply. Empty: the poll is what surfaces the halted step.
-message InterruptResponse {}
+// The interrupt reply. The poll is what surfaces the stopped turn.
+message InterruptResponse {
+  // Whether an interrupt is stored for this request: this call stored one for the agent loop, or
+  // an earlier call under the same `request_id` did. False where none is stored: no work of the
+  // agent's turn was left, or an interrupt under another id waits for a worker and no kickoff or
+  // steer waits behind it.
+  // Run-review reads it, and records that a round interrupted a run only where it is true.
+  bool stored = 1;
+}
 
 // A produced working document: its version and markdown body.
 message WorkingDocument {

@@ -7,20 +7,30 @@ from google.protobuf import descriptor_pb2, descriptor_pool
 
 from themis.clients.auth import context as auth_context
 from themis.clients.auth import rules
-from themis.rpc import auth_pb2, literature_pb2, sandbox_options_pb2, sheaf_pb2, spliceai2_model_pb2
+from themis.rpc import (
+    auth_pb2,
+    literature_pb2,
+    sandbox_options_pb2,
+    session_store_pb2,
+    sheaf_pb2,
+    spliceai2_model_pb2,
+)
 
 _PROJECT = 'x'
 _WEB = rules.account_email('themis-web', _PROJECT)
 _JOB = rules.account_email('themis-sandbox-job', _PROJECT)
 _CLU = rules.account_email('themis-clu', _PROJECT)
 _EVIDENCE = rules.account_email('themis-evidence', _PROJECT)
+_DISPATCHER = rules.account_email('themis-dispatcher', _PROJECT)
 _SESSION = auth_pb2.SessionContext(analysis_id='a', project=auth_pb2.ProjectGrant(id='p'))
 _LITERATURE = literature_pb2.DESCRIPTOR.services_by_name['Literature']
 _SHEAF = sheaf_pb2.DESCRIPTOR.services_by_name['Sheaf']
 _SPLICEAI2_MODEL = spliceai2_model_pb2.DESCRIPTOR.services_by_name['SpliceAi2Model']
+_SESSION_STORE = session_store_pb2.DESCRIPTOR.services_by_name['SessionStore']
 
 _SELF = sandbox_options_pb2.CALLING_AS_SELF
 _AGENT_SESSION = sandbox_options_pb2.CALLING_AS_AGENT_SESSION
+_WORKER_SESSION = sandbox_options_pb2.CALLING_AS_WORKER_SESSION
 
 
 def _rule(service: object, method: str) -> rules.Rule:
@@ -98,6 +108,50 @@ def test_an_rpc_naming_the_evidence_service_admits_it_without_a_session() -> Non
 )
 def test_an_rpc_naming_only_the_evidence_service_admits_no_other_principal(auth: auth_context.AuthContext) -> None:
     assert not _rule(_SPLICEAI2_MODEL, 'ScoreVariant').admits(auth, project=_PROJECT)
+
+
+def test_the_dispatcher_account_calls_as_itself() -> None:
+    assert rules.is_named(_DISPATCHER, project=_PROJECT)
+    assert rules.calling_as_self(_DISPATCHER, project=_PROJECT)
+
+
+def test_the_wake_decision_admits_the_dispatcher_with_a_session_in_its_self_claim() -> None:
+    assert _rule(_SESSION_STORE, 'DecideWake').admits(_auth(_DISPATCHER, _SELF, _SESSION), project=_PROJECT)
+
+
+def test_the_list_of_waiting_sessions_admits_the_dispatcher_without_a_session() -> None:
+    assert _rule(_SESSION_STORE, 'ListWaitingSessions').admits(_auth(_DISPATCHER, _SELF, None), project=_PROJECT)
+
+
+@pytest.mark.parametrize(
+    'method', ['Commit', 'ReadRecord', 'ReadInbound', 'TakeLease', 'AppendInbound', 'FindInbound', 'ReadTranscript']
+)
+def test_the_dispatcher_is_admitted_to_no_rpc_that_reads_or_writes_a_session(method: str) -> None:
+    assert not _rule(_SESSION_STORE, method).admits(_auth(_DISPATCHER, _SELF, _SESSION), project=_PROJECT)
+
+
+@pytest.mark.parametrize('method', ['AppendInbound', 'FindInbound', 'ReadTranscript'])
+def test_the_web_tiers_session_store_rpcs_admit_it(method: str) -> None:
+    assert _rule(_SESSION_STORE, method).admits(_auth(_WEB, _SELF, _SESSION), project=_PROJECT)
+
+
+@pytest.mark.parametrize('method', ['Commit', 'AckInbound', 'TakeLease', 'ReleaseLease', 'DecideWake'])
+def test_the_web_tier_is_admitted_to_no_rpc_of_the_writer_or_the_dispatcher(method: str) -> None:
+    assert not _rule(_SESSION_STORE, method).admits(_auth(_WEB, _SELF, _SESSION), project=_PROJECT)
+
+
+def test_a_commit_admits_the_worker_with_a_session_that_resolved() -> None:
+    assert _rule(_SESSION_STORE, 'Commit').admits(_auth(_JOB, _WORKER_SESSION, _SESSION), project=_PROJECT)
+
+
+def test_a_commit_does_not_admit_the_worker_when_its_session_did_not_resolve() -> None:
+    assert not _rule(_SESSION_STORE, 'Commit').admits(_auth(_JOB, _WORKER_SESSION, None), project=_PROJECT)
+
+
+@pytest.mark.parametrize('method', [method.name for method in _SESSION_STORE.methods])
+def test_no_session_store_rpc_admits_the_agent(method: str) -> None:
+    # A guest that could write the transcript could rewrite what the model is shown as its own history.
+    assert not _rule(_SESSION_STORE, method).admits(_auth(_JOB, _AGENT_SESSION, _SESSION), project=_PROJECT)
 
 
 def test_admitting_the_unspecified_member_is_refused() -> None:

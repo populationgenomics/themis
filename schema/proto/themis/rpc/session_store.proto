@@ -1,0 +1,1294 @@
+// The `session_store` service: the storage of each Analysis's agent loop, the inbound messages that
+// wait for the agent, and the lease that makes one worker the writer (docs/design/session-store.md).
+// This proto is the source of truth; `regen` emits the themis/rpc/session_store stubs that each
+// consumer imports.
+//
+// The agent loop runs on the Pi Durable library, inside the sandbox job. The library keeps a
+// session as records of five kinds: conversations, entries, tasks, submissions and documents. It
+// writes them in commits, and every commit has a sequence number. The service keeps one such
+// storage per Analysis in Postgres.
+//
+// Every rpc but one acts on a single Analysis, the one that the session token in the caller's claim
+// resolves to. No request has a field for an Analysis, so a caller with the token of one session
+// has no argument with which to reach another. A call that is admitted and carries no session is
+// INVALID_ARGUMENT. `ListWaitingSessions` is the exception, and its comment says how it is
+// authorized.
+//
+// The epoch of the writer lease travels the same way. The worker puts it into its claim
+// (`themis.rpc.auth.CallerClaim.lease_epoch`) on every writer-side call: Commit, AckInbound,
+// RenewLease and ReleaseLease. No request has a field for it, so the harness, whose calls the
+// worker forwards, cannot state an epoch. Such a call without an epoch in its claim is INTERNAL,
+// a fault of the caller.
+//
+// The service knows the tables and none of the library's rules. A record travels as the JSON text
+// that its writer produced. The service stores that text, returns it unchanged and never parses it.
+// What the service filters or orders by travels beside the text in typed fields, which the writer
+// fills from the record. The writer is a TypeScript package that implements the library's
+// `Storage` interface on these rpcs. It allocates ids and sequence numbers, checks a commit before
+// it sends one, replays a document's deltas and follows a fork's ancestry in entry scans. Stored
+// text is therefore whatever a harness sent, and a reader treats it as untrusted input.
+//
+// An id or a sequence number is at most 2^53 - 1, the largest integer that a JavaScript number
+// holds exactly. The counter `next_id` can be one above that, after the last id is taken. A string
+// that the tables index has a bound in bytes, because Postgres limits the size of an index entry.
+// A string that a typed field carries has no NUL character, which a Postgres `text` column cannot
+// store. JSON text has none either, because JSON writes a NUL as an escape. A request with a NUL
+// in any string is INVALID_ARGUMENT.
+//
+// The callers and their rpcs:
+//   - The sandbox worker, with the token of its session, takes, renews and releases the writer
+//     lease and records why a start failed. The storage calls of the harness arrive as the worker's
+//     too. The harness has no credential, so it sends them through its hatch, and the worker
+//     forwards each one with its own claim. Those rpcs carry the `harness_hatch` mark.
+//   - The web tier appends inbound messages, looks one up by its request id and reads a
+//     transcript. It calls as itself and puts the token of the Analysis into its claim, as it does
+//     for the sheaf service.
+//   - The dispatcher asks whether an Analysis needs a worker, and it lists the sessions that wait
+//     for one.
+// No rpc admits the sandbox agent.
+//
+// A status that an rpc's comment lists is the service's verdict on the call, and the service marks
+// it as its own (themis/common/authored_status.py). A status without the mark is a fault, which
+// says nothing about the request or the session. Such a status comes from what lies between the
+// caller and the service, and from the service itself when its database does not run a
+// transaction: it then ends the call UNAVAILABLE without the mark, and the cause goes to its log.
+// On the storage rpcs the mark decides what the writer does: the Pi Durable library treats every
+// storage error as fatal, so the writer retries a fault without the mark itself, and it gives up
+// on a status with the mark. The one marked status that asks for a retry is the UNAVAILABLE of
+// AppendInbound, which the web tier calls.
+syntax = "proto3";
+
+package themis.rpc.session_store;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/timestamp.proto";
+import "themis/rpc/sandbox_options.proto";
+
+// The kind of a record. A session has one id space for all five kinds.
+enum RecordKind {
+  RECORD_KIND_UNSPECIFIED = 0;
+  RECORD_KIND_CONVERSATION = 1;
+  RECORD_KIND_ENTRY = 2;
+  RECORD_KIND_TASK = 3;
+  RECORD_KIND_SUBMISSION = 4;
+  RECORD_KIND_DOCUMENT = 5;
+}
+
+// The direction of a scan. Every scan is ordered by record id, and ids rise in the order of
+// creation.
+enum ScanOrder {
+  SCAN_ORDER_UNSPECIFIED = 0;
+  // Oldest first.
+  SCAN_ORDER_ASCENDING = 1;
+  // Newest first.
+  SCAN_ORDER_DESCENDING = 2;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The writer lease
+// ---------------------------------------------------------------------------------------------
+
+// A worker asks to become the writer of its session.
+message TakeLeaseRequest {
+  // The identity of the one worker process that asks, which is its job execution: the sandbox job
+  // runs each execution as a single attempt. A second call from the holder of a live lease gets the
+  // grant it already has, with the same epoch, so a lost response costs nothing. Two processes
+  // therefore never share a holder.
+  string holder = 1 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 256
+  }];
+  // The storage format that this worker's harness reads and writes. The session keeps the highest
+  // format that a lease was granted to, and a worker with a lower one gets FAILED_PRECONDITION. An
+  // execution of an older image therefore cannot open a storage that a newer harness has written.
+  uint32 storage_format = 2 [(buf.validate.field).uint32 = {
+    gte: 1
+    lte: 2147483647
+  }];
+}
+
+// A granted lease.
+message LeaseGrant {
+  // The epoch of this grant. It rises by one each time the lease is taken. The worker puts it into
+  // the claim of every writer-side call.
+  uint64 epoch = 1;
+  // When the lease expires unless it is renewed. The service chooses the duration.
+  google.protobuf.Timestamp expires_at = 2;
+}
+
+// Another execution holds a live lease on the session. Nothing changed, and the asking worker
+// exits.
+message LeaseHeldElsewhere {}
+
+// No lease is live and the session has no work: no unread inbound message, no lease that expired
+// without a release, and no recorded timer that is due. An Analysis without a session row has no
+// work either. Nothing changed, and the asking worker exits. An execution that another one has
+// overtaken ends here, and the outcome that the other one recorded stays.
+message NoWork {}
+
+// The answer to TakeLease.
+message TakeLeaseResponse {
+  oneof outcome {
+    option (buf.validate.oneof).required = true;
+    LeaseGrant granted = 1;
+    LeaseHeldElsewhere held_elsewhere = 2;
+    NoWork no_work = 3;
+  }
+}
+
+// Nothing to state: the lease is the one whose epoch the caller's claim gives.
+message RenewLeaseRequest {}
+
+// The new expiry of a renewed lease.
+message RenewLeaseResponse {
+  google.protobuf.Timestamp expires_at = 1;
+}
+
+// The holder gives up its lease because its harness has nothing left to run.
+message ReleaseLeaseRequest {
+  // No task of the session sleeps.
+  message NoTimer {}
+
+  // What the harness reported with `Idle` about the session's sleeping tasks. The grant of the
+  // lease cleared the timer that the session's row held, so from then on only the harness knows it.
+  // A release has to say one of the two, so that a worker cannot release without having asked.
+  oneof timer {
+    option (buf.validate.oneof).required = true;
+    NoTimer no_timer = 1;
+    // The earliest time at which a sleeping task is due. The service records it with the release
+    // and schedules a wake-up for it. A recorded timer that is due counts as work, and the next
+    // grant of the lease clears it.
+    google.protobuf.Timestamp earliest_timer_at = 2;
+  }
+  // Set when the worker's last push of the workspace failed: the reason, in words for a curator
+  // and an operator. The changes that the run left unpushed are lost. The service records it as
+  // the session's outcome, of the kind `WorkerOutcome.KIND_WORKSPACE_NOT_SAVED`.
+  optional string workspace_not_saved_reason = 3 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 4000
+  }];
+}
+
+// Whether the lease was released.
+message ReleaseLeaseResponse {
+  // The two ways a release ends.
+  enum Result {
+    RESULT_UNSPECIFIED = 0;
+    // The lease is released, and the timer and the reason are recorded.
+    RESULT_RELEASED = 1;
+    // An inbound message is unread, so the caller still holds the lease and nothing was recorded.
+    // Its harness opens the storage again and reads the message.
+    RESULT_KEPT_FOR_UNREAD_INBOUND = 2;
+  }
+  Result result = 1;
+}
+
+// A worker records why its execution ends before its harness ran.
+message RecordStartFailureRequest {
+  // The identity of the worker process, as TakeLeaseRequest.holder gives it.
+  string holder = 1 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 256
+  }];
+  // The reason, in words for a curator and an operator. The service records it as the session's
+  // outcome, of the kind `WorkerOutcome.KIND_START_FAILED`.
+  string reason = 2 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 4000
+  }];
+  // Whether an execution that is started again would fail in the same way: the start ended on a
+  // verdict about the session's records or the deployment's configuration. The service then sets
+  // the session's count of starts without progress to the limit and ends the start allowance, so
+  // that the wake decision answers DECISION_START_LIMIT_REACHED until a new inbound message
+  // arrives. False for a fault that can pass, such as a service that did not answer.
+  bool final = 3;
+}
+
+// Empty: the reason is recorded.
+message RecordStartFailureResponse {}
+
+// ---------------------------------------------------------------------------------------------
+// Records and their reads
+// ---------------------------------------------------------------------------------------------
+
+// Nothing to state: the session is the caller's.
+message ReadCountersRequest {}
+
+// The session's two counters. The writer reads them when it opens the storage, advances them in
+// memory, and writes them back with each commit.
+message ReadCountersResponse {
+  // The lowest id that no record has taken. 2 in a session without a record: the library gives the
+  // root conversation the id 1.
+  uint64 next_id = 1;
+  // The sequence number that the next commit takes. 1 in a session without a commit.
+  uint64 next_seq = 2;
+}
+
+// One conversation, task or submission, by its id.
+message ReadRecordRequest {
+  // Entries and documents have reads of their own, ScanEntries and ReadDocument.
+  RecordKind kind = 1 [(buf.validate.field).enum = {
+    in: [
+      1,
+      3,
+      4
+    ]
+  }];
+  uint64 id = 2 [(buf.validate.field).uint64.lte = 9007199254740991];
+}
+
+// The record, if the session has one of that kind with that id.
+message ReadRecordResponse {
+  // The record's JSON text. Unset when there is none.
+  optional string record = 1;
+}
+
+// A scan of the session's conversations.
+message ScanConversationsRequest {
+  // Only conversations that a task of this conversation owns.
+  optional uint64 owner_conversation_id = 1 [(buf.validate.field).uint64.lte = 9007199254740991];
+  // Only conversations that this task owns.
+  optional uint64 owner_task_id = 2 [(buf.validate.field).uint64.lte = 9007199254740991];
+  ScanOrder order = 3 [(buf.validate.field).enum = {
+    defined_only: true
+    not_in: [0]
+  }];
+  // The scan starts behind this id, in the scan's direction. Unset: from the first match.
+  optional uint64 after_id = 4 [(buf.validate.field).uint64.lte = 9007199254740991];
+  // The most records to return.
+  uint32 limit = 5 [(buf.validate.field).uint32 = {
+    gte: 1
+    lte: 1000
+  }];
+}
+
+// One page of a scan whose records carry nothing beside their JSON text.
+message RecordPage {
+  // The records' JSON texts, in the scan's order. The service returns fewer than the limit when
+  // the reply would grow too large, and at least one when any record matches.
+  repeated string records = 1;
+  // Whether a record behind the last one matches.
+  bool more = 2;
+}
+
+// An entry with the sequence number of the commit that stored it.
+message Entry {
+  // The entry's JSON text.
+  string record = 1;
+  // The library maps an entry to a point in a document's history through this number.
+  uint64 commit_seq = 2;
+}
+
+// A scan of entries by id range. It reads the rows of one conversation and does not follow a
+// fork's ancestry: the writer scans each ancestor with a call of its own. Three of the library's
+// reads use it. A range of one id without a conversation reads an entry by its id. A descending
+// scan of head markers with a limit of 1 finds the latest head marker.
+message ScanEntriesRequest {
+  // Only entries stored under this conversation. Unset: entries of any conversation.
+  optional uint64 conversation_id = 1 [(buf.validate.field).uint64.lte = 9007199254740991];
+  // The lowest id to return. Unset: no lower bound.
+  optional uint64 min_id = 2 [(buf.validate.field).uint64.lte = 9007199254740991];
+  // The highest id to return. Unset: no upper bound.
+  optional uint64 max_id = 3 [(buf.validate.field).uint64.lte = 9007199254740991];
+  // Only entries that set a head, the first entry of the active context.
+  bool head_markers_only = 4;
+  ScanOrder order = 5 [(buf.validate.field).enum = {
+    defined_only: true
+    not_in: [0]
+  }];
+  // The most entries to return.
+  uint32 limit = 6 [(buf.validate.field).uint32 = {
+    gte: 1
+    lte: 1000
+  }];
+}
+
+// One page of an entry scan.
+message ScanEntriesResponse {
+  // In the scan's order. The service returns fewer than the limit when the reply would grow too
+  // large, and at least one when any entry matches.
+  repeated Entry entries = 1;
+  // Whether an entry behind the last one matches.
+  bool more = 2;
+}
+
+// A scan of the session's tasks. Every filter that is set must hold.
+message ScanTasksRequest {
+  optional uint64 conversation_id = 1 [(buf.validate.field).uint64.lte = 9007199254740991];
+  // The task's kind, in the library's or an extension's vocabulary.
+  optional string kind = 2 [(buf.validate.field).string = {
+    min_len: 1
+    max_bytes: 256
+  }];
+  // The task's status, in the library's vocabulary. The service compares the text and holds no
+  // list of the statuses.
+  optional string status = 3 [(buf.validate.field).string = {
+    min_len: 1
+    max_bytes: 64
+  }];
+  optional bool abort_requested = 4;
+  optional bool background = 5;
+  ScanOrder order = 6 [(buf.validate.field).enum = {
+    defined_only: true
+    not_in: [0]
+  }];
+  // The scan starts behind this id, in the scan's direction. Unset: from the first match.
+  optional uint64 after_id = 7 [(buf.validate.field).uint64.lte = 9007199254740991];
+  // The most records to return.
+  uint32 limit = 8 [(buf.validate.field).uint32 = {
+    gte: 1
+    lte: 1000
+  }];
+}
+
+// A scan of the session's submissions. Every filter that is set must hold. With a conversation, a
+// request id, descending order and a limit of 1 it finds the submission of a request id.
+message ScanSubmissionsRequest {
+  optional uint64 conversation_id = 1 [(buf.validate.field).uint64.lte = 9007199254740991];
+  // The submission's status, in the library's vocabulary.
+  optional string status = 2 [(buf.validate.field).string = {
+    min_len: 1
+    max_bytes: 64
+  }];
+  // The request id that the submission was handed in with.
+  optional string request_id = 3 [(buf.validate.field).string = {
+    min_len: 1
+    max_bytes: 512
+  }];
+  ScanOrder order = 4 [(buf.validate.field).enum = {
+    defined_only: true
+    not_in: [0]
+  }];
+  // The scan starts behind this id, in the scan's direction. Unset: from the first match.
+  optional uint64 after_id = 5 [(buf.validate.field).uint64.lte = 9007199254740991];
+  // The most records to return.
+  uint32 limit = 6 [(buf.validate.field).uint32 = {
+    gte: 1
+    lte: 1000
+  }];
+}
+
+// ---------------------------------------------------------------------------------------------
+// Documents
+// ---------------------------------------------------------------------------------------------
+
+// What a document belongs to: the session, one conversation or one task.
+message DocumentScope {
+  // The session itself owns the document.
+  message Session {}
+
+  oneof scope {
+    option (buf.validate.oneof).required = true;
+    Session session = 1;
+    uint64 conversation_id = 2 [(buf.validate.field).uint64.lte = 9007199254740991];
+    uint64 task_id = 3 [(buf.validate.field).uint64.lte = 9007199254740991];
+  }
+}
+
+// The logical place of a document. A document at an address can be retired and a new one created
+// there, so an address has a sequence of documents over time and at most one of them at any point.
+message DocumentAddress {
+  // The document's kind, such as `pi.live`.
+  string kind = 1 [(buf.validate.field).string = {
+    min_len: 1
+    max_bytes: 256
+  }];
+  DocumentScope scope = 2 [(buf.validate.field).required = true];
+  // The member of a keyed family of documents. Unset for a kind that has one document per scope.
+  optional string key = 3 [(buf.validate.field).string = {
+    min_len: 1
+    max_bytes: 1024
+  }];
+}
+
+// One stored revision of a document. A base holds the whole value, and a delta holds the change
+// from the revision before it.
+message DocumentRevision {
+  // Whether a revision is a whole value or a change.
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    KIND_BASE = 1;
+    KIND_DELTA = 2;
+  }
+  // The sequence number of the commit that wrote the revision.
+  uint64 seq = 1 [(buf.validate.field).uint64 = {
+    gte: 1
+    lte: 9007199254740991
+  }];
+  Kind kind = 2 [(buf.validate.field).enum = {
+    defined_only: true
+    not_in: [0]
+  }];
+  // The version of the document's definition that the content follows.
+  uint32 version = 3 [(buf.validate.field).uint32.lte = 2147483647];
+  // JSON text: the value of a base, or the operations of a delta.
+  string content = 4 [(buf.validate.field).string.min_len = 1];
+}
+
+// A document's record and the stored revisions that a reader lacks, up to a point. The reader
+// replays the deltas over the base.
+//
+// A reader that holds nothing gets the latest base at or before the point and the deltas after it.
+// A reader that holds the content up to a sequence number gets the deltas after that number and no
+// base. If a base newer than that number is stored, it gets that base and the deltas after it, and
+// it drops what it held. A document that changes for a long time without a new base has a long
+// chain of deltas, so the service bounds the size of a reply, and the reader asks again from the
+// last revision it received.
+//
+// The bound is on the read because the service cannot shorten a chain. In the library the
+// definition of a document alone decides when a base is written, and a storage never writes one of
+// its own (section 3.5 of the library's docs/spec.md). The definition of `pi.live` writes a base
+// whenever nothing runs, so its chain covers one generation or one round of tools (section 8.2).
+// The definition of another document may write a base rarely or never.
+message DocumentState {
+  // The document record's JSON text. It gives the address, and the sequence numbers at which the
+  // document was created and retired.
+  string record = 1;
+  // Set when the reader starts over from a base.
+  DocumentRevision base = 2;
+  // In the order of their sequence numbers.
+  repeated DocumentRevision deltas = 3;
+  // Whether a revision at or before the point exists behind the last one returned. A reply with
+  // `more` holds at least one revision, unless a reply that holds several documents had no room
+  // left for this one.
+  bool more = 4;
+}
+
+// The document at an address at a point.
+message FindDocumentRequest {
+  DocumentAddress address = 1 [(buf.validate.field).required = true];
+  // A commit's sequence number: the document that was created at or before it and not yet retired
+  // at it. Unset: the document at the address now.
+  optional uint64 at_seq = 2 [(buf.validate.field).uint64.lte = 9007199254740991];
+}
+
+// The record of the document found.
+message FindDocumentResponse {
+  // The document record's JSON text. Unset when the address has no document at the point.
+  optional string record = 1;
+}
+
+// One document by its id, with its content as of a point.
+message ReadDocumentRequest {
+  uint64 id = 1 [(buf.validate.field).uint64.lte = 9007199254740991];
+  // A commit's sequence number: revisions written after it are left out. Unset: the content now.
+  // The service returns the record whatever the point is. The reader decides from the record
+  // whether the document existed at the point and whether it keeps history.
+  optional uint64 at_seq = 2 [(buf.validate.field).uint64.lte = 9007199254740991];
+  // The sequence number up to which the reader holds the document's content, from an earlier
+  // reply. Unset: it holds nothing.
+  optional uint64 held_seq = 3 [(buf.validate.field).uint64.lte = 9007199254740991];
+}
+
+// The document read. Record and revisions come from one database snapshot.
+message ReadDocumentResponse {
+  // Unset when the session has no document with the id.
+  DocumentState document = 1;
+}
+
+// A scan of the documents of one scope, in ascending order of id.
+message ScanDocumentsRequest {
+  DocumentScope scope = 1 [(buf.validate.field).required = true];
+  // Only documents of this kind.
+  optional string kind = 2 [(buf.validate.field).string = {
+    min_len: 1
+    max_bytes: 256
+  }];
+  // A commit's sequence number: documents created at or before it and not yet retired at it.
+  // Unset: documents that are not retired.
+  optional uint64 at_seq = 3 [(buf.validate.field).uint64.lte = 9007199254740991];
+  // The scan starts above this id. Unset: from the first match.
+  optional uint64 after_id = 4 [(buf.validate.field).uint64.lte = 9007199254740991];
+  // The most records to return.
+  uint32 limit = 5 [(buf.validate.field).uint32 = {
+    gte: 1
+    lte: 1000
+  }];
+}
+
+// ---------------------------------------------------------------------------------------------
+// The commit
+// ---------------------------------------------------------------------------------------------
+
+// What the writer asks about before it sends a commit. The library's checks of a commit need the
+// stored state of the ids, the documents and the addresses that the commit touches, and no more.
+message ReadCommitStateRequest {
+  // Ids that the commit gives to records.
+  repeated uint64 ids = 1 [(buf.validate.field).repeated.items.uint64.lte = 9007199254740991];
+  // Documents that the commit creates, changes or retires.
+  repeated uint64 document_ids = 2 [(buf.validate.field).repeated.items.uint64.lte = 9007199254740991];
+  // Addresses at which the commit creates a document.
+  repeated DocumentAddress addresses = 3;
+}
+
+// The stored state for a ReadCommitStateRequest, from one database snapshot.
+message ReadCommitStateResponse {
+  // An id that a record has taken, and the kind of that record.
+  message TakenId {
+    uint64 id = 1;
+    RecordKind kind = 2;
+  }
+
+  // A stored document and the version of its newest revision.
+  message StoredDocument {
+    // The document record's JSON text.
+    string record = 1;
+    // Unset when the document has no revision.
+    optional uint32 latest_version = 2;
+  }
+
+  // The document that is not retired at an address.
+  message CurrentDocument {
+    DocumentAddress address = 1;
+    uint64 document_id = 2;
+  }
+
+  // One for each requested id that is taken. An id that is missing here is free.
+  repeated TakenId taken_ids = 1;
+  // One for each requested document that is stored.
+  repeated StoredDocument documents = 2;
+  // One for each requested address that has a document which is not retired.
+  repeated CurrentDocument current_documents = 3;
+}
+
+// A conversation's row. Conversations never change, so the row is inserted once.
+message ConversationRow {
+  // The task that created the conversation, and the conversation of that task.
+  message Owner {
+    uint64 conversation_id = 1 [(buf.validate.field).uint64.lte = 9007199254740991];
+    uint64 task_id = 2 [(buf.validate.field).uint64.lte = 9007199254740991];
+  }
+
+  uint64 id = 1 [(buf.validate.field).uint64.lte = 9007199254740991];
+  // Unset for a conversation without an owner, such as the root conversation.
+  Owner owner = 2;
+  // The conversation record's JSON text.
+  string record = 3 [(buf.validate.field).string.min_len = 1];
+}
+
+// An entry's row. Entries never change, so the row is inserted once.
+message EntryRow {
+  uint64 id = 1 [(buf.validate.field).uint64.lte = 9007199254740991];
+  uint64 conversation_id = 2 [(buf.validate.field).uint64.lte = 9007199254740991];
+  // The first entry of the active context, when this entry sets one.
+  optional uint64 head = 3 [(buf.validate.field).uint64.lte = 9007199254740991];
+  // The sequence number of the commit that stores the entry.
+  uint64 commit_seq = 4 [(buf.validate.field).uint64 = {
+    gte: 1
+    lte: 9007199254740991
+  }];
+  // The entry record's JSON text.
+  string record = 5 [(buf.validate.field).string.min_len = 1];
+}
+
+// A task's row. A task changes over its life, and each write replaces the whole row.
+message TaskRow {
+  uint64 id = 1 [(buf.validate.field).uint64.lte = 9007199254740991];
+  uint64 conversation_id = 2 [(buf.validate.field).uint64.lte = 9007199254740991];
+  string kind = 3 [(buf.validate.field).string = {
+    min_len: 1
+    max_bytes: 256
+  }];
+  string status = 4 [(buf.validate.field).string = {
+    min_len: 1
+    max_bytes: 64
+  }];
+  bool abort_requested = 5;
+  bool background = 6;
+  // The task record's JSON text.
+  string record = 7 [(buf.validate.field).string.min_len = 1];
+}
+
+// A submission's row. Each write replaces the whole row.
+message SubmissionRow {
+  uint64 id = 1 [(buf.validate.field).uint64.lte = 9007199254740991];
+  uint64 conversation_id = 2 [(buf.validate.field).uint64.lte = 9007199254740991];
+  // Unset for a submission that was handed in without a request id.
+  optional string request_id = 3 [(buf.validate.field).string = {
+    min_len: 1
+    max_bytes: 512
+  }];
+  string status = 4 [(buf.validate.field).string = {
+    min_len: 1
+    max_bytes: 64
+  }];
+  // The submission record's JSON text.
+  string record = 5 [(buf.validate.field).string.min_len = 1];
+}
+
+// A new document's row. The tables hold at most one document that is not retired at an address,
+// and the service checks that after each change. Within one of the library's commits the writer
+// therefore sends a retirement before the insert of the document that takes over the address.
+message DocumentRow {
+  option (buf.validate.message).cel = {
+    id: "document_row.retired_in_creating_commit"
+    message: "retired_seq must equal created_seq"
+    expression: "!has(this.retired_seq) || this.retired_seq == this.created_seq"
+  };
+
+  uint64 id = 1 [(buf.validate.field).uint64.lte = 9007199254740991];
+  DocumentAddress address = 2 [(buf.validate.field).required = true];
+  // The sequence number of the commit that creates the document.
+  uint64 created_seq = 3 [(buf.validate.field).uint64 = {
+    gte: 1
+    lte: 9007199254740991
+  }];
+  // Set when the same commit of the library also retires the document, and then equal to
+  // `created_seq`, because one commit of the library has one sequence number. A row with another
+  // value is INVALID_ARGUMENT. Such a document travels as this one row and never as an insert
+  // with a retirement behind it.
+  optional uint64 retired_seq = 4 [(buf.validate.field).uint64 = {
+    gte: 1
+    lte: 9007199254740991
+  }];
+  // The document record's JSON text.
+  string record = 5 [(buf.validate.field).string.min_len = 1];
+}
+
+// The retirement of a stored document. Its address and its creation stay as they are.
+message DocumentRetirement {
+  uint64 id = 1 [(buf.validate.field).uint64.lte = 9007199254740991];
+  // The sequence number of the commit that retires the document.
+  uint64 retired_seq = 2 [(buf.validate.field).uint64 = {
+    gte: 1
+    lte: 9007199254740991
+  }];
+  // The document record's JSON text, which now gives the retirement.
+  string record = 3 [(buf.validate.field).string.min_len = 1];
+}
+
+// A new revision of a document. The document's row is stored, by an earlier commit or by an
+// earlier change of the same one. A revision of a retired document is stored like any other: the
+// library writes the last revision of a document that keeps its history in the commit that retires
+// the document, and the writer sends the retirement first.
+message DocumentRevisionRow {
+  uint64 document_id = 1 [(buf.validate.field).uint64.lte = 9007199254740991];
+  DocumentRevision revision = 2 [(buf.validate.field).required = true];
+}
+
+// One change to one table. The names say what the service does with a row that is already stored.
+//
+// The service checks a change against the tables and not against the library's rules, which the
+// writer has applied. A row can therefore refer to a record that the session does not hold, and
+// the service stores it as it is: the `conversation_id` of an entry, a task or a submission, the
+// `owner` of a conversation and the `head` of an entry are not looked up.
+message RowChange {
+  oneof change {
+    option (buf.validate.oneof).required = true;
+    ConversationRow insert_conversation = 1;
+    EntryRow insert_entry = 2;
+    // Inserts the task, or replaces the row of a stored task with the same id.
+    TaskRow upsert_task = 3;
+    // Inserts the submission, or replaces the row of a stored submission with the same id.
+    SubmissionRow upsert_submission = 4;
+    DocumentRow insert_document = 5;
+    DocumentRetirement retire_document = 6;
+    // Deletes every stored revision of the document with this id. The writer sends it before a new
+    // base of a document that keeps no history, and when such a document is retired. For an id
+    // without a stored revision the change deletes nothing and the commit goes on, also when no
+    // document has the id.
+    uint64 delete_document_revisions = 7 [(buf.validate.field).uint64.lte = 9007199254740991];
+    DocumentRevisionRow insert_document_revision = 8;
+  }
+}
+
+// One atomic write. The library hands the writer a group of commits at a time, and the writer may
+// send the group as one Commit or as several, each with a whole number of the library's commits.
+message CommitRequest {
+  option (buf.validate.message).cel = {
+    id: "commit.next_seq_after_expected"
+    message: "next_seq must be greater than expected_next_seq"
+    expression: "this.next_seq > this.expected_next_seq"
+  };
+
+  // The session's `next_seq` as the writer last saw it, which is the lowest sequence number among
+  // the changes.
+  uint64 expected_next_seq = 1 [(buf.validate.field).uint64 = {
+    gte: 1
+    lte: 9007199254740991
+  }];
+  // The session's `next_seq` after this commit. Every sequence number in the changes lies between
+  // `expected_next_seq` and the number below this.
+  uint64 next_seq = 2 [(buf.validate.field).uint64.lte = 9007199254740991];
+  // The session's `next_id` after this commit. The service keeps the greater of this and the
+  // stored value.
+  uint64 next_id = 3 [(buf.validate.field).uint64.lte = 9007199254740992];
+  // Applied in this order, in one transaction with the checks of the epoch and of
+  // `expected_next_seq`.
+  repeated RowChange changes = 4 [(buf.validate.field).repeated.min_items = 1];
+  // The writer's own name for this commit, by which the service recognises a retry (Commit). The
+  // writer chooses a value that no other commit of the session carries, such as a random UUID. It
+  // sends the value again only when it repeats this commit after a call that ended in a fault.
+  string commit_token = 5 [(buf.validate.field).string = {
+    min_len: 1
+    max_bytes: 64
+  }];
+}
+
+// Empty: the changes are stored.
+message CommitResponse {}
+
+// ---------------------------------------------------------------------------------------------
+// Inbound messages
+// ---------------------------------------------------------------------------------------------
+
+// What a curator sends to the agent of an Analysis.
+message InboundMessage {
+  // The first message of an Analysis.
+  message Kickoff {
+    // The text of the first user turn.
+    string text = 1 [(buf.validate.field).string.min_len = 1];
+    // The model that the Analysis runs on, by the provider's id, as the Analysis row holds it. The
+    // harness sets it on the root conversation when it creates that conversation.
+    string model_id = 2 [(buf.validate.field).string.min_len = 1];
+    // The effort level, in the provider's word, as the Analysis row holds it. Unset: the level
+    // that the harness uses by default.
+    optional string effort = 3 [(buf.validate.field).string.min_len = 1];
+  }
+
+  // A further user turn. One that arrives during a run joins the run after the current round of
+  // tool calls.
+  message Steer {
+    string text = 1 [(buf.validate.field).string.min_len = 1];
+  }
+
+  // A request to stop the run. The harness aborts the root conversation and every sub-agent that
+  // is running.
+  message Interrupt {}
+
+  oneof message {
+    option (buf.validate.oneof).required = true;
+    Kickoff kickoff = 1;
+    Steer steer = 2;
+    Interrupt interrupt = 3;
+  }
+}
+
+// A stored inbound message.
+message Inbound {
+  // The id that the web tier appended the message with. The harness hands a kickoff or a steer to
+  // the library as a submission with this request id.
+  string request_id = 1;
+  InboundMessage message = 2;
+  // When the service stored the message. A worker can pick a message up minutes later, and this is
+  // the time that the curator sent it.
+  google.protobuf.Timestamp appended_at = 3;
+}
+
+// The web tier stores a message for the agent.
+message AppendInboundRequest {
+  // The caller's id for this message, unique within the session. The call is idempotent on it.
+  string request_id = 1 [(buf.validate.field).string = {
+    min_len: 1
+    max_bytes: 512
+  }];
+  InboundMessage message = 2 [(buf.validate.field).required = true];
+}
+
+// Empty: the message is stored and a wake-up is enqueued.
+message AppendInboundResponse {}
+
+// One inbound message of the session, by the request id that it was appended with.
+message FindInboundRequest {
+  string request_id = 1 [(buf.validate.field).string = {
+    min_len: 1
+    max_bytes: 512
+  }];
+}
+
+// The message found.
+message FindInboundResponse {
+  // The stored message, unread or acknowledged. Unset when the session has no message with the
+  // request id.
+  Inbound inbound = 1;
+}
+
+// Nothing to state: the session is the caller's.
+message ReadInboundRequest {}
+
+// The session's unread inbound messages.
+message ReadInboundResponse {
+  // In the order in which they were appended. The service returns the oldest ones when the reply
+  // would grow too large, and the rest follow once those are acknowledged.
+  repeated Inbound messages = 1;
+}
+
+// The harness says what became of an inbound message. An acknowledged message is no longer unread.
+message AckInboundRequest {
+  // The message reached the library, or the harness acted on it.
+  message Delivered {}
+
+  // The harness cannot hand the message over, for example a kickoff whose model the harness does
+  // not know. No later worker meets the message again, and the web tier shows the reason.
+  message Failed {
+    string reason = 1 [(buf.validate.field).string = {
+      min_len: 1
+      max_len: 4000
+    }];
+  }
+
+  string request_id = 1 [(buf.validate.field).string = {
+    min_len: 1
+    max_bytes: 512
+  }];
+  oneof result {
+    option (buf.validate.oneof).required = true;
+    Delivered delivered = 2;
+    Failed failed = 3;
+  }
+}
+
+// Empty: the acknowledgement is stored.
+message AckInboundResponse {}
+
+// ---------------------------------------------------------------------------------------------
+// The transcript, for the web tier
+// ---------------------------------------------------------------------------------------------
+
+// One poll of the workbench: what is new in a conversation since the caller's last poll, and the
+// state of the session. The caller keeps what it has read. Entries and child conversations never
+// change, so it reads them from a cursor, and for a document it says up to where it holds the
+// content.
+message ReadTranscriptRequest {
+  // A document to read, and what the caller holds of it.
+  message DocumentRead {
+    // The content that the caller holds, from earlier replies.
+    message Held {
+      // The id of the document that the content belongs to. If another document has taken the
+      // address since, the caller gets that one from its base.
+      uint64 document_id = 1 [(buf.validate.field).uint64.lte = 9007199254740991];
+      // The sequence number of the last revision that the caller replayed.
+      uint64 seq = 2 [(buf.validate.field).uint64 = {
+        gte: 1
+        lte: 9007199254740991
+      }];
+    }
+
+    // The caller gives the address, so the service holds no list of the library's document kinds.
+    // The reply has the document that is at the address now.
+    DocumentAddress address = 1 [(buf.validate.field).required = true];
+    // Unset when the caller holds nothing of the document.
+    Held held = 2;
+  }
+
+  // Which submissions of the conversation to read.
+  message SubmissionRead {
+    // Only submissions with a higher id. Unset: from the conversation's first submission.
+    optional uint64 after_id = 1 [(buf.validate.field).uint64.lte = 9007199254740991];
+  }
+
+  // Which tasks of the session to read.
+  message TaskRead {
+    // The tasks' kind, in the library's or an extension's vocabulary.
+    string kind = 1 [(buf.validate.field).string = {
+      min_len: 1
+      max_bytes: 256
+    }];
+    // The statuses to read, in the library's vocabulary: a task matches when its status is one of
+    // them. The service compares the text and holds no list of the statuses.
+    repeated string statuses = 2 [(buf.validate.field).repeated = {
+      min_items: 1
+      max_items: 16
+      items: {
+        string: {
+          min_len: 1
+          max_bytes: 64
+        }
+      }
+    }];
+  }
+
+  // The conversation to read: the root conversation, or the conversation of a sub-agent.
+  uint64 conversation_id = 1 [(buf.validate.field).uint64.lte = 9007199254740991];
+  // Only entries with a higher id. Unset: from the conversation's first entry.
+  optional uint64 after_entry_id = 2 [(buf.validate.field).uint64.lte = 9007199254740991];
+  // Only child conversations with a higher id. Unset: from the first child.
+  optional uint64 after_child_id = 3 [(buf.validate.field).uint64.lte = 9007199254740991];
+  // The documents to read: those of the conversation, and the live state of each child conversation
+  // that the caller knows from earlier replies.
+  repeated DocumentRead documents = 4 [(buf.validate.field).repeated.max_items = 128];
+  // Set to read the conversation's submissions too. Unset: the reply holds none, which is what the
+  // workbench's poll asks for.
+  SubmissionRead submissions = 5;
+  // Set to read tasks of the session too, whichever conversation they belong to. Unset: the reply
+  // holds none. The web tier asks for the tasks that carry a sub-agent's report and have not ended,
+  // because the agent's turn is going while one of them is stored
+  // (themis.workbench.models.workbench.PollResponse.agent_turn_going).
+  TaskRead tasks = 6;
+}
+
+// The state of a session's newest lease at the time of a read.
+enum LeaseState {
+  LEASE_STATE_UNSPECIFIED = 0;
+  // No lease was granted yet: no worker has served the session.
+  LEASE_STATE_NOT_GRANTED = 1;
+  // A worker holds the lease, and it has not expired.
+  LEASE_STATE_LIVE = 2;
+  // The holder released the lease (ReleaseLease), after its harness had reported that nothing was
+  // left to run.
+  LEASE_STATE_RELEASED = 3;
+  // The lease expired without a release: its worker ended in another way, or it stalled past the
+  // expiry. The session has work for the next worker.
+  LEASE_STATE_EXPIRED = 4;
+}
+
+// What the last worker reported about how it ended. The web tier shows it while no worker holds
+// the lease.
+message WorkerOutcome {
+  // What went wrong.
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    // The execution ended before its harness ran (RecordStartFailure).
+    KIND_START_FAILED = 1;
+    // The worker released the lease although its last push of the workspace failed
+    // (ReleaseLeaseRequest.workspace_not_saved_reason).
+    KIND_WORKSPACE_NOT_SAVED = 2;
+  }
+  Kind kind = 1;
+  // The reason that the worker gave.
+  string detail = 2;
+}
+
+// The answer to ReadTranscript. Every part is read from one database snapshot, so the reply shows
+// the state before a commit or after it and never a mix.
+//
+// The service bounds the size of a reply. Four parts can therefore stop short and say so:
+// `more_entries`, `more_children`, `more_submissions`, and `more` on a document. The caller then
+// calls again with its cursors advanced, and it has one consistent state once a reply stops short
+// in no part. Each call returns at least one entry, child, submission or revision of what is still
+// due, so the calls end.
+//
+// The inbound messages have a bound of their own, which the four parts do not draw on, and no
+// cursor. `more_unread_inbound` says that the bound left unread messages out.
+//
+// The tasks have no bound and no cursor: every reply holds every task that its request asks for.
+message ReadTranscriptResponse {
+  // An inbound message that the harness acknowledged as failed.
+  message FailedInbound {
+    Inbound inbound = 1;
+    string reason = 2;
+  }
+
+  // The requested conversation record's JSON text. Unset when the session has no such
+  // conversation, which is the state of the root conversation until a harness has created it.
+  optional string conversation = 1;
+  // The entries stored under the conversation, in ascending order of id. A fork's inherited
+  // entries are not included.
+  repeated Entry entries = 2;
+  // Whether an entry behind the last one exists.
+  bool more_entries = 3;
+  // One for each requested address that has a document, with the revisions that the caller lacks.
+  repeated DocumentState documents = 4;
+  // The JSON texts of the conversation records that a task of the requested conversation owns,
+  // which are the conversations of its sub-agents, in ascending order of id.
+  repeated string children = 5;
+  // Whether a child conversation behind the last one exists.
+  bool more_children = 6;
+  // The unread inbound messages, oldest first, without those whose request id a submission of the
+  // session already has. Between the commit that admits a message and its acknowledgement the
+  // message is both, and it is listed here only before the commit.
+  repeated Inbound unread_inbound = 7;
+  // The newest inbound messages that were acknowledged as failed, oldest first. A kickoff that was
+  // acknowledged as failed is always among them, as the first, also where newer failed messages
+  // fill the bound: a reader that finds a kickoff neither stored nor failed takes it for one that
+  // was never stored.
+  repeated FailedInbound failed_inbound = 8;
+  // What the last worker recorded. Unset when it recorded nothing, and after a later grant of the
+  // lease.
+  WorkerOutcome last_outcome = 9;
+  // Whether the session has reached the limit of starts without progress. No worker is started
+  // for it until a new inbound message arrives.
+  bool start_limit_reached = 10;
+  // The highest storage format that a lease on the session was granted to
+  // (TakeLeaseRequest.storage_format), and 0 before the first grant. The web tier and the job image
+  // deploy separately, so a reader built for a lower format must not replay these records.
+  uint32 storage_format = 11;
+  // Whether the reply's bound left unread inbound messages out of `unread_inbound`, which then
+  // holds the oldest. The newer ones are listed once a harness has taken the older ones.
+  bool more_unread_inbound = 12;
+  // The state of the session's newest lease. LEASE_STATE_NOT_GRANTED for an Analysis without a
+  // session row.
+  LeaseState lease_state = 13;
+  // The JSON texts of the conversation's submission records behind the request's cursor, in
+  // ascending order of id. Empty when the request asks for none. A submission is the library's
+  // record of one input to the conversation, and its text says what became of the input: whether
+  // it waits, is in a run, was answered, or ended without an answer and why. The library replaces
+  // the record until the submission settles, so a caller that reads on from a cursor does not
+  // learn of a later change to a submission that it has passed.
+  repeated string submissions = 14;
+  // Whether a submission behind the last one exists.
+  bool more_submissions = 15;
+  // The JSON texts of the session's task records that match the request's `tasks`, in ascending
+  // order of id, each as it is stored now. Empty when the request asks for none. The web tier
+  // reads from them whether a sub-agent's report is on its way to the coordinating conversation.
+  repeated string tasks = 16;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The wake-up, for the dispatcher
+// ---------------------------------------------------------------------------------------------
+
+// The body of a wake-up, in the binary encoding. A wake-up is the Cloud Tasks task with which the
+// service asks the dispatcher to run the wake decision for one session. It carries no state: a
+// wake-up that is replayed or forged causes one more decision, which the stored state alone
+// determines.
+message WakeUp {
+  // The session id of the Analysis row. The dispatcher derives the session token from it.
+  string session_id = 1 [(buf.validate.field).string.min_len = 1];
+}
+
+// Nothing to state: the session is the one in the caller's claim.
+message DecideWakeRequest {}
+
+// The decision for one session.
+message DecideWakeResponse {
+  // Whether to start an execution of the sandbox job, and why not.
+  enum Decision {
+    DECISION_UNSPECIFIED = 0;
+    // No lease is live and the session has work: an unread inbound message, a lease that expired
+    // without a release, or a recorded timer that is due. The service has counted this start.
+    DECISION_START = 1;
+    // A worker holds an unexpired lease.
+    DECISION_LEASE_LIVE = 2;
+    // No lease is live and the session has no work.
+    DECISION_NO_WORK = 3;
+    // The session has work, and the starts since its last progress have reached the limit, by count
+    // or because a worker recorded a start failure as final (RecordStartFailureRequest.final).
+    // Progress is a commit or an acknowledged inbound message, and a new inbound message also
+    // resets the count.
+    DECISION_START_LIMIT_REACHED = 4;
+    // The session has work, and the service answered DECISION_START for it less than the start
+    // allowance ago. The execution that the dispatcher started then is restoring its workspace and
+    // has not taken the lease yet. The allowance ends when a worker takes the lease.
+    DECISION_START_PENDING = 5;
+  }
+  Decision decision = 1;
+}
+
+// One page of the list, which covers every session.
+message ListWaitingSessionsRequest {
+  // Only sessions whose id sorts behind this one. Unset: from the first session.
+  optional string after_session_id = 1 [(buf.validate.field).string.min_len = 1];
+}
+
+// The sessions that have work and no live lease.
+message ListWaitingSessionsResponse {
+  // One waiting session.
+  message WaitingSession {
+    // The session id of the Analysis row. The dispatcher derives the session token from it.
+    string session_id = 1;
+    // Since when the session has had work that no worker serves: the time its oldest unread
+    // inbound message was appended, its lease expired or its timer was due, whichever is earliest.
+    google.protobuf.Timestamp waiting_since = 2;
+  }
+
+  // In ascending order of session id, up to a number that the service sets.
+  repeated WaitingSession sessions = 1;
+  // Whether a waiting session sorts behind the last one. The dispatcher reads on from that id, so
+  // that it visits every waiting session and counts them all for the metric.
+  bool more = 2;
+}
+
+// The storage of an Analysis's agent loop, its inbound messages and its writer lease.
+service SessionStore {
+  // Become the writer of the session. A grant raises the epoch by one, clears the recorded timer
+  // and the recorded outcome, and ends the start allowance. The holder of a live lease gets its
+  // grant again. Another execution's live lease answers `held_elsewhere`. A session without work
+  // answers `no_work`. FAILED_PRECONDITION when the session has been granted to a higher
+  // `storage_format`.
+  rpc TakeLease(TakeLeaseRequest) returns (TakeLeaseResponse) {
+    option (themis.rpc.admits_caller) = CALLER_SANDBOX_WORKER;
+  }
+  // Extend the lease whose epoch the claim gives. FAILED_PRECONDITION when that epoch is not the
+  // session's, when the lease was released, and when it has expired: a worker that stalled past the
+  // expiry ends, also if no other worker has taken over.
+  rpc RenewLease(RenewLeaseRequest) returns (RenewLeaseResponse) {
+    option (themis.rpc.admits_caller) = CALLER_SANDBOX_WORKER;
+  }
+  // Give up the lease whose epoch the claim gives, in one transaction that first looks for unread
+  // inbound messages. If one exists, the lease stays with the caller. Otherwise the lease is
+  // released and the timer and the reason are recorded. The service then schedules a wake-up for
+  // the timer. A release whose wake-up could not be enqueued is released all the same and answers
+  // RESULT_RELEASED: the timer is recorded, and the sweep lists the session once the timer is due.
+  //
+  // A worker releases only after its harness has reported with `HarnessHost.Idle` that nothing is
+  // left to run. A worker that ends in another way exits with its lease unreleased. The lease then
+  // expires, which counts as work, and the next worker's harness finds what the session's tasks
+  // need. A release without that report would leave a session with a sleeping task and no timer,
+  // which nothing would ever start again.
+  //
+  // A repeated call for a lease that this epoch already released answers RESULT_RELEASED again and
+  // changes nothing. FAILED_PRECONDITION when the claim's epoch is not the session's: another
+  // worker has taken the lease, and the caller exits.
+  rpc ReleaseLease(ReleaseLeaseRequest) returns (ReleaseLeaseResponse) {
+    option (themis.rpc.admits_caller) = CALLER_SANDBOX_WORKER;
+  }
+  // Record why an execution ends before its harness ran. The call needs no lease, because a start
+  // can fail before the worker takes one. A caller that holds the live lease is always recorded:
+  // its harness failed to start after the grant. FAILED_PRECONDITION while another execution holds
+  // a live lease. From a caller without the lease, FAILED_PRECONDITION also when the session has
+  // no work: another worker has served the Analysis, and the failure of this one says nothing
+  // about the session. NOT_FOUND when the Analysis has no session row. A failure that is recorded
+  // as final ends the starts for the session until a new inbound message arrives.
+  rpc RecordStartFailure(RecordStartFailureRequest) returns (RecordStartFailureResponse) {
+    option (themis.rpc.admits_caller) = CALLER_SANDBOX_WORKER;
+  }
+
+  // The session's id and sequence counters. NOT_FOUND when the Analysis has no session row.
+  rpc ReadCounters(ReadCountersRequest) returns (ReadCountersResponse) {
+    option (themis.rpc.admits_caller) = CALLER_SANDBOX_WORKER;
+    option (themis.rpc.harness_hatch) = true;
+  }
+  // One conversation, task or submission by id.
+  rpc ReadRecord(ReadRecordRequest) returns (ReadRecordResponse) {
+    option (themis.rpc.admits_caller) = CALLER_SANDBOX_WORKER;
+    option (themis.rpc.harness_hatch) = true;
+  }
+  // Conversations by owner, in id order.
+  rpc ScanConversations(ScanConversationsRequest) returns (RecordPage) {
+    option (themis.rpc.admits_caller) = CALLER_SANDBOX_WORKER;
+    option (themis.rpc.harness_hatch) = true;
+  }
+  // Entries by id range, in id order, each with its commit's sequence number.
+  rpc ScanEntries(ScanEntriesRequest) returns (ScanEntriesResponse) {
+    option (themis.rpc.admits_caller) = CALLER_SANDBOX_WORKER;
+    option (themis.rpc.harness_hatch) = true;
+  }
+  // Tasks by conversation, kind, status and flags, in id order.
+  rpc ScanTasks(ScanTasksRequest) returns (RecordPage) {
+    option (themis.rpc.admits_caller) = CALLER_SANDBOX_WORKER;
+    option (themis.rpc.harness_hatch) = true;
+  }
+  // Submissions by conversation, status and request id, in id order.
+  rpc ScanSubmissions(ScanSubmissionsRequest) returns (RecordPage) {
+    option (themis.rpc.admits_caller) = CALLER_SANDBOX_WORKER;
+    option (themis.rpc.harness_hatch) = true;
+  }
+  // The record of the document at an address, now or at an earlier commit.
+  rpc FindDocument(FindDocumentRequest) returns (FindDocumentResponse) {
+    option (themis.rpc.admits_caller) = CALLER_SANDBOX_WORKER;
+    option (themis.rpc.harness_hatch) = true;
+  }
+  // One document by id: its record and the revisions that the reader lacks, now or as of an
+  // earlier commit, a bounded number per call.
+  rpc ReadDocument(ReadDocumentRequest) returns (ReadDocumentResponse) {
+    option (themis.rpc.admits_caller) = CALLER_SANDBOX_WORKER;
+    option (themis.rpc.harness_hatch) = true;
+  }
+  // The document records of one scope, now or at an earlier commit, in ascending id order.
+  rpc ScanDocuments(ScanDocumentsRequest) returns (RecordPage) {
+    option (themis.rpc.admits_caller) = CALLER_SANDBOX_WORKER;
+    option (themis.rpc.harness_hatch) = true;
+  }
+  // The stored state that the library's checks of a commit read. It is a separate call from the
+  // commit, which is safe because one process writes a session, and Commit's condition catches
+  // the case in which another did.
+  rpc ReadCommitState(ReadCommitStateRequest) returns (ReadCommitStateResponse) {
+    option (themis.rpc.admits_caller) = CALLER_SANDBOX_WORKER;
+    option (themis.rpc.harness_hatch) = true;
+  }
+  // Store a list of row changes and the new counters, all or nothing. The service applies them if
+  // two things hold in the same transaction: the claim's epoch is the session's epoch and its
+  // lease is not released, and the session's `next_seq` equals `expected_next_seq`. An expired
+  // lease that nobody has taken over still admits the write. A stored commit counts as progress of
+  // the session.
+  //
+  // A retry of a commit that was stored also succeeds, and writes nothing. The session's row keeps
+  // the `commit_token` of the last commit that was applied, and a request under the session's epoch
+  // is the retry of that commit only when its token is equal. A request with another token is a
+  // new commit, and the two conditions above decide it. A writer whose response was lost therefore
+  // sends the same request again, with the same token. The epoch and the sequence numbers do not
+  // identify a commit, because two storages can write under one epoch: a harness opens its storage
+  // again after a release that was kept, and a request of the storage it closed can still arrive.
+  // The new storage has then read the counters as they were before that request, and its first
+  // commit runs over the same sequence numbers with other changes.
+  //
+  // FAILED_PRECONDITION when the epoch does not match, and when the token is not that of the last
+  // commit applied and the sequence number does not match: another writer has written to the
+  // session, and this one must stop. FAILED_PRECONDITION also when the epoch matches, its holder
+  // has released the lease and the request is no retry of the last commit applied: a released
+  // lease admits no new write, and its writer stops. The remaining statuses mean that the writer's checks and
+  // the stored rows disagree, and nothing is stored. ALREADY_EXISTS when an insert meets a stored
+  // row with its id, when an insert or an upsert meets an id that a record of another kind holds,
+  // when a document is inserted at an address whose document is not retired, and when a revision
+  // meets a stored one with its sequence number. NOT_FOUND when a retirement meets no document
+  // with the id that is not retired, and when a revision's document is not stored.
+  // INVALID_ARGUMENT when a change carries a sequence number outside the commit's range.
+  rpc Commit(CommitRequest) returns (CommitResponse) {
+    option (themis.rpc.admits_caller) = CALLER_SANDBOX_WORKER;
+    option (themis.rpc.harness_hatch) = true;
+  }
+  // The unread inbound messages of the session, oldest first.
+  rpc ReadInbound(ReadInboundRequest) returns (ReadInboundResponse) {
+    option (themis.rpc.admits_caller) = CALLER_SANDBOX_WORKER;
+    option (themis.rpc.harness_hatch) = true;
+  }
+  // Acknowledge an inbound message as delivered or as failed. It counts as progress of the session.
+  // A repeat with the same result succeeds, and it keeps the reason that the first call gave.
+  //
+  // FAILED_PRECONDITION when the claim's epoch holds no lease on the session: the Analysis has no
+  // session row, the epoch is not the session's, or its holder has released the lease. Nothing
+  // about the message is told, and the caller stops as a writer that lost its lease does.
+  // NOT_FOUND when the session has no message with the request id. ALREADY_EXISTS when the message
+  // was acknowledged with the other result: the stored acknowledgement stays, and the caller holds
+  // its lease and goes on.
+  rpc AckInbound(AckInboundRequest) returns (AckInboundResponse) {
+    option (themis.rpc.admits_caller) = CALLER_SANDBOX_WORKER;
+    option (themis.rpc.harness_hatch) = true;
+  }
+
+  // Store an inbound message and enqueue a wake-up for the session, in that order, so that no
+  // wake-up is delivered ahead of its message. The first call for an Analysis creates the session's
+  // row. A new message resets the session's count of starts without progress.
+  //
+  // A second call with the same request id and the same message stores nothing and enqueues again.
+  // UNAVAILABLE, with the mark, when the wake-up could not be enqueued: the message is stored, and
+  // the caller repeats the call with the same request id. A caller that sent the message again
+  // under a new request id would store it twice. ALREADY_EXISTS when the request id is stored with
+  // a different message.
+  //
+  // NOT_FOUND when the Analysis has no row, although the caller's token resolved to it: the
+  // Analysis was erased since, or the web tier appended before it had committed the row. Nothing
+  // is stored. The web tier does not repeat the call. For a steer or an interrupt it answers its
+  // own caller as for an Analysis that does not exist. For a kickoff it fails the creation, which
+  // writes the Analysis row before it appends.
+  rpc AppendInbound(AppendInboundRequest) returns (AppendInboundResponse) {
+    option (themis.rpc.admits_caller) = CALLER_WEB;
+  }
+  // The inbound message that the session holds under a request id, as it was appended. A message
+  // stays stored after its acknowledgement, so the reply is the same before a harness has taken the
+  // message and after, and it does not tell the two apart. ReadTranscript lists the unread and the
+  // failed messages only, which leaves a delivered one to this rpc. The web tier calls it for an
+  // interrupt that states a request id: a repeat of a stored interrupt is answered without a
+  // second message. An Analysis without a session row has no message.
+  rpc FindInbound(FindInboundRequest) returns (FindInboundResponse) {
+    option (themis.rpc.admits_caller) = CALLER_WEB;
+  }
+  // What is new in one conversation since the caller's cursors, the revisions that the caller
+  // lacks of the documents it asks for, and the state of the session, from one database snapshot
+  // and in a reply of bounded size. An Analysis without a session row reads as an empty session.
+  rpc ReadTranscript(ReadTranscriptRequest) returns (ReadTranscriptResponse) {
+    option (themis.rpc.admits_caller) = CALLER_WEB;
+  }
+
+  // Decide whether the session needs a worker, from the stored state alone and in one transaction.
+  // DECISION_START adds one to the session's count of starts without progress and begins the start
+  // allowance, during which the answer is DECISION_START_PENDING. Without the allowance every sweep
+  // during a slow start would start another execution. An Analysis without a session row has no
+  // work. The dispatcher calls this rpc for a wake-up and for each session of the sweep's list, and
+  // it puts the session's token into its claim.
+  rpc DecideWake(DecideWakeRequest) returns (DecideWakeResponse) {
+    option (themis.rpc.admits_caller) = CALLER_DISPATCHER;
+  }
+  // The sessions that have work and no live lease, a page at a time, for the dispatcher's sweep
+  // and for the metric behind the alert on a session that waits too long. A session at its start
+  // limit or within its start allowance is listed like any other.
+  //
+  // This is the one rpc that is not scoped to a session. The dispatcher's account is the whole
+  // admission, and a session in the claim changes nothing. The reply holds session ids and waiting
+  // times and no content of a session. The dispatcher can already derive the token of any session
+  // id, so the list gives it no reach that it lacked.
+  rpc ListWaitingSessions(ListWaitingSessionsRequest) returns (ListWaitingSessionsResponse) {
+    option (themis.rpc.admits_caller) = CALLER_DISPATCHER;
+  }
+}

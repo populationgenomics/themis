@@ -35,6 +35,7 @@ class SubAgentStatus(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     SUB_AGENT_STATUS_IDLE: _ClassVar[SubAgentStatus]
     SUB_AGENT_STATUS_DONE: _ClassVar[SubAgentStatus]
     SUB_AGENT_STATUS_REFUSED: _ClassVar[SubAgentStatus]
+    SUB_AGENT_STATUS_FAILED: _ClassVar[SubAgentStatus]
 
 class Effort(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
@@ -59,6 +60,7 @@ SUB_AGENT_STATUS_RUNNING: SubAgentStatus
 SUB_AGENT_STATUS_IDLE: SubAgentStatus
 SUB_AGENT_STATUS_DONE: SubAgentStatus
 SUB_AGENT_STATUS_REFUSED: SubAgentStatus
+SUB_AGENT_STATUS_FAILED: SubAgentStatus
 EFFORT_UNSPECIFIED: Effort
 EFFORT_LOW: Effort
 EFFORT_MEDIUM: Effort
@@ -89,20 +91,30 @@ class DiffLine(_message.Message):
     def __init__(self, kind: _Optional[_Union[DiffLineKind, str]] = ..., text: _Optional[str] = ...) -> None: ...
 
 class ToolCall(_message.Message):
-    __slots__ = ("name", "intent", "command", "result", "language", "diff")
+    __slots__ = ("name", "intent", "command", "result", "language", "diff", "call_id")
     NAME_FIELD_NUMBER: _ClassVar[int]
     INTENT_FIELD_NUMBER: _ClassVar[int]
     COMMAND_FIELD_NUMBER: _ClassVar[int]
     RESULT_FIELD_NUMBER: _ClassVar[int]
     LANGUAGE_FIELD_NUMBER: _ClassVar[int]
     DIFF_FIELD_NUMBER: _ClassVar[int]
+    CALL_ID_FIELD_NUMBER: _ClassVar[int]
     name: str
     intent: str
     command: str
     result: ToolResult
     language: ToolLanguage
     diff: _containers.RepeatedCompositeFieldContainer[DiffLine]
-    def __init__(self, name: _Optional[str] = ..., intent: _Optional[str] = ..., command: _Optional[str] = ..., result: _Optional[_Union[ToolResult, _Mapping]] = ..., language: _Optional[_Union[ToolLanguage, str]] = ..., diff: _Optional[_Iterable[_Union[DiffLine, _Mapping]]] = ...) -> None: ...
+    call_id: str
+    def __init__(self, name: _Optional[str] = ..., intent: _Optional[str] = ..., command: _Optional[str] = ..., result: _Optional[_Union[ToolResult, _Mapping]] = ..., language: _Optional[_Union[ToolLanguage, str]] = ..., diff: _Optional[_Iterable[_Union[DiffLine, _Mapping]]] = ..., call_id: _Optional[str] = ...) -> None: ...
+
+class ToolCallResult(_message.Message):
+    __slots__ = ("call_id", "result")
+    CALL_ID_FIELD_NUMBER: _ClassVar[int]
+    RESULT_FIELD_NUMBER: _ClassVar[int]
+    call_id: str
+    result: ToolResult
+    def __init__(self, call_id: _Optional[str] = ..., result: _Optional[_Union[ToolResult, _Mapping]] = ...) -> None: ...
 
 class Refusal(_message.Message):
     __slots__ = ("category", "explanation")
@@ -113,19 +125,81 @@ class Refusal(_message.Message):
     def __init__(self, category: _Optional[str] = ..., explanation: _Optional[str] = ...) -> None: ...
 
 class SubAgent(_message.Message):
-    __slots__ = ("thread_id", "status", "prompt", "summary")
+    __slots__ = ("thread_id", "status", "prompt", "summary", "call_id")
     THREAD_ID_FIELD_NUMBER: _ClassVar[int]
     STATUS_FIELD_NUMBER: _ClassVar[int]
     PROMPT_FIELD_NUMBER: _ClassVar[int]
     SUMMARY_FIELD_NUMBER: _ClassVar[int]
+    CALL_ID_FIELD_NUMBER: _ClassVar[int]
     thread_id: str
     status: SubAgentStatus
     prompt: str
     summary: str
-    def __init__(self, thread_id: _Optional[str] = ..., status: _Optional[_Union[SubAgentStatus, str]] = ..., prompt: _Optional[str] = ..., summary: _Optional[str] = ...) -> None: ...
+    call_id: str
+    def __init__(self, thread_id: _Optional[str] = ..., status: _Optional[_Union[SubAgentStatus, str]] = ..., prompt: _Optional[str] = ..., summary: _Optional[str] = ..., call_id: _Optional[str] = ...) -> None: ...
+
+class SubAgentReport(_message.Message):
+    __slots__ = ("thread_id", "answer", "answer_cut_off")
+    THREAD_ID_FIELD_NUMBER: _ClassVar[int]
+    ANSWER_FIELD_NUMBER: _ClassVar[int]
+    ANSWER_CUT_OFF_FIELD_NUMBER: _ClassVar[int]
+    thread_id: str
+    answer: str
+    answer_cut_off: bool
+    def __init__(self, thread_id: _Optional[str] = ..., answer: _Optional[str] = ..., answer_cut_off: _Optional[bool] = ...) -> None: ...
+
+class AttemptEnd(_message.Message):
+    __slots__ = ("reason", "detail")
+    class Reason(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        REASON_UNSPECIFIED: _ClassVar[AttemptEnd.Reason]
+        REASON_REFUSED: _ClassVar[AttemptEnd.Reason]
+        REASON_FAILED: _ClassVar[AttemptEnd.Reason]
+        REASON_INTERRUPTED: _ClassVar[AttemptEnd.Reason]
+        REASON_OUTPUT_LIMIT: _ClassVar[AttemptEnd.Reason]
+        REASON_RESTART_LIMIT: _ClassVar[AttemptEnd.Reason]
+        REASON_NO_MODEL: _ClassVar[AttemptEnd.Reason]
+        REASON_FAULTED: _ClassVar[AttemptEnd.Reason]
+        REASON_ORPHANED: _ClassVar[AttemptEnd.Reason]
+        REASON_TURN_LIMIT: _ClassVar[AttemptEnd.Reason]
+        REASON_NOTHING_TO_ANSWER: _ClassVar[AttemptEnd.Reason]
+    REASON_UNSPECIFIED: AttemptEnd.Reason
+    REASON_REFUSED: AttemptEnd.Reason
+    REASON_FAILED: AttemptEnd.Reason
+    REASON_INTERRUPTED: AttemptEnd.Reason
+    REASON_OUTPUT_LIMIT: AttemptEnd.Reason
+    REASON_RESTART_LIMIT: AttemptEnd.Reason
+    REASON_NO_MODEL: AttemptEnd.Reason
+    REASON_FAULTED: AttemptEnd.Reason
+    REASON_ORPHANED: AttemptEnd.Reason
+    REASON_TURN_LIMIT: AttemptEnd.Reason
+    REASON_NOTHING_TO_ANSWER: AttemptEnd.Reason
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    DETAIL_FIELD_NUMBER: _ClassVar[int]
+    reason: AttemptEnd.Reason
+    detail: str
+    def __init__(self, reason: _Optional[_Union[AttemptEnd.Reason, str]] = ..., detail: _Optional[str] = ...) -> None: ...
+
+class Marker(_message.Message):
+    __slots__ = ("kind", "detail")
+    class Kind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        KIND_UNSPECIFIED: _ClassVar[Marker.Kind]
+        KIND_COMPACTION: _ClassVar[Marker.Kind]
+        KIND_RESET: _ClassVar[Marker.Kind]
+        KIND_UNKNOWN_ENTRY: _ClassVar[Marker.Kind]
+    KIND_UNSPECIFIED: Marker.Kind
+    KIND_COMPACTION: Marker.Kind
+    KIND_RESET: Marker.Kind
+    KIND_UNKNOWN_ENTRY: Marker.Kind
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    DETAIL_FIELD_NUMBER: _ClassVar[int]
+    kind: Marker.Kind
+    detail: str
+    def __init__(self, kind: _Optional[_Union[Marker.Kind, str]] = ..., detail: _Optional[str] = ...) -> None: ...
 
 class ConversationEvent(_message.Message):
-    __slots__ = ("id", "occurred_at", "assistant", "user", "tool", "sub_agent", "refusal")
+    __slots__ = ("id", "occurred_at", "assistant", "user", "tool", "sub_agent", "refusal", "attempt_end", "marker")
     ID_FIELD_NUMBER: _ClassVar[int]
     OCCURRED_AT_FIELD_NUMBER: _ClassVar[int]
     ASSISTANT_FIELD_NUMBER: _ClassVar[int]
@@ -133,6 +207,8 @@ class ConversationEvent(_message.Message):
     TOOL_FIELD_NUMBER: _ClassVar[int]
     SUB_AGENT_FIELD_NUMBER: _ClassVar[int]
     REFUSAL_FIELD_NUMBER: _ClassVar[int]
+    ATTEMPT_END_FIELD_NUMBER: _ClassVar[int]
+    MARKER_FIELD_NUMBER: _ClassVar[int]
     id: str
     occurred_at: _timestamp_pb2.Timestamp
     assistant: Narration
@@ -140,7 +216,62 @@ class ConversationEvent(_message.Message):
     tool: ToolCall
     sub_agent: SubAgent
     refusal: Refusal
-    def __init__(self, id: _Optional[str] = ..., occurred_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., assistant: _Optional[_Union[Narration, _Mapping]] = ..., user: _Optional[_Union[Narration, _Mapping]] = ..., tool: _Optional[_Union[ToolCall, _Mapping]] = ..., sub_agent: _Optional[_Union[SubAgent, _Mapping]] = ..., refusal: _Optional[_Union[Refusal, _Mapping]] = ...) -> None: ...
+    attempt_end: AttemptEnd
+    marker: Marker
+    def __init__(self, id: _Optional[str] = ..., occurred_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., assistant: _Optional[_Union[Narration, _Mapping]] = ..., user: _Optional[_Union[Narration, _Mapping]] = ..., tool: _Optional[_Union[ToolCall, _Mapping]] = ..., sub_agent: _Optional[_Union[SubAgent, _Mapping]] = ..., refusal: _Optional[_Union[Refusal, _Mapping]] = ..., attempt_end: _Optional[_Union[AttemptEnd, _Mapping]] = ..., marker: _Optional[_Union[Marker, _Mapping]] = ...) -> None: ...
+
+class LiveState(_message.Message):
+    __slots__ = ("streamed_answer", "running_tools", "run_end")
+    class RunningTool(_message.Message):
+        __slots__ = ("call_id", "output")
+        CALL_ID_FIELD_NUMBER: _ClassVar[int]
+        OUTPUT_FIELD_NUMBER: _ClassVar[int]
+        call_id: str
+        output: str
+        def __init__(self, call_id: _Optional[str] = ..., output: _Optional[str] = ...) -> None: ...
+    STREAMED_ANSWER_FIELD_NUMBER: _ClassVar[int]
+    RUNNING_TOOLS_FIELD_NUMBER: _ClassVar[int]
+    RUN_END_FIELD_NUMBER: _ClassVar[int]
+    streamed_answer: str
+    running_tools: _containers.RepeatedCompositeFieldContainer[LiveState.RunningTool]
+    run_end: AttemptEnd
+    def __init__(self, streamed_answer: _Optional[str] = ..., running_tools: _Optional[_Iterable[_Union[LiveState.RunningTool, _Mapping]]] = ..., run_end: _Optional[_Union[AttemptEnd, _Mapping]] = ...) -> None: ...
+
+class QueuedTurn(_message.Message):
+    __slots__ = ("id", "text")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    TEXT_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    text: str
+    def __init__(self, id: _Optional[str] = ..., text: _Optional[str] = ...) -> None: ...
+
+class UndeliveredTurn(_message.Message):
+    __slots__ = ("id", "text", "reason")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    TEXT_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    text: str
+    reason: str
+    def __init__(self, id: _Optional[str] = ..., text: _Optional[str] = ..., reason: _Optional[str] = ...) -> None: ...
+
+class WorkerNotice(_message.Message):
+    __slots__ = ("kind", "detail")
+    class Kind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        KIND_UNSPECIFIED: _ClassVar[WorkerNotice.Kind]
+        KIND_START_FAILED: _ClassVar[WorkerNotice.Kind]
+        KIND_START_GIVEN_UP: _ClassVar[WorkerNotice.Kind]
+        KIND_WORKSPACE_NOT_SAVED: _ClassVar[WorkerNotice.Kind]
+    KIND_UNSPECIFIED: WorkerNotice.Kind
+    KIND_START_FAILED: WorkerNotice.Kind
+    KIND_START_GIVEN_UP: WorkerNotice.Kind
+    KIND_WORKSPACE_NOT_SAVED: WorkerNotice.Kind
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    DETAIL_FIELD_NUMBER: _ClassVar[int]
+    kind: WorkerNotice.Kind
+    detail: str
+    def __init__(self, kind: _Optional[_Union[WorkerNotice.Kind, str]] = ..., detail: _Optional[str] = ...) -> None: ...
 
 class Project(_message.Message):
     __slots__ = ("id",)
@@ -288,18 +419,42 @@ class ListProjectsResponse(_message.Message):
     def __init__(self, projects: _Optional[_Iterable[_Union[Project, _Mapping]]] = ...) -> None: ...
 
 class PollRequest(_message.Message):
-    __slots__ = ("analysis_id",)
+    __slots__ = ("analysis_id", "cursor")
     ANALYSIS_ID_FIELD_NUMBER: _ClassVar[int]
+    CURSOR_FIELD_NUMBER: _ClassVar[int]
     analysis_id: str
-    def __init__(self, analysis_id: _Optional[str] = ...) -> None: ...
+    cursor: int
+    def __init__(self, analysis_id: _Optional[str] = ..., cursor: _Optional[int] = ...) -> None: ...
 
 class PollResponse(_message.Message):
-    __slots__ = ("events", "workspace_tip")
+    __slots__ = ("events", "workspace_tip", "tool_results", "sub_agent_reports", "cursor", "live", "queued_turns", "more_queued_turns", "undelivered_turns", "sub_agents", "worker_notice", "more_entries", "agent_turn_going")
     EVENTS_FIELD_NUMBER: _ClassVar[int]
     WORKSPACE_TIP_FIELD_NUMBER: _ClassVar[int]
+    TOOL_RESULTS_FIELD_NUMBER: _ClassVar[int]
+    SUB_AGENT_REPORTS_FIELD_NUMBER: _ClassVar[int]
+    CURSOR_FIELD_NUMBER: _ClassVar[int]
+    LIVE_FIELD_NUMBER: _ClassVar[int]
+    QUEUED_TURNS_FIELD_NUMBER: _ClassVar[int]
+    MORE_QUEUED_TURNS_FIELD_NUMBER: _ClassVar[int]
+    UNDELIVERED_TURNS_FIELD_NUMBER: _ClassVar[int]
+    SUB_AGENTS_FIELD_NUMBER: _ClassVar[int]
+    WORKER_NOTICE_FIELD_NUMBER: _ClassVar[int]
+    MORE_ENTRIES_FIELD_NUMBER: _ClassVar[int]
+    AGENT_TURN_GOING_FIELD_NUMBER: _ClassVar[int]
     events: _containers.RepeatedCompositeFieldContainer[ConversationEvent]
     workspace_tip: WorkspaceTip
-    def __init__(self, events: _Optional[_Iterable[_Union[ConversationEvent, _Mapping]]] = ..., workspace_tip: _Optional[_Union[WorkspaceTip, _Mapping]] = ...) -> None: ...
+    tool_results: _containers.RepeatedCompositeFieldContainer[ToolCallResult]
+    sub_agent_reports: _containers.RepeatedCompositeFieldContainer[SubAgentReport]
+    cursor: int
+    live: LiveState
+    queued_turns: _containers.RepeatedCompositeFieldContainer[QueuedTurn]
+    more_queued_turns: bool
+    undelivered_turns: _containers.RepeatedCompositeFieldContainer[UndeliveredTurn]
+    sub_agents: _containers.RepeatedCompositeFieldContainer[SubAgent]
+    worker_notice: WorkerNotice
+    more_entries: bool
+    agent_turn_going: bool
+    def __init__(self, events: _Optional[_Iterable[_Union[ConversationEvent, _Mapping]]] = ..., workspace_tip: _Optional[_Union[WorkspaceTip, _Mapping]] = ..., tool_results: _Optional[_Iterable[_Union[ToolCallResult, _Mapping]]] = ..., sub_agent_reports: _Optional[_Iterable[_Union[SubAgentReport, _Mapping]]] = ..., cursor: _Optional[int] = ..., live: _Optional[_Union[LiveState, _Mapping]] = ..., queued_turns: _Optional[_Iterable[_Union[QueuedTurn, _Mapping]]] = ..., more_queued_turns: _Optional[bool] = ..., undelivered_turns: _Optional[_Iterable[_Union[UndeliveredTurn, _Mapping]]] = ..., sub_agents: _Optional[_Iterable[_Union[SubAgent, _Mapping]]] = ..., worker_notice: _Optional[_Union[WorkerNotice, _Mapping]] = ..., more_entries: _Optional[bool] = ..., agent_turn_going: _Optional[bool] = ...) -> None: ...
 
 class WorkspaceTip(_message.Message):
     __slots__ = ("commit", "no_commit", "unavailable", "damaged")
@@ -314,40 +469,56 @@ class WorkspaceTip(_message.Message):
     def __init__(self, commit: _Optional[str] = ..., no_commit: _Optional[_Union[_empty_pb2.Empty, _Mapping]] = ..., unavailable: _Optional[_Union[_empty_pb2.Empty, _Mapping]] = ..., damaged: _Optional[_Union[_empty_pb2.Empty, _Mapping]] = ...) -> None: ...
 
 class ThreadRequest(_message.Message):
-    __slots__ = ("analysis_id", "thread_id")
+    __slots__ = ("analysis_id", "thread_id", "cursor")
     ANALYSIS_ID_FIELD_NUMBER: _ClassVar[int]
     THREAD_ID_FIELD_NUMBER: _ClassVar[int]
+    CURSOR_FIELD_NUMBER: _ClassVar[int]
     analysis_id: str
     thread_id: str
-    def __init__(self, analysis_id: _Optional[str] = ..., thread_id: _Optional[str] = ...) -> None: ...
+    cursor: int
+    def __init__(self, analysis_id: _Optional[str] = ..., thread_id: _Optional[str] = ..., cursor: _Optional[int] = ...) -> None: ...
 
 class ThreadResponse(_message.Message):
-    __slots__ = ("events",)
+    __slots__ = ("events", "tool_results", "cursor", "live", "more_entries")
     EVENTS_FIELD_NUMBER: _ClassVar[int]
+    TOOL_RESULTS_FIELD_NUMBER: _ClassVar[int]
+    CURSOR_FIELD_NUMBER: _ClassVar[int]
+    LIVE_FIELD_NUMBER: _ClassVar[int]
+    MORE_ENTRIES_FIELD_NUMBER: _ClassVar[int]
     events: _containers.RepeatedCompositeFieldContainer[ConversationEvent]
-    def __init__(self, events: _Optional[_Iterable[_Union[ConversationEvent, _Mapping]]] = ...) -> None: ...
+    tool_results: _containers.RepeatedCompositeFieldContainer[ToolCallResult]
+    cursor: int
+    live: LiveState
+    more_entries: bool
+    def __init__(self, events: _Optional[_Iterable[_Union[ConversationEvent, _Mapping]]] = ..., tool_results: _Optional[_Iterable[_Union[ToolCallResult, _Mapping]]] = ..., cursor: _Optional[int] = ..., live: _Optional[_Union[LiveState, _Mapping]] = ..., more_entries: _Optional[bool] = ...) -> None: ...
 
 class SteerRequest(_message.Message):
-    __slots__ = ("analysis_id", "text")
+    __slots__ = ("analysis_id", "text", "request_id")
     ANALYSIS_ID_FIELD_NUMBER: _ClassVar[int]
     TEXT_FIELD_NUMBER: _ClassVar[int]
+    REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
     analysis_id: str
     text: str
-    def __init__(self, analysis_id: _Optional[str] = ..., text: _Optional[str] = ...) -> None: ...
+    request_id: str
+    def __init__(self, analysis_id: _Optional[str] = ..., text: _Optional[str] = ..., request_id: _Optional[str] = ...) -> None: ...
 
 class SteerResponse(_message.Message):
     __slots__ = ()
     def __init__(self) -> None: ...
 
 class InterruptRequest(_message.Message):
-    __slots__ = ("analysis_id",)
+    __slots__ = ("analysis_id", "request_id")
     ANALYSIS_ID_FIELD_NUMBER: _ClassVar[int]
+    REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
     analysis_id: str
-    def __init__(self, analysis_id: _Optional[str] = ...) -> None: ...
+    request_id: str
+    def __init__(self, analysis_id: _Optional[str] = ..., request_id: _Optional[str] = ...) -> None: ...
 
 class InterruptResponse(_message.Message):
-    __slots__ = ()
-    def __init__(self) -> None: ...
+    __slots__ = ("stored",)
+    STORED_FIELD_NUMBER: _ClassVar[int]
+    stored: bool
+    def __init__(self, stored: _Optional[bool] = ...) -> None: ...
 
 class WorkingDocument(_message.Message):
     __slots__ = ("version", "markdown")

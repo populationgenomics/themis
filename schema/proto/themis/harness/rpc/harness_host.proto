@@ -1,0 +1,198 @@
+// `HarnessHost`: what the sandbox worker does for the harness (docs/design/agent-harness.md). This
+// proto is the source of truth; `regen` emits the themis/harness/rpc/harness_host stubs.
+//
+// The harness is the process that runs the agent loop, in a sandbox of its own inside the sandbox
+// job. It has no workspace, no network and no credential. Its one way to a Themis service is its
+// hatch, a gRPC server on a Unix socket that the worker serves. The hatch carries this service,
+// which the worker implements itself, and the storage rpcs of the session store, which the worker
+// forwards (themis/rpc/session_store.proto). The `harness_hatch` mark on each rpc is what puts it
+// on the hatch's allowlist.
+//
+// The service is not a data-plane service. It has no account to verify and no interceptor, so its
+// rpcs have no `admits_caller`, and it lives outside themis/rpc for that reason. Its one caller is
+// the harness that the worker started, and the hatch's socket is bound into no other sandbox. The
+// agent's guest cannot reach it.
+syntax = "proto3";
+
+package themis.harness.rpc;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/timestamp.proto";
+import "themis/rpc/sandbox_options.proto";
+
+// One tool call of the model, for the worker to run in a launch of the agent's guest.
+message RunToolRequest {
+  // The tool's name as the harness declares it to the model, such as `shell` or `read`.
+  string tool = 1 [(buf.validate.field).string.min_len = 1];
+  // The model's id for this call. It is unique within the session, and the worker's spans and logs
+  // for the launch carry it.
+  string call_id = 2 [(buf.validate.field).string.min_len = 1];
+  // The call's arguments as the model gave them: the JSON text of one object. The worker checks
+  // them against the tool's own rules.
+  string arguments = 3 [(buf.validate.field).string.min_len = 1];
+  // The trace context of the harness's span for this call, as the header names and values of a
+  // trace propagator. The worker's spans for the launch become children of that span. Empty when
+  // the harness records no trace for the call.
+  map<string, string> trace_context = 4;
+}
+
+// An image in a tool's result.
+message ToolImage {
+  // The image file's bytes.
+  bytes data = 1 [(buf.validate.field).bytes.min_len = 1];
+  // The image's media type, such as `image/png`.
+  string mime_type = 2 [(buf.validate.field).string.min_len = 1];
+}
+
+// One block of a tool's result. A result holds text and images, the two kinds of content that
+// the harness can pass to the model.
+message ToolContent {
+  oneof content {
+    option (buf.validate.oneof).required = true;
+    string text = 1;
+    ToolImage image = 2;
+  }
+}
+
+// A remark about a tool call for the model and the workbench, such as a note that the worker cut
+// the result's text. It is no part of the tool's data.
+message ToolDiagnostic {
+  // How serious a remark is.
+  enum Severity {
+    SEVERITY_UNSPECIFIED = 0;
+    SEVERITY_INFO = 1;
+    SEVERITY_WARN = 2;
+    SEVERITY_ERROR = 3;
+  }
+  Severity severity = 1 [(buf.validate.field).enum = {
+    defined_only: true
+    not_in: [0]
+  }];
+  string message = 2 [(buf.validate.field).string.min_len = 1];
+  // A stable word for the remark's kind, such as `truncated`. Unset when it has none.
+  optional string code = 3 [(buf.validate.field).string.min_len = 1];
+}
+
+// What the model receives for a tool call.
+message ToolResult {
+  // The blocks in the order in which the model reads them.
+  repeated ToolContent content = 1;
+  // The call failed, and `content` says how. A failure of the tool is a result, so that the model
+  // reads it. A gRPC status is a failure of the worker or of the hatch.
+  bool is_error = 2;
+  // Structured detail about the call for the workbench, which the model does not read: the JSON
+  // text of one value. Unset when the tool has none.
+  optional string details = 3 [(buf.validate.field).string.min_len = 1];
+  // The worker's remarks about the call. When the worker keeps only the head and the tail of a
+  // long text, a remark says so.
+  repeated ToolDiagnostic diagnostics = 4;
+}
+
+// A piece of a tool's output while it runs.
+message ToolOutput {
+  // Output that the worker left out before `data`. A tool can print faster and longer than the
+  // worker relays, and the harness counts what was left out with what it keeps.
+  message Skipped {
+    // The length of the omitted output in bytes of UTF-8.
+    uint64 bytes = 1;
+    // The number of line feeds in the omitted output.
+    uint64 newlines = 2;
+    // Whether the omitted output ends with a line feed.
+    bool ends_with_newline = 3;
+  }
+
+  // The bytes as the guest wrote them. A piece can end in the middle of a character.
+  bytes data = 1;
+  // Unset when nothing was left out since the piece before.
+  Skipped skipped = 2;
+}
+
+// One message of the RunTool stream.
+message RunToolResponse {
+  oneof event {
+    option (buf.validate.oneof).required = true;
+    ToolOutput output = 1;
+    // The result. It is the last message of the stream.
+    ToolResult result = 2;
+  }
+}
+
+// The harness reports that it has nothing to run.
+message IdleRequest {
+  // The earliest time at which a sleeping task of the session is due, when one sleeps for longer
+  // than the harness waits in process. The worker passes it on with the release of the lease
+  // (themis.rpc.session_store.ReleaseLeaseRequest.earliest_timer_at).
+  google.protobuf.Timestamp earliest_timer_at = 1;
+}
+
+// What the harness does next.
+message IdleResponse {
+  // The worker's two answers.
+  enum Answer {
+    ANSWER_UNSPECIFIED = 0;
+    // The lease is released. The harness exits.
+    ANSWER_STOP = 1;
+    // An inbound message arrived before the lease could be released. The harness opens its storage
+    // again and reads the message.
+    ANSWER_CONTINUE = 2;
+  }
+  Answer answer = 1;
+}
+
+// One OTLP export request of the harness's OpenTelemetry SDK, serialized as OTLP over gRPC
+// serializes it.
+message ExportTelemetryRequest {
+  oneof request {
+    option (buf.validate.oneof).required = true;
+    // An `opentelemetry.proto.collector.trace.v1.ExportTraceServiceRequest`.
+    bytes traces = 1 [(buf.validate.field).bytes.min_len = 1];
+    // An `opentelemetry.proto.collector.metrics.v1.ExportMetricsServiceRequest`.
+    bytes metrics = 2 [(buf.validate.field).bytes.min_len = 1];
+  }
+}
+
+// Empty: the worker accepted the request for export.
+message ExportTelemetryResponse {}
+
+// The worker's own service on the harness's hatch.
+service HarnessHost {
+  // Run one tool call. The worker runs it as one launch of a fresh guest, behind the launch gate.
+  // The stream carries the tool's output while it runs, for a tool that streams, and ends with one
+  // result. The harness cancels the rpc to abort the call, and the worker then kills the launch.
+  // A call that reaches the tool's time limit ends with a result that says so.
+  //
+  // NOT_FOUND when the worker runs no tool of that name. INVALID_ARGUMENT when `arguments` is not
+  // the JSON text of an object. UNAVAILABLE when the execution is ending: a call that arrives is
+  // not run, and a call that was open is cut off. FAILED_PRECONDITION for a call that arrives
+  // during the `Idle` exchange, once the worker has found no call open and until it answers
+  // ANSWER_CONTINUE: the harness reported that nothing was left to run.
+  rpc RunTool(RunToolRequest) returns (stream RunToolResponse) {
+    option (themis.rpc.harness_hatch) = true;
+  }
+  // End the execution, or learn that it goes on. The harness calls this after it has closed its
+  // storage. The worker pushes the workspace and then asks the session store to release the lease.
+  // The answer is ANSWER_CONTINUE when the session store kept the lease for an unread inbound
+  // message.
+  //
+  // FAILED_PRECONDITION when the worker no longer holds the lease, because another worker has
+  // taken it. The harness exits, as it does on ANSWER_STOP. ABORTED when a tool call is still open
+  // after the worker has waited for the open calls to end, which is the end of a call that the
+  // harness cancelled: nothing was pushed or released, and the harness reports again. UNAVAILABLE
+  // when the execution is ending on another cause, and when the session store gave no answer about
+  // the lease: the lease is not released, and the harness exits. INVALID_ARGUMENT when
+  // `earliest_timer_at` is outside the years 1 to 9999, which is all that the session store
+  // records of a timer.
+  rpc Idle(IdleRequest) returns (IdleResponse) {
+    option (themis.rpc.harness_hatch) = true;
+  }
+  // Export spans or metrics of the harness. The worker does not pass a request on as it arrives.
+  // It decodes the request, replaces the resource with its own, and sends the result to the
+  // telemetry endpoint of the job. The harness therefore cannot choose the project that its
+  // telemetry is written to.
+  //
+  // INVALID_ARGUMENT when the bytes do not decode as the request they are sent as.
+  // RESOURCE_EXHAUSTED when the request is larger than the worker exports.
+  rpc ExportTelemetry(ExportTelemetryRequest) returns (ExportTelemetryResponse) {
+    option (themis.rpc.harness_hatch) = true;
+  }
+}

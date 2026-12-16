@@ -37,9 +37,12 @@ export function StreamItem({
       return card(event.kind.value);
     case "refusal":
       return <RefusalRow refusal={event.kind.value} />;
+    case "attemptEnd":
+    case "marker":
     case undefined:
       // The projection always sets a kind, so an unset one is a variant this build
-      // predates: the JSON parse drops the unknown member rather than failing.
+      // predates: the JSON parse drops the unknown member rather than failing. The two
+      // named kinds are ones no reply carries to this build's components.
       return (
         <p className="font-mono text-[11px] italic text-ink-faintest">
           a line this version of the workbench cannot show — reload to see it
