@@ -91,6 +91,7 @@ const DRAWN_BY: Partial<Record<string, string>> = {
  *  label of a phenotype term. The payload states sample ids and term ids alone. */
 const CANDIDATES_FROM_THE_FAMILY: Partial<Record<string, string>> = {
   "candidate-diagnoses/four-generation-dominant": "FAM-0788-14",
+  "candidate-diagnoses/free-text-only": "FAM-0932-01",
   "candidate-diagnoses/gaps": "FAM-0417-01",
   "candidate-diagnoses/no-evidence": "Global developmental delay",
   "candidate-diagnoses/quad-recessive": "FAM-0522-01",
@@ -126,7 +127,8 @@ const AS_WRITTEN: ReadonlySet<string> = new Set([
 ]);
 
 /** The examples with no list to lengthen. `largest-family` fills no list, and `long-summary` fills
- *  its one list, the highlighted terms, with the eight that the contract allows. */
+ *  its two lists, the highlighted terms and features, each with the eight that the contract
+ *  allows. */
 const AT_THEIR_LIMITS: ReadonlySet<string> = new Set([
   "case-overview/largest-family",
   "case-overview/long-summary",

@@ -214,6 +214,7 @@ describe("a seeded clinical record", () => {
     ["fam-0417", 2],
     ["fam-0522", 2],
     ["fam-0603", 2],
+    ["fam-0932", 1],
     ["fam-0788", 4],
     ["fam-0964", 4],
     ["f-15", 2],

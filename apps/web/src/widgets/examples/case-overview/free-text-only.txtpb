@@ -1,0 +1,9 @@
+# proto-file: themis/widgets/models/case_overview.proto
+# proto-message: themis.widgets.models.CaseOverview
+# family: fam-0932
+#
+# An invented family whose record holds free text and no phenotype term: a singleton genome of an
+# affected man. The run highlights features of his notes in its own words. Every value is invented.
+
+phenotype_summary: "Hearing loss in both ears from his twenties and poor night vision since school age in one adult, with kidney cysts on ultrasound. The registry holds notes for him and no phenotype term."
+highlighted_features: ["Hearing loss in both ears from his twenties", "Poor night vision since school age", "Kidney cysts"]

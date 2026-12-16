@@ -48,6 +48,8 @@ _ENTRY_FIELDS = (
     "members carry them. A diagnosis leaves it out where the family's data say nothing about segregation.",
     'explained_term_ids, unexplained_term_ids: phenotype terms by the ids the registry gives them: those a diagnosis '
     'explains, and those recorded as present in an affected member that an entry leaves unexplained.',
+    'explained_features, unexplained_features: the same two lists for the features that the registry records in '
+    "free text alone, each in the run's words.",
     'verdict, note, reads_checked: set by a user of the working document and not by the run.',
 )
 _FACTS_FIELDS = (

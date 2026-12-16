@@ -351,6 +351,7 @@ def test_a_record_with_entries_is_rendered_under_a_line_on_how_to_read_each_of_i
         'variant_evidence',
         'segregation',
         'explained_term_ids, unexplained_term_ids',
+        'explained_features, unexplained_features',
         'verdict, note, reads_checked',
     } <= _explained(render.record(clone))
 

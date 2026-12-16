@@ -520,7 +520,7 @@ function singletonFamily(): SeededFamily {
         fatherParticipantId: "pt-3003",
         motherParticipantId: "pt-3002",
         ageOfOnset: "Childhood onset",
-        notes: "Muscle strength was not formally tested.",
+        notes: "Muscle strength was not formally tested. Bruises easily.",
         phenotypeTermsPresent: [
           "HP:0002761",
           "HP:0005692",
@@ -553,6 +553,29 @@ function singletonFamily(): SeededFamily {
       { kind: FileSetKind.ANNOTATION_TABLES, sampleIds: ["S-0603-01"] },
     ],
   };
+}
+
+/** A singleton genome whose record holds free text and no phenotype term: an affected man whose
+ *  phenotype is in his notes alone. */
+function freeTextFamily(): SeededFamily {
+  return throughPipeline({
+    familyId: "fam-0932",
+    externalId: "FAM-0932",
+    description:
+      "Hearing loss and poor night vision in one adult. His parents are not in the registry.",
+    members: [
+      {
+        participantId: "pt-7001",
+        externalId: "FAM-0932-01",
+        sex: Sex.MALE,
+        affected: AffectedStatus.AFFECTED,
+        ageOfOnset: "Young adult onset",
+        notes:
+          "Hearing loss in both ears since his twenties. Poor night vision since school age. Kidney cysts on ultrasound. No seizures.",
+        samples: [{ sampleId: "S-0932-01", sequencingType: "genome" }],
+      },
+    ],
+  });
 }
 
 /** Four generations with a dominant eye disease: seventeen members, of whom nine were
@@ -804,6 +827,7 @@ const CASE_FAMILIES: readonly SeededFamily[] = [
   trioFamily(),
   quadFamily(),
   singletonFamily(),
+  freeTextFamily(),
   fourGenerationFamily(),
   largestFamily(),
   threePartnersFamily(),

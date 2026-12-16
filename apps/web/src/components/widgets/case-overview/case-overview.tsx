@@ -78,6 +78,7 @@ export function CaseOverviewWidget(
         <Ready
           family={state.family}
           highlighted={payload.highlightedTermIds}
+          features={payload.highlightedFeatures}
           summary={summary}
         />
       ) : (
@@ -94,6 +95,7 @@ export function CaseOverviewWidget(
               state={state}
               retry={retry}
               highlighted={payload.highlightedTermIds}
+              features={payload.highlightedFeatures}
             />
           </Band>
           {state.status === "loading" && (
@@ -229,10 +231,12 @@ function Band({
 function Ready({
   family,
   highlighted,
+  features,
   summary,
 }: {
   family: DescribeProjectFamilyResponse;
   highlighted: readonly string[];
+  features: readonly string[];
   summary: React.ReactNode;
 }): React.ReactElement {
   const [open, setOpen] = useState(false);
@@ -258,7 +262,7 @@ function Ready({
         }
       >
         {summary}
-        <Terms family={family} highlighted={highlighted} />
+        <Terms family={family} highlighted={highlighted} features={features} />
         <Data family={family} />
       </Band>
       <div className="border-t border-line-soft px-[14px] py-[5px]">
@@ -349,7 +353,7 @@ function Summary({
               checked={ticked}
               disabled={!accurate.editable}
               onChange={(event) => accurate.set(event.target.checked)}
-              aria-label="The summary and the highlighted terms are accurate"
+              aria-label="The summary and the highlighted terms and features are accurate"
               className="size-[14px] accent-primary"
             />
             Accurate
@@ -371,49 +375,60 @@ function Summary({
 }
 
 /** What stands under the summary while the family is not there: that it is being read, why it
- *  could not be, or that the Analysis is about none. The highlighted terms are drawn by their ids,
- *  which is all the widget knows of them without the family's record. */
+ *  could not be, or that the Analysis is about none. Once the read has ended without a family, the
+ *  highlighted terms are drawn by their ids, which is all the widget knows of them. The highlighted
+ *  features need nothing of the family and are drawn throughout. */
 function NoFamily({
   state,
   retry,
   highlighted,
+  features,
 }: {
   state: Exclude<FamilyState, { status: "ready" }>;
   retry: () => void;
   highlighted: readonly string[];
+  features: readonly string[];
 }): React.ReactElement {
-  const ids = highlighted.length > 0 && (
-    <ul
-      data-section="terms"
-      aria-label="Highlighted terms"
-      className="m-0 flex list-none flex-wrap gap-[5px] p-0"
-    >
-      {highlighted.map((id) => (
-        <li
-          key={id}
-          className="rounded-chip border border-line-soft bg-surface-cream px-[7px] py-[1px] font-mono text-[13.5px] leading-[20px] text-ink-body"
+  const ids = (highlighted.length > 0 || features.length > 0) && (
+    <div data-section="terms" className="flex flex-wrap gap-[5px]">
+      {highlighted.length > 0 && (
+        <ul
+          aria-label="Highlighted terms"
+          className="m-0 contents list-none p-0"
         >
-          {id}
-        </li>
-      ))}
-    </ul>
+          {highlighted.map((id) => (
+            <li
+              key={id}
+              className="rounded-chip border border-line-soft bg-surface-cream px-[7px] py-[1px] font-mono text-[13.5px] leading-[20px] text-ink-body"
+            >
+              {id}
+            </li>
+          ))}
+        </ul>
+      )}
+      <Features features={features} />
+    </div>
   );
   if (state.status === "loading") {
     return (
-      <div
-        role="status"
-        className="flex flex-col gap-[8px]"
-        data-section="family-loading"
-      >
-        <span className="sr-only">
+      <div className="flex flex-col gap-[8px]" data-section="family-loading">
+        <span role="status" className="sr-only">
           Reading the family from the sample registry…
         </span>
         {/* A blank for each highlighted term and for the data line, so that the band is about as
             tall as it will be with the family in it. */}
-        <div aria-hidden className="flex flex-wrap gap-x-[5px] gap-y-[4px]">
-          {(highlighted.length === 0 ? [""] : highlighted).map((id) => (
-            <div key={id} className={`h-[22px] w-[150px] ${BLANK}`} />
+        <div className="flex flex-wrap gap-x-[5px] gap-y-[4px]">
+          {(highlighted.length + features.length === 0
+            ? [""]
+            : highlighted
+          ).map((id) => (
+            <div
+              aria-hidden
+              key={id}
+              className={`h-[22px] w-[150px] ${BLANK}`}
+            />
           ))}
+          <Features features={features} />
         </div>
         <div aria-hidden className={`h-[20px] w-[55%] ${BLANK}`} />
       </div>
@@ -451,14 +466,16 @@ function NoFamily({
 }
 
 /** The terms the agent highlighted, each a chip that says for how many members the registry
- *  records it as present and as absent, and after them how many further terms the registry records
- *  either way. */
+ *  records it as present and as absent, then the features it highlighted, and after them how many
+ *  further terms the registry records either way. */
 function Terms({
   family,
   highlighted,
+  features,
 }: {
   family: DescribeProjectFamilyResponse;
   highlighted: readonly string[];
+  features: readonly string[];
 }): React.ReactElement {
   const terms = highlightedTerms(family, highlighted);
   const all = termCounts(family);
@@ -480,6 +497,7 @@ function Terms({
           ))}
         </ul>
       )}
+      <Features features={features} />
       <span className="pl-[3px] text-[14px] text-ink-muted">
         {all.present === 0 && all.absent === 0
           ? "The registry records no phenotype term for this family."
@@ -503,6 +521,37 @@ function Terms({
 
 const CHIP =
   "inline-flex max-w-full items-baseline gap-[5px] rounded-chip border px-[7px] py-[1px] text-[14px] leading-[20px]";
+
+/** The features the agent highlighted, each a chip of the record's words; nothing where it
+ *  highlighted none. The list lays its chips out among its parent's. */
+function Features({
+  features,
+}: {
+  features: readonly string[];
+}): React.ReactElement | null {
+  if (features.length === 0) return null;
+  return (
+    <ul
+      aria-label="Highlighted features"
+      className="m-0 contents list-none p-0"
+    >
+      {features.map((feature) => (
+        <li key={feature} className="contents">
+          <Tooltip content="Stated by the analysis from the free text of the family's record.">
+            <span
+              data-feature={feature}
+              className={`${CHIP} border-line-soft bg-white text-ink-body`}
+            >
+              <span className="min-w-0 [overflow-wrap:anywhere]">
+                {unbroken(feature)}
+              </span>
+            </span>
+          </Tooltip>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 /** In how many members the registry records a term as present and as absent, in the words of its
  *  chip: "present in 2", "absent in 1", "present in 1, absent in 1". The registry marks no index

@@ -27,7 +27,7 @@ import { leadingEntry, plural, setAsideNames } from "./model";
 import { Help, PartHeading, RatingLine, STATEMENT, within } from "./parts";
 import { PedigreeButton, PedigreeFold } from "./pedigree";
 import { entryAddress, guardAddresses, guardAt, type Scope } from "./scope";
-import { TermList, termsUnread } from "./terms";
+import { marked, PhenotypeList, termsUnread } from "./terms";
 import { VerdictControl, VerdictShown } from "./verdict";
 import { outcomeWord } from "./words";
 
@@ -340,7 +340,7 @@ const TERMS = "terms";
 const RATIONALE = "rationale";
 const PEDIGREE = "pedigree";
 
-/** What stands under an entry's diagnoses: the terms it leaves unexplained, the rationale for its
+/** What stands under an entry's diagnoses: the phenotypes it leaves unexplained, the rationale for its
  *  rank, and a curator's verdict and note on it. Its entry holds which of the two is open. */
 function EntryFooter({
   entry,
@@ -364,15 +364,19 @@ function EntryFooter({
   const verdict = guardAt(scope, entryAddress(entry, "verdict"));
   const note = guardAt(scope, entryAddress(entry, "note"));
   const noteText = typeof note.view.value === "string" ? note.view.value : "";
-  const unexplained = entry.unexplainedTermIds.length;
-  const unread = termsUnread(scope.family);
+  const unexplained = marked(
+    entry.unexplainedTermIds,
+    entry.unexplainedFeatures,
+    "against",
+  );
+  const unread = termsUnread(scope.family, unexplained);
   const argues =
     entry.rationale.trim() !== "" ||
     entry.against.trim() !== "" ||
     entry.citations.length > 0;
   return (
     <div className="mt-[8px]">
-      {unexplained > 0 && (
+      {unexplained.length > 0 && (
         <div data-section="unexplained">
           <DisclosureRow
             open={terms}
@@ -381,17 +385,18 @@ function EntryFooter({
             label={`Phenotypes that entry ${rank} leaves unexplained`}
           >
             <span className="text-[14.5px] text-support-against">
-              {plural(unexplained, "recorded phenotype", "recorded phenotypes")}{" "}
+              {plural(
+                unexplained.length,
+                "recorded phenotype",
+                "recorded phenotypes",
+              )}{" "}
               unexplained
             </span>
           </DisclosureRow>
           {terms && (
             <DisclosurePanel id={termsPanel} className="mb-[4px] py-[2px]">
-              <TermList
-                terms={entry.unexplainedTermIds.map((id) => ({
-                  id,
-                  support: "against",
-                }))}
+              <PhenotypeList
+                phenotypes={unexplained}
                 family={scope.family}
                 none=""
               />

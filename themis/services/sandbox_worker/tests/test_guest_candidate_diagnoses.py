@@ -4920,6 +4920,7 @@ def _stated_record() -> Record:
     diagnosis.variant_evidence.CopyFrom(Record.Rating(level=Record.STRENGTH_MODERATE, reason='One missense change.'))
     diagnosis.segregation.CopyFrom(Record.Rating(level=Record.STRENGTH_WEAK, reason='An affected sibling lacks it.'))
     diagnosis.explained_term_ids.append('HP:0000001')
+    diagnosis.explained_features.append('Absent reflexes')
     return Record(
         outcome=Record.OUTCOME_POSSIBLE_CANDIDATE,
         summary='One possible candidate.',
@@ -4929,6 +4930,7 @@ def _stated_record() -> Record:
                 diagnoses=[diagnosis],
                 phenotype_fit=Record.Rating(level=Record.STRENGTH_WEAK, reason='Explains one term of four.'),
                 unexplained_term_ids=['HP:0000002'],
+                unexplained_features=['Slow growth'],
                 rationale='The only rare coding variant in a gene of the panel.',
                 against='The phenotype is broader than the gene explains.',
             )

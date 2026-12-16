@@ -4,8 +4,9 @@
 # A stress case: two disease labels of 200 characters, one of them unbroken, and a third that holds
 # text that looks like markup; alleles of 21, 300 and 2,400 bases; an ontology id of many digits; a
 # rationale of nearly 2,000 characters; reasons, a summary and a set-aside line at their longest;
-# a long HGVS expression; and a statement's date of 153 characters, which the record gives no
-# greatest length. The long texts are filler. Invented genes, diseases and variants.
+# a long HGVS expression; features of 120 characters, one of them unbroken; and a statement's date
+# of 153 characters, which the record gives no greatest length. The long texts are filler. Invented
+# genes, diseases and variants.
 
 ranked {
   id: "e1"
@@ -87,6 +88,7 @@ ranked {
     ontology_id: "OMIM:9999900000000000000000000000000000000000"
     inheritance: INHERITANCE_AUTOSOMAL_RECESSIVE
     hgnc_id: "HGNC:99991"
+    explained_features: "A feature as long as a record admits, written with filler words alone to show how a chip breaks over lines: filler, fill"
     gene_facts {
       gene_symbol: "TST1"
       hgnc { name: "example protein with a long approved name that runs on, as the names of some genes do, through domain after domain: filler, filler, filler, filler, filler, filler, containing 1" previous_symbols: "TSTOLD1" previous_symbols: "TSTOLD2" previous_symbols: "TSTOLD3" alias_symbols: "ALIAS1" alias_symbols: "ALIAS2" alias_symbols: "ALIAS3" alias_symbols: "ALIAS4" alias_symbols: "ALIAS5" alias_symbols: "ALIAS6" alias_symbols: "ALIAS7" alias_symbols: "ALIAS8" alias_symbols: "ALIAS9" alias_symbols: "ALIAS10" ensembl_gene_id: "ENSG09999990001" uniprot_ids: "O0TS01" uniprot_ids: "O0TS02" uniprot_ids: "O0TS03" source { name: "GeneDisease.DescribeGene" versions: "HGNC: 2026-07-07" } }
@@ -116,7 +118,9 @@ ranked {
       level: STRENGTH_WEAK
       reason: "Anunbrokenreasonwithoutanyspacethatabrowserhastobreaksomewhereifitisnottorunoutofthewidgetandpushthepagesideways"
     }
+    explained_features: "Anunbrokenfeaturewithoutanyspacethatabrowserhastobreaksomewhereifitisnottorunoutofthewidgetandpushthepagesidewaysfiller1"
   }
+  unexplained_features: "Another feature as long as a record admits, left unexplained and written with filler words alone: filler, filler, filler"
   phenotype_fit {
     level: STRENGTH_MODERATE
     reason: "Filler for a second reason at the three hundred characters that the record admits. It states nothing about any phenotype. It is here to show two reasons of the greatest length in one entry, one on a diagnosis and one on the entry, and how much room they take when both are drawn in full. Filler ends."

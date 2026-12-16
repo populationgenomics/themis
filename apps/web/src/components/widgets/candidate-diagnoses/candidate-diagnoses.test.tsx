@@ -2712,6 +2712,44 @@ describe("an entry's rationale", () => {
       "A retired term HP:9000001obsolete",
     ]);
   });
+
+  test("counts the features an entry leaves unexplained where it names no term", async () => {
+    const page = await mount(
+      list({
+        ranked: [
+          entry({
+            unexplainedFeatures: ["Optic atrophy", "Murmur at two weeks"],
+          }),
+        ],
+      }),
+    );
+    expect(drawn(section(page, "unexplained"))).toBe(
+      "2 recorded phenotypes unexplained",
+    );
+  });
+
+  test("opens the features the entry leaves unexplained in the record's words, after its terms", async () => {
+    const page = await mount(
+      list({
+        ranked: [
+          entry({
+            unexplainedTermIds: ["HP:0000407"],
+            unexplainedFeatures: ["Murmur at two weeks"],
+          }),
+        ],
+      }),
+    );
+    await toggle(page, "Phenotypes that entry 1 leaves unexplained");
+    expect(
+      all(
+        section(page, "unexplained"),
+        (element) => element.tagName === "LI",
+      ).map(drawn),
+    ).toEqual([
+      "Sensorineural hearing impairment HP:0000407",
+      "Murmur at two weeks",
+    ]);
+  });
 });
 
 describe("a diagnosis's evidence", () => {
@@ -2806,6 +2844,108 @@ describe("a diagnosis's evidence", () => {
       ["A retired term HP:9000001obsolete", "against"],
       ["Seizure HP:0001250 · explained by Example encephalopathy", "neutral"],
     ]);
+  });
+
+  /** `twoDiagnoses` with a feature beside each term: the default diagnosis explains an optic
+   *  atrophy, the one on TST2 a nystagmus, and the entry leaves a murmur unexplained. */
+  const twoDiagnosesWithFeatures = (): CandidateDiagnoses =>
+    list({
+      ranked: [
+        entry({
+          diagnoses: [
+            diagnosis({
+              explainedTermIds: ["HP:0001250"],
+              explainedFeatures: ["Optic atrophy"],
+            }),
+            diagnosis({
+              id: "d2",
+              disease: "Example hearing loss",
+              hgncId: "HGNC:99992",
+              geneFacts: { geneSymbol: "TST2" },
+              variants: [variant({ id: "v2", pos: 60_000_000 })],
+              explainedTermIds: ["HP:0000407"],
+              explainedFeatures: ["Nystagmus from birth"],
+            }),
+          ],
+          unexplainedTermIds: ["HP:9000001"],
+          unexplainedFeatures: ["Murmur at two weeks"],
+        }),
+      ],
+    });
+
+  test("draws the features it explains in the record's words, as for it, after its terms", async () => {
+    const page = await mount(twoDiagnosesWithFeatures());
+    await toggle(page, OPEN);
+    expect(phenotype(page).slice(0, 2)).toEqual([
+      ["Seizure HP:0001250", "strong"],
+      ["Optic atrophy", "strong"],
+    ]);
+  });
+
+  test("lists the features it does not explain after the terms: those its entry leaves unexplained against it, then those another of its diagnoses explains, named with it", async () => {
+    const page = await mount(twoDiagnosesWithFeatures());
+    await toggle(page, OPEN);
+    expect(phenotype(page).slice(2)).toEqual([
+      ["A retired term HP:9000001obsolete", "against"],
+      ["Murmur at two weeks", "against"],
+      [
+        "Sensorineural hearing impairment HP:0000407 · explained by TST2",
+        "neutral",
+      ],
+      ["Nystagmus from birth · explained by TST2", "neutral"],
+    ]);
+  });
+
+  test("says in an Analysis that names no family that the terms it lists are shown by their ids", async () => {
+    const page = await mount(twoDiagnoses(), { family: null });
+    await toggle(page, OPEN);
+    expect(section(page, "evidence").textContent).toContain(
+      "This Analysis names no family, so terms are shown by their ids.",
+    );
+  });
+
+  test("says nothing of term ids under a diagnosis whose lists hold features alone", async () => {
+    const page = await mount(
+      list({
+        ranked: [
+          entry({
+            diagnoses: [diagnosis({ explainedFeatures: ["Optic atrophy"] })],
+            unexplainedFeatures: ["Murmur at two weeks"],
+          }),
+        ],
+      }),
+      { family: null },
+    );
+    await toggle(page, OPEN);
+    expect(phenotype(page)).toEqual([
+      ["Optic atrophy", "strong"],
+      ["Murmur at two weeks", "against"],
+    ]);
+    expect(section(page, "evidence").textContent).not.toContain(
+      "shown by their ids",
+    );
+  });
+
+  test("does not list a feature as unexplained by a diagnosis that explains it in the words of another diagnosis", async () => {
+    const page = await mount(
+      list({
+        ranked: [
+          entry({
+            diagnoses: [
+              diagnosis({ explainedFeatures: ["Optic atrophy"] }),
+              diagnosis({
+                id: "d2",
+                disease: "Example hearing loss",
+                variants: [variant({ id: "v2", pos: 60_000_000 })],
+                explainedFeatures: ["Optic atrophy"],
+              }),
+            ],
+          }),
+        ],
+      }),
+    );
+    await toggle(page, OPEN);
+    expect(phenotype(page)).toEqual([["Optic atrophy", "strong"]]);
   });
 
   test("lists every curation of the gene with its mode, who states its classification and the date, under a heading whose help says the source and its versions", async () => {

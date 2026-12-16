@@ -1,0 +1,176 @@
+# proto-file: themis/widgets/models/candidate_diagnoses.proto
+# proto-message: themis.widgets.models.CandidateDiagnoses
+# family: fam-0932
+#
+# The list of a family whose record holds free text and no phenotype term, so every phenotype that
+# a diagnosis explains or an entry leaves unexplained is a feature in the run's words: an entry of
+# two diagnoses that each explain one feature, and an entry of one diagnosis that explains both.
+# An invented family; the genes, the diseases and the variants are invented as well.
+
+ranked {
+  id: "e1"
+  diagnoses {
+    variants {
+      chrom: "chr4"
+      pos: 41000000
+      ref: "C"
+      alt: "T"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_UNKNOWN
+      id: "v1"
+      facts {
+        calls { sample_id: "S-0932-01" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 38 alt_reads: 19 genotype_quality: 99 }
+        calls_source { name: "variants" versions: "annotation tables: 0.5.1" }
+        annotation {
+          transcript: "NM_999994.1"
+          mane_select: true
+          hgvs_c: "NM_999994.1:c.811C>T"
+          hgvs_p: "NP_999994.1:p.(Arg271Trp)"
+          hgvs_g: "NC_000004.12:g.41000000C>T"
+          consequences: "missense_variant"
+          gene_symbol: "TST94"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+        population {
+          source { name: "variants" versions: "gnomAD joint archive: file gnomad-joint-example.zip" versions: "gnomad SmallVariant: 4.1" versions: "gnomad-exome SmallVariant: 4.1" }
+        }
+        scores { predictor: PREDICTOR_ALPHAMISSENSE score: 0.71 policy_pick: true points: "1.0" source { name: "transcripts" versions: "alphaMissense SmallVariant: 20230919" } }
+        scores { predictor: PREDICTOR_REVEL score: 0.66 source { name: "variants" versions: "REVEL SmallVariant: 20200205" } }
+        scores { predictor: PREDICTOR_SPLICEAI_MAX score: 0.02 source { name: "variants" versions: "spliceAI SmallVariant: 2.0_filtered" } }
+        clinvar {
+          no_record: true
+          source { name: "variants" versions: "clinvar SmallVariant: 20261005" }
+        }
+      }
+    }
+    disease: "Example hearing loss 4"
+    ontology_id: "OMIM:000094"
+    inheritance: INHERITANCE_AUTOSOMAL_DOMINANT
+    id: "d1"
+    hgnc_id: "HGNC:99994"
+    variant_evidence {
+      level: STRENGTH_MODERATE
+      reason: "a missense in a gene of adult-onset hearing loss; its inheritance is unknown, since no parent is sequenced"
+    }
+    explained_features: "Hearing loss in both ears from his twenties"
+    gene_facts {
+      gene_symbol: "TST94"
+    }
+  }
+  diagnoses {
+    variants {
+      chrom: "chr7"
+      pos: 52000000
+      ref: "G"
+      alt: "A"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_UNKNOWN
+      id: "v2"
+      facts {
+        calls { sample_id: "S-0932-01" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 41 alt_reads: 22 genotype_quality: 99 }
+        calls_source { name: "variants" versions: "annotation tables: 0.5.1" }
+        annotation {
+          transcript: "NM_999995.1"
+          mane_select: true
+          hgvs_c: "NM_999995.1:c.455G>A"
+          hgvs_p: "NP_999995.1:p.(Gly152Asp)"
+          hgvs_g: "NC_000007.14:g.52000000G>A"
+          consequences: "missense_variant"
+          gene_symbol: "TST95"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+        population {
+          source { name: "variants" versions: "gnomAD joint archive: file gnomad-joint-example.zip" versions: "gnomad SmallVariant: 4.1" versions: "gnomad-exome SmallVariant: 4.1" }
+        }
+        scores { predictor: PREDICTOR_ALPHAMISSENSE score: 0.71 policy_pick: true points: "1.0" source { name: "transcripts" versions: "alphaMissense SmallVariant: 20230919" } }
+        scores { predictor: PREDICTOR_REVEL score: 0.66 source { name: "variants" versions: "REVEL SmallVariant: 20200205" } }
+        scores { predictor: PREDICTOR_SPLICEAI_MAX score: 0.02 source { name: "variants" versions: "spliceAI SmallVariant: 2.0_filtered" } }
+        clinvar {
+          no_record: true
+          source { name: "variants" versions: "clinvar SmallVariant: 20261005" }
+        }
+      }
+    }
+    disease: "Example night blindness 5"
+    ontology_id: "OMIM:000095"
+    inheritance: INHERITANCE_AUTOSOMAL_DOMINANT
+    id: "d2"
+    hgnc_id: "HGNC:99995"
+    variant_evidence {
+      level: STRENGTH_WEAK
+      reason: "a missense of uncertain effect in a gene of stationary night blindness"
+    }
+    explained_features: "Poor night vision since school age"
+    gene_facts {
+      gene_symbol: "TST95"
+    }
+  }
+  phenotype_fit {
+    level: STRENGTH_MODERATE
+    reason: "the two diagnoses explain the hearing loss and the night vision; the kidney cysts are left open"
+  }
+  unexplained_features: "Kidney cysts"
+  rationale: "Each of the two genes has a rare missense, and each disease fits one of the two main features of his notes."
+  against: "Two diagnoses are less likely than one, and neither variant's inheritance can be checked without a parent's sample."
+}
+ranked {
+  id: "e2"
+  diagnoses {
+    variants {
+      chrom: "chr15"
+      pos: 63000000
+      ref: "A"
+      alt: "G"
+      zygosity: ZYGOSITY_HETEROZYGOUS
+      origin: ORIGIN_UNKNOWN
+      id: "v3"
+      facts {
+        calls { sample_id: "S-0932-01" genotype: "0/1" carries: true zygosity: ZYGOSITY_HET depth: 35 alt_reads: 17 genotype_quality: 99 }
+        calls_source { name: "variants" versions: "annotation tables: 0.5.1" }
+        annotation {
+          transcript: "NM_999996.1"
+          mane_select: true
+          hgvs_c: "NM_999996.1:c.1262A>G"
+          hgvs_p: "NP_999996.1:p.(Asn421Ser)"
+          hgvs_g: "NC_000015.10:g.63000000A>G"
+          consequences: "missense_variant"
+          gene_symbol: "TST96"
+          source { name: "variants" versions: "Ensembl GeneModels: 113" versions: "RefSeq GeneModels: 228" }
+        }
+        population {
+          source { name: "variants" versions: "gnomAD joint archive: file gnomad-joint-example.zip" versions: "gnomad SmallVariant: 4.1" versions: "gnomad-exome SmallVariant: 4.1" }
+        }
+        scores { predictor: PREDICTOR_ALPHAMISSENSE score: 0.71 policy_pick: true points: "1.0" source { name: "transcripts" versions: "alphaMissense SmallVariant: 20230919" } }
+        scores { predictor: PREDICTOR_REVEL score: 0.66 source { name: "variants" versions: "REVEL SmallVariant: 20200205" } }
+        scores { predictor: PREDICTOR_SPLICEAI_MAX score: 0.02 source { name: "variants" versions: "spliceAI SmallVariant: 2.0_filtered" } }
+        clinvar {
+          no_record: true
+          source { name: "variants" versions: "clinvar SmallVariant: 20261005" }
+        }
+      }
+    }
+    disease: "Example hearing and vision syndrome 6"
+    ontology_id: "OMIM:000096"
+    inheritance: INHERITANCE_AUTOSOMAL_DOMINANT
+    id: "d1"
+    hgnc_id: "HGNC:99996"
+    variant_evidence {
+      level: STRENGTH_WEAK
+      reason: "a missense of uncertain effect; the reported variants of the disease are truncating"
+    }
+    explained_features: "Hearing loss in both ears from his twenties"
+    explained_features: "Poor night vision since school age"
+    gene_facts {
+      gene_symbol: "TST96"
+    }
+  }
+  phenotype_fit {
+    level: STRENGTH_MODERATE
+    reason: "one syndrome explains the hearing loss and the night vision; the kidney cysts are left open"
+  }
+  unexplained_features: "Kidney cysts"
+  rationale: "One disease would explain both main features of his notes."
+  against: "The syndrome's hearing loss is congenital in every report, and his began in his twenties."
+}
+outcome: OUTCOME_NO_STRONG_CANDIDATE
+summary: "No convincing candidate: two missense variants that would each explain one feature, and one that would explain both in a syndrome whose course differs from his."

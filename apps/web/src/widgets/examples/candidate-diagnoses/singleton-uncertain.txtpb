@@ -61,6 +61,7 @@ ranked {
     }
     explained_term_ids: "HP:0002761"
     explained_term_ids: "HP:0003326"
+    explained_features: "Easy bruising"
     gene_facts {
       gene_symbol: "TST51"
       hgnc { name: "example protein 51" ensembl_gene_id: "ENSG09999990051" uniprot_ids: "O0TS51" source { name: "GeneDisease.DescribeGene" versions: "HGNC: 2026-07-07" } }
@@ -215,6 +216,7 @@ ranked {
     reason: "the hypermobility, the myalgia and the weakness fit; the fatigue is left open"
   }
   unexplained_term_ids: "HP:0012378"
+  unexplained_features: "Easy bruising"
   rationale: "The gene's disease would explain the hypermobility and, unlike the first entry's, the weakness. The affected member carries two rare heterozygous TST52 variants, a missense and a nonsense."
   against: "With no parent sequenced the two may lie on one copy. The nonsense lies in a stretch that the genome holds twice, where short reads are placed wrongly, and its call has few alternate reads."
 }

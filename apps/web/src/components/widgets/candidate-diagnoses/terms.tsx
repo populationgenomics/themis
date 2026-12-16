@@ -5,12 +5,16 @@ import { type FamilyState, termLabel } from "../family/family";
 import type { Support } from "./model";
 import { PartHeading, STATEMENT, SUPPORT_TONE, TAG } from "./parts";
 
-// Phenotype terms the record names by the registry's ids, drawn with the labels the family's
-// record carries for them.
+// The phenotypes a record lists: terms that it names by the registry's ids, drawn with the labels
+// the family's record carries for them, and features that it states in its own words.
 
-/** Why terms are drawn by their ids alone while the family's record is not at hand; undefined
- *  once it is. */
-export function termsUnread(family: FamilyState): string | undefined {
+/** Why the terms among `phenotypes` are drawn by their ids alone while the family's record is not
+ *  at hand; undefined once it is, and where no term is among them. */
+export function termsUnread(
+  family: FamilyState,
+  phenotypes: readonly MarkedPhenotype[],
+): string | undefined {
+  if (!phenotypes.some((phenotype) => "term" in phenotype)) return undefined;
   switch (family.status) {
     case "ready":
       return undefined;
@@ -59,48 +63,72 @@ function Term({
   );
 }
 
-/** A term of a list: how it bears on the diagnosis the list is drawn under, and what more is said
- *  of it, where anything is. */
-export interface MarkedTerm {
-  id: string;
+/** A phenotype of a list, which is a term by its id or a feature in the record's words: how it
+ *  bears on the diagnosis the list is drawn under, and what more is said of it, where anything
+ *  is. */
+export type MarkedPhenotype = ({ term: string } | { feature: string }) & {
   support: Support;
   note?: React.ReactNode;
+};
+
+/** The terms and then the features of one list of a record, all bearing one way. */
+export function marked(
+  terms: readonly string[],
+  features: readonly string[],
+  support: Support,
+): MarkedPhenotype[] {
+  return [
+    ...terms.map((term) => ({ term, support })),
+    ...features.map((feature) => ({ feature, support })),
+  ];
 }
 
-/** A list of terms, under a heading where it is given one; `none` says what an empty list means. */
-export function TermList({
+/** A list of phenotypes, under a heading where it is given one; `none` says what an empty list
+ *  means. */
+export function PhenotypeList({
   title,
-  terms,
+  phenotypes,
   family,
   none,
 }: {
   title?: string;
-  terms: readonly MarkedTerm[];
+  phenotypes: readonly MarkedPhenotype[];
   family: FamilyState;
   none: string;
 }): React.ReactElement {
   return (
     <div className="min-w-0">
       {title !== undefined && <PartHeading>{title}</PartHeading>}
-      {terms.length === 0 ? (
+      {phenotypes.length === 0 ? (
         <p className={`m-0 text-[14.5px] ${STATEMENT}`}>{none}</p>
       ) : (
         <ul className="m-0 list-none p-0">
-          {terms.map((term) => (
+          {phenotypes.map((phenotype) => (
             <li
-              key={term.id}
-              data-support={term.support}
+              // A term's id holds no space, so no feature's key is a term's.
+              key={
+                "term" in phenotype
+                  ? phenotype.term
+                  : `feature ${phenotype.feature}`
+              }
+              data-support={phenotype.support}
               className="text-[14.5px] leading-[1.55] wrap-anywhere"
             >
-              <Term
-                id={term.id}
-                family={family}
-                tone={SUPPORT_TONE[term.support]}
-              />
-              {term.note !== undefined && (
+              {"term" in phenotype ? (
+                <Term
+                  id={phenotype.term}
+                  family={family}
+                  tone={SUPPORT_TONE[phenotype.support]}
+                />
+              ) : (
+                <span className={SUPPORT_TONE[phenotype.support]}>
+                  {unbroken(phenotype.feature)}
+                </span>
+              )}
+              {phenotype.note !== undefined && (
                 <span className={`text-[14px] ${STATEMENT}`}>
                   {" "}
-                  · {term.note}
+                  · {phenotype.note}
                 </span>
               )}
             </li>

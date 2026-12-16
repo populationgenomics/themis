@@ -50,7 +50,12 @@ import {
   within,
 } from "./parts";
 import type { Scope } from "./scope";
-import { type MarkedTerm, TermList, termsUnread } from "./terms";
+import {
+  type MarkedPhenotype,
+  marked,
+  PhenotypeList,
+  termsUnread,
+} from "./terms";
 import { VariantLines } from "./variant-lines";
 import {
   blockWords,
@@ -396,32 +401,61 @@ function stated(
   return confidence;
 }
 
-/** The terms that `diagnosis` does not explain, as its entry states them: first those the entry
- *  leaves unexplained, against it, then those another of its diagnoses explains, which bear on it
- *  neither way. Each that another diagnosis explains names it. */
+/** The phenotypes that `diagnosis` does not explain, as its entry states them: first those the
+ *  entry leaves unexplained, against it, then those another of its diagnoses explains, which bear
+ *  on it neither way. Each that another diagnosis explains names it. In each of the two the terms
+ *  come before the features. */
 function notExplained(
   entry: Entry,
   diagnosis: CandidateDiagnosis,
-): MarkedTerm[] {
-  const own = new Set(diagnosis.explainedTermIds);
-  const unexplained = new Set(entry.unexplainedTermIds);
+): MarkedPhenotype[] {
+  const all: MarkedPhenotype[] = [
+    ...notExplainedOf(
+      entry,
+      diagnosis,
+      entry.unexplainedTermIds,
+      (of) => of.explainedTermIds,
+    ).map(({ value, ...how }) => ({ term: value, ...how })),
+    ...notExplainedOf(
+      entry,
+      diagnosis,
+      entry.unexplainedFeatures,
+      (of) => of.explainedFeatures,
+    ).map(({ value, ...how }) => ({ feature: value, ...how })),
+  ];
+  return [
+    ...all.filter((phenotype) => phenotype.support === "against"),
+    ...all.filter((phenotype) => phenotype.support === "neutral"),
+  ];
+}
+
+/** `notExplained` for the terms alone or the features alone, each by its id or its words:
+ *  `unexplained` is the entry's list of them, and `explained` reads a diagnosis's. A feature is
+ *  the same one where its words are the same. */
+function notExplainedOf(
+  entry: Entry,
+  diagnosis: CandidateDiagnosis,
+  unexplained: readonly string[],
+  explained: (of: CandidateDiagnosis) => readonly string[],
+): { value: string; support: "against" | "neutral"; note?: React.ReactNode }[] {
+  const own = new Set(explained(diagnosis));
+  const open = new Set(unexplained);
   const explainers = new Map<string, CandidateDiagnosis[]>();
   for (const other of entry.diagnoses) {
     if (other === diagnosis) continue;
-    for (const id of other.explainedTermIds) {
-      if (own.has(id)) continue;
-      explainers.set(id, [...(explainers.get(id) ?? []), other]);
+    for (const value of explained(other)) {
+      if (own.has(value)) continue;
+      explainers.set(value, [...(explainers.get(value) ?? []), other]);
     }
   }
-  const ids = [
-    ...entry.unexplainedTermIds,
-    ...[...explainers.keys()].filter((id) => !unexplained.has(id)),
-  ];
-  return ids.map((id) => {
-    const by = explainers.get(id);
+  return [
+    ...unexplained,
+    ...[...explainers.keys()].filter((value) => !open.has(value)),
+  ].map((value) => {
+    const by = explainers.get(value);
     return {
-      id,
-      support: unexplained.has(id) ? "against" : "neutral",
+      value,
+      support: open.has(value) ? "against" : "neutral",
       note: by === undefined ? undefined : <ExplainedBy diagnoses={by} />,
     };
   });
@@ -457,7 +491,13 @@ function DiagnosisEvidence({
   diagnosis: CandidateDiagnosis;
   scope: Scope;
 }): React.ReactElement {
-  const unread = termsUnread(scope.family);
+  const explained = marked(
+    diagnosis.explainedTermIds,
+    diagnosis.explainedFeatures,
+    "strong",
+  );
+  const open = notExplained(entry, diagnosis);
+  const unread = termsUnread(scope.family, [...explained, ...open]);
   // A diagnosis that rests on no single gene, as a uniparental disomy does, is named as a diagnosis.
   const subject = diagnosis.hgncId === "" ? "diagnosis" : "gene";
   return (
@@ -467,18 +507,15 @@ function DiagnosisEvidence({
         data-section="phenotype"
         className="grid grid-cols-1 gap-x-[20px] gap-y-[8px] @[560px]:grid-cols-2"
       >
-        <TermList
+        <PhenotypeList
           title={`Phenotype explained by this ${subject}`}
-          terms={diagnosis.explainedTermIds.map((id) => ({
-            id,
-            support: "strong",
-          }))}
+          phenotypes={explained}
           family={scope.family}
           none="None"
         />
-        <TermList
+        <PhenotypeList
           title={`Left unexplained by this ${subject}`}
-          terms={notExplained(entry, diagnosis)}
+          phenotypes={open}
           family={scope.family}
           none="None"
         />

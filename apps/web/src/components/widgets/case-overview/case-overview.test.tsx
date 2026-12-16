@@ -101,7 +101,11 @@ function overview(
   init: Partial<
     Pick<
       CaseOverview,
-      "phenotypeSummary" | "highlightedTermIds" | "summaryAccurate" | "note"
+      | "phenotypeSummary"
+      | "highlightedTermIds"
+      | "highlightedFeatures"
+      | "summaryAccurate"
+      | "note"
     >
   > = {},
 ): CaseOverview {
@@ -344,6 +348,56 @@ describe("the Case widget with its family", () => {
       ["A retired term", "obsolete", "present in 1"],
       ["HP:0000252", "not in the record"],
     ]);
+  });
+
+  /** The words of each highlighted feature's chip, without its hover text. */
+  const featureChips = (page: MiniElement): string[] =>
+    all(section(page, "terms"), (element) =>
+      element.hasAttribute("data-feature"),
+    ).map((chip) => chip.textContent);
+
+  test("draws each highlighted feature as a chip of the record's words", async () => {
+    const { page } = await mount(
+      overview({
+        highlightedFeatures: ["Optic atrophy", "Absent deep tendon reflexes"],
+      }),
+    );
+    expect(featureChips(page)).toEqual([
+      "Optic atrophy",
+      "Absent deep tendon reflexes",
+    ]);
+  });
+
+  test("draws the highlighted features after the highlighted terms", async () => {
+    const { page } = await mount(
+      overview({
+        highlightedTermIds: ["HP:0001250"],
+        highlightedFeatures: ["Optic atrophy"],
+      }),
+    );
+    expect(
+      all(
+        section(page, "terms"),
+        (element) =>
+          element.hasAttribute("data-term") ||
+          element.hasAttribute("data-feature"),
+      ).map(
+        (chip) =>
+          chip.getAttribute("data-term") ?? chip.getAttribute("data-feature"),
+      ),
+    ).toEqual(["HP:0001250", "Optic atrophy"]);
+  });
+
+  test("says on a highlighted feature's hover that the analysis states it from the record's free text", async () => {
+    const { page } = await mount(
+      overview({ highlightedFeatures: ["Optic atrophy"] }),
+    );
+    const [hover] = all(section(page, "terms"), (element) =>
+      element.hasAttribute("data-tooltip-text"),
+    );
+    expect(hover.textContent).toContain(
+      "Stated by the analysis from the free text of the family's record.",
+    );
   });
 
   test("says of a term that an unaffected member has and two affected members were found not to have that it is present in 1 and absent in 2", async () => {
@@ -755,6 +809,21 @@ describe("the Case widget while its family is not there", () => {
     expect(sections(page)).toContain("pedigree");
   });
 
+  test("draws a highlighted feature while the family is being read", async () => {
+    const answer = Promise.withResolvers<DescribeProjectFamilyResponse>();
+    const { page } = await mount(
+      overview({ highlightedFeatures: ["Optic atrophy"] }),
+      { answers: [answer.promise] },
+    );
+    expect(
+      all(section(page, "family-loading"), (element) =>
+        element.hasAttribute("data-feature"),
+      ).map((chip) => chip.textContent),
+    ).toEqual(["Optic atrophy"]);
+    answer.resolve(TRIO);
+    await settle();
+  });
+
   test("shows the summary and why the family is not shown when the registry gives no answer", async () => {
     const { page } = await mount(
       overview({ highlightedTermIds: ["HP:0001250"] }),
@@ -768,6 +837,18 @@ describe("the Case widget while its family is not there", () => {
     );
     // A highlighted term is still named, by the id that is all the widget has of it.
     expect(section(page, "terms").textContent).toBe("HP:0001250");
+  });
+
+  test("shows a highlighted feature when the registry gives no answer", async () => {
+    const { page } = await mount(
+      overview({ highlightedFeatures: ["Optic atrophy"] }),
+      { answers: [new ConnectError("down", Code.Unavailable)] },
+    );
+    expect(
+      all(section(page, "terms"), (element) =>
+        element.hasAttribute("data-feature"),
+      ).map((chip) => chip.textContent),
+    ).toEqual(["Optic atrophy"]);
   });
 
   test("asks the registry again from its retry button", async () => {
@@ -807,7 +888,7 @@ describe("a user's judgement of the summary", () => {
     const { page } = await mount(overview({ summaryAccurate: true }));
     const [tick] = checkboxes(page);
     expect(tick.getAttribute("aria-label")).toBe(
-      "The summary and the highlighted terms are accurate",
+      "The summary and the highlighted terms and features are accurate",
     );
     expect(tick.checked).toBe(true);
   });
