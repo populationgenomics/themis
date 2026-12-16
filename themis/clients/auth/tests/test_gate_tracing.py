@@ -89,6 +89,51 @@ def test_a_denied_call_is_traced_with_the_status_it_ended_with(
     assert _server_status_and_verification_parent(recorded_spans) == (grpc.StatusCode.UNAUTHENTICATED.value[0], True)
 
 
+def _caller_and_analysis(
+    recorded_spans: in_memory_span_exporter.InMemorySpanExporter,
+) -> tuple[object, object]:
+    """The caller and the Analysis that the server span records, each None where the span has none."""
+    (server,) = [s for s in recorded_spans.get_finished_spans() if s.kind is trace.SpanKind.SERVER]
+    assert server.attributes is not None
+    return (
+        server.attributes.get(interceptor_mod.CALLER_ATTRIBUTE),
+        server.attributes.get(interceptor_mod.ANALYSIS_ID_ATTRIBUTE),
+    )
+
+
+def test_the_span_of_a_call_that_names_a_session_carries_its_caller_and_its_analysis(
+    recorded_spans: in_memory_span_exporter.InMemorySpanExporter,
+) -> None:
+    assert _call(fixture.WEB_WITH_SESSION) is grpc.StatusCode.OK
+
+    assert _caller_and_analysis(recorded_spans) == (fixture.WEB_EMAIL, fixture.SESSION.analysis_id)
+
+
+def test_the_span_of_a_call_that_names_no_session_carries_its_caller_and_no_analysis(
+    recorded_spans: in_memory_span_exporter.InMemorySpanExporter,
+) -> None:
+    assert _call(fixture.WEB) is grpc.StatusCode.OK
+
+    assert _caller_and_analysis(recorded_spans) == (fixture.WEB_EMAIL, None)
+
+
+def test_the_span_of_a_call_that_the_gate_denies_carries_the_caller_who_was_denied(
+    recorded_spans: in_memory_span_exporter.InMemorySpanExporter,
+) -> None:
+    # The sandbox job never calls as itself, so the gate ends its call without a claim before any rule.
+    assert _call(fixture.SANDBOX_JOB) is grpc.StatusCode.INTERNAL
+
+    assert _caller_and_analysis(recorded_spans) == (fixture.SANDBOX_JOB_EMAIL, None)
+
+
+def test_the_span_of_a_call_whose_caller_does_not_verify_carries_neither(
+    recorded_spans: in_memory_span_exporter.InMemorySpanExporter,
+) -> None:
+    assert _call(()) is grpc.StatusCode.UNAUTHENTICATED
+
+    assert _caller_and_analysis(recorded_spans) == (None, None)
+
+
 def _stream(path: str, metadata: fixture.Metadata) -> tuple[grpc.StatusCode, list[bytes]]:
     """Drive one stream-out call at `path` through the observed gate; its status and what it streamed."""
 

@@ -13,10 +13,10 @@ The data scope decides which families' files the map holds, and nothing else of 
 and no Project's, so every session's map holds it: the map of a scope that lists no family holds the reference data
 alone, and its start asks neither the sample metadata service nor a Project's storage.
 
-Every failure is a verdict or a fault. A verdict is something a fresh spawn would meet again, and is raised as
-`StartVerdictError` for the worker to end the work item on. Anything else that is raised is a fault, which the worker
-lets propagate so the unacknowledged item is retried. Every failure to read reference data is a fault: the
-deployment holds it, and no session's records can be wrong about it.
+Every failure is a verdict or a fault. A verdict is something a fresh execution would meet again, and is raised as
+`StartVerdictError`, whose message the worker records for a curator. Anything else that is raised is a fault, which
+the worker lets propagate, and a fresh execution may not meet it again. Every failure to read reference data is a
+fault: the deployment holds it, and no session's records can be wrong about it.
 """
 
 from __future__ import annotations
@@ -93,9 +93,9 @@ CHECKS_TIMEOUT_S = 60.0
 REFERENCE_CHECKS_TIMEOUT_S = 10.0
 # What the start may take as a whole: 300 s, of which a scope that lists no family can use 110 s. A request to
 # storage that is under way at a step's deadline is not interrupted and ends at its own bound, so the caller bounds
-# `files_at_start` by this as well. The start runs before the work item is acked, as do the steps after it: the
+# `files_at_start` by this as well. The start runs before the worker takes the lease, as do the steps after it: the
 # start of the file channel's process, the self-test of the sandbox with its port, the proof of the file channel
-# and the restore. `worker._HYDRATE_TIMEOUT_S` says what they come to against the queue's reclaim time.
+# and the restore. Each has a bound of its own (`worker._HYDRATE_TIMEOUT_S`).
 START_TIMEOUT_S = (
     RESOLVE_TIMEOUT_S
     + (STORAGE_TIMEOUT_S + LIST_TIMEOUT_S + CHECKS_TIMEOUT_S)
@@ -106,7 +106,7 @@ _logger = logging.getLogger(__name__)
 
 
 class Verdict(enum.Enum):
-    """Why a start ended its work item, as the session's trace names it."""
+    """Why a start ended on a verdict, as the session's trace names it."""
 
     SESSION_TOKEN = 'session_token_does_not_resolve'  # noqa: S105 — a verdict's name, not a token
     SESSION_RECORD = 'session_record_malformed'
@@ -114,10 +114,11 @@ class Verdict(enum.Enum):
     PROJECT_STORAGE = 'project_storage_not_readable'
     REGISTRY_RECORDS = 'registry_records_at_fault'
     FILE_CHECK = 'file_fails_a_check'
+    MODEL_ACCESS = 'model_access_not_configured'
 
 
 class StartVerdictError(Exception):
-    """The start failed on something a fresh spawn would meet again.
+    """The start failed on something a fresh execution would meet again.
 
     The message names what is at fault and never a storage location, so it can be shown to a curator as it is.
 
@@ -135,7 +136,7 @@ class RegistryRecordsError(Exception):
 
 
 class EmptyFileMapError(Exception):
-    """The session's file map holds no file, and the proof of the file channel before the ack needs one to read.
+    """The session's file map holds no file, and the proof of the file channel at the start needs one to read.
 
     A fault of the deployment's reference data, which has to give every session at least one file: a resource may
     have none for a session, and a scope may list no family.
@@ -288,7 +289,7 @@ def files_at_start(
     if not files:
         raise EmptyFileMapError(
             "the session's file map holds no file: the deployment's reference data has to give every session at "
-            'least one, because the proof of the file channel before the ack reads one'
+            'least one, because the proof of the file channel at the start reads one'
         )
     # The gate asks again whether the session resolves, which decides what it reads of a dataset and nothing of
     # the reference data.

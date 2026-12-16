@@ -14,7 +14,7 @@ import httpx2
 import pytest
 from anthropic.lib import credentials as anthropic_credentials
 
-from themis.services.sandbox_worker import model_exit
+from themis.services.sandbox_worker import harness_hatch, model_exit
 from themis.services.sandbox_worker.tests import model_exit_serving, pi_ai_requests
 
 _SSE = {'content-type': 'text/event-stream'}
@@ -708,6 +708,53 @@ def test_a_streamed_reply_is_relayed_piece_by_piece_as_it_arrives() -> None:
     assert status == 200
     assert content_type == 'text/event-stream'
     assert relayed == [first, second, third, b'']
+
+
+def test_a_request_counts_as_open_for_the_worker_until_its_reply_has_ended() -> None:
+    recorded = pi_ai_requests.plain_turn()
+    start = model_exit_serving.message_start(model='claude-sonnet-4-6', usage={'input_tokens': 25, 'output_tokens': 1})
+    clock = model_exit_serving.Clock(1000.0)
+    calls = harness_hatch.HarnessCalls(clock)
+
+    async def scenario() -> tuple[float, float]:
+        stream = model_exit_serving.Stream()
+        upstream = model_exit_serving.Upstream(model_exit_serving.Reply(headers=_SSE, body=stream))
+        async with (
+            model_exit_serving.serving(upstream, requests=calls) as served,
+            served.client() as client,
+            client.stream(
+                'POST', pi_ai_requests.TARGET, content=recorded.content, headers=recorded.headers
+            ) as response,
+        ):
+            reading = model_exit_serving.Reading(response)
+            stream.send(start)
+            await reading.take(len(start))
+            # The reply has been streaming for half an hour.
+            clock.now = 2800.0
+            during = calls.stalled_for()
+            stream.end()
+            await reading.rest()
+        clock.now = 2860.0
+        return during, calls.stalled_for()
+
+    assert asyncio.run(scenario()) == (0.0, 60.0)
+
+
+def test_a_request_that_the_exit_refuses_was_never_open_for_the_worker() -> None:
+    recorded = pi_ai_requests.plain_turn()
+    clock = model_exit_serving.Clock(1000.0)
+    calls = harness_hatch.HarnessCalls(clock)
+
+    async def scenario() -> int:
+        upstream = model_exit_serving.Upstream()
+        async with model_exit_serving.serving(upstream, requests=calls) as served:
+            clock.now = 1040.0
+            response = await _post(served, recorded, target='/v1/files')
+        clock.now = 1100.0
+        return response.status_code
+
+    assert asyncio.run(scenario()) != 200
+    assert calls.stalled_for() == 100.0
 
 
 def test_the_tokens_of_a_streamed_reply_are_counted_under_its_model_and_stop_reason() -> None:

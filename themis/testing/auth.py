@@ -26,6 +26,7 @@ PROJECT = 'x'
 WEB_EMAIL = rules.account_email('themis-web', PROJECT)
 CLU_EMAIL = rules.account_email('themis-clu', PROJECT)
 SANDBOX_JOB_EMAIL = rules.account_email('themis-sandbox-job', PROJECT)
+DISPATCHER_EMAIL = rules.account_email('themis-dispatcher', PROJECT)
 
 SESSION = auth_pb2.SessionContext(
     analysis_id='ana',
@@ -41,11 +42,18 @@ _OUTAGE = 'outage'  # a token whose resolution fails for a reason other than "do
 WEB: Metadata = (('authorization', 'Bearer web'),)
 CLU: Metadata = (('authorization', 'Bearer clu'),)
 SANDBOX_JOB: Metadata = (('authorization', 'Bearer sandbox-job'),)
+DISPATCHER: Metadata = (('authorization', 'Bearer dispatcher'),)
 
 
-def claim(calling_as: sandbox_options_pb2.CallingAs, session_token: str) -> Metadata:
-    """The claim metadata alone — ``calling_as`` with ``session_token`` — for a hand-built call."""
-    encoded = auth_pb2.CallerClaim(calling_as=calling_as, session_token=session_token).SerializeToString()
+def claim(calling_as: sandbox_options_pb2.CallingAs, session_token: str, *, lease_epoch: int | None = None) -> Metadata:
+    """The claim metadata alone, for a hand-built call: ``calling_as`` with ``session_token``.
+
+    ``lease_epoch`` is the epoch of the writer lease that a sandbox worker states to the session store; a
+    claim states none when it is ``None``.
+    """
+    encoded = auth_pb2.CallerClaim(
+        calling_as=calling_as, session_token=session_token, lease_epoch=lease_epoch
+    ).SerializeToString()
     return ((claim_mod.CLAIM_METADATA, encoded),)
 
 
@@ -60,7 +68,10 @@ CLU_WITH_SESSION: Metadata = (*CLU, *claim(sandbox_options_pb2.CALLING_AS_SELF, 
 # The web tier naming the Analysis it acts on through a session it derives, as it calls the sheaf service.
 WEB_WITH_SESSION: Metadata = (*WEB, *claim(sandbox_options_pb2.CALLING_AS_SELF, _GOOD))
 
-_CALLERS = {'web': WEB_EMAIL, 'clu': CLU_EMAIL, 'sandbox-job': SANDBOX_JOB_EMAIL}
+# The dispatcher naming the Analysis whose wake decision it asks the session store for, as the web tier names one.
+DISPATCHER_WITH_SESSION: Metadata = (*DISPATCHER, *claim(sandbox_options_pb2.CALLING_AS_SELF, _GOOD))
+
+_CALLERS = {'web': WEB_EMAIL, 'clu': CLU_EMAIL, 'sandbox-job': SANDBOX_JOB_EMAIL, 'dispatcher': DISPATCHER_EMAIL}
 
 
 def resolving_to(session: auth_pb2.SessionContext) -> session_mod.SessionResolver:

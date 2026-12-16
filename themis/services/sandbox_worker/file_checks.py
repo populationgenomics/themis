@@ -41,7 +41,7 @@ class Check(enum.Enum):
 
 
 class FileCheckError(Exception):
-    """A file failed a check, which a fresh spawn would meet again.
+    """A file failed a check, which a fresh execution would meet again.
 
     The message names the check and the file set, by its id where the id is path-safe, and the file by its guest
     path once that passed its own check. It never holds a storage location.

@@ -602,7 +602,12 @@ def _parent_id(span: sdk_trace.ReadableSpan) -> int | None:
     return None if span.parent is None else span.parent.span_id
 
 
-def test_a_resolve_is_a_query_span_and_a_dial_is_its_connect_child(
+def _id(span: sdk_trace.ReadableSpan) -> int:
+    assert span.context is not None
+    return span.context.span_id
+
+
+def test_a_resolve_is_a_query_span_over_a_checkout_and_a_dial_is_a_span_under_its_checkout(
     admin: _Admin,
     postgres: testcontainers.postgres.PostgresContainer,
     recorded_spans: in_memory_span_exporter.InMemorySpanExporter,
@@ -627,12 +632,13 @@ def test_a_resolve_is_a_query_span_and_a_dial_is_its_connect_child(
 
     spans = recorded_spans.get_finished_spans()
     queries = [s for s in spans if s.name == 'cloudsql.query']
+    checkouts = [s for s in spans if s.name == 'cloudsql.checkout']
     # Only the first checkout dials: the second resolve runs on the warm connection.
     (connect,) = [s for s in spans if s.name == 'cloudsql.connect']
     assert len(queries) == 2
     # The query runs on a worker thread; its span is still the rpc's child, not a trace of its own.
     assert [_parent_id(q) for q in queries] == [rpc.get_span_context().span_id] * 2
-    assert queries[0].context is not None
-    assert _parent_id(connect) == queries[0].context.span_id
+    assert [_parent_id(c) for c in checkouts] == [_id(q) for q in queries]
+    assert _parent_id(connect) == _id(checkouts[0])
     assert connect.attributes is not None
     assert connect.attributes['db.namespace'] == 'themis'

@@ -40,7 +40,7 @@ from themis.rpc import (
 )
 from themis.services.sample_metadata import fixture, metamist
 from themis.services.sample_metadata.tests import harness
-from themis.services.sandbox_worker import hatch, session_files, tool
+from themis.services.sandbox_worker import harness_hatch, hatch, session_files, tool
 from themis.services.sandbox_worker.tests import dataset_fakes
 
 _TOKEN = 'TOK'
@@ -515,6 +515,30 @@ def test_the_hatch_refuses_every_declared_method_the_allowlist_omits() -> None:
         unreachable.close()
 
 
+@pytest.mark.parametrize('method', sorted(harness_hatch.HARNESS_METHODS))
+def test_the_agents_hatch_refuses_every_rpc_of_the_harnesss_hatch(method: str) -> None:
+    """A guest reaches neither the transcript nor a tool call of its own through its hatch.
+
+    The lists share no rpc (`schema/tests/test_harness_hatch.py`), and this holds the served hatch to it: the
+    refusal is the hatch's own, made before any forwarding.
+    """
+    unreachable = grpc.insecure_channel('127.0.0.1:1')
+    hatch_server = hatch.build_hatch(
+        hello_channel=unreachable,
+        evidence_channel=unreachable,
+        sample_metadata_channel=unreachable,
+        session_token=_TOKEN,
+    )
+    hatch_server.start()
+    try:
+        with grpc.insecure_channel(f'unix:{hatch_server.socket_path}') as guest, pytest.raises(grpc.RpcError) as raised:
+            guest.unary_unary(method)(b'', timeout=10)
+    finally:
+        hatch_server.close()
+        unreachable.close()
+    assert cast('grpc.Call', raised.value).code() is grpc.StatusCode.PERMISSION_DENIED
+
+
 class _RecordingUpstream(gnomad_pb2_grpc.GnomadServicer):
     """A real upstream, so the deadline a forwarded call actually carried can be read back off the wire."""
 
@@ -595,13 +619,13 @@ def test_the_workers_own_call_and_the_agents_forwarded_one_share_a_channel_to_th
     assert {file_set.file_set_id for file_set in located} == {file_set.file_set_id for file_set in described.file_sets}
 
 
-def test_the_forwarding_ceiling_sits_under_the_command_bound() -> None:
+def test_the_forwarding_ceiling_sits_under_the_default_time_limit_of_a_command() -> None:
     """A forwarded call that outlives the command that asked for it holds a serving thread for nothing.
 
-    The bound that fires on the command is the shim's, not the shell call's, so the ceiling is asserted
-    against that one — against the constant, not a number.
+    The shim ends a command at the call's time limit, which is the default unless the call asks for another, so
+    the ceiling is asserted against that constant and not against a number.
     """
-    assert hatch._FORWARD_CEILING_S < tool.COMMAND_TIMEOUT_S
+    assert hatch._FORWARD_CEILING_S < tool.DEFAULT_TIMEOUT_S
 
 
 def test_the_forwarding_ceiling_is_above_a_cold_start_plus_the_registrys_request_timeout() -> None:

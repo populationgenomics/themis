@@ -12,7 +12,8 @@ end. `start` and `launched` are such a launch, served by a file channel, and `di
 connection to one whose channel fails to take it. `LocalSandbox` stands in for the
 `postern.Sandbox` that `channel_sandbox.ChannelSandbox` launches through: each of its launches gives such a
 hand-over to a `launch_serving.Launches`, which is what the file channel's process gives each hand-over to, and
-runs the launch's program in a callable a test gives it. All of these run on every platform the suite runs on.
+runs the launch's program in a callable a test gives it. A launch that it starts and does not wait for is a
+`LocalProcess`. All of these run on every platform the suite runs on.
 
 A guest's port is its own, and this machine's loopback is every launch's. A test that states the port before a
 launch exists, as a number in a command, gives every launch of a `LocalSandbox` that one port. Two things then
@@ -86,6 +87,10 @@ def _handed_over(listener: socket.socket, token: bytes) -> tuple[forward.Handoff
         listener.close()
         raise
     return forward.Handoff(file_channel.GUEST_PORT, listener, of_the_handler, token), of_the_launch
+
+
+# What a launch that was killed before its program ran exits with: the launcher's status for SIGKILL.
+KILLED = -9
 
 
 def handed_over(*, port: int = 0, token: bytes = b'') -> tuple[forward.Handoff, socket.socket]:
@@ -226,6 +231,74 @@ def launches_of(channel: file_channel.FileChannel) -> tuple[launch_serving.Launc
     return launch_serving.Launches(channel, tracer=trace.get_tracer(__name__), flush=spans_ended), spans_ended
 
 
+class LocalProcess:
+    """A launch that `LocalSandbox.start` started: what a `postern.Process` gives of one, on this machine.
+
+    The launch's program runs when the launch's output is first read or its exit is first waited for, on the
+    thread that does so. A launch that was killed before then runs no program and exits with `KILLED`. Closing the
+    process closes the launch's control connection, as postern closes it when the launch has ended.
+
+    Attributes:
+        killed: Whether the launch was killed.
+    """
+
+    def __init__(
+        self,
+        program: Callable[[], postern.ProcResult],
+        of_the_launch: socket.socket | None,
+        listener_closed: threading.Event | None = None,
+    ) -> None:
+        """Hold a launch that runs `program`.
+
+        Args:
+            program: Runs the launch's program and gives what it printed and its exit status.
+            of_the_launch: The launch's end of its control connection, or None for a launch that handed
+                nothing over.
+            listener_closed: Set once the handler has closed the launch's listener, for a launch on a port of the
+                caller's, whose close waits for it so that the next launch can listen there. None otherwise.
+        """
+        self._program = program
+        self._of_the_launch = of_the_launch
+        self._listener_closed = listener_closed
+        self._result: postern.ProcResult | None = None
+        self.killed = False
+
+    def _ran(self) -> postern.ProcResult:
+        if self._result is None:
+            self._result = postern.ProcResult(KILLED, '', '') if self.killed else self._program()
+        return self._result
+
+    def output(self) -> Iterator[tuple[str, bytes]]:
+        """What the program printed, its stdout before its stderr, each as one chunk."""
+        result = self._ran()
+        if result.stdout:
+            yield 'stdout', result.stdout.encode('utf-8')
+        if result.stderr:
+            yield 'stderr', result.stderr.encode('utf-8')
+
+    def kill(self) -> None:
+        self.killed = True
+
+    def wait(self, timeout: float | None = None) -> int:
+        del timeout
+        return self._ran().returncode
+
+    def close(self) -> None:
+        """End the launch, as postern does when it closes one.
+
+        Raises:
+            RuntimeError: The launch is on a port of the caller's, and the handler had not closed its listener
+                `_LISTENER_CLOSED_WITHIN_S` seconds after the launch's end.
+        """
+        if self._of_the_launch is not None:
+            self._of_the_launch.close()
+        if self._listener_closed is not None and not self._listener_closed.wait(_LISTENER_CLOSED_WITHIN_S):
+            raise RuntimeError(
+                f"the handler had not closed a launch's listener {_LISTENER_CLOSED_WITHIN_S:g} s after the launch's "
+                'end, so the next launch cannot listen on its port'
+            )
+
+
 class LocalSandbox:
     """Stands in for a `postern.Sandbox` built with the file channel's port forward: a launch runs on this machine.
 
@@ -299,6 +372,28 @@ class LocalSandbox:
                     f'the handler had not closed the listener of a launch on port {self._port} '
                     f"{_LISTENER_CLOSED_WITHIN_S:g} s after the launch's end, so the next launch cannot listen there"
                 )
+
+    def start(self, argv: list[str], *, launch_token: bytes = b'') -> LocalProcess:
+        """Start a launch as `run` runs one and return at once. The launch ends when its process is closed."""
+        self.launches.append(argv)
+        self.tokens.append(launch_token)
+        if not self.hands_over:
+            process = LocalProcess(lambda: self._program(argv, self._port), None)
+        else:
+            listener = _listening(self._port)
+            handoff, of_the_launch = _handed_over(listener, launch_token)
+            try:
+                port = listener.getsockname()[1]
+                self._handler.take(handoff)
+                if self.start_error is not None:
+                    raise self.start_error
+            except BaseException:
+                of_the_launch.close()
+                raise
+            process = LocalProcess(
+                lambda: self._program(argv, port), of_the_launch, listener.closed if self._port else None
+            )
+        return process
 
     def close(self) -> None:
         self.closed = True

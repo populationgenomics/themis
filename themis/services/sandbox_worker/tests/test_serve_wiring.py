@@ -1,35 +1,47 @@
-"""The worker's serving of one session, end to end, over loopback services and real git.
+"""The worker's serving of one execution, end to end, over loopback services and real git.
 
-Runs `worker._serve_until_terminated` and `worker.main` with the real start (`session_files`) against an auth service
-that answers as a test tells it, the real sample metadata service over a seeded registry and a stand-in for storage's
-API, the real proof of the file channel, and the real `WorkspaceSync`, `GuestGit`, `GitHatches`, `BareRepo`,
-`RemoteStore`, loopback `SheafServicer`, `GrpcHatch`, `GuestFileTool`, `make_shell` and `FixtureWorkQueue`.
+Runs `worker._serve`, `worker._serve_until_terminated` and `worker.main` with the real start (`session_files`)
+against an auth service that answers as a test tells it, the real sample metadata service over a seeded registry
+and a stand-in for storage's API, the real proof of the file channel, and the real `WorkspaceSync`, `GuestGit`,
+`GitHatches`, `BareRepo`, `RemoteStore`, loopback `SheafServicer`, both hatches, `ToolCalls`, `HeldLease`,
+`RunEnd`, `ModelExit` and the telemetry relay.
 
-Three things are stand-ins. `postern.Sandbox` is `_HostSandbox`, which runs a launch's program on this machine (no
-`bubblewrap` off Linux). The file channel's process is `_ChannelProcess`, which spawns nothing, keeps the contract of
-`channel_supervisor.FileChannelProcess`, and serves the launches that are handed to it in the test's own process with
-the code the real one serves them with. The channels' ID-token credentials are plain ones. The session loop is a
-stand-in too (`_SessionDriver`) except in the tests that give `_wired_serve` a `_ScriptedApi`: those run the SDK's
-own client, work queue and session loop over a transport that answers in this process.
+Three things of the worker's own side are stand-ins. `postern.Sandbox` is `_HostSandbox`, which runs a launch's
+program on this machine (no `bubblewrap` off Linux). The file channel's process is `_ChannelProcess`, which spawns
+nothing, keeps the contract of `channel_supervisor.FileChannelProcess`, and serves the launches that are handed to
+it in the test's own process with the code the real one serves them with. The channels' ID-token credentials are
+plain ones.
+
+The harness's side is `worker.HarnessSide`, which every test hands the worker as stand-ins: the scripted lease
+port of `lease_fakes` or the real one over an in-process session store, a launcher that starts the hatch it is
+given as postern does at a launch (`_Launcher`), a sink that records what the relay exports, and a token source
+and a counter that no test reaches. The harness itself is a function of the test (`_FakeHarness`), run on a
+thread of its own. It dials the socket of the hatch it was launched with and calls `HarnessHost` and the session
+store's storage rpcs through the generated stubs, as the harness does, and its return value is the status the
+harness exits with. The side that the worker builds on the platform (`worker._harness_side`) is entered by itself,
+with stand-in credentials and channels that lead nowhere (`_platform_harness_side`).
 
 What each step of the start decides is `test_session_files.py`'s, the proof itself `test_channel_proof.py`'s, the
-process and its supervisor `test_file_channel_process.py`'s and `test_channel_supervisor.py`'s, and the dispatch
-`test_session_dispatch.py`'s. Here the tests hold what the worker makes of them: what is acked, stopped, pushed,
-closed and logged, in which order, and what the session's trace shows.
+process and its supervisor `test_file_channel_process.py`'s and `test_channel_supervisor.py`'s, the lease
+`test_lease.py`'s, and the end of a run `test_execution.py`'s. Here the tests hold what the worker makes of them:
+what is recorded, launched, pushed, released, closed and logged, in which order, and what the session's trace
+shows.
 """
 
 from __future__ import annotations
 
 import asyncio
-import collections
+import concurrent.futures
 import contextlib
 import dataclasses
+import datetime
 import errno
-import io
+import functools
 import json
 import logging
 import os
 import pathlib
+import queue
 import shutil
 import signal
 import socket
@@ -37,23 +49,22 @@ import stat
 import subprocess
 import sys
 import threading
-import types
-import zipfile
-from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Iterator, Mapping, Sequence
 from typing import Self, override
 
-import anthropic
-import anyio
 import grpc
 import grpc.aio
-import httpx2
 import postern
 import pytest
-from anthropic.lib import environments, tools
-from anthropic.lib.tools import _beta_session_runner, agent_toolset
-from anthropic.types import beta
-from anthropic.types.beta import sessions
+from google.auth import credentials as google_credentials
 from opentelemetry import trace
+from opentelemetry.proto.collector.metrics.v1 import metrics_service_pb2, metrics_service_pb2_grpc
+from opentelemetry.proto.collector.trace.v1 import trace_service_pb2
+from opentelemetry.proto.common.v1 import common_pb2
+from opentelemetry.proto.metrics.v1 import metrics_pb2
+from opentelemetry.proto.resource.v1 import resource_pb2
+from opentelemetry.proto.trace.v1 import trace_pb2
+from opentelemetry.sdk import metrics as sdk_metrics
 from opentelemetry.sdk import trace as sdk_trace
 from opentelemetry.sdk.trace.export import in_memory_span_exporter
 from postern import forward, stream
@@ -64,30 +75,34 @@ from themis.clients.auth import interceptor as interceptor_mod
 from themis.clients.auth import session as session_mod
 from themis.clients.sheaf import store as remote_mod
 from themis.clients.sheaf.tests import conftest as remote_conftest
-from themis.clients.work_queue.tests import fixture_work_queue
-from themis.rpc import auth_pb2, sheaf_pb2_grpc
+from themis.harness.rpc import harness_host_pb2, harness_host_pb2_grpc
+from themis.rpc import auth_pb2, sandbox_options_pb2, session_store_pb2, session_store_pb2_grpc, sheaf_pb2_grpc
 from themis.services.sample_metadata import backend as backend_mod
 from themis.services.sample_metadata import fixture
 from themis.services.sample_metadata.tests import harness as registry_harness
 from themis.services.sandbox_worker import (
-    api_tracing,
     channel_proof,
     channel_supervisor,
     connection_wait,
-    event_stream_tracing,
+    execution,
     file_channel,
     file_channel_process,
     file_checks,
-    file_request_spans,
     file_tools,
     git_hatches,
     guest_git,
+    harness_hatch,
+    harness_launch,
     launch_gate,
     launch_serving,
+    lease,
+    model_exit_usage,
     object_storage,
     reference_data,
     session_files,
+    survived_failures,
     sync,
+    telemetry_relay,
     tool_tracing,
     worker,
 )
@@ -96,13 +111,19 @@ from themis.services.sandbox_worker.tests import (
     dataset_fakes,
     fake_storage,
     fakes,
+    lease_fakes,
     local_launch,
-    loopback_event_stream,
+    model_exit_serving,
 )
+from themis.services.session_store import fixture as session_store_fixture
+from themis.services.session_store import servicer as session_store_servicer
+from themis.services.session_store.tests import harness as session_store_harness
 from themis.services.sheaf import servicer as sheaf_servicer_mod
 from themis.services.sheaf.tests import conftest as sheaf_service_conftest
 from themis.sheaf import refdoc
 from themis.sheaf.wire import bare, protect
+from themis.telemetry import request_tokens
+from themis.telemetry.tests import otlp_loopback
 from themis.testing import auth as auth_fixture
 from themis.testing import in_process_grpc
 from themis.testing import loopback as loopback_ports
@@ -113,30 +134,49 @@ _HELLO_URL = 'https://hello.themis.example'
 _EVIDENCE_URL = 'https://evidence.themis.example'
 _AUTH_URL = 'https://auth.themis.example'
 _SAMPLE_METADATA_URL = 'https://sample-metadata.themis.example'
+_SESSION_STORE_URL = 'https://session-store.themis.example'
 _HELLO_TARGET = 'hello.themis.example:443'
 _EVIDENCE_TARGET = 'evidence.themis.example:443'
 _AUTH_TARGET = 'auth.themis.example:443'
 _SAMPLE_METADATA_TARGET = 'sample-metadata.themis.example:443'
-_WORK_ID = 'work_01ABC'
-_ENVIRONMENT_ID = 'env_01ABC'
-_SESSION_ID = 'sesn_01ABC'
-_ENVIRONMENT_KEY = 'env-key-test'
+_SESSION_ID = 'session-under-test'
+_EXECUTION = 'execution-under-test'
+_LOCATION = 'test-region1'
 _SESSION_TOKEN = dataset_fakes.SESSION_TOKEN
+# What the image's harness manifest states in a test.
+_STORAGE_FORMAT = 3
+_HARNESS_COMMAND = '/usr/local/bin/harness-under-test'
+# The lease that the scripted session store grants.
+_EPOCH = 7
+_GRANT = lease.Grant(epoch=_EPOCH, expires_at=lease_fakes.EXPIRES_AT)
 
+# Every variable the worker needs for itself and hands to nothing else.
 _REQUIRED_ENV = (
     'THEMIS_SESSION_TOKEN',
-    'ANTHROPIC_ENVIRONMENT_KEY',
+    'THEMIS_SESSION_ID',
+    'CLOUD_RUN_EXECUTION',
     'THEMIS_HELLO_URL',
     'THEMIS_EVIDENCE_URL',
     'THEMIS_SHEAF_URL',
     'THEMIS_AUTH_URL',
     'THEMIS_SAMPLE_METADATA_URL',
+    'THEMIS_SESSION_STORE_URL',
     'THEMIS_DATASET_STORAGE_TEMPLATE',
     'THEMIS_RESOURCES_BUCKET',
-    'ANTHROPIC_WORK_ID',
-    'ANTHROPIC_ENVIRONMENT_ID',
-    'ANTHROPIC_SESSION_ID',
+    'THEMIS_SANDBOX_LOCATION',
+    'THEMIS_HARNESS_ROOTFS',
+    'THEMIS_HARNESS_MANIFEST',
+    'THEMIS_SKILLS_DIR',
+    'ANTHROPIC_FEDERATION_RULE_ID',
+    'ANTHROPIC_ORGANIZATION_ID',
+    'ANTHROPIC_SERVICE_ACCOUNT_ID',
+    'ANTHROPIC_WORKSPACE_ID',
 )
+# The one the file channel's process is given too.
+_SAMPLE_RATIO_ENV = 'THEMIS_TRACE_SAMPLE_RATIO'
+# The one the harness is given as it stands.
+_MODEL_IDS_ENV = 'THEMIS_ANTHROPIC_AGENT_MODEL_IDS'
+_MODEL_IDS = '["model-under-test", "second-model-under-test"]'
 
 # The one family of the seeded registry, and the one file set a test's registry holds of it unless the test says
 # otherwise: the aligned reads of sample `s-712`, a file and its index.
@@ -152,6 +192,8 @@ _PROJECT_BUCKET = dataset_fakes.STORAGE.name
 _RESOURCES_BUCKET = dataset_fakes.RESOURCES_BUCKET
 # How long a wait for something that a test has under way lasts before the test fails in place of hanging.
 _WAIT_S = 10
+# How long the worker may serve one execution of a test before the test fails in place of hanging.
+_SERVED_WITHIN_S = 60
 # The host's stand-in for the guest's shell shim: the shim's own `main`, in the workspace, with its output directory
 # under the workspace's `scratch` as the guest has it.
 _REPO_ROOT = pathlib.Path(__file__).resolve().parents[4]
@@ -163,9 +205,13 @@ os.chdir(sys.argv[1])
 shell.OUTPUT_DIRECTORY = sys.argv[2]
 shell.main(sys.argv[3:])
 """
+# A `shell` command that the stand-in sandbox does not run: its launch stays open until it is killed.
+_HANGS = 'hang-until-killed'
+# What the stand-in for the harness exits with once the worker has asked it to stop.
+_STOPPED_ON_SIGTERM = 143
 
-type _ToolsFactory = Callable[[agent_toolset.AgentToolContext], Sequence[environments.BetaAnyRunnableTool]]
-type _ScenarioSetup = Callable[[contextlib.ExitStack, pytest.MonkeyPatch, pathlib.Path], _Harness]
+type _Program = Callable[[_FakeHarness], int]
+type _ScenarioSetup = Callable[[contextlib.ExitStack, pytest.MonkeyPatch, pathlib.Path], _Wired]
 type _Status = int | channel_supervisor.StatusUnknown
 
 
@@ -173,12 +219,6 @@ def _strip_grpc_fork_noise(stderr: str) -> str:
     """Drop macOS `pthread_atfork` lines gRPC writes onto the child stderr pipe before `execve`."""
     lines = [line for line in stderr.splitlines(keepends=True) if 'ev_poll_posix.cc:' not in line]
     return ''.join(lines)
-
-
-# Sentinel: the session loop is interrupted by SIGTERM, delivered to this process while it runs.
-_SIGTERM = RuntimeError('SIGTERM')
-# Sentinel: the session loop runs until something cancels it, as it does while the session has not ended.
-_UNTIL_CANCELLED = RuntimeError('nothing cancelled the session loop')
 
 
 def _git_env(extra: dict[str, str] | None = None) -> dict[str, str]:
@@ -251,8 +291,8 @@ class _Moment:
 
     Attributes:
         refs: The refs the repository's store held.
-        acked: The work items acknowledged so far.
-        closed: Everything of the execution that was closed so far (`_Harness.closed`).
+        lease_calls: The calls the worker had made to the scripted lease port.
+        closed: Everything of the execution that was closed so far (`_Wired.closed`).
         control_directory: Whether the directory of the file channel's control socket was there.
         restored: Whether the workspace held its clone.
         git_launched: The git subcommand of each launch of the worker's own git so far, `clone` and `push` among
@@ -260,7 +300,7 @@ class _Moment:
     """
 
     refs: dict[str, str]
-    acked: list[str]
+    lease_calls: list[lease_fakes.Call]
     closed: list[str]
     control_directory: bool
     restored: bool
@@ -268,7 +308,7 @@ class _Moment:
 
 
 @dataclasses.dataclass
-class _Harness:
+class _Wired:
     """Observable state across one run of the worker.
 
     Attributes:
@@ -277,23 +317,32 @@ class _Harness:
         store: The repository's store, read past the service.
         auth: The auth service, whose answer a test may change before or during the run.
         storage: The stand-in for storage, which a test may change before the run.
-        work_queue: The work queue, unless the run is over a `_ScriptedApi`.
+        port: The scripted lease port, unless the run is over a session store of its own.
+        side: What a test hands the worker as `harness_side`.
+        journal: What the stand-ins did, in order: the name of each call of the scripted lease port,
+            `harness launch`, `harness terminate`, `harness closed`, `tool launch closed` for a hung launch that
+            was killed and released, `git <subcommand>` for each launch of the worker's own git,
+            `file channel stop`, `file channel reap`, and `closed <name>` for each entry of `closed`.
+        launcher: What stands in for the harness's launcher.
+        exported: The export requests that the telemetry relay handed the sink.
+        settings: The settings the worker built the harness's side from.
+        harness_identities: The host user the worker built the harness's side for.
         registry_asked: The families each request to the registry named.
         sandboxes: Every sandbox the worker built, in order: the boot gate's first.
+        hung: The launches of `_HANGS` that were started.
+        hung_started: Set once a launch of `_HANGS` was started.
         processes: What stands in for each file channel's process that the worker started.
         process_starts: How often the worker started a file channel's process, whether or not the start returned.
         closed: What the worker closed, in order: a channel by its target, `'hatch'`, `'git hatches'`, a sandbox
-            by its name, `'storage client'`.
+            by its name, `'storage client'`, `'harness side'`.
         opened: The target of each channel the worker opened, one entry per channel.
         audiences: The URL the ID token of each channel was minted for, by the channel's target.
         channel_options: The options each channel was opened with, by its target; `None` for none.
         forwarders: The target of the channel under each forwarder of the service hatch.
         storage_connections: How many connections each storage client of the worker's own was built for.
         guest_owners: Whom the worker told each restore the guest's files belong to.
-        client_arguments: What the worker built its Anthropic client from.
-        loop: The event loop the worker serves on, once its client is built.
-        loop_left_cancelled: Whether the stand-in session loop, once cancelled, got as far as raising the
-            cancellation itself, which the SDK's loop does once it has stopped its work item.
+        at_restored: What the execution looked like when each restore ended.
+        loop: The event loop the worker serves on, once the harness's side is built.
         guest_port: The port of this machine's loopback that stands for the file channel's in the guest
             (`file_channel.GUEST_PORT` for the length of the run).
     """
@@ -303,11 +352,19 @@ class _Harness:
     store: sheaf.Store
     auth: _Auth
     storage: fake_storage.FakeStorage
-    work_queue: fixture_work_queue.FixtureWorkQueue = dataclasses.field(
-        default_factory=lambda: fixture_work_queue.FixtureWorkQueue([])
-    )
+    port: lease_fakes.FakeLeasePort
+    journal: list[str]
+    side: Callable[
+        [worker._Settings, tuple[int, int] | None], contextlib.AbstractContextManager[worker.HarnessSide]
+    ] = dataclasses.field(init=False)
+    launcher: _Launcher = dataclasses.field(init=False)
+    exported: list[telemetry_relay.Export] = dataclasses.field(default_factory=list)
+    settings: list[worker._Settings] = dataclasses.field(default_factory=list)
+    harness_identities: list[tuple[int, int] | None] = dataclasses.field(default_factory=list)
     registry_asked: list[Sequence[str]] = dataclasses.field(default_factory=list)
     sandboxes: list[_HostSandbox] = dataclasses.field(default_factory=list)
+    hung: list[_HungLaunch] = dataclasses.field(default_factory=list)
+    hung_started: threading.Event = dataclasses.field(default_factory=threading.Event)
     processes: list[_ChannelProcess] = dataclasses.field(default_factory=list)
     process_starts: int = 0
     verified: bool = False
@@ -323,16 +380,10 @@ class _Harness:
     forwarders: dict[str, str] = dataclasses.field(default_factory=dict)
     storage_connections: list[int] = dataclasses.field(default_factory=list)
     guest_owners: list[tuple[int, int] | None] = dataclasses.field(default_factory=list)
-    memory_sync_intervals: list[float | None] = dataclasses.field(default_factory=list)
     at_restored: list[_Moment] = dataclasses.field(default_factory=list)
-    at_session_start: list[_Moment] = dataclasses.field(default_factory=list)
-    gitignore_at_session_start: list[bool] = dataclasses.field(default_factory=list)
-    sessions_served: int = 0
     mirrors: list[bare.BareRepo] = dataclasses.field(default_factory=list)
     token_modes: list[int] = dataclasses.field(default_factory=list)
-    client_arguments: dict[str, object] = dataclasses.field(default_factory=dict)
     loop: asyncio.AbstractEventLoop | None = None
-    loop_left_cancelled: bool = False
     guest_port: int = 0
 
     @property
@@ -346,28 +397,38 @@ class _Harness:
         (process,) = self.processes
         return process
 
+    def note_closed(self, name: str) -> None:
+        """Record that the worker closed `name`."""
+        self.closed.append(name)
+        self.journal.append(f'closed {name}')
+
     def moment(self) -> _Moment:
         """What a test can see of the execution now."""
         control = [pathlib.Path(sandbox.forwards[0].handler).parent for sandbox in self.sandboxes if sandbox.forwards]
         control += [process.control.parent for process in self.processes]
         return _Moment(
             refs=dict(self.store.read().refs),
-            acked=list(self.work_queue.acked),
+            lease_calls=list(self.port.calls),
             closed=list(self.closed),
             control_directory=bool(control) and control[0].is_dir(),
             restored=(self.workspace / '.git').exists(),
             git_launched=[argv[1] for git in self.sandboxes if git.name == 'git_sandbox' for argv in git.launches],
         )
 
-    def torn_down(self, moment: _Moment | None = None) -> list[str]:
-        """The git subcommand of each launch of the worker's own git since the restore ended: the teardown's.
+    def git_since_the_restore(self, moment: _Moment | None = None) -> list[str]:
+        """The git subcommand of each launch of the worker's own git since the restore ended.
 
         Up to `moment`, or all of them. The restore pushes too, where it makes the repository's first commit, so
-        a `push` among these is the teardown's.
+        a `push` among these is one of the run's end.
         """
         (restored,) = self.at_restored
         launched = self.moment().git_launched if moment is None else moment.git_launched
         return launched[len(restored.git_launched) :]
+
+    def since_the_launch(self, among: Collection[str]) -> list[str]:
+        """The entries of the journal after the harness's launch that are in `among`, in order."""
+        launched = self.journal.index('harness launch')
+        return [entry for entry in self.journal[launched + 1 :] if entry in among]
 
     def on_loop(self, action: Callable[[], Awaitable[None]]) -> None:
         """Have the worker's event loop run `action`, from another thread, and return once it has."""
@@ -377,6 +438,265 @@ class _Harness:
 
 async def _awaited(action: Callable[[], Awaitable[None]]) -> None:
     await action()
+
+
+class _EndedLaunch:
+    """A launch whose program has run to its end: a `guest_launch.Process` that gives what the program printed."""
+
+    def __init__(self, result: postern.ProcResult) -> None:
+        self._result = result
+
+    def output(self) -> Iterator[tuple[str, bytes]]:
+        if self._result.stdout:
+            yield 'stdout', self._result.stdout.encode()
+        if self._result.stderr:
+            yield 'stderr', self._result.stderr.encode()
+
+    def kill(self) -> None:
+        pass
+
+    def wait(self, timeout: float | None = None) -> int:
+        del timeout
+        return self._result.returncode
+
+    def close(self) -> None:
+        pass
+
+
+class _HungLaunch:
+    """A launch that prints nothing and stays open until it is killed: a `guest_launch.Process`.
+
+    Attributes:
+        killed: Set by the kill.
+        closed: Whether the worker released the launch.
+    """
+
+    def __init__(self, wired: _Wired) -> None:
+        self._wired = wired
+        self.killed = threading.Event()
+        self.closed = False
+
+    def output(self) -> Iterator[tuple[str, bytes]]:
+        if not self.killed.wait(_WAIT_S):
+            raise AssertionError(f'a launch of {_HANGS!r} was not killed within {_WAIT_S} s')
+        yield from ()
+
+    def kill(self) -> None:
+        self.killed.set()
+
+    def wait(self, timeout: float | None = None) -> int:
+        if not self.killed.wait(_WAIT_S if timeout is None else timeout):
+            raise AssertionError(f'a launch of {_HANGS!r} was not killed within {_WAIT_S} s')
+        return -signal.SIGKILL
+
+    def close(self) -> None:
+        self.closed = True
+        self._wired.journal.append('tool launch closed')
+
+
+class _FakeHarness:
+    """The harness as a test's program sees itself: what it was told, and stubs over the hatch it was launched with.
+
+    Attributes:
+        told: What the worker added to the harness's environment.
+        host: The worker's own service on the hatch.
+        store: The session store's rpcs, as the hatch forwards them.
+        terminated: Set once the worker has asked the harness to stop.
+        wired: The run, for a program that acts on the worker from outside the hatch.
+    """
+
+    def __init__(self, told: Mapping[str, str], channel: grpc.Channel, running: _Running, wired: _Wired) -> None:
+        self.told = dict(told)
+        self.host = harness_host_pb2_grpc.HarnessHostStub(channel)
+        self.store = session_store_pb2_grpc.SessionStoreStub(channel)
+        self.terminated = running.terminate_asked
+        self.wired = wired
+        self._running = running
+
+    def prints_on_stderr(self, line: str) -> None:
+        """Print `line` on stderr, as the harness's log does."""
+        self._running.print('stderr', line.encode() + b'\n')
+
+    def until_asked_to_stop(self) -> int:
+        """Wait for the worker's request to stop, and give the status a harness exits with on SIGTERM."""
+        if not self.terminated.wait(_WAIT_S):
+            raise AssertionError(f'the worker did not ask the harness to stop within {_WAIT_S} s')
+        return _STOPPED_ON_SIGTERM
+
+
+class _Running(harness_launch.Running):
+    """The launch of a test's harness.
+
+    Attributes:
+        terminated: The grace of each request to stop.
+        terminate_asked: Set by the first request to stop.
+        closed: Whether the worker ended the launch.
+    """
+
+    def __init__(self, wired: _Wired, listener: socket.socket) -> None:
+        self.listener = listener
+        self._wired = wired
+        self._loop = asyncio.get_running_loop()
+        self._exited: asyncio.Future[int] = self._loop.create_future()
+        self._output: asyncio.Queue[tuple[str, bytes] | None] = asyncio.Queue()
+        self.terminated: list[float] = []
+        self.terminate_asked = threading.Event()
+        self.closed = False
+
+    def print(self, stream: str, data: bytes) -> None:
+        """Have the harness print `data` on `stream`. Called on the thread of the harness's program."""
+        self._loop.call_soon_threadsafe(self._output.put_nowait, (stream, data))
+
+    def exit(self, status: int) -> None:
+        """Have the harness exit with `status`. Called on the thread of the harness's program."""
+
+        def settle() -> None:
+            if not self._exited.done():
+                self._exited.set_result(status)
+            self._output.put_nowait(None)
+
+        with contextlib.suppress(RuntimeError):  # the worker's loop has closed, so nothing waits for the exit
+            self._loop.call_soon_threadsafe(settle)
+
+    @override
+    async def output(self) -> AsyncIterator[tuple[str, bytes]]:
+        while (piece := await self._output.get()) is not None:
+            yield piece
+
+    @override
+    async def wait(self) -> int:
+        return await asyncio.shield(self._exited)
+
+    @override
+    def terminate(self, *, grace: float) -> None:
+        self._wired.journal.append('harness terminate')
+        self.terminated.append(grace)
+        self.terminate_asked.set()
+
+    @override
+    async def aclose(self) -> None:
+        self.closed = True
+        self._wired.journal.append('harness closed')
+        self.terminate_asked.set()
+        if not self._exited.done():
+            self._exited.set_result(-signal.SIGKILL)
+
+
+class _Launcher(harness_launch.Launcher):
+    """Stands in for postern's launch of the harness: starts the hatch, and runs the test's program on a thread.
+
+    Attributes:
+        told: What each launch was told.
+        hatches: The hatch of each launch.
+        runnings: Each launch that started.
+        errors: What a program raised.
+    """
+
+    def __init__(
+        self,
+        wired: _Wired,
+        program: _Program,
+        *,
+        launch_error: Exception | None,
+        listener: socket.socket | None,
+    ) -> None:
+        self._wired = wired
+        self._program = program
+        self._launch_error = launch_error
+        self._listener = listener
+        self._threads: list[threading.Thread] = []
+        self.told: list[dict[str, str]] = []
+        self.hatches: list[postern_grpc.GrpcHatch] = []
+        self.runnings: list[_Running] = []
+        self.errors: list[BaseException] = []
+
+    @property
+    def running(self) -> _Running:
+        """The one launch that started."""
+        (running,) = self.runnings
+        return running
+
+    @override
+    async def launch(self, hatch: postern_grpc.GrpcHatch, told: Mapping[str, str]) -> harness_launch.Running:
+        wired = self._wired
+        wired.journal.append('harness launch')
+        self.told.append(dict(told))
+        self.hatches.append(hatch)
+        if self._launch_error is not None:
+            raise self._launch_error
+        hatch.start()
+        listener = socket.create_server(('127.0.0.1', 0)) if self._listener is None else self._listener
+        running = _Running(wired, listener)
+        self.runnings.append(running)
+        thread = threading.Thread(target=self._run, args=(hatch, told, running, wired), daemon=True)
+        self._threads.append(thread)
+        thread.start()
+        return running
+
+    def _run(self, hatch: postern_grpc.GrpcHatch, told: Mapping[str, str], running: _Running, wired: _Wired) -> None:
+        status = 70
+        try:
+            with grpc.insecure_channel(f'unix:{hatch.socket_path}') as channel:
+                status = self._program(_FakeHarness(told, channel, running, wired))
+        except BaseException as error:  # noqa: BLE001 - kept for the test, which fails on it
+            self.errors.append(error)
+        finally:
+            running.exit(status)
+
+    def join(self) -> None:
+        """Wait for every program to end.
+
+        Raises:
+            BaseException: What the first program that failed raised.
+            AssertionError: A program was still running after `_WAIT_S`.
+        """
+        for running in self.runnings:
+            running.terminate_asked.set()
+        for thread in self._threads:
+            thread.join(_WAIT_S)
+            if thread.is_alive():
+                raise AssertionError(f"the harness's program was still running after {_WAIT_S} s")
+        if self.errors:
+            raise self.errors[0]
+
+
+class _Sink(telemetry_relay.Sink):
+    """A telemetry endpoint that keeps what it is sent."""
+
+    def __init__(self, exported: list[telemetry_relay.Export]) -> None:
+        self._exported = exported
+
+    @override
+    def export(self, request: telemetry_relay.Export) -> None:
+        self._exported.append(request)
+
+
+def _idles_at_once(harness: _FakeHarness) -> int:
+    """A harness that has nothing to run: it reports so, and exits when it is told that the lease is released."""
+    answer = harness.host.Idle(harness_host_pb2.IdleRequest()).answer
+    assert answer == harness_host_pb2.IdleResponse.ANSWER_STOP
+    return 0
+
+
+def _served_to_its_end() -> lease_fakes.FakeLeasePort:
+    """A lease port for a run that ends in good order at its first `Idle`: one grant, one renewal, one release."""
+    return lease_fakes.FakeLeasePort(take=[_GRANT], renew=[lease_fakes.EXPIRES_AT], release=[True])
+
+
+def _tool_request(tool: str, arguments: Mapping[str, object]) -> harness_host_pb2.RunToolRequest:
+    return harness_host_pb2.RunToolRequest(tool=tool, call_id='call-1', arguments=json.dumps(arguments))
+
+
+def _run_tool(harness: _FakeHarness, tool: str, arguments: Mapping[str, object]) -> harness_host_pb2.ToolResult:
+    """The result of one call of `tool` through the hatch, which is the last message of its reply."""
+    *_, last = harness.host.RunTool(_tool_request(tool, arguments))
+    assert last.HasField('result')
+    return last.result
+
+
+def _text(result: harness_host_pb2.ToolResult) -> str:
+    """The texts of `result`, joined."""
+    return ''.join(content.text for content in result.content)
 
 
 class _ChannelProcess:
@@ -401,7 +721,7 @@ class _ChannelProcess:
 
     def __init__(
         self,
-        harness: _Harness,
+        wired: _Wired,
         files: Mapping[str, object_storage.PinnedObject],
         control: pathlib.Path,
         environment: Mapping[str, str],
@@ -416,7 +736,7 @@ class _ChannelProcess:
         self.channel: file_channel.FileChannel | None = None
         self.stops: list[_Moment] = []
         self.reaps: list[_Moment] = []
-        self._harness = harness
+        self._wired = wired
         self._died = died
         self._stop_status = stop_status
         self._serving = contextlib.ExitStack()
@@ -436,7 +756,7 @@ class _ChannelProcess:
         if self.gone:
             raise ConnectionError(f'port forward {file_channel.GUEST_PORT}: cannot hand the listener over')
         if self._launches is None:
-            reads = self._serving.enter_context(dataset_fakes.reading(self._harness.storage))
+            reads = self._serving.enter_context(dataset_fakes.reading(self._wired.storage))
             self.channel = file_channel.FileChannel(self.files, reads)
             self._launches, _ = local_launch.launches_of(self.channel)
             self._serving.callback(self._launches.close)
@@ -458,11 +778,13 @@ class _ChannelProcess:
             self._telling.join()
 
     def stop(self) -> None:
-        self.stops.append(self._harness.moment())
+        self.stops.append(self._wired.moment())
+        self._wired.journal.append('file channel stop')
 
     def reap(self, within: float = channel_supervisor.STOP_WITHIN_S) -> _Status:
         del within
-        self.reaps.append(self._harness.moment())
+        self.reaps.append(self._wired.moment())
+        self._wired.journal.append('file channel reap')
         self.gone = True
         self._serving.close()
         if self._telling is not None:
@@ -497,17 +819,17 @@ class _HostSandbox:
 
     def __init__(
         self,
-        harness: _Harness,
+        wired: _Wired,
         profile: postern.SandboxProfile,
         script: _Script,
         *,
         hatch: Sequence[object] | object | None = None,
         forwards: Sequence[forward.PortForward] = (),
     ) -> None:
-        self._harness = harness
+        self._wired = wired
         self._script = script
         self.profile = profile
-        self.workspace = harness.workspace
+        self.workspace = wired.workspace
         if hatch is None:
             self.hatches: list[object] = []
         elif isinstance(hatch, (list, tuple)):
@@ -520,7 +842,7 @@ class _HostSandbox:
         elif self.hatches:
             self.name = 'git_sandbox'
         else:
-            self.name = 'file_sandbox' if harness.sandboxes else 'gate'
+            self.name = 'file_sandbox' if wired.sandboxes else 'gate'
         self.launches: list[list[str]] = []
         self.at_launch: list[_Moment] = []
         self.file_tools_run: list[str] = []
@@ -528,26 +850,26 @@ class _HostSandbox:
         self.tokens: list[bytes] = []
         self.self_tests = 0
         self.closed = False
-        harness.sandboxes.append(self)
+        wired.sandboxes.append(self)
 
     def verify(self, *, timeout: float = 30) -> None:
         assert timeout == worker._SELF_TEST_TIMEOUT_S
         self.self_tests += 1
         if self.forwards:
             if self._script.during_forwarded_self_test is not None:
-                self._script.during_forwarded_self_test(self._harness)
+                self._script.during_forwarded_self_test(self._wired)
             if self._script.forwarded_verify_error is not None:
                 raise self._script.forwarded_verify_error
-            self._harness.process.launch([], b'', lambda _argv, _port: postern.ProcResult(0, '', ''))
+            self._wired.process.launch([], b'', lambda _argv, _port: postern.ProcResult(0, '', ''))
             return
         if self._script.verify_error is not None:
             raise self._script.verify_error
-        self._harness.verified = True
+        self._wired.verified = True
         for host, guest in self.profile.required_ro_binds:
             if guest == file_tools.GUEST_REQUESTS:
                 host_path = pathlib.Path(host)
-                self._harness.request_dirs.append(host_path)
-                self._harness.request_dirs_present_at_verify.append(host_path.is_dir())
+                self._wired.request_dirs.append(host_path)
+                self._wired.request_dirs_present_at_verify.append(host_path.is_dir())
 
     def _rewrite_git_arg(self, arg: str) -> str:
         for attached in self.hatches:
@@ -573,26 +895,46 @@ class _HostSandbox:
         self, argv: list[str], *, timeout: float = 60, max_output: int | None = None, launch_token: bytes = b''
     ) -> postern.ProcResult:
         del max_output
-        assert self._harness.verified
+        assert self._wired.verified
         assert not self.closed
-        self.at_launch.append(self._harness.moment())
+        self.at_launch.append(self._wired.moment())
         self.launches.append(argv)
         self.tokens.append(launch_token)
+        if self.name == 'git_sandbox':
+            self._wired.journal.append(f'git {argv[1]}')
         if not self.forwards or not self._script.hands_over:
             return self._program(argv, timeout)
-        process = self._harness.process
+        process = self._wired.process
         return process.launch(argv, launch_token, lambda launched, _port: self._program(launched, timeout))
+
+    def start(self, argv: list[str], *, launch_token: bytes = b'') -> _EndedLaunch | _HungLaunch:
+        """Start a launch as `postern.Sandbox.start` does.
+
+        The launch's program has run to its end when this returns. A `shell` call of `_HANGS` is the exception:
+        nothing is run for it, and its launch stays open until it is killed.
+        """
+        if tuple(argv[:3]) == worker._GUEST_SHELL and argv[-1] == _HANGS:
+            assert not self.closed
+            self.launches.append(argv)
+            self.tokens.append(launch_token)
+            hung = _HungLaunch(self._wired)
+            self._wired.hung.append(hung)
+            self._wired.hung_started.set()
+            return hung
+        return _EndedLaunch(self.run(argv, launch_token=launch_token))
 
     def _program(self, argv: list[str], timeout: float) -> postern.ProcResult:
         if self._script.on_launch is not None:
-            self._script.on_launch(self._harness, self, argv)
-        if tuple(argv[:3]) == worker._GUEST_FILE_TOOL:
+            self._script.on_launch(self._wired, self, argv)
+        if tuple(argv[:-1]) == worker._GUEST_FILE_TOOL:
             assert self.hatches == []
             guest_request = pathlib.PurePosixPath(argv[-1])
             binds = {guest: host for host, guest in self.profile.required_ro_binds}
             host_request = pathlib.Path(binds[str(guest_request.parent)]) / guest_request.name
             self.file_tools_run.append(str(json.loads(host_request.read_text('utf-8'))['tool']))
-            reply = file_tool.run(host_request, str(self.workspace))
+            # A read-only root is a path of the guest, so the tool is given the directory that the profile binds there.
+            *options, _request = argv[3:]
+            reply = file_tool.run(host_request, str(self.workspace), [binds[root] for root in options[1::2]])
             return postern.ProcResult(0, json.dumps(reply), '')
         if tuple(argv[:3]) == worker._GUEST_SHELL:
             output = self.workspace / 'scratch' / 'shell-output'
@@ -611,21 +953,27 @@ class _HostSandbox:
     def _spawned(self, argv: list[str], timeout: float, env: dict[str, str]) -> postern.ProcResult:
         with self._serving_hatches() as extra_env:
             # No `cwd=`: that keeps CPython on `posix_spawn` rather than `fork`, avoiding gRPC atfork noise.
-            result = subprocess.run(  # noqa: S603 — the worker's own argv, in the test's workspace
+            result = subprocess.run(  # noqa: S603 - the worker's own argv, in the test's workspace
                 argv, env=_git_env(extra_env | env), capture_output=True, text=True, timeout=timeout, check=False
             )
             return postern.ProcResult(result.returncode, result.stdout, _strip_grpc_fork_noise(result.stderr))
 
     def run_python(self, code: str, *, timeout: float = 60) -> postern.ProcResult:
-        assert self._harness.verified
+        assert self._wired.verified
         assert not self.closed
         self.python_runs.append(code)
         chdir_shim = f'import os\nos.chdir({os.fspath(self.workspace)!r})\n{code}'
         return self._spawned([sys.executable, '-c', chdir_shim], timeout, {})
 
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
+
     def close(self) -> None:
         self.closed = True
-        self._harness.closed.append(self.name)
+        self._wired.note_closed(self.name)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -635,8 +983,8 @@ class _Script:
     build_error: Exception | None
     verify_error: Exception | None
     forwarded_verify_error: Exception | None
-    during_forwarded_self_test: Callable[[_Harness], None] | None
-    on_launch: Callable[[_Harness, _HostSandbox, list[str]], None] | None
+    during_forwarded_self_test: Callable[[_Wired], None] | None
+    on_launch: Callable[[_Wired, _HostSandbox, list[str]], None] | None
     hands_over: bool
 
 
@@ -644,7 +992,7 @@ class _Script:
 class _ProcessScript:
     """What a test has the file channel's process do in one run; `_wired_serve` documents each part."""
 
-    during_start: Callable[[_Harness], None] | None
+    during_start: Callable[[_Wired], None] | None
     start_error: Exception | None
     exits_as_it_starts: _Status | None
     stop_status: _Status
@@ -694,16 +1042,6 @@ async def _sigterm_was_handled() -> None:
         loop.remove_signal_handler(signal.SIGUSR1)
 
 
-async def _end_session(serve_error: Exception | None) -> None:
-    """End the stand-in session loop the way `serve_error` says: normally, by raising, or by being cancelled."""
-    if serve_error is _SIGTERM:
-        _sigterm()
-    if serve_error is _SIGTERM or serve_error is _UNTIL_CANCELLED:
-        await asyncio.sleep(_WAIT_S)  # what ends the session cancels this task long before
-    if serve_error is not None:
-        raise serve_error
-
-
 @contextlib.contextmanager
 def _serving_sheaf(
     backend: sheaf.Backend,
@@ -739,22 +1077,6 @@ def _serving_sheaf(
         yield target
 
 
-class _Client(anthropic.AsyncAnthropic):
-    """The SDK's client, which gives the event loop a turn as its block ends.
-
-    The worker's client closes its connections there, and waits for each close. A client that sent no request
-    over a connection has none to close, so the turn is given here: what was handed to the loop before the
-    worker's client closed has run by the time the worker ends.
-    """
-
-    @override
-    async def __aexit__(
-        self, exc_type: type[BaseException] | None, exc: BaseException | None, exc_tb: types.TracebackType | None
-    ) -> None:
-        await asyncio.sleep(0)
-        await super().__aexit__(exc_type, exc, exc_tb)
-
-
 @contextlib.contextmanager
 def _wired_serve(
     monkeypatch: pytest.MonkeyPatch,
@@ -772,20 +1094,23 @@ def _wired_serve(
     channel_start_error: Exception | None = None,
     exits_as_it_starts: _Status | None = None,
     stop_status: _Status = 0,
-    serve_error: Exception | None = None,
-    on_session: Callable[[_Harness, _ToolsFactory], Coroutine[object, object, None]] | None = None,
-    when_cancelled: Callable[[_Harness], None] | None = None,
+    port: lease_fakes.FakeLeasePort | None = None,
+    program: _Program = _idles_at_once,
+    launch_error: Exception | None = None,
+    listener: socket.socket | None = None,
+    session_store: str = dataset_fakes.UNREACHABLE,
+    lease_port: Callable[[grpc.Channel], lease.LeasePort] | None = None,
     on_mirror: Callable[[bare.BareRepo], None] | None = None,
-    on_restored: Callable[[_Harness], None] | None = None,
-    on_launch: Callable[[_Harness, _HostSandbox, list[str]], None] | None = None,
-    during_channel_start: Callable[[_Harness], None] | None = None,
-    during_forwarded_self_test: Callable[[_Harness], None] | None = None,
-    client_class: type[anthropic.AsyncAnthropic] = _Client,
+    on_restored: Callable[[_Wired], None] | None = None,
+    on_launch: Callable[[_Wired, _HostSandbox, list[str]], None] | None = None,
+    during_channel_start: Callable[[_Wired], None] | None = None,
+    during_forwarded_self_test: Callable[[_Wired], None] | None = None,
     postern_itself: bool = False,
-    api: _ScriptedApi | None = None,
-    traced: bool = True,
-) -> Iterator[_Harness]:
+) -> Iterator[_Wired]:
     """Wire the worker to loopback services and the stand-ins for one run, and give what a test can see of it.
+
+    The block runs the worker with `harness_side=wired.side`. When the block ends, the program of each harness
+    that was launched has ended, and what a program raised is raised here.
 
     Args:
         monkeypatch: Patched for the length of the block only, so one test can serve several sessions.
@@ -806,10 +1131,16 @@ def _wired_serve(
         exits_as_it_starts: The status the file channel's process exits with once it serves, while nothing has
             asked for it and before its start returns. `None` for a process that stays.
         stop_status: What a file channel's process that stops because it was asked to is reaped with.
-        serve_error: How the stand-in session loop ends: `None` normally, `_SIGTERM` and `_UNTIL_CANCELLED` by
-            being cancelled, anything else by raising it.
-        on_session: Awaited inside the stand-in session loop, with the factory of the session's tools.
-        when_cancelled: Runs when the stand-in session loop is cancelled, before it lets the cancellation out.
+        port: The lease port the worker is handed. Unstated, one that grants the lease, renews it once and
+            releases it once, which is what a run that ends at its first `Idle` asks of it.
+        program: What the harness does once it is launched. Its return value is the harness's exit status.
+            Unstated, it reports that nothing is left to run and exits with 0.
+        launch_error: What the launch of the harness raises.
+        listener: The listening socket of the model exit's port that the launch hands the worker, in place of a
+            loopback one.
+        session_store: The target of the channel that the harness's storage calls are forwarded over. Unstated,
+            a port nothing listens on.
+        lease_port: Builds the lease port over the channel to `session_store`, in place of `port`.
         on_mirror: Runs when the hatches are built over the mirror.
         on_restored: Runs at the end of the workspace's restore, on the event loop's thread and with no turn of
             the loop before the restore returns.
@@ -818,57 +1149,100 @@ def _wired_serve(
             the start returns or raises.
         during_forwarded_self_test: Runs inside the self-test of the sandbox with the file channel's port, on the
             thread the worker runs that self-test on.
-        client_class: The Anthropic client the worker builds.
         postern_itself: Whether the worker builds its sandboxes with `postern.Sandbox` itself, for a test of what
             postern refuses before any launch.
-        api: Answers the worker's requests to the Anthropic API. With one, the client, the work queue and the
-            session loop are the SDK's own, and `serve_error`, `on_session` and `when_cancelled` have no part.
-        traced: Whether the client over `api` keeps the middleware the worker gives it.
     """
     workspace = tmp_path / 'workspace'
     workspace.mkdir(parents=True, exist_ok=True)
     backend = sheaf.LocalBackend(tmp_path / 'sheaf-store')
     answer = session if session is not None else registry_harness.empty_scope_session()
     resolved = answer if isinstance(answer, auth_pb2.SessionContext) else registry_harness.empty_scope_session()
-    harness = _Harness(
+    journal: list[str] = []
+    wired = _Wired(
         workspace=workspace,
         backend=backend,
         store=remote_conftest.direct(backend, resolved.analysis_id),
         auth=_Auth(answer),
         storage=_storage(*records),
+        port=_served_to_its_end() if port is None else port,
+        journal=journal,
     )
+    wired.launcher = _Launcher(wired, program, launch_error=launch_error, listener=listener)
+    wired.side = functools.partial(_harness_side, wired, session_store, lease_port)
     script = _Script(
         build_error, verify_error, forwarded_verify_error, during_forwarded_self_test, on_launch, hands_over
     )
     process = _ProcessScript(during_channel_start, channel_start_error, exits_as_it_starts, stop_status)
     with contextlib.ExitStack() as stack, monkeypatch.context() as patch:
-        endpoint = stack.enter_context(fake_storage.serving(harness.storage))
-        noting = _NotingRegistry(registry or _registry(*records), harness.registry_asked)
+        endpoint = stack.enter_context(fake_storage.serving(wired.storage))
+        noting = _NotingRegistry(registry or _registry(*records), wired.registry_asked)
         loopback = {
-            _AUTH_TARGET: stack.enter_context(dataset_fakes.auth_server(harness.auth)),
+            _AUTH_TARGET: stack.enter_context(dataset_fakes.auth_server(wired.auth)),
             _SAMPLE_METADATA_TARGET: stack.enter_context(dataset_fakes.sample_metadata_server(noting, resolved)),
         }
         target = sheaf_target if sheaf_target is not None else stack.enter_context(_serving_sheaf(backend, resolved))
         patch.setenv('THEMIS_SHEAF_URL', target)
         # The proof's program asks the port by its number, so each run has one of this machine's loopback, held
         # for the run: every launch listens on it in turn, and no other process is given it in between.
-        harness.guest_port = stack.enter_context(loopback_ports.held_port())
-        patch.setattr(file_channel, 'GUEST_PORT', harness.guest_port)
+        wired.guest_port = stack.enter_context(loopback_ports.held_port())
+        patch.setattr(file_channel, 'GUEST_PORT', wired.guest_port)
         if not postern_itself:
-            _wire_sandboxes(patch, harness, script)
-        _wire_channels(patch, harness, loopback, hatch_error)
-        _wire_client(patch, harness, client_class, api, traced=traced)
-        _wire_dataset(patch, harness, endpoint, process)
-        _wire_repository(patch, harness, on_mirror, on_restored)
-        if api is None:
-            _wire_session_loop(patch, harness, client_class, serve_error, on_session, when_cancelled)
-        else:
-            # How long the SDK's loop waits before it attaches again to a stream that dropped.
-            patch.setattr(_beta_session_runner, 'STREAM_BACKOFF_START', 0.0)
-        yield harness
+            _wire_sandboxes(patch, wired, script)
+        _wire_channels(patch, wired, loopback, hatch_error)
+        _wire_dataset(patch, wired, endpoint, process)
+        _wire_repository(patch, wired, on_mirror, on_restored)
+        try:
+            yield wired
+        finally:
+            wired.launcher.join()
 
 
-def _wire_sandboxes(patch: pytest.MonkeyPatch, harness: _Harness, script: _Script) -> None:
+@contextlib.contextmanager
+def _harness_side(
+    wired: _Wired,
+    session_store: str,
+    lease_port: Callable[[grpc.Channel], lease.LeasePort] | None,
+    settings: worker._Settings,
+    harness_identity: tuple[int, int] | None,
+) -> Iterator[worker.HarnessSide]:
+    """The harness's side of one execution, made of the run's stand-ins and closed when the block is left."""
+    wired.settings.append(settings)
+    wired.harness_identities.append(harness_identity)
+    wired.loop = asyncio.get_running_loop()
+    meters = sdk_metrics.MeterProvider(shutdown_on_exit=False)
+    channel = grpc.insecure_channel(session_store)
+    try:
+        yield worker.HarnessSide(
+            lease_port=_Journaled(wired.port if lease_port is None else lease_port(channel), wired.journal),
+            session_store=channel,
+            launcher=wired.launcher,
+            token_source=model_exit_serving.TokenSource(model_exit_serving.Clock()),
+            tokens=request_tokens.RequestTokens(meters.get_meter('test')),
+            failures=survived_failures.SurvivedFailures(meters.get_meter('test')),
+            telemetry=_Sink(wired.exported),
+            trace_resource=_TRACE_RESOURCE,
+            metric_resource=_METRIC_RESOURCE,
+        )
+    finally:
+        channel.close()
+        wired.note_closed('harness side')
+
+
+def _resource(**attributes: str) -> resource_pb2.Resource:
+    return resource_pb2.Resource(
+        attributes=[
+            common_pb2.KeyValue(key=key, value=common_pb2.AnyValue(string_value=value))
+            for key, value in attributes.items()
+        ]
+    )
+
+
+# The resources the harness's side puts in the place of an export's own.
+_TRACE_RESOURCE = _resource(origin='traces-of-the-test')
+_METRIC_RESOURCE = _resource(origin='metrics-of-the-test')
+
+
+def _wire_sandboxes(patch: pytest.MonkeyPatch, wired: _Wired, script: _Script) -> None:
     """Have the worker build `_HostSandbox` in the place of `postern.Sandbox`."""
 
     def sandbox_factory(
@@ -876,13 +1250,13 @@ def _wire_sandboxes(patch: pytest.MonkeyPatch, harness: _Harness, script: _Scrip
     ) -> _HostSandbox:
         if script.build_error is not None:
             raise script.build_error
-        return _HostSandbox(harness, profile, script, hatch=hatch, forwards=forwards)
+        return _HostSandbox(wired, profile, script, hatch=hatch, forwards=forwards)
 
     patch.setattr(worker.postern, 'Sandbox', sandbox_factory)
 
 
 def _wire_channels(
-    patch: pytest.MonkeyPatch, harness: _Harness, loopback: Mapping[str, str], hatch_error: Exception | None
+    patch: pytest.MonkeyPatch, wired: _Wired, loopback: Mapping[str, str], hatch_error: Exception | None
 ) -> None:
     """Give the worker's channels plain credentials, lead those in `loopback` there, and note what it does with each."""
     real_secure_channel = grpc.secure_channel
@@ -903,14 +1277,14 @@ def _wire_channels(
             channel = grpc.insecure_channel(loopback[target], options=options)
         else:
             channel = real_secure_channel(target, credentials, options)
-        harness.opened.append(target)
-        harness.audiences[target] = urls[credentials]
-        harness.channel_options[target] = options
+        wired.opened.append(target)
+        wired.audiences[target] = urls[credentials]
+        wired.channel_options[target] = options
         targets[channel] = target
         real_close = channel.close
 
         def close() -> None:
-            harness.closed.append(target)
+            wired.note_closed(target)
             real_close()
 
         channel.close = close
@@ -927,7 +1301,7 @@ def _wire_channels(
         if hatch_error is not None:
             raise hatch_error
         assert session_token == os.environ['THEMIS_SESSION_TOKEN']
-        harness.forwarders.update(
+        wired.forwarders.update(
             {
                 'hello': targets[hello_channel],
                 'evidence': targets[evidence_channel],
@@ -941,7 +1315,7 @@ def _wire_channels(
             session_token=session_token,
             socket_path=socket_path,
         )
-        harness.grpc_hatches.append(hatch)
+        wired.grpc_hatches.append(hatch)
         real_start, real_close = hatch.start, hatch.close
         # postern's start looks whether the hatch is started and then starts it, with nothing held in between. A
         # launch starts the hatch on its own thread, and the close below starts it on the event loop's while a
@@ -953,12 +1327,12 @@ def _wire_channels(
                 real_start()
 
         def close() -> None:
-            harness.closed.append('hatch')
+            wired.note_closed('hatch')
             # A gRPC server holds the descriptors of its completion queue until it is collected, and one that was
             # never started is not stopped by the hatch's close: while it is there, every fork in this process
-            # leaves two more open. The hatch outlives the run here, since the SDK's function tool keeps the
-            # frames of whatever built it and an injected error keeps its traceback. So the hatch is started
-            # where no launch started it, closed, and made to let go of its server.
+            # leaves two more open. The hatch can outlive the run here, since an injected error keeps its traceback
+            # and the frames of whatever built the hatch with it. So the hatch is started where no launch started
+            # it, closed, and made to let go of its server.
             with starting:
                 real_start()
                 real_close()
@@ -973,48 +1347,16 @@ def _wire_channels(
     patch.setattr(worker.hatch_mod, 'build_hatch', build_hatch)
 
 
-def _wire_client(
-    patch: pytest.MonkeyPatch,
-    harness: _Harness,
-    client_class: type[anthropic.AsyncAnthropic],
-    api: _ScriptedApi | None,
-    *,
-    traced: bool,
-) -> None:
-    """Have the worker build its client over `api` where there is one, and the fixture work queue where there is not."""
-
-    def build_work_queue(
-        client: anthropic.AsyncAnthropic, *, environment_id: str
-    ) -> fixture_work_queue.FixtureWorkQueue:
-        assert isinstance(client, client_class)
-        assert environment_id == os.environ['ANTHROPIC_ENVIRONMENT_ID']
-        return harness.work_queue
-
-    def build_client(**arguments: object) -> anthropic.AsyncAnthropic:
-        harness.client_arguments.update(arguments)
-        harness.loop = asyncio.get_running_loop()
-        if api is None:
-            return client_class(**arguments)  # pyright: ignore[reportArgumentType]
-        if not traced:
-            del arguments['middleware']
-        answering = httpx2.AsyncClient(transport=httpx2.MockTransport(api.answered))
-        return client_class(**arguments, http_client=answering)  # pyright: ignore[reportArgumentType]
-
-    patch.setattr(worker.anthropic, 'AsyncAnthropic', build_client)
-    if api is None:
-        patch.setattr(worker.work_queue_mod, 'AnthropicWorkQueue', build_work_queue)
-
-
-def _wire_dataset(patch: pytest.MonkeyPatch, harness: _Harness, endpoint: str, process: _ProcessScript) -> None:
+def _wire_dataset(patch: pytest.MonkeyPatch, wired: _Wired, endpoint: str, process: _ProcessScript) -> None:
     """Have the worker read storage's stand-in at `endpoint`, and start `_ChannelProcess` as `process` says."""
 
     def as_instance_account(*, connections: int) -> object_storage.CloudStorage:
-        harness.storage_connections.append(connections)
+        wired.storage_connections.append(connections)
         reads = object_storage.CloudStorage(object_storage.connection_pool(connections=connections), endpoint=endpoint)
         real_close = reads.close
 
         def close() -> None:
-            harness.closed.append('storage client')
+            wired.note_closed('storage client')
             real_close()
 
         reads.close = close
@@ -1027,13 +1369,13 @@ def _wire_dataset(patch: pytest.MonkeyPatch, harness: _Harness, endpoint: str, p
         environment: Mapping[str, str],
         died: Callable[[channel_supervisor.FileChannelDiedError], None],
     ) -> _ChannelProcess:
-        harness.process_starts += 1
+        wired.process_starts += 1
         if process.during_start is not None:
-            process.during_start(harness)
+            process.during_start(wired)
         if process.start_error is not None:
             raise process.start_error
-        serving = _ChannelProcess(harness, files, control, environment, died, stop_status=process.stop_status)
-        harness.processes.append(serving)
+        serving = _ChannelProcess(wired, files, control, environment, died, stop_status=process.stop_status)
+        wired.processes.append(serving)
         if process.exits_as_it_starts is not None:
             serving.exit_unasked(process.exits_as_it_starts)
         return serving
@@ -1044,9 +1386,9 @@ def _wire_dataset(patch: pytest.MonkeyPatch, harness: _Harness, endpoint: str, p
 
 def _wire_repository(
     patch: pytest.MonkeyPatch,
-    harness: _Harness,
+    wired: _Wired,
     on_mirror: Callable[[bare.BareRepo], None] | None,
-    on_restored: Callable[[_Harness], None] | None,
+    on_restored: Callable[[_Wired], None] | None,
 ) -> None:
     """Have the worker's own git hatches and workspace sync note what a test can see of them."""
 
@@ -1058,97 +1400,86 @@ def _wire_repository(
             protection: protect.Protection,
             socket_dir: pathlib.Path,
         ) -> None:
-            assert harness.verified
-            harness.mirrors.append(mirror)
-            harness.socket_dirs.append(socket_dir)
+            assert wired.verified
+            wired.mirrors.append(mirror)
+            wired.socket_dirs.append(socket_dir)
             token_path = pathlib.Path(mirror.store.descriptor()['token_file'])
-            harness.token_modes.append(stat.S_IMODE(token_path.stat().st_mode))
+            wired.token_modes.append(stat.S_IMODE(token_path.stat().st_mode))
             if on_mirror is not None:
                 on_mirror(mirror)
             super().__init__(mirror, protection=protection, socket_dir=socket_dir)
-            harness.stream_hatches.extend(self.hatches)
+            wired.stream_hatches.extend(self.hatches)
+
+        @override
+        def sync(self) -> sheaf.Snapshot:
+            snapshot = super().sync()
+            # git 2.54 starts a detached repack in the mirror after a push, whatever `gc.auto` says. One that is
+            # still writing when the worker removes the mirror leaves the mirror's directory behind.
+            bare.git('config', 'maintenance.auto', 'false', cwd=self.mirror.path)
+            return snapshot
 
         @override
         def close(self) -> None:
-            harness.closed.append('git hatches')
+            wired.note_closed('git hatches')
             super().close()
 
     class _ObservedWorkspaceSync(sync.WorkspaceSync):
         def __init__(
             self, *, workspace: pathlib.Path, repository: guest_git.GuestGit, guest_owner: tuple[int, int] | None
         ) -> None:
-            harness.guest_owners.append(guest_owner)
+            wired.guest_owners.append(guest_owner)
             super().__init__(workspace=workspace, repository=repository, guest_owner=guest_owner)
 
         @override
         async def restore(self) -> None:
             await super().restore()
-            harness.at_restored.append(harness.moment())
+            wired.at_restored.append(wired.moment())
             if on_restored is not None:
-                on_restored(harness)
+                on_restored(wired)
 
     patch.setattr(worker.git_hatches, 'GitHatches', _ObservedGitHatches)
     patch.setattr(worker.sync_mod, 'WorkspaceSync', _ObservedWorkspaceSync)
 
 
-def _wire_session_loop(
-    patch: pytest.MonkeyPatch,
-    harness: _Harness,
-    client_class: type[anthropic.AsyncAnthropic],
-    serve_error: Exception | None,
-    on_session: Callable[[_Harness, _ToolsFactory], Coroutine[object, object, None]] | None,
-    when_cancelled: Callable[[_Harness], None] | None,
-) -> None:
-    """Have the worker serve the session with a stand-in for the SDK's loop."""
-    workspace = harness.workspace
+class _Journaled(lease.LeasePort):
+    """A lease port that notes the name of each call in the run's journal and leaves the answer to another."""
 
-    class _SessionDriver:
-        def __init__(
-            self,
-            client: anthropic.AsyncAnthropic,
-            *,
-            tools: _ToolsFactory,
-            workdir: pathlib.Path,
-            memory_sync_interval: float | None = environments.DEFAULT_MEMORY_SYNC_INTERVAL,
-        ) -> None:
-            assert isinstance(client, client_class)
-            assert workdir == workspace
-            self._tools = tools
-            harness.memory_sync_intervals.append(memory_sync_interval)
+    def __init__(self, port: lease.LeasePort, journal: list[str]) -> None:
+        self._port = port
+        self._journal = journal
 
-        async def handle_item(self) -> None:
-            harness.sessions_served += 1
-            harness.at_session_start.append(harness.moment())
-            harness.gitignore_at_session_start.append((workspace / '.gitignore').is_file())
-            try:
-                if on_session is not None:
-                    await on_session(harness, self._tools)
-                await _end_session(serve_error)
-            except asyncio.CancelledError:
-                # The SDK's loop stops the work item it holds before it lets a cancellation out, inside a shielded
-                # scope of anyio's. One turn of the event loop inside such a scope stands for that here: a
-                # cancellation of the task in that turn would cut the stop short.
-                if when_cancelled is not None:
-                    when_cancelled(harness)
-                with anyio.CancelScope(shield=True):
-                    await asyncio.sleep(0)
-                harness.loop_left_cancelled = True
-                raise
+    @override
+    def take(self, *, holder: str, storage_format: int) -> lease.Grant | lease.Refusal:
+        self._journal.append('take')
+        return self._port.take(holder=holder, storage_format=storage_format)
 
-    patch.setattr(worker.environments, 'EnvironmentWorker', _SessionDriver)
+    @override
+    def renew(self, epoch: int, *, timeout: float) -> datetime.datetime:
+        self._journal.append('renew')
+        return self._port.renew(epoch, timeout=timeout)
+
+    @override
+    def release(self, epoch: int, *, timer: datetime.datetime | None, workspace_not_saved: str | None) -> bool:
+        self._journal.append('release')
+        return self._port.release(epoch, timer=timer, workspace_not_saved=workspace_not_saved)
+
+    @override
+    def record_start_failure(self, *, holder: str, reason: str, final: bool) -> None:
+        self._journal.append('record_start_failure')
+        self._port.record_start_failure(holder=holder, reason=reason, final=final)
 
 
-def _assert_cleaned_up(harness: _Harness) -> None:
+def _assert_cleaned_up(wired: _Wired) -> None:
     """Assert every resource the worker opens for a session's sandboxes is closed and unlinked on exit."""
-    _assert_cleaned_up_around_the_mirror(harness)
-    assert len(harness.mirrors) == 1
-    assert not harness.mirrors[0].path.parent.exists()
+    _assert_cleaned_up_around_the_mirror(wired)
+    assert len(wired.mirrors) == 1
+    assert not wired.mirrors[0].path.parent.exists()
 
 
-def _assert_cleaned_up_around_the_mirror(harness: _Harness) -> None:
+def _assert_cleaned_up_around_the_mirror(wired: _Wired) -> None:
     """Assert the same of every such resource but the directory of the mirror."""
-    assert len(harness.sandboxes) == 4
-    assert sorted(harness.closed) == sorted(
+    assert len(wired.sandboxes) == 4
+    assert sorted(wired.closed) == sorted(
         [
             'sandbox',
             'file_sandbox',
@@ -1160,79 +1491,92 @@ def _assert_cleaned_up_around_the_mirror(harness: _Harness) -> None:
             _AUTH_TARGET,
             _SAMPLE_METADATA_TARGET,
             'storage client',
+            'harness side',
         ]
     )
     # The file channel's process was reaped once, before anything a launch used was closed.
-    assert [reaped.closed for reaped in harness.process.reaps] == [[]]
-    assert not harness.process.control.parent.exists()
-    assert not pathlib.Path(harness.grpc_hatches[0].socket_path).exists()
-    assert len(harness.stream_hatches) == 2
-    for stream_hatch in harness.stream_hatches:
+    assert [reaped.closed for reaped in wired.process.reaps] == [[]]
+    assert not wired.process.control.parent.exists()
+    assert not pathlib.Path(wired.grpc_hatches[0].socket_path).exists()
+    assert len(wired.stream_hatches) == 2
+    for stream_hatch in wired.stream_hatches:
         with pytest.raises(RuntimeError), stream_hatch.accepting():
             pass
-    assert len(harness.socket_dirs) == 1
-    assert not harness.socket_dirs[0].exists()
-    assert len(harness.request_dirs) == 1
-    assert not harness.request_dirs[0].exists()
+    assert len(wired.socket_dirs) == 1
+    assert not wired.socket_dirs[0].exists()
+    assert len(wired.request_dirs) == 1
+    assert not wired.request_dirs[0].exists()
+    # The harness's hatch and its directory are gone, and so is the listener of the model exit.
+    for hatch in wired.launcher.hatches:
+        assert not pathlib.Path(hatch.socket_path).parent.exists()
+    for running in wired.launcher.runnings:
+        assert running.closed
+        assert running.listener.fileno() == -1
 
 
-def _assert_start_cleaned_up(harness: _Harness) -> None:
+def _assert_start_cleaned_up(wired: _Wired) -> None:
     """Assert what a start that ended before the session's sandboxes leaves: none built, and what it opened closed."""
-    assert [sandbox.name for sandbox in harness.sandboxes] == ['gate']
-    assert sorted(harness.closed) == sorted([_AUTH_TARGET, _SAMPLE_METADATA_TARGET, 'storage client'])
-    assert harness.grpc_hatches == []
-    assert harness.mirrors == []
-    assert len(harness.request_dirs) == 1
-    assert not harness.request_dirs[0].exists()
+    assert [sandbox.name for sandbox in wired.sandboxes] == ['gate']
+    assert sorted(wired.closed) == sorted([_AUTH_TARGET, _SAMPLE_METADATA_TARGET, 'storage client', 'harness side'])
+    assert wired.grpc_hatches == []
+    assert wired.mirrors == []
+    assert len(wired.request_dirs) == 1
+    assert not wired.request_dirs[0].exists()
+    assert wired.launcher.told == []
 
 
 @pytest.fixture
-def _env(monkeypatch: pytest.MonkeyPatch) -> None:
+def _env(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> None:
+    image = tmp_path / 'image'
+    (image / 'harness-root').mkdir(parents=True)
+    (image / 'skills').mkdir()
+    manifest = {'storage_format': _STORAGE_FORMAT, 'command': [_HARNESS_COMMAND], 'pi_version': '0.0.0-test'}
+    (image / 'harness.json').write_text(json.dumps(manifest), 'utf-8')
     monkeypatch.setenv('THEMIS_SESSION_TOKEN', _SESSION_TOKEN)
-    monkeypatch.setenv('ANTHROPIC_ENVIRONMENT_KEY', _ENVIRONMENT_KEY)
+    monkeypatch.setenv('THEMIS_SESSION_ID', _SESSION_ID)
+    monkeypatch.setenv('CLOUD_RUN_EXECUTION', _EXECUTION)
     monkeypatch.setenv('THEMIS_HELLO_URL', _HELLO_URL)
     monkeypatch.setenv('THEMIS_EVIDENCE_URL', _EVIDENCE_URL)
     monkeypatch.setenv('THEMIS_SHEAF_URL', '127.0.0.1:1')
     monkeypatch.setenv('THEMIS_AUTH_URL', _AUTH_URL)
     monkeypatch.setenv('THEMIS_SAMPLE_METADATA_URL', _SAMPLE_METADATA_URL)
+    monkeypatch.setenv('THEMIS_SESSION_STORE_URL', _SESSION_STORE_URL)
     monkeypatch.setenv('THEMIS_DATASET_STORAGE_TEMPLATE', dataset_fakes.TEMPLATE.template)
     monkeypatch.setenv('THEMIS_RESOURCES_BUCKET', _RESOURCES_BUCKET)
-    monkeypatch.setenv('ANTHROPIC_WORK_ID', _WORK_ID)
-    monkeypatch.setenv('ANTHROPIC_ENVIRONMENT_ID', _ENVIRONMENT_ID)
-    monkeypatch.setenv('ANTHROPIC_SESSION_ID', _SESSION_ID)
+    monkeypatch.setenv('THEMIS_SANDBOX_LOCATION', _LOCATION)
+    monkeypatch.setenv('THEMIS_HARNESS_ROOTFS', str(image / 'harness-root'))
+    monkeypatch.setenv('THEMIS_HARNESS_MANIFEST', str(image / 'harness.json'))
+    monkeypatch.setenv('THEMIS_SKILLS_DIR', str(image / 'skills'))
+    monkeypatch.setenv('ANTHROPIC_FEDERATION_RULE_ID', 'fdrl_test')
+    monkeypatch.setenv('ANTHROPIC_ORGANIZATION_ID', 'org-test')
+    monkeypatch.setenv('ANTHROPIC_SERVICE_ACCOUNT_ID', 'svac_test')
+    monkeypatch.setenv('ANTHROPIC_WORKSPACE_ID', 'wrkspc_test')
     # `main` installs the trace pipeline from it before it serves, and the file channel's process is given it.
-    monkeypatch.setenv('THEMIS_TRACE_SAMPLE_RATIO', '0')
-    monkeypatch.delenv(worker._HOST_UID_ENV, raising=False)
-    monkeypatch.delenv(worker._HOST_GID_ENV, raising=False)
+    monkeypatch.setenv(_SAMPLE_RATIO_ENV, '0')
+    monkeypatch.setenv(_MODEL_IDS_ENV, _MODEL_IDS)
+    for unset in (
+        worker._HOST_UID_ENV,
+        worker._HOST_GID_ENV,
+        worker.HARNESS_HOST_UID_ENV,
+        worker.HARNESS_HOST_GID_ENV,
+    ):
+        monkeypatch.delenv(unset, raising=False)
 
 
-def _under_a_host_identity(monkeypatch: pytest.MonkeyPatch) -> tuple[int, int]:
-    """Have the worker run bubblewrap as a mapped uid and gid, and give the pair.
+def _under_host_identities(monkeypatch: pytest.MonkeyPatch) -> tuple[tuple[int, int], tuple[int, int]]:
+    """Have the worker run bubblewrap as mapped users, and give the guests' pair and the harness's.
 
-    The pair is this process's own: the restore hands the guest's scratch directory to the mapped uid, which only
-    root can do for another's.
+    The guests' pair is this process's own: the restore hands the guest's scratch directory to the mapped uid,
+    which only root can do for another's. The harness's is another uid, which no stand-in acts as.
     """
-    identity = (os.getuid(), os.getgid())
+    guests = (os.getuid(), os.getgid())
+    harness = (os.getuid() + 1, os.getgid())
     monkeypatch.setattr(os, 'geteuid', lambda: 0)
-    monkeypatch.setenv(worker._HOST_UID_ENV, str(identity[0]))
-    monkeypatch.setenv(worker._HOST_GID_ENV, str(identity[1]))
-    return identity
-
-
-def _session_with(*resources: object) -> beta.BetaManagedAgentsSession:
-    return beta.BetaManagedAgentsSession.model_construct(id='sesn_1', resources=list(resources))
-
-
-def _session_tools(
-    harness: _Harness, factory: _ToolsFactory, *resources: object
-) -> dict[str, tools.BetaAsyncBuiltinFunctionTool]:
-    """The tools the worker gives the SDK for a session with `resources`, by name."""
-    ctx = agent_toolset.AgentToolContext(workdir=harness.workspace, session=_session_with(*resources))
-    by_name: dict[str, tools.BetaAsyncBuiltinFunctionTool] = {}
-    for tool in factory(ctx):
-        assert isinstance(tool, tools.BetaAsyncBuiltinFunctionTool)
-        by_name[tool.name] = tool
-    return by_name
+    monkeypatch.setenv(worker._HOST_UID_ENV, str(guests[0]))
+    monkeypatch.setenv(worker._HOST_GID_ENV, str(guests[1]))
+    monkeypatch.setenv(worker.HARNESS_HOST_UID_ENV, str(harness[0]))
+    monkeypatch.setenv(worker.HARNESS_HOST_GID_ENV, str(harness[1]))
+    return guests, harness
 
 
 def _shown(spans: Sequence[sdk_trace.ReadableSpan]) -> str:
@@ -1251,8 +1595,32 @@ def _session_and_its_children(
     return session, sorted(children, key=lambda span: span.start_time or 0)
 
 
+async def _ended_within_the_bound(serving: Awaitable[None]) -> None:
+    """Await `serving`, the worker's serving of one execution, and fail the test where it outlasts the bound.
+
+    The bound cancels the serving, and the failure replaces whatever the cancelled serving raises.
+    """
+    bound = asyncio.timeout(_SERVED_WITHIN_S)
+    try:
+        async with bound:
+            await serving
+    finally:
+        if bound.expired():
+            raise AssertionError(f'the worker was still serving after {_SERVED_WITHIN_S} s')
+
+
+def _run(serving: Awaitable[None]) -> None:
+    """Run `serving` on an event loop of its own, as `main` runs the worker, within the bound."""
+    asyncio.run(_ended_within_the_bound(serving))
+
+
+def _serve(wired: _Wired) -> None:
+    """Run the worker as `main` does, with the run's stand-ins as the harness's side."""
+    _run(worker._serve_until_terminated(harness_side=wired.side))
+
+
 # The steps of a served session of the empty scope, as the session's trace names them, in the design's order: the
-# boot gate, the start, the file channel's process and its proof, the restore, the SDK's loop and the push.
+# boot gate, the start, the file channel's process and its proof, the restore, and the exchange that ends the run.
 _SERVED_STEPS = [
     'sandbox.self_test',
     'sandbox.resolve_session',
@@ -1262,45 +1630,406 @@ _SERVED_STEPS = [
     'sandbox.self_test_port_forward',
     'sandbox.prove_file_channel',
     'sandbox.restore',
-    'sandbox.sdk_start',
-    'sandbox.teardown',
+    'sandbox.idle',
 ]
 
 
 @pytest.mark.usefixtures('_env')
-def test_serve_orders_verify_resolve_restore_ack_serve_teardown_then_cleanup(
+def test_serve_orders_the_start_the_restore_the_take_the_launch_and_the_run_then_cleans_up(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: pathlib.Path,
     recorded_spans: in_memory_span_exporter.InMemorySpanExporter,
 ) -> None:
     committed_sha: list[str] = []
     detached_sha: list[str] = []
-    store_refs_mid_session: list[dict[str, str]] = []
+    gitignore_at_the_launch: list[bool] = []
+    store_refs_before_idle: list[dict[str, str]] = []
 
-    async def during_session(harness: _Harness, _factory: _ToolsFactory) -> None:
-        committed_sha.append(_commit_in_workspace(harness.workspace, 'report.md', 'agent finding\n'))
-        detached_sha.append(_detach_and_commit(harness.workspace, 'detached.md', 'stranded on head\n'))
-        store_refs_mid_session.append(dict(harness.store.read().refs))
+    def program(harness: _FakeHarness) -> int:
+        wired = harness.wired
+        gitignore_at_the_launch.append((wired.workspace / '.gitignore').is_file())
+        committed_sha.append(_commit_in_workspace(wired.workspace, 'report.md', 'agent finding\n'))
+        detached_sha.append(_detach_and_commit(wired.workspace, 'detached.md', 'stranded on head\n'))
+        store_refs_before_idle.append(dict(wired.store.read().refs))
+        return _idles_at_once(harness)
 
-    with _wired_serve(monkeypatch, tmp_path, on_session=during_session) as harness:
-        asyncio.run(worker._serve_until_terminated())
+    with _wired_serve(monkeypatch, tmp_path, program=program) as wired:
+        _serve(wired)
 
     # Each step once, in the order the worker ran them.
     _, children = _session_and_its_children(recorded_spans)
     assert [span.name for span in children if span.name in _SERVED_STEPS] == _SERVED_STEPS
-    # The item was unacked when the restore ended. Before the session ran, `/workspace` was hydrated with
-    # `.gitignore` and the work item (not session id) was acked.
-    assert [restored.acked for restored in harness.at_restored] == [[]]
-    assert harness.gitignore_at_session_start == [True]
-    assert [started.acked for started in harness.at_session_start] == [[_WORK_ID]]
-    assert harness.work_queue.acked == [_WORK_ID]
-    assert harness.work_queue.stopped == []
-    # Unpushed commits landed in the store only on teardown, with stranded HEAD keyed on `session_id` (not `work_id`).
-    assert store_refs_mid_session[0]['refs/heads/main'] != committed_sha[0]
-    refs_after = harness.store.read().refs
+    # The lease was not asked for before the restore had ended, and the harness was launched under it.
+    assert [restored.lease_calls for restored in wired.at_restored] == [[]]
+    ordered = ('git clone', 'take', 'harness launch', 'release', 'harness closed', 'file channel stop')
+    assert [entry for entry in wired.journal if entry in ordered] == list(ordered)
+    assert gitignore_at_the_launch == [True]
+    # Unpushed commits landed in the store only at the run's end, with the detached HEAD stranded under the session.
+    assert store_refs_before_idle[0]['refs/heads/main'] != committed_sha[0]
+    refs_after = wired.store.read().refs
     assert refs_after['refs/heads/main'] == committed_sha[0]
-    assert refs_after[f'{protect.STRANDED_NAMESPACE}/{_SESSION_ID}/HEAD'] == detached_sha[0]
-    _assert_cleaned_up(harness)
+    assert refs_after[f'{protect.STRANDED_NAMESPACE}/session-under-test/execution-under-test/HEAD'] == detached_sha[0]
+    _assert_cleaned_up(wired)
+
+
+@pytest.mark.usefixtures('_env')
+def test_the_lease_is_asked_for_as_this_execution_and_for_the_storage_format_of_the_manifest(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    with _wired_serve(monkeypatch, tmp_path) as wired:
+        _serve(wired)
+
+    assert wired.port.calls[0] == lease_fakes.Take(holder='execution-under-test', storage_format=3)
+
+
+@pytest.mark.usefixtures('_env')
+def test_the_harness_is_told_the_model_exit_the_sample_ratio_the_model_ids_and_the_context_of_the_sessions_span(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pathlib.Path,
+    recorded_spans: in_memory_span_exporter.InMemorySpanExporter,
+) -> None:
+    monkeypatch.setenv('THEMIS_TRACE_SAMPLE_RATIO', '0.25')
+    monkeypatch.setenv('THEMIS_ANTHROPIC_AGENT_MODEL_IDS', '["model-a", "model-b"]')
+    with _wired_serve(monkeypatch, tmp_path) as wired:
+        _serve(wired)
+
+    (session,) = (span for span in recorded_spans.get_finished_spans() if span.name == 'sandbox session')
+    assert session.context is not None
+    trace_id, span_id = trace.format_trace_id(session.context.trace_id), trace.format_span_id(session.context.span_id)
+    (told,) = wired.launcher.told
+    assert set(told) == {
+        'THEMIS_MODEL_EXIT_URL',
+        'THEMIS_TRACE_SAMPLE_RATIO',
+        'THEMIS_ANTHROPIC_AGENT_MODEL_IDS',
+        'TRACEPARENT',
+    }
+    assert told['THEMIS_MODEL_EXIT_URL'] == 'http://127.0.0.1:7376'
+    assert told['THEMIS_TRACE_SAMPLE_RATIO'] == '0.25'
+    assert told['THEMIS_ANTHROPIC_AGENT_MODEL_IDS'] == '["model-a", "model-b"]'
+    # The W3C form: a version, the trace, the span, and flags.
+    assert told['TRACEPARENT'].split('-')[:3] == ['00', trace_id, span_id]
+
+
+@pytest.mark.usefixtures('_env')
+def test_the_harness_side_is_asked_for_with_the_settings_and_the_harness_identity(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    _, harness_identity = _under_host_identities(monkeypatch)
+    with _wired_serve(monkeypatch, tmp_path) as wired:
+        _serve(wired)
+
+    (settings,) = wired.settings
+    assert (settings.session_id, settings.execution) == ('session-under-test', 'execution-under-test')
+    assert settings.harness.command == ('/usr/local/bin/harness-under-test',)
+    assert wired.harness_identities == [harness_identity]
+
+
+class _BuiltLauncher(harness_launch.Launcher):
+    """Keeps what `worker._harness_side` builds the harness's launcher with, and launches nothing.
+
+    Attributes:
+        rootfs: The harness's root file system.
+        command: The harness's command line.
+        host_identity: The host user the harness runs as.
+        control: Where the control socket of the model exit's port forward is bound.
+    """
+
+    def __init__(
+        self,
+        *,
+        rootfs: pathlib.Path | None,
+        command: Sequence[str],
+        host_identity: tuple[int, int] | None,
+        control: pathlib.Path,
+    ) -> None:
+        self.rootfs = rootfs
+        self.command = command
+        self.host_identity = host_identity
+        self.control = control
+
+    @override
+    async def launch(self, hatch: postern_grpc.GrpcHatch, told: Mapping[str, str]) -> harness_launch.Running:
+        raise AssertionError('the scenario launches no harness')
+
+
+@dataclasses.dataclass
+class _Platform:
+    """What a test can see of the channels that `worker._harness_side` opens.
+
+    Attributes:
+        channels: The channel that was opened to each target.
+        audiences: The URL that the ID token of each channel was minted for, by the channel's target. None for
+            a channel whose credentials carry no ID token.
+        options: The options each channel was opened with, by its target. None for none.
+        closed: The target of each channel that was closed, in order.
+    """
+
+    channels: dict[str, grpc.Channel] = dataclasses.field(default_factory=dict)
+    audiences: dict[str, str | None] = dataclasses.field(default_factory=dict)
+    options: dict[str, object] = dataclasses.field(default_factory=dict)
+    closed: list[str] = dataclasses.field(default_factory=list)
+
+
+@contextlib.contextmanager
+def _platform_harness_side(
+    monkeypatch: pytest.MonkeyPatch, harness_identity: tuple[int, int] | None
+) -> Iterator[tuple[worker.HarnessSide, _Platform]]:
+    """Enter `worker._harness_side` itself, for the settings of the environment, with stand-in credentials.
+
+    The Application Default Credentials are anonymous ones of the project `project-under-test`, and a channel's ID
+    token credentials are plain ones. Each channel that the worker opens leads to a port nothing listens on, and
+    the launcher that it builds is a `_BuiltLauncher`.
+    """
+    platform = _Platform()
+    urls: dict[grpc.ChannelCredentials, str] = {}
+
+    def channel_credentials(url: str) -> grpc.ChannelCredentials:
+        credentials = grpc.ssl_channel_credentials()
+        urls[credentials] = url
+        return credentials
+
+    def secure_channel(
+        target: str, credentials: grpc.ChannelCredentials, options: Sequence[tuple[str, object]] | None = None
+    ) -> grpc.Channel:
+        channel = grpc.insecure_channel(dataset_fakes.UNREACHABLE, options=options)
+        platform.channels[target] = channel
+        platform.audiences[target] = urls.get(credentials)
+        platform.options[target] = options
+        real_close = channel.close
+
+        def close() -> None:
+            platform.closed.append(target)
+            real_close()
+
+        channel.close = close
+        return channel
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            worker.telemetry_api,
+            'application_default_credentials',
+            lambda: (google_credentials.AnonymousCredentials(), 'project-under-test'),
+        )
+        patch.setattr(worker.id_token, 'channel_credentials', channel_credentials)
+        patch.setattr(worker.grpc, 'secure_channel', secure_channel)
+        patch.setattr(worker.harness_launch, 'PosternLauncher', _BuiltLauncher)
+        with worker._harness_side(worker.settings_from_env(), harness_identity) as side:
+            yield side, platform
+
+
+def _strings(resource: resource_pb2.Resource) -> dict[str, str]:
+    """The attributes of `resource`, each of which is a string."""
+    return {attribute.key: attribute.value.string_value for attribute in resource.attributes}
+
+
+@pytest.mark.usefixtures('_env')
+def test_the_platforms_launcher_runs_the_manifests_command_in_the_harnesss_root_as_the_harness_identity(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    with _platform_harness_side(monkeypatch, (4242, 4343)) as (side, _):
+        launcher = side.launcher
+        assert isinstance(launcher, _BuiltLauncher)
+        control_directory_mode = stat.S_IMODE(launcher.control.parent.stat().st_mode)
+
+    assert launcher.rootfs == tmp_path / 'image' / 'harness-root'
+    assert launcher.command == ('/usr/local/bin/harness-under-test',)
+    assert launcher.host_identity == (4242, 4343)
+    # The control socket has a directory of its own, which only the worker's user can enter.
+    assert launcher.control.name == 'model-exit-control.sock'
+    assert control_directory_mode == 0o700
+
+
+@pytest.mark.usefixtures('_env')
+def test_the_platforms_resource_for_traces_has_the_project_of_the_credentials_under_the_harnesss_service_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with _platform_harness_side(monkeypatch, None) as (side, _):
+        trace_resource = _strings(side.trace_resource)
+
+    assert trace_resource == {'gcp.project_id': 'project-under-test', 'service.name': 'themis-harness'}
+
+
+@pytest.mark.usefixtures('_env')
+def test_the_platforms_resource_for_metrics_also_has_the_region_and_the_execution_as_the_instance(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with _platform_harness_side(monkeypatch, None) as (side, _):
+        metric_resource = _strings(side.metric_resource)
+
+    assert metric_resource == {
+        'gcp.project_id': 'project-under-test',
+        'service.name': 'themis-harness',
+        'cloud.region': 'test-region1',
+        'service.instance.id': 'execution-under-test',
+    }
+
+
+class _MetricsCollector(metrics_service_pb2_grpc.MetricsServiceServicer):
+    """A Telemetry API that keeps the metric exports it is sent."""
+
+    def __init__(self) -> None:
+        self.received: queue.Queue[metrics_service_pb2.ExportMetricsServiceRequest] = queue.Queue()
+
+    @override
+    def Export(
+        self, request: metrics_service_pb2.ExportMetricsServiceRequest, context: grpc.ServicerContext
+    ) -> metrics_service_pb2.ExportMetricsServiceResponse:
+        self.received.put(request)
+        return metrics_service_pb2.ExportMetricsServiceResponse()
+
+    def next_with_metrics(self) -> metrics_service_pb2.ExportMetricsServiceRequest:
+        """The next export that carries a metric. An export from before anything was counted carries none."""
+        while True:
+            request = self.received.get(timeout=_WAIT_S)
+            if request.resource_metrics:
+                return request
+
+
+@contextlib.contextmanager
+def _platform_harness_side_exporting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[tuple[worker.HarnessSide, _MetricsCollector]]:
+    """Enter `worker._harness_side` itself with a Telemetry API on the loopback that keeps the metric exports.
+
+    The Application Default Credentials are a fixed token of the project `project-under-test`. The channel to the
+    session store is never used, and the launcher is a `_BuiltLauncher`.
+    """
+    collector = _MetricsCollector()
+    with (
+        otlp_loopback.serving_tls(
+            monkeypatch,
+            lambda server: metrics_service_pb2_grpc.add_MetricsServiceServicer_to_server(collector, server),
+        ),
+        monkeypatch.context() as patch,
+    ):
+        patch.setattr(
+            worker.telemetry_api,
+            'application_default_credentials',
+            lambda: (otlp_loopback.FixedTokenCredentials('token-under-test'), 'project-under-test'),
+        )
+        patch.setattr(worker.id_token, 'channel_credentials', lambda _: grpc.ssl_channel_credentials())
+        patch.setattr(worker.harness_launch, 'PosternLauncher', _BuiltLauncher)
+        with worker._harness_side(worker.settings_from_env(), None) as side:
+            yield side, collector
+
+
+def _token_series(request: metrics_service_pb2.ExportMetricsServiceRequest) -> dict[frozenset[tuple[str, str]], int]:
+    """The points of the one metric of an export, each by its labels. The metric is the request-token counter."""
+    (resource_metrics,) = request.resource_metrics
+    (scope_metrics,) = resource_metrics.scope_metrics
+    (metric,) = scope_metrics.metrics
+    assert metric.name == 'themis_anthropic_request_tokens'
+    return {
+        frozenset((attribute.key, attribute.value.string_value) for attribute in point.attributes): point.as_int
+        for point in metric.sum.data_points
+    }
+
+
+def _token_labels(token_type: str) -> frozenset[tuple[str, str]]:
+    return frozenset(
+        {
+            'model': 'model-under-test',
+            'type': token_type,
+            'stop_reason': 'end_turn',
+            'prompt_length': 'upTo100k',
+        }.items()
+    )
+
+
+@pytest.mark.usefixtures('_env')
+def test_leaving_the_platforms_harness_side_exports_the_tokens_that_were_counted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with _platform_harness_side_exporting(monkeypatch) as (side, collector):
+        side.tokens.add(
+            model_exit_usage.Usage(
+                input_tokens=1200, output_tokens=340, cache_read_input_tokens=5600, cache_creation_input_tokens=78
+            ),
+            model='model-under-test',
+            stop_reason='end_turn',
+        )
+
+    # The interval is a minute, so this export is the one that leaving the block makes.
+    assert _token_series(collector.next_with_metrics()) == {
+        _token_labels('input'): 1200,
+        _token_labels('output'): 340,
+        _token_labels('cacheRead'): 5600,
+        _token_labels('cacheCreation'): 78,
+    }
+
+
+@pytest.mark.usefixtures('_env')
+def test_the_token_counters_series_belong_to_the_job_in_its_region_and_to_this_execution(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with _platform_harness_side_exporting(monkeypatch) as (side, collector):
+        side.tokens.add(model_exit_usage.Usage(input_tokens=1200), model='model-under-test', stop_reason='end_turn')
+
+    (resource_metrics,) = collector.next_with_metrics().resource_metrics
+    # The API files a series under `job` from the service name and under `instance` from the instance id, so two
+    # executions that run at once write distinct series.
+    assert _strings(resource_metrics.resource) == {
+        'gcp.project_id': 'project-under-test',
+        'service.name': 'themis-sandbox',
+        'cloud.region': 'test-region1',
+        'service.instance.id': 'execution-under-test',
+    }
+    (metric,) = resource_metrics.scope_metrics[0].metrics
+    assert metric.sum.aggregation_temporality == metrics_pb2.AGGREGATION_TEMPORALITY_CUMULATIVE
+    assert metric.sum.is_monotonic
+
+
+@pytest.mark.usefixtures('_env')
+def test_the_platforms_harness_side_exports_the_counted_tokens_at_its_interval_while_it_is_entered(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(worker, '_METRIC_EXPORT_INTERVAL', datetime.timedelta(milliseconds=50))
+    with _platform_harness_side_exporting(monkeypatch) as (side, collector):
+        side.tokens.add(model_exit_usage.Usage(output_tokens=340), model='model-under-test', stop_reason='end_turn')
+        exported_while_entered = _token_series(collector.next_with_metrics())
+
+    assert exported_while_entered[_token_labels('output')] == 340
+
+
+@pytest.mark.usefixtures('_env')
+def test_the_platforms_channel_to_the_session_store_takes_the_replies_that_the_harness_is_to_take(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with _platform_harness_side(monkeypatch, None) as (side, platform):
+        forwarded_over = side.session_store
+
+    assert forwarded_over is platform.channels['session-store.themis.example:443']
+    assert platform.audiences['session-store.themis.example:443'] == 'https://session-store.themis.example'
+    # A reply of 16 MiB is taken, and a request is no larger than the 4 MiB that the hatch takes from the harness.
+    assert platform.options['session-store.themis.example:443'] == (
+        ('grpc.max_receive_message_length', 16 * 1024 * 1024),
+        ('grpc.max_send_message_length', 4 * 1024 * 1024),
+    )
+
+
+@pytest.mark.usefixtures('_env')
+def test_leaving_the_platforms_harness_side_closes_the_channels_to_the_session_store_and_to_the_telemetry_api(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with _platform_harness_side(monkeypatch, None) as (_, platform):
+        closed_while_entered = list(platform.closed)
+
+    assert closed_while_entered == []
+    assert sorted(platform.closed) == ['session-store.themis.example:443', 'telemetry.googleapis.com:443']
+
+
+@pytest.mark.usefixtures('_env')
+def test_leaving_the_platforms_harness_side_removes_the_directory_of_the_control_socket(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with _platform_harness_side(monkeypatch, None) as (side, _):
+        launcher = side.launcher
+        assert isinstance(launcher, _BuiltLauncher)
+        control_directory = launcher.control.parent
+        there_while_entered = control_directory.is_dir()
+
+    assert there_while_entered
+    assert not control_directory.exists()
 
 
 @pytest.mark.usefixtures('_env')
@@ -1309,17 +2038,17 @@ def test_the_mirror_runs_over_the_sheaf_service_with_a_token_file_of_the_workers
 ) -> None:
     # The worker's one credential for the repository is the session token, presented to the Sheaf service; the
     # hook finds it by the path in the store's descriptor, never in an environment or the sync state itself.
-    with _wired_serve(monkeypatch, tmp_path) as harness:
-        asyncio.run(worker._serve_until_terminated())
-        (mirror,) = harness.mirrors
+    with _wired_serve(monkeypatch, tmp_path) as wired:
+        _serve(wired)
+        (mirror,) = wired.mirrors
         assert isinstance(mirror.store, remote_mod.RemoteStore)
         descriptor = mirror.store.descriptor()
         assert descriptor['target'] == os.environ['THEMIS_SHEAF_URL']
         token_file = pathlib.Path(descriptor['token_file'])
         # Under the mirror root, which is never bound into the guest; in particular nowhere under /workspace.
         assert token_file.parent == mirror.path.parent
-        assert not token_file.is_relative_to(harness.workspace)
-        assert harness.token_modes == [0o600]
+        assert not token_file.is_relative_to(wired.workspace)
+        assert wired.token_modes == [0o600]
         assert _SESSION_TOKEN not in bare.SyncState(generation=None, store=descriptor).to_json()
         # Gone with the mirror once the session is over.
         assert not token_file.exists()
@@ -1360,20 +2089,22 @@ def test_a_mirror_directory_that_cannot_be_removed_is_logged_as_an_error_and_the
     caplog: pytest.LogCaptureFixture,
     hold_an_entry_of_the_mirror_directory: Callable[[bare.BareRepo], None],
 ) -> None:
+    port = lease_fakes.FakeLeasePort(take=[_GRANT], renew=[lease_fakes.EXPIRES_AT], release=[True])
     with (
         caplog.at_level(logging.ERROR, logger=worker.__name__),
-        _wired_serve(monkeypatch, tmp_path, on_mirror=hold_an_entry_of_the_mirror_directory) as harness,
+        _wired_serve(monkeypatch, tmp_path, port=port, on_mirror=hold_an_entry_of_the_mirror_directory) as wired,
     ):
-        asyncio.run(worker._serve_until_terminated())
+        _serve(wired)
 
-    (mirror,) = harness.mirrors
+    (mirror,) = wired.mirrors
     reported = [record for record in caplog.records if record.name == worker.__name__]
     assert [record.levelno for record in reported] == [logging.ERROR]
     assert str(mirror.path.parent) in reported[0].getMessage()
-    # The session was served to its end and pushed, and everything around the mirror was cleaned up all the same.
-    assert harness.sessions_served == 1
-    assert 'push' in harness.torn_down()
-    _assert_cleaned_up_around_the_mirror(harness)
+    # The run was served to its end, pushed and released, and everything around the mirror was cleaned up all the
+    # same.
+    assert 'push' in wired.git_since_the_restore()
+    assert port.calls[-1] == lease_fakes.Release(epoch=7, timer=None, workspace_not_saved=None)
+    _assert_cleaned_up_around_the_mirror(wired)
     # Of the directory, everything that could be removed was: the token file and the mirror are gone.
     assert [left.name for left in mirror.path.parent.iterdir()] == [_HELD]
 
@@ -1385,26 +2116,50 @@ def test_what_ended_the_session_is_what_the_worker_ends_on_when_the_mirror_direc
     tmp_path: pathlib.Path,
     hold_an_entry_of_the_mirror_directory: Callable[[bare.BareRepo], None],
 ) -> None:
+    def program(_harness: _FakeHarness) -> int:
+        return 3
+
+    port = lease_fakes.FakeLeasePort(take=[_GRANT], renew=[lease_fakes.EXPIRES_AT])
     with (
         _wired_serve(
-            monkeypatch,
-            tmp_path,
-            serve_error=RuntimeError('lease lost'),
-            on_mirror=hold_an_entry_of_the_mirror_directory,
-        ) as harness,
-        pytest.raises(RuntimeError, match='lease lost'),
+            monkeypatch, tmp_path, port=port, program=program, on_mirror=hold_an_entry_of_the_mirror_directory
+        ) as wired,
+        pytest.raises(execution.HarnessExitedError) as raised,
     ):
-        asyncio.run(worker._serve_until_terminated())
+        _serve(wired)
 
+    assert raised.value.status == 3
     # The removal did fail in this run.
-    (mirror,) = harness.mirrors
+    (mirror,) = wired.mirrors
     assert [left.name for left in mirror.path.parent.iterdir()] == [_HELD]
 
 
-def _name_a_pack_that_is_gone(harness: _Harness, directory: pathlib.Path) -> None:
+@pytest.mark.usefixtures('_env')
+@pytest.mark.parametrize(
+    'refusal',
+    [lease.Refusal.HELD_ELSEWHERE, lease.Refusal.NO_WORK, lease.Refusal.STORAGE_FORMAT],
+    ids=['held elsewhere', 'no work', 'a newer storage format'],
+)
+def test_a_lease_that_is_not_granted_ends_the_execution_cleanly_without_a_harness(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, refusal: lease.Refusal
+) -> None:
+    port = lease_fakes.FakeLeasePort(take=[refusal])
+    with _wired_serve(monkeypatch, tmp_path, port=port) as wired:
+        _serve(wired)
+
+    # The take is the one call: no start failure was recorded, and nothing was renewed or released.
+    assert port.calls == [lease_fakes.Take(holder='execution-under-test', storage_format=3)]
+    assert wired.launcher.told == []
+    assert wired.git_since_the_restore() == []
+    # The file channel's process that was started for the execution is reaped all the same.
+    assert wired.process.stops == []
+    _assert_cleaned_up(wired)
+
+
+def _name_a_pack_that_is_gone(wired: _Wired, directory: pathlib.Path) -> None:
     """Have the ref document of the run in `directory` name a pack its store no longer holds: a restore's verdict."""
-    harness.store.publish(
-        harness.store.read(),
+    wired.store.publish(
+        wired.store.read(),
         sheaf.Intent(
             ref_updates={
                 'refs/heads/main': sheaf.RefUpdate(old=None, new='1' * 40),
@@ -1421,99 +2176,87 @@ def _name_a_pack_that_is_gone(harness: _Harness, directory: pathlib.Path) -> Non
 
 def _verdict_corrupt_repository(
     stack: contextlib.ExitStack, monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
-) -> _Harness:
-    harness = stack.enter_context(_wired_serve(monkeypatch, tmp_path))
-    _name_a_pack_that_is_gone(harness, tmp_path)
-    return harness
+) -> _Wired:
+    wired = stack.enter_context(
+        _wired_serve(monkeypatch, tmp_path, port=lease_fakes.FakeLeasePort(record_start_failure=[None]))
+    )
+    _name_a_pack_that_is_gone(wired, tmp_path)
+    return wired
 
 
 def _verdict_token_refused(
     stack: contextlib.ExitStack, monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
-) -> _Harness:
+) -> _Wired:
     # The auth service resolves the session at the start, and the Sheaf service's gate then resolves no token.
     refusing_backend = sheaf.LocalBackend(tmp_path / 'refusing-store')
     target = stack.enter_context(_serving_sheaf(refusing_backend, None))
-    return stack.enter_context(_wired_serve(monkeypatch, tmp_path, sheaf_target=target))
+    port = lease_fakes.FakeLeasePort(record_start_failure=[None])
+    return stack.enter_context(_wired_serve(monkeypatch, tmp_path, sheaf_target=target, port=port))
 
 
 def _verdict_caller_unauthenticated(
     stack: contextlib.ExitStack, monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
-) -> _Harness:
+) -> _Wired:
     unauth_backend = sheaf.LocalBackend(tmp_path / 'unauth-store')
     target = stack.enter_context(_serving_sheaf(unauth_backend, registry_harness.empty_scope_session(), admitted=False))
-    return stack.enter_context(_wired_serve(monkeypatch, tmp_path, sheaf_target=target))
+    port = lease_fakes.FakeLeasePort(record_start_failure=[None])
+    return stack.enter_context(_wired_serve(monkeypatch, tmp_path, sheaf_target=target, port=port))
 
 
 @pytest.mark.usefixtures('_env')
 @pytest.mark.parametrize(
-    'prepare',
-    [_verdict_corrupt_repository, _verdict_token_refused, _verdict_caller_unauthenticated],
+    ('prepare', 'reason'),
+    [
+        (
+            _verdict_corrupt_repository,
+            'the start of the execution failed while restoring the workspace (CorruptRepository)',
+        ),
+        (_verdict_token_refused, 'the start of the execution failed while restoring the workspace (ServiceFault)'),
+        (
+            _verdict_caller_unauthenticated,
+            'the start of the execution failed while restoring the workspace (ServiceFault)',
+        ),
+    ],
     ids=[
         'repository store',
         'token refused by the sheaf service',
         'caller unauthenticated at the sheaf service',
     ],
 )
-def test_serve_acks_and_stops_the_item_on_a_repository_verdict_without_serving(
+def test_a_repository_verdict_at_the_restore_is_recorded_and_ends_the_execution_cleanly_without_the_lease(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: pathlib.Path,
     prepare: _ScenarioSetup,
+    reason: str,
     recorded_spans: in_memory_span_exporter.InMemorySpanExporter,
 ) -> None:
-    # A verdict at restore is terminal: ack (stop reclaim) + stop (end the item) and never serve, else the
-    # item would sit unacked and be reclaimed into the same failure on the next drain.
+    # A verdict at the restore is one a fresh execution would meet again: the worker records it and exits clean.
     with contextlib.ExitStack() as stack:
-        harness = prepare(stack, monkeypatch, tmp_path)
-        asyncio.run(worker._serve_until_terminated())
+        wired = prepare(stack, monkeypatch, tmp_path)
+        _serve(wired)
 
-    assert harness.sessions_served == 0
-    assert harness.work_queue.acked == [_WORK_ID]
-    assert harness.work_queue.stopped == [_WORK_ID]
+    assert wired.port.calls == [lease_fakes.StartFailure(holder='execution-under-test', reason=reason, final=True)]
+    assert wired.launcher.told == []
     # Nothing was pushed, and the file channel's process that was started for the execution is reaped all the same.
-    assert harness.process.stops == []
-    _assert_cleaned_up(harness)
-    # The session never served, so its trace says it failed rather than ending clean.
+    assert wired.process.stops == []
+    _assert_cleaned_up(wired)
+    # The harness never ran, so the session's trace says it failed rather than ending clean.
     [session] = [span for span in recorded_spans.get_finished_spans() if span.name == 'sandbox session']
     assert session.status.status_code is trace.StatusCode.ERROR
     assert session.attributes is not None
     assert session.attributes['error.type'] == worker._RESTORE_REFUSED
 
 
-@pytest.mark.usefixtures('_env')
-def test_a_failed_session_loop_still_tears_down_before_the_error_propagates(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
-) -> None:
-    # What the agent committed is not the SDK's to lose: the push runs on the way out, then the failure surfaces.
-    committed_sha: list[str] = []
-    detached_sha: list[str] = []
-
-    async def commit_before_crash(harness: _Harness, _factory: _ToolsFactory) -> None:
-        committed_sha.append(_commit_in_workspace(harness.workspace, 'saved.md', 'survives crash\n'))
-        detached_sha.append(_detach_and_commit(harness.workspace, 'detached.md', 'stranded on crash\n'))
-
-    with (
-        _wired_serve(
-            monkeypatch, tmp_path, serve_error=RuntimeError('lease lost'), on_session=commit_before_crash
-        ) as harness,
-        pytest.raises(RuntimeError, match='lease lost'),
-    ):
-        asyncio.run(worker._serve_until_terminated())
-
-    refs_after = harness.store.read().refs
-    assert refs_after['refs/heads/main'] == committed_sha[0]
-    assert refs_after[f'{protect.STRANDED_NAMESPACE}/{_SESSION_ID}/HEAD'] == detached_sha[0]
-    _assert_cleaned_up(harness)
-
-
-def _fault_guest_git(stack: contextlib.ExitStack, monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> _Harness:
+def _fault_guest_git(stack: contextlib.ExitStack, monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> _Wired:
     (tmp_path / 'workspace').mkdir(exist_ok=True)
     (tmp_path / 'workspace' / 'dirty.txt').write_text('blocks git clone\n', 'utf-8')
-    return stack.enter_context(_wired_serve(monkeypatch, tmp_path))
+    port = lease_fakes.FakeLeasePort(record_start_failure=[None])
+    return stack.enter_context(_wired_serve(monkeypatch, tmp_path, port=port))
 
 
 def _fault_sheaf_unreachable(
     stack: contextlib.ExitStack, monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
-) -> _Harness:
+) -> _Wired:
     class _AlwaysDown(remote_conftest.Flaky):
         unavailable_reads = 999
 
@@ -1521,55 +2264,356 @@ def _fault_sheaf_unreachable(
     target = stack.enter_context(
         _serving_sheaf(down_backend, registry_harness.empty_scope_session(), servicer_class=_AlwaysDown)
     )
-    return stack.enter_context(_wired_serve(monkeypatch, tmp_path, sheaf_target=target))
+    port = lease_fakes.FakeLeasePort(record_start_failure=[None])
+    return stack.enter_context(_wired_serve(monkeypatch, tmp_path, sheaf_target=target, port=port))
 
 
 def _fault_token_unreadable(
     stack: contextlib.ExitStack, monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
-) -> _Harness:
+) -> _Wired:
     def break_token(mirror: bare.BareRepo) -> None:
         pathlib.Path(mirror.store.descriptor()['token_file']).unlink()
 
-    return stack.enter_context(_wired_serve(monkeypatch, tmp_path, on_mirror=break_token))
+    port = lease_fakes.FakeLeasePort(record_start_failure=[None])
+    return stack.enter_context(_wired_serve(monkeypatch, tmp_path, on_mirror=break_token, port=port))
 
 
 @pytest.mark.usefixtures('_env')
 @pytest.mark.parametrize(
-    ('prepare', 'expected_exc'),
+    ('prepare', 'expected_exc', 'reason'),
     [
-        (_fault_guest_git, guest_git.GitError),
-        (_fault_sheaf_unreachable, sheaf.ServiceFault),
-        (_fault_token_unreadable, sheaf.CredentialsUnusable),
+        (
+            _fault_guest_git,
+            guest_git.GitError,
+            'the start of the execution failed while restoring the workspace (GitError)',
+        ),
+        (
+            _fault_sheaf_unreachable,
+            sheaf.ServiceFault,
+            'the start of the execution failed while restoring the workspace (ServiceFault)',
+        ),
+        (
+            _fault_token_unreadable,
+            sheaf.CredentialsUnusable,
+            'the start of the execution failed while restoring the workspace (CredentialsUnusable)',
+        ),
     ],
     ids=['guest git', 'sheaf service unreachable', 'token file unreadable'],
 )
-def test_serve_leaves_the_item_unacked_on_a_fault_that_is_not_a_verdict(
+def test_a_fault_at_the_restore_is_recorded_by_its_type_and_raised_without_the_lease(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: pathlib.Path,
     prepare: _ScenarioSetup,
     expected_exc: type[Exception],
+    reason: str,
 ) -> None:
-    # Not a verdict: a fresh spawn may clear it or outlive an outage, so the item stays reclaimable and the
-    # error propagates.
+    # Not a verdict: a fresh execution may clear it or outlive an outage, so the error propagates.
     with contextlib.ExitStack() as stack:
-        harness = prepare(stack, monkeypatch, tmp_path)
+        wired = prepare(stack, monkeypatch, tmp_path)
         with pytest.raises(expected_exc):
-            asyncio.run(worker._serve_until_terminated())
+            _serve(wired)
 
-    assert harness.sessions_served == 0
-    assert harness.work_queue.acked == []
-    assert harness.work_queue.stopped == []
-    _assert_cleaned_up(harness)
-    assert not pathlib.Path(harness.mirrors[0].store.descriptor()['token_file']).exists()
+    assert wired.port.calls == [lease_fakes.StartFailure(holder='execution-under-test', reason=reason, final=False)]
+    assert wired.launcher.told == []
+    _assert_cleaned_up(wired)
+    assert not pathlib.Path(wired.mirrors[0].store.descriptor()['token_file']).exists()
 
 
 @pytest.mark.usefixtures('_env')
-@pytest.mark.parametrize('missing', _REQUIRED_ENV)
+def test_a_verdict_at_the_start_is_recorded_with_its_own_message(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    port = lease_fakes.FakeLeasePort(record_start_failure=[None])
+    with _wired_serve(monkeypatch, tmp_path, session=registry_harness.scopeless_session(), port=port) as wired:
+        _serve(wired)
+
+    assert wired.port.calls == [
+        lease_fakes.StartFailure(
+            holder='execution-under-test',
+            reason=(
+                "the start of the execution failed while deciding which files the session's guest reads: the "
+                'resolved session states no data scope, as an auth service that predates data scopes answers; '
+                'the worker serves files by the scope and does not start without one'
+            ),
+            final=True,
+        )
+    ]
+
+
+@pytest.mark.usefixtures('_env')
+def test_a_start_under_the_placeholders_of_an_unregistered_sandbox_job_is_recorded_and_ends_before_the_first_step(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    monkeypatch.setenv('ANTHROPIC_FEDERATION_RULE_ID', 'placeholder')
+    monkeypatch.setenv('ANTHROPIC_SERVICE_ACCOUNT_ID', 'placeholder')
+    port = lease_fakes.FakeLeasePort(record_start_failure=[None])
+    with _wired_serve(monkeypatch, tmp_path, port=port) as wired:
+        _serve(wired)
+
+    # No take of the lease follows the record, and no file channel's process was started.
+    assert wired.port.calls == [
+        lease_fakes.StartFailure(
+            holder='execution-under-test',
+            reason=(
+                "the start of the execution failed while reading the deployment's settings: model access is not "
+                'configured for this deployment, because the sandbox job is not registered with Anthropic '
+                '(ANTHROPIC_FEDERATION_RULE_ID, ANTHROPIC_SERVICE_ACCOUNT_ID still a placeholder)'
+            ),
+            final=True,
+        )
+    ]
+    assert wired.process_starts == 0
+
+
+@pytest.mark.usefixtures('_env')
+def test_a_fault_at_the_start_is_recorded_as_its_step_and_its_type_with_none_of_its_text(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    port = lease_fakes.FakeLeasePort(record_start_failure=[None])
+    with _wired_serve(monkeypatch, tmp_path, session=registry_harness.family_session(_FAMILY), port=port) as wired:
+        wired.storage.failing.append(501)
+        with pytest.raises(object_storage.StorageFaultError):
+            _serve(wired)
+
+    assert wired.port.calls == [
+        lease_fakes.StartFailure(
+            holder='execution-under-test',
+            reason=(
+                "the start of the execution failed while deciding which files the session's guest reads "
+                '(StorageFaultError)'
+            ),
+            final=False,
+        )
+    ]
+
+
+@pytest.mark.usefixtures('_env')
+def test_a_harness_that_fails_to_launch_under_the_lease_is_recorded_as_a_failed_start_and_raised(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    launch_error = RuntimeError('bwrap: cannot bind /opt/harness-root/usr')
+    port = lease_fakes.FakeLeasePort(take=[_GRANT], record_start_failure=[None])
+    with (
+        _wired_serve(monkeypatch, tmp_path, port=port, launch_error=launch_error) as wired,
+        pytest.raises(RuntimeError) as raised,
+    ):
+        _serve(wired)
+
+    assert raised.value is launch_error
+    # No tool ran, so nothing is pushed, and the lease is left to run out.
+    assert port.calls == [
+        lease_fakes.Take(holder='execution-under-test', storage_format=3),
+        lease_fakes.StartFailure(
+            holder='execution-under-test',
+            reason='the start of the execution failed while launching the harness (RuntimeError)',
+            final=False,
+        ),
+    ]
+    assert wired.git_since_the_restore() == []
+    _assert_cleaned_up(wired)
+
+
+@pytest.mark.usefixtures('_env')
+def test_a_take_that_the_session_store_never_answers_is_recorded_as_a_failed_start_and_raised(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    unanswered = lease.StoreUnreachableError('the session store did not answer TakeLease (UNAVAILABLE)')
+    port = lease_fakes.FakeLeasePort(take=[unanswered, unanswered, unanswered], record_start_failure=[None])
+    with (
+        _wired_serve(monkeypatch, tmp_path, port=port) as wired,
+        pytest.raises(lease.StoreUnreachableError) as raised,
+    ):
+        _serve(wired)
+
+    assert raised.value is unanswered
+    take = lease_fakes.Take(holder='execution-under-test', storage_format=3)
+    assert port.calls == [
+        take,
+        take,
+        take,
+        lease_fakes.StartFailure(
+            holder='execution-under-test',
+            reason='the start of the execution failed while taking the writer lease (StoreUnreachableError)',
+            final=False,
+        ),
+    ]
+    assert wired.launcher.told == []
+    assert wired.git_since_the_restore() == []
+    _assert_cleaned_up(wired)
+
+
+@pytest.mark.usefixtures('_env')
+def test_a_sigterm_while_the_take_is_under_way_waits_for_its_answer_and_ends_the_execution_without_a_harness(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    port = lease_fakes.FakeLeasePort(take=[_GRANT])
+    taking = port.hold('take')
+    closed_before_the_answer: list[list[str]] = []
+
+    with (
+        _wired_serve(monkeypatch, tmp_path, port=port) as wired,
+        concurrent.futures.ThreadPoolExecutor(max_workers=1) as beside_the_worker,
+    ):
+
+        def sigterm_and_then_the_grant() -> None:
+            assert taking.reached.wait(_WAIT_S)
+            wired.on_loop(_sigterm_was_handled)
+            closed_before_the_answer.append(list(wired.closed))
+            taking.let_go()
+
+        acting = beside_the_worker.submit(sigterm_and_then_the_grant)
+        with pytest.raises(execution.TerminatedError):
+            _serve(wired)
+        acting.result(_WAIT_S)
+
+    # The worker went on waiting for the session store's answer, and ended once it had it.
+    assert closed_before_the_answer == [[]]
+    # No step of the start failed, so nothing is recorded, and the granted lease is left to run out.
+    assert port.calls == [lease_fakes.Take(holder='execution-under-test', storage_format=3)]
+    assert wired.launcher.told == []
+    assert wired.git_since_the_restore() == []
+    _assert_cleaned_up(wired)
+
+
+@pytest.mark.usefixtures('_env')
+def test_a_session_store_that_is_out_of_reach_for_the_record_is_logged_and_the_starts_failure_stands(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    unisolated = postern.IsolationError('sandbox failed to launch: no user namespace')
+    unreached = lease.StoreUnreachableError('the session store did not answer RecordStartFailure (UNAVAILABLE)')
+    port = lease_fakes.FakeLeasePort(record_start_failure=[unreached])
+    with (
+        caplog.at_level(logging.ERROR, logger=worker.__name__),
+        _wired_serve(monkeypatch, tmp_path, verify_error=unisolated, port=port) as wired,
+        pytest.raises(SystemExit, match='isolation self-test failed, refusing to serve'),
+    ):
+        _serve(wired)
+
+    logged = [record.getMessage() for record in caplog.records if record.name == worker.__name__]
+    assert logged == [
+        'the failed start was not recorded: the session store did not answer RecordStartFailure (UNAVAILABLE)'
+    ]
+
+
+@pytest.mark.usefixtures('_env')
+def test_a_record_that_the_session_store_refuses_leaves_the_starts_failure_as_it_is(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    # Another execution serves the Analysis by then, so the record has nobody to tell.
+    unisolated = postern.IsolationError('sandbox failed to launch: no user namespace')
+    refused = lease.LeaseLostError('the session store refused the record of a failed start')
+    port = lease_fakes.FakeLeasePort(record_start_failure=[refused])
+    with (
+        _wired_serve(monkeypatch, tmp_path, verify_error=unisolated, port=port) as wired,
+        pytest.raises(SystemExit, match='isolation self-test failed, refusing to serve'),
+    ):
+        _serve(wired)
+
+    assert port.calls == [
+        lease_fakes.StartFailure(
+            holder='execution-under-test',
+            reason='the start of the execution failed while checking the isolation of the sandbox (IsolationError)',
+            final=False,
+        )
+    ]
+
+
+@pytest.mark.usefixtures('_env')
+@pytest.mark.parametrize('missing', [*_REQUIRED_ENV, _SAMPLE_RATIO_ENV, _MODEL_IDS_ENV])
 def test_serve_fails_loud_on_a_missing_env_var(monkeypatch: pytest.MonkeyPatch, missing: str) -> None:
-    # a required value absent at boot must raise before any sandbox launch, not fail deep in the SDK
+    # A required value absent at boot must raise before any sandbox launch.
     monkeypatch.delenv(missing)
     with pytest.raises(SystemExit, match=missing):
-        asyncio.run(worker._serve_until_terminated())
+        _run(worker._serve_until_terminated())
+
+
+@pytest.mark.usefixtures('_env')
+@pytest.mark.parametrize('session_id', ['sesn/01', 'sesn 01', 'sesn.01', '../sesn'])
+def test_a_session_id_that_cannot_be_a_component_of_a_ref_name_fails_at_boot(
+    monkeypatch: pytest.MonkeyPatch, session_id: str
+) -> None:
+    # The id names the stranded refs of the execution.
+    monkeypatch.setenv('THEMIS_SESSION_ID', session_id)
+    with pytest.raises(SystemExit, match='THEMIS_SESSION_ID is no component of a ref name'):
+        _run(worker._serve_until_terminated())
+
+
+@pytest.mark.usefixtures('_env')
+def test_a_missing_harness_manifest_fails_at_boot(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> None:
+    monkeypatch.setenv('THEMIS_HARNESS_MANIFEST', str(tmp_path / 'no-such-manifest.json'))
+    with pytest.raises(SystemExit, match=r'THEMIS_HARNESS_MANIFEST: .*cannot be read'):
+        _run(worker._serve_until_terminated())
+
+
+@pytest.mark.usefixtures('_env')
+@pytest.mark.parametrize(
+    ('content', 'rule'),
+    [
+        ('{"storage_format": 3', 'is no JSON'),
+        ('{"storage_format": 3, "command": ["/usr/local/bin/harness-under-test"]}', 'exactly the members'),
+        (
+            '{"storage_format": 0, "command": ["/usr/local/bin/harness-under-test"], "pi_version": "0.0.0-test"}',
+            'storage_format is a whole number',
+        ),
+        (
+            '{"storage_format": 3, "command": ["harness-under-test"], "pi_version": "0.0.0-test"}',
+            'an absolute path',
+        ),
+    ],
+    ids=['no JSON', 'a member missing', 'a storage format of zero', 'a relative command'],
+)
+def test_a_malformed_harness_manifest_fails_at_boot(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, content: str, rule: str
+) -> None:
+    manifest = tmp_path / 'malformed.json'
+    manifest.write_text(content, 'utf-8')
+    monkeypatch.setenv('THEMIS_HARNESS_MANIFEST', str(manifest))
+    with pytest.raises(SystemExit, match=f'THEMIS_HARNESS_MANIFEST: .*{rule}'):
+        _run(worker._serve_until_terminated())
+
+
+@pytest.mark.usefixtures('_env')
+@pytest.mark.parametrize('variable', ['THEMIS_HARNESS_ROOTFS', 'THEMIS_SKILLS_DIR'])
+def test_a_harness_root_or_a_skills_directory_that_is_not_there_fails_at_boot(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, variable: str
+) -> None:
+    monkeypatch.setenv(variable, str(tmp_path / 'not-there'))
+    with pytest.raises(SystemExit, match=f'{variable} names .*not-there, which is no directory'):
+        _run(worker._serve_until_terminated())
+
+
+@pytest.mark.usefixtures('_env')
+def test_the_settings_take_nothing_from_the_environment_anthropic_gave_a_worker(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv('ANTHROPIC_WORK_ID', 'work_decoy')
+    monkeypatch.setenv('ANTHROPIC_ENVIRONMENT_ID', 'env_decoy')
+    monkeypatch.setenv('ANTHROPIC_SESSION_ID', 'sesn_decoy')
+    monkeypatch.setenv('ANTHROPIC_ENVIRONMENT_KEY', 'key_decoy')
+
+    settings = worker.settings_from_env()
+
+    assert settings.session_id == 'session-under-test'
+    assert 'decoy' not in repr(dataclasses.asdict(settings))
+
+
+@pytest.mark.usefixtures('_env')
+def test_the_settings_keep_the_session_token_out_of_their_repr() -> None:
+    shown = repr(worker.settings_from_env())
+    assert _SESSION_TOKEN not in shown
+    assert 'session-under-test' in shown
+
+
+@pytest.mark.usefixtures('_env')
+def test_the_settings_keep_the_model_ids_out_of_their_repr() -> None:
+    shown = repr(worker.settings_from_env())
+    assert 'model-under-test' not in shown
+    assert 'session-under-test' in shown
+
+
+def _takes_one_record() -> lease_fakes.FakeLeasePort:
+    """A lease port for a start that fails before the take: it takes the record of the failure, and nothing else."""
+    return lease_fakes.FakeLeasePort(record_start_failure=[None])
 
 
 # What stops the boot gate, as (the error building the sandbox, the error in the self-test, how the exit names it).
@@ -1621,26 +2665,36 @@ def test_serve_refuses_unless_the_isolation_self_test_passes(
     outcome: str,
 ) -> None:
     with (
-        _wired_serve(monkeypatch, tmp_path, build_error=build_error, verify_error=verify_error) as harness,
+        _wired_serve(
+            monkeypatch, tmp_path, build_error=build_error, verify_error=verify_error, port=_takes_one_record()
+        ) as wired,
         pytest.raises(SystemExit) as raised,
     ):
-        asyncio.run(worker._serve_until_terminated())
+        _serve(wired)
 
     error = verify_error if build_error is None else build_error
     message = str(raised.value)
     assert message.startswith(f'{outcome}, refusing to serve: ')
     assert message.endswith(str(error))
     assert raised.value.__cause__ is error
-    # Nothing past the gate ran: the session was not resolved, the worker closed the storage client it opens before
-    # the gate, and the item is left unacked for a fresh spawn to take.
-    assert harness.auth.calls == 0
-    assert harness.closed == ['storage client']
-    assert harness.processes == []
-    assert harness.grpc_hatches == []
-    assert harness.mirrors == []
-    assert harness.sessions_served == 0
-    assert harness.work_queue.acked == []
-    assert harness.work_queue.stopped == []
+    # Nothing past the gate ran: the session was not resolved, and the worker closed what it opens before the gate.
+    assert wired.auth.calls == 0
+    assert sorted(wired.closed) == sorted([_AUTH_TARGET, _SAMPLE_METADATA_TARGET, 'storage client', 'harness side'])
+    assert wired.processes == []
+    assert wired.grpc_hatches == []
+    assert wired.mirrors == []
+    assert wired.launcher.told == []
+    # The refusal is the failed start's record: the step, and the type of what stopped the self-test.
+    assert wired.port.calls == [
+        lease_fakes.StartFailure(
+            holder='execution-under-test',
+            reason=(
+                'the start of the execution failed while checking the isolation of the sandbox '
+                f'({type(error).__name__})'
+            ),
+            final=False,
+        )
+    ]
 
 
 @pytest.mark.usefixtures('_env')
@@ -1655,10 +2709,12 @@ def test_a_fault_in_the_self_test_is_reported_with_its_type_and_its_traceback(
 ) -> None:
     # An OSError's text does not say what raised it, and an exit prints no traceback.
     with (
-        _wired_serve(monkeypatch, tmp_path, build_error=build_error, verify_error=verify_error),
+        _wired_serve(
+            monkeypatch, tmp_path, build_error=build_error, verify_error=verify_error, port=_takes_one_record()
+        ) as wired,
         pytest.raises(SystemExit) as raised,
     ):
-        asyncio.run(worker._serve_until_terminated())
+        _serve(wired)
 
     error = verify_error if build_error is None else build_error
     assert str(raised.value) == f'{outcome}, refusing to serve: {type(error).__name__}: {error}'
@@ -1672,10 +2728,10 @@ def test_a_value_error_out_of_the_self_test_is_not_taken_for_a_rejected_profile(
     # Only building the sandbox checks the profile; the same type out of a launch is a defect, and keeps its traceback.
     error = ValueError('poll() on a closed, unreaped Launch')
     with (
-        _wired_serve(monkeypatch, tmp_path, verify_error=error),
+        _wired_serve(monkeypatch, tmp_path, verify_error=error, port=_takes_one_record()) as wired,
         pytest.raises(ValueError, match='unreaped') as raised,
     ):
-        asyncio.run(worker._serve_until_terminated())
+        _serve(wired)
 
     assert raised.value is error
 
@@ -1688,55 +2744,111 @@ def test_postern_rejects_a_root_host_uid_and_the_gate_reports_the_profile(
     monkeypatch.setattr(os, 'geteuid', lambda: 0)
     monkeypatch.setenv(worker._HOST_UID_ENV, '0')
     monkeypatch.setenv(worker._HOST_GID_ENV, '61000')
+    monkeypatch.setenv(worker.HARNESS_HOST_UID_ENV, '61001')
+    monkeypatch.setenv(worker.HARNESS_HOST_GID_ENV, '61001')
     with (
-        _wired_serve(monkeypatch, tmp_path, postern_itself=True),
+        _wired_serve(monkeypatch, tmp_path, postern_itself=True, port=_takes_one_record()) as wired,
         pytest.raises(SystemExit, match=r'invalid sandbox profile, refusing to serve: .*host_uid'),
     ):
-        asyncio.run(worker._serve_until_terminated())
+        _serve(wired)
 
 
 @pytest.mark.usefixtures('_env')
 @pytest.mark.parametrize(
     'present',
-    [worker._HOST_UID_ENV, worker._HOST_GID_ENV],
+    [worker._HOST_UID_ENV, worker._HOST_GID_ENV, worker.HARNESS_HOST_UID_ENV, worker.HARNESS_HOST_GID_ENV],
 )
-def test_serve_requires_host_uid_and_gid_together(monkeypatch: pytest.MonkeyPatch, present: str) -> None:
+def test_serve_requires_the_uid_and_the_gid_of_a_host_identity_together(
+    monkeypatch: pytest.MonkeyPatch, present: str
+) -> None:
     monkeypatch.setattr(os, 'geteuid', lambda: 0)
     monkeypatch.setenv(present, '61000')
     with pytest.raises(SystemExit, match='set together'):
-        asyncio.run(worker._serve_until_terminated())
+        _run(worker._serve_until_terminated())
 
 
 @pytest.mark.usefixtures('_env')
-@pytest.mark.parametrize(('uid', 'gid'), [('nobody', '61000'), ('61000', 'nobody')])
-def test_serve_requires_integer_host_uid_and_gid(monkeypatch: pytest.MonkeyPatch, uid: str, gid: str) -> None:
-    monkeypatch.setenv(worker._HOST_UID_ENV, uid)
-    monkeypatch.setenv(worker._HOST_GID_ENV, gid)
+@pytest.mark.parametrize(
+    ('uid_variable', 'gid_variable'),
+    [(worker._HOST_UID_ENV, worker._HOST_GID_ENV), (worker.HARNESS_HOST_UID_ENV, worker.HARNESS_HOST_GID_ENV)],
+    ids=["the guests' alone", "the harness's alone"],
+)
+def test_serve_requires_the_guests_identity_and_the_harnesss_together(
+    monkeypatch: pytest.MonkeyPatch, uid_variable: str, gid_variable: str
+) -> None:
+    monkeypatch.setattr(os, 'geteuid', lambda: 0)
+    monkeypatch.setenv(uid_variable, '61000')
+    monkeypatch.setenv(gid_variable, '61000')
+    with pytest.raises(
+        SystemExit, match='THEMIS_SANDBOX_HOST_UID and THEMIS_HARNESS_HOST_UID are set together or not at all'
+    ):
+        _run(worker._serve_until_terminated())
+
+
+@pytest.mark.usefixtures('_env')
+def test_serve_refuses_a_harness_under_the_uid_of_the_agents_guests(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The kernel counts the limit on processes per user, so a harness under the guests' user would share its
+    # limit with a fork bomb.
+    monkeypatch.setattr(os, 'geteuid', lambda: 0)
+    monkeypatch.setenv(worker._HOST_UID_ENV, '61000')
+    monkeypatch.setenv(worker._HOST_GID_ENV, '61000')
+    monkeypatch.setenv(worker.HARNESS_HOST_UID_ENV, '61000')
+    monkeypatch.setenv(worker.HARNESS_HOST_GID_ENV, '61001')
+    with pytest.raises(SystemExit, match="THEMIS_HARNESS_HOST_UID is the agent guests' uid"):
+        _run(worker._serve_until_terminated())
+
+
+@pytest.mark.usefixtures('_env')
+@pytest.mark.parametrize(
+    ('uid_variable', 'gid_variable', 'uid', 'gid'),
+    [
+        (worker._HOST_UID_ENV, worker._HOST_GID_ENV, 'nobody', '61000'),
+        (worker._HOST_UID_ENV, worker._HOST_GID_ENV, '61000', 'nobody'),
+        (worker.HARNESS_HOST_UID_ENV, worker.HARNESS_HOST_GID_ENV, 'nobody', '61000'),
+    ],
+)
+def test_serve_requires_integer_host_uid_and_gid(
+    monkeypatch: pytest.MonkeyPatch, uid_variable: str, gid_variable: str, uid: str, gid: str
+) -> None:
+    monkeypatch.setenv(uid_variable, uid)
+    monkeypatch.setenv(gid_variable, gid)
     with pytest.raises(SystemExit, match='integers'):
-        asyncio.run(worker._serve_until_terminated())
+        _run(worker._serve_until_terminated())
+
+
+@pytest.mark.usefixtures('_env')
+def test_a_host_identity_needs_a_root_worker(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(os, 'geteuid', lambda: 1000)
+    monkeypatch.setenv(worker._HOST_UID_ENV, '61000')
+    monkeypatch.setenv(worker._HOST_GID_ENV, '61000')
+    monkeypatch.setenv(worker.HARNESS_HOST_UID_ENV, '61001')
+    monkeypatch.setenv(worker.HARNESS_HOST_GID_ENV, '61001')
+    with pytest.raises(SystemExit, match='not root'):
+        _run(worker._serve_until_terminated())
 
 
 @pytest.mark.usefixtures('_env')
 def test_serve_leaves_host_identity_unset_in_the_profile_by_default(
     monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
 ) -> None:
-    with _wired_serve(monkeypatch, tmp_path) as harness:
-        asyncio.run(worker._serve_until_terminated())
+    with _wired_serve(monkeypatch, tmp_path) as wired:
+        _serve(wired)
 
-    assert len(harness.sandboxes) == 4
-    assert {(sandbox.profile.host_uid, sandbox.profile.host_gid) for sandbox in harness.sandboxes} == {(None, None)}
+    assert len(wired.sandboxes) == 4
+    assert {(sandbox.profile.host_uid, sandbox.profile.host_gid) for sandbox in wired.sandboxes} == {(None, None)}
+    assert wired.harness_identities == [None]
 
 
 @pytest.mark.usefixtures('_env')
-def test_serve_carries_the_configured_host_identity_into_the_sandbox_profile(
+def test_serve_carries_the_guests_host_identity_into_every_profile_of_the_agents_sandboxes(
     monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
 ) -> None:
-    host_identity = _under_a_host_identity(monkeypatch)
-    with _wired_serve(monkeypatch, tmp_path) as harness:
-        asyncio.run(worker._serve_until_terminated())
+    guests, _ = _under_host_identities(monkeypatch)
+    with _wired_serve(monkeypatch, tmp_path) as wired:
+        _serve(wired)
 
-    assert len(harness.sandboxes) == 4
-    assert {(sandbox.profile.host_uid, sandbox.profile.host_gid) for sandbox in harness.sandboxes} == {host_identity}
+    assert len(wired.sandboxes) == 4
+    assert {(sandbox.profile.host_uid, sandbox.profile.host_gid) for sandbox in wired.sandboxes} == {guests}
 
 
 @pytest.mark.usefixtures('_env')
@@ -1744,12 +2856,12 @@ def test_serve_carries_the_configured_host_identity_into_the_sandbox_profile(
 def test_the_restore_is_told_the_uid_the_guest_writes_as(
     monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, mapped: bool
 ) -> None:
-    host_identity = _under_a_host_identity(monkeypatch) if mapped else None
-    with _wired_serve(monkeypatch, tmp_path) as harness:
-        asyncio.run(worker._serve_until_terminated())
+    guests = _under_host_identities(monkeypatch)[0] if mapped else None
+    with _wired_serve(monkeypatch, tmp_path) as wired:
+        _serve(wired)
 
     # The directory the restore makes for the guest has to end up owned by the uid bwrap runs as.
-    assert harness.guest_owners == [host_identity]
+    assert wired.guest_owners == [guests]
 
 
 @pytest.mark.usefixtures('_env')
@@ -1757,17 +2869,18 @@ def test_serve_requires_the_file_tools_request_directory_in_the_sandbox_profile(
     monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
 ) -> None:
     # A required bind, not a -try one: a launch without the directory fails instead of the tool failing in the guest.
-    with _wired_serve(monkeypatch, tmp_path) as harness:
-        asyncio.run(worker._serve_until_terminated())
+    with _wired_serve(monkeypatch, tmp_path) as wired:
+        _serve(wired)
 
-    assert len(harness.sandboxes) == 4
-    bound = {tuple(sandbox.profile.required_ro_binds) for sandbox in harness.sandboxes}
-    [(required_binds,)] = [[b for b in binds if b[1] == file_tools.GUEST_REQUESTS] for binds in bound]
-    host_requests = required_binds[0]
-    assert all(
-        file_tools.GUEST_REQUESTS not in dict(sandbox.profile.ro_binds).values() for sandbox in harness.sandboxes
-    )
-    assert harness.request_dirs_present_at_verify == [True]
+    assert len(wired.sandboxes) == 4
+    bound = [
+        [host for host, guest in sandbox.profile.required_ro_binds if guest == file_tools.GUEST_REQUESTS]
+        for sandbox in wired.sandboxes
+    ]
+    (host_requests,) = bound[0]
+    assert bound == [[host_requests]] * 4
+    assert all(file_tools.GUEST_REQUESTS not in dict(sandbox.profile.ro_binds).values() for sandbox in wired.sandboxes)
+    assert wired.request_dirs_present_at_verify == [True]
     assert not pathlib.Path(host_requests).exists()
 
 
@@ -1777,218 +2890,164 @@ def test_serve_requires_the_guest_roots_alternatives_directory_in_the_sandbox_pr
 ) -> None:
     # A required bind, not a -try one: a guest root without the directory fails the launch instead of leaving every
     # command linked through it, `awk` and `which` among them, missing from the guest.
-    with _wired_serve(monkeypatch, tmp_path) as harness:
-        asyncio.run(worker._serve_until_terminated())
+    with _wired_serve(monkeypatch, tmp_path) as wired:
+        _serve(wired)
 
-    assert len(harness.sandboxes) == 4
+    assert len(wired.sandboxes) == 4
     alternatives = ('/opt/guest-root/etc/alternatives', '/etc/alternatives')
-    assert all(alternatives in sandbox.profile.required_ro_binds for sandbox in harness.sandboxes)
-    assert all('/etc/alternatives' not in dict(sandbox.profile.ro_binds).values() for sandbox in harness.sandboxes)
+    assert all(alternatives in sandbox.profile.required_ro_binds for sandbox in wired.sandboxes)
+    assert all('/etc/alternatives' not in dict(sandbox.profile.ro_binds).values() for sandbox in wired.sandboxes)
 
 
 @pytest.mark.usefixtures('_env')
-def test_serve_runs_each_session_file_tool_in_the_hatchless_guest(
+def test_the_skills_are_a_required_bind_of_the_sandboxes_that_serve_the_agent_and_of_no_other(
     monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
 ) -> None:
-    file = sessions.BetaManagedAgentsFileResource.model_construct(type='file', file_id='file_1')
-    served_names: list[str] = []
-    results: dict[str, object] = {}
+    # Git reads no skill and the boot gate launches no tool, so the worker's own git and the gate have none.
+    with _wired_serve(monkeypatch, tmp_path) as wired:
+        _serve(wired)
 
-    calls: dict[str, dict[str, object]] = {
-        'write': {'file_path': 'notes.txt', 'content': 'alpha\nbeta\n'},
-        'edit': {'file_path': 'notes.txt', 'old_string': 'beta', 'new_string': 'delta'},
-        'read': {'file_path': 'notes.txt'},
-        'glob': {'pattern': '*.txt'},
-        'grep': {'pattern': 'delta'},
+    skills = (str(tmp_path / 'image' / 'skills'), '/skills')
+    assert {sandbox.name: skills in sandbox.profile.required_ro_binds for sandbox in wired.sandboxes} == {
+        'gate': False,
+        'sandbox': True,
+        'file_sandbox': True,
+        'git_sandbox': False,
     }
+    assert all('/skills' not in dict(sandbox.profile.ro_binds).values() for sandbox in wired.sandboxes)
 
-    async def call_file_tools(harness: _Harness, factory: _ToolsFactory) -> None:
-        by_name = _session_tools(harness, factory, file)
-        served_names.extend(by_name)
-        for name in ('write', 'edit', 'read', 'glob', 'grep'):
-            results[name] = await by_name[name].call(calls[name])
 
-    with _wired_serve(monkeypatch, tmp_path, on_session=call_file_tools) as harness:
-        asyncio.run(worker._serve_until_terminated())
+@pytest.mark.usefixtures('_env')
+@pytest.mark.parametrize(('mapped', 'mode'), [(False, 0o700), (True, 0o711)], ids=['no mapping', 'mapped uids'])
+def test_the_harnesss_hatch_lies_in_a_directory_of_its_own_that_no_sandbox_of_the_agents_has(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, mapped: bool, mode: int
+) -> None:
+    if mapped:
+        _under_host_identities(monkeypatch)
+    modes: list[int] = []
 
-    expected_names = {'read', 'write', 'edit', 'glob', 'grep'}
-    assert len(served_names) == 6
-    assert set(served_names) == expected_names | {'shell'}
-    assert (harness.workspace / 'notes.txt').read_text('utf-8') == 'alpha\ndelta\n'
-    assert 'delta' in str(results['read'])
-    assert 'notes.txt' in str(results['glob'])
-    assert 'notes.txt' in str(results['grep'])
-    file_sandbox = harness.named['file_sandbox']
-    assert set(file_sandbox.file_tools_run) == expected_names
-    assert {tuple(launched[:3]) for launched in file_sandbox.launches} == {worker._GUEST_FILE_TOOL}
+    def program(harness: _FakeHarness) -> int:
+        (door,) = harness.wired.launcher.hatches
+        modes.append(stat.S_IMODE(pathlib.Path(door.socket_path).parent.stat().st_mode))
+        return _idles_at_once(harness)
+
+    with _wired_serve(monkeypatch, tmp_path, program=program) as wired:
+        _serve(wired)
+
+    (door,) = wired.launcher.hatches
+    (agents_directory,) = wired.socket_dirs
+    directory = pathlib.Path(door.socket_path).parent
+    assert directory != agents_directory
+    assert directory.name.startswith('themis-hatch-')
+    # Traversable by the harness's user where the harness runs as one, and never anybody's to list.
+    assert modes == [mode]
+    assert all(door not in sandbox.hatches for sandbox in wired.sandboxes)
+    profiles = [sandbox.profile for sandbox in wired.sandboxes]
+    bound = [source for profile in profiles for source, _ in profile.required_ro_binds + profile.ro_binds]
+    assert not any(pathlib.Path(source).is_relative_to(directory) for source in bound)
+    assert not directory.exists()
+
+
+@pytest.mark.usefixtures('_env')
+def test_each_file_tool_call_of_the_harness_runs_in_the_hatchless_guest(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    texts: dict[str, str] = {}
+
+    def program(harness: _FakeHarness) -> int:
+        texts['write'] = _text(_run_tool(harness, 'write', {'file_path': 'notes.txt', 'content': 'alpha\nbeta\n'}))
+        edit = {'file_path': 'notes.txt', 'old_string': 'beta', 'new_string': 'delta'}
+        texts['edit'] = _text(_run_tool(harness, 'edit', edit))
+        texts['read'] = _text(_run_tool(harness, 'read', {'file_path': 'notes.txt'}))
+        texts['glob'] = _text(_run_tool(harness, 'glob', {'pattern': '*.txt'}))
+        texts['grep'] = _text(_run_tool(harness, 'grep', {'pattern': 'delta'}))
+        return _idles_at_once(harness)
+
+    with _wired_serve(monkeypatch, tmp_path, program=program) as wired:
+        _serve(wired)
+
+    assert (wired.workspace / 'notes.txt').read_text('utf-8') == 'alpha\ndelta\n'
+    assert 'delta' in texts['read']
+    assert 'notes.txt' in texts['glob']
+    assert 'notes.txt' in texts['grep']
+    file_sandbox = wired.named['file_sandbox']
+    assert file_sandbox.file_tools_run == ['write', 'edit', 'read', 'glob', 'grep']
+    assert {tuple(launched[:-1]) for launched in file_sandbox.launches} == {worker._GUEST_FILE_TOOL}
     assert (file_sandbox.hatches, file_sandbox.forwards) == ([], [])
     # Only the proof of the file channel launched in the sandbox with the port, and only `GuestGit._first_commit`'s
     # `.gitignore` write ran Python in a hatched one; no file tool touched either.
-    assert len(harness.named['sandbox'].launches) == 1
-    assert harness.named['sandbox'].python_runs == []
-    assert len(harness.named['git_sandbox'].python_runs) == 1
-    assert '.gitignore' in harness.named['git_sandbox'].python_runs[0]
+    assert len(wired.named['sandbox'].launches) == 1
+    assert wired.named['sandbox'].python_runs == []
+    assert len(wired.named['git_sandbox'].python_runs) == 1
+    assert '.gitignore' in wired.named['git_sandbox'].python_runs[0]
 
 
 @pytest.mark.usefixtures('_env')
-def test_serve_runs_the_session_shell_tool_in_the_hatched_sandbox(
+def test_a_read_call_of_the_harness_returns_a_skill_of_the_image(
     monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
 ) -> None:
-    outputs: list[object] = []
+    # `_HostSandbox` gives the tool the image's directory for the root that the worker's command names, so the
+    # skill's path here is the host's.
+    skill = tmp_path / 'image' / 'skills' / 'one' / 'SKILL.md'
+    skill.parent.mkdir()
+    skill.write_text('how to do one\n', 'utf-8')
+    results: list[harness_host_pb2.ToolResult] = []
+
+    def program(harness: _FakeHarness) -> int:
+        results.append(_run_tool(harness, 'read', {'file_path': str(skill)}))
+        return _idles_at_once(harness)
+
+    with _wired_serve(monkeypatch, tmp_path, program=program) as wired:
+        _serve(wired)
+
+    assert [(_text(result), result.is_error) for result in results] == [('how to do one\n', False)]
+    assert wired.named['file_sandbox'].file_tools_run == ['read']
+
+
+@pytest.mark.usefixtures('_env')
+def test_a_shell_call_of_the_harness_runs_in_the_hatched_sandbox(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    results: list[harness_host_pb2.ToolResult] = []
     command = 'printf "shell ok\\n" && printf "written\\n" > from_shell.txt'
 
-    async def call_shell(harness: _Harness, factory: _ToolsFactory) -> None:
-        shell_tool = _session_tools(harness, factory)['shell']
-        outputs.append(await shell_tool.call({'command': command, 'intent': 'greet'}))
+    def program(harness: _FakeHarness) -> int:
+        results.append(_run_tool(harness, 'shell', {'command': command, 'intent': 'greet'}))
+        return _idles_at_once(harness)
 
-    with _wired_serve(monkeypatch, tmp_path, on_session=call_shell) as harness:
-        asyncio.run(worker._serve_until_terminated())
+    with _wired_serve(monkeypatch, tmp_path, program=program) as wired:
+        _serve(wired)
 
-    assert outputs == ['shell ok']
-    assert (harness.workspace / 'from_shell.txt').read_text('utf-8') == 'written\n'
+    assert [(_text(result), result.is_error) for result in results] == [('shell ok', False)]
+    assert (wired.workspace / 'from_shell.txt').read_text('utf-8') == 'written\n'
     # In the sandbox with the service hatch, the git hatches and the file channel's port, after the proof's launch.
-    sandbox = harness.named['sandbox']
+    sandbox = wired.named['sandbox']
     assert [launched[-1] for launched in sandbox.launches[1:]] == [command]
     assert tuple(sandbox.launches[1][:3]) == worker._GUEST_SHELL
     assert len(sandbox.hatches) == 3
-    assert harness.named['file_sandbox'].launches == []
+    assert wired.named['file_sandbox'].launches == []
 
 
 @pytest.mark.usefixtures('_env')
-def test_serve_records_each_session_tool_call_as_a_child_span(
+def test_each_tool_call_is_a_span_under_the_sessions_when_the_harness_sends_no_context(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: pathlib.Path,
     recorded_spans: in_memory_span_exporter.InMemorySpanExporter,
 ) -> None:
-    inputs: dict[str, dict[str, object]] = {
-        'write': {'file_path': 'notes.txt', 'content': 'line\n'},
-        'edit': {'file_path': 'notes.txt', 'old_string': 'line', 'new_string': 'updated'},
-        'read': {'file_path': 'notes.txt'},
-        'glob': {'pattern': '*.txt'},
-        'grep': {'pattern': 'updated'},
-        'shell': {'command': 'echo hi', 'intent': 'greet'},
-    }
+    def program(harness: _FakeHarness) -> int:
+        _run_tool(harness, 'write', {'file_path': 'notes.txt', 'content': 'line\n'})
+        _run_tool(harness, 'shell', {'command': 'echo hi', 'intent': 'greet'})
+        return _idles_at_once(harness)
 
-    async def call_every_tool(harness: _Harness, factory: _ToolsFactory) -> None:
-        by_name = _session_tools(harness, factory)
-        for name in ('write', 'edit', 'read', 'glob', 'grep', 'shell'):
-            await by_name[name].call(inputs[name])
-
-    with _wired_serve(monkeypatch, tmp_path, on_session=call_every_tool):
-        asyncio.run(worker._serve_until_terminated())
+    with _wired_serve(monkeypatch, tmp_path, program=program) as wired:
+        _serve(wired)
 
     spans = recorded_spans.get_finished_spans()
     [session_span] = [span for span in spans if span.name == 'sandbox session']
     assert session_span.context is not None
     tool_spans = [span for span in spans if span.name.startswith('execute_tool ')]
-    assert {span.name for span in tool_spans} == {
-        'execute_tool read',
-        'execute_tool write',
-        'execute_tool edit',
-        'execute_tool glob',
-        'execute_tool grep',
-        'execute_tool shell',
-    }
+    assert [span.name for span in tool_spans] == ['execute_tool write', 'execute_tool shell']
     assert all(span.parent is not None and span.parent.span_id == session_span.context.span_id for span in tool_spans)
-
-
-@pytest.mark.usefixtures('_env')
-def test_serve_refuses_a_toolset_the_guest_does_not_serve(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    sdk_toolset = agent_toolset.beta_agent_toolset_20260401
-    monkeypatch.setattr(agent_toolset, 'beta_agent_toolset_20260401', lambda ctx: sdk_toolset(ctx)[:-1])
-
-    async def build(harness: _Harness, factory: _ToolsFactory) -> None:
-        _session_tools(harness, factory)
-
-    with _wired_serve(monkeypatch, tmp_path, on_session=build), pytest.raises(RuntimeError, match='not the file tools'):
-        asyncio.run(worker._serve_until_terminated())
-
-
-@pytest.mark.usefixtures('_env')
-def test_serve_disables_worker_memory_sync(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    with _wired_serve(monkeypatch, tmp_path) as harness:
-        asyncio.run(worker._serve_until_terminated())
-
-    assert harness.memory_sync_intervals == [None]
-
-
-@pytest.mark.usefixtures('_env')
-def test_serve_refuses_a_session_with_a_memory_store(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    store = sessions.BetaManagedAgentsMemoryStoreResource.model_construct(type='memory_store', memory_store_id='m_1')
-
-    async def build(harness: _Harness, factory: _ToolsFactory) -> None:
-        _session_tools(harness, factory, store)
-
-    with _wired_serve(monkeypatch, tmp_path, on_session=build), pytest.raises(ValueError, match='memory store'):
-        asyncio.run(worker._serve_until_terminated())
-
-
-@pytest.mark.usefixtures('_env')
-def test_serve_refuses_a_tool_context_without_a_session(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    async def build(harness: _Harness, factory: _ToolsFactory) -> None:
-        factory(agent_toolset.AgentToolContext(workdir=harness.workspace))
-
-    with _wired_serve(monkeypatch, tmp_path, on_session=build), pytest.raises(ValueError, match='no session'):
-        asyncio.run(worker._serve_until_terminated())
-
-
-async def _build_tools_over_downloaded_skills(harness: _Harness, factory: _ToolsFactory) -> None:
-    skills = harness.workspace / 'skills'
-    skills.mkdir(mode=0o700)  # as the SDK downloads them, after restore and before it asks for the tools
-    skills.chmod(0o700)
-    _session_tools(harness, factory)
-
-
-@pytest.mark.usefixtures('_env')
-def test_serve_leaves_skills_permissions_untouched_without_a_host_identity(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    with _wired_serve(monkeypatch, tmp_path, on_session=_build_tools_over_downloaded_skills) as harness:
-        asyncio.run(worker._serve_until_terminated())
-    assert stat.S_IMODE((harness.workspace / 'skills').stat().st_mode) == 0o700
-
-
-@pytest.mark.usefixtures('_env')
-def test_serve_opens_skills_to_reading_under_a_host_identity(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _under_a_host_identity(monkeypatch)
-    with _wired_serve(monkeypatch, tmp_path, on_session=_build_tools_over_downloaded_skills) as harness:
-        asyncio.run(worker._serve_until_terminated())
-    assert stat.S_IMODE((harness.workspace / 'skills').stat().st_mode) == 0o755
-
-
-@pytest.mark.usefixtures('_env')
-def test_a_host_identity_needs_a_root_worker(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(os, 'geteuid', lambda: 1000)
-    monkeypatch.setenv(worker._HOST_UID_ENV, '61000')
-    monkeypatch.setenv(worker._HOST_GID_ENV, '61000')
-    with pytest.raises(SystemExit, match='not root'):
-        asyncio.run(worker._serve_until_terminated())
-
-
-@pytest.mark.usefixtures('_env')
-def test_sigterm_cancels_the_session_and_teardown_still_runs(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
-) -> None:
-    # Cloud Run's task timeout and cancellation arrive as SIGTERM; the push has to fit in before SIGKILL.
-    committed_sha: list[str] = []
-
-    async def commit_before_sigterm(harness: _Harness, _factory: _ToolsFactory) -> None:
-        committed_sha.append(_commit_in_workspace(harness.workspace, 'partial.md', 'saved on sigterm\n'))
-
-    with (
-        _wired_serve(monkeypatch, tmp_path, serve_error=_SIGTERM, on_session=commit_before_sigterm) as harness,
-        pytest.raises(worker.TerminatedError),
-    ):
-        asyncio.run(worker._serve_until_terminated())
-
-    assert harness.store.read().refs['refs/heads/main'] == committed_sha[0]
-    _assert_cleaned_up(harness)
 
 
 _EITHER_SCOPE = pytest.mark.parametrize(
@@ -2004,15 +3063,15 @@ _NO_DATASET_FILE = pytest.mark.parametrize(
 )
 
 
-def _git_launched(harness: _Harness) -> list[str]:
+def _git_launched(wired: _Wired) -> list[str]:
     """The git subcommand of each launch of the worker's own git."""
-    return [argv[1] for argv in harness.named['git_sandbox'].launches]
+    return [argv[1] for argv in wired.named['git_sandbox'].launches]
 
 
-async def _call_shell_and_a_file_tool(harness: _Harness, factory: _ToolsFactory) -> None:
-    by_name = _session_tools(harness, factory)
-    await by_name['shell'].call({'command': 'true', 'intent': 'nothing'})
-    await by_name['write'].call({'file_path': 'notes.txt', 'content': 'alpha\n'})
+def _calls_shell_and_a_file_tool(harness: _FakeHarness) -> int:
+    _run_tool(harness, 'shell', {'command': 'true', 'intent': 'nothing'})
+    _run_tool(harness, 'write', {'file_path': 'notes.txt', 'content': 'alpha\n'})
+    return _idles_at_once(harness)
 
 
 @pytest.mark.usefixtures('_env')
@@ -2024,53 +3083,51 @@ def test_the_boot_gates_self_test_has_no_port_forward_and_the_forwarded_sandbox_
     # the first launch through the forward: the proof comes after it.
     serving_at_the_self_test: list[tuple[int, int]] = []
 
-    def note(harness: _Harness) -> None:
-        serving_at_the_self_test.append((len(harness.processes), len(harness.named['sandbox'].launches)))
+    def note(wired: _Wired) -> None:
+        serving_at_the_self_test.append((len(wired.processes), len(wired.named['sandbox'].launches)))
 
-    with _wired_serve(monkeypatch, tmp_path, during_forwarded_self_test=note) as harness:
-        asyncio.run(worker._serve_until_terminated())
+    with _wired_serve(monkeypatch, tmp_path, during_forwarded_self_test=note) as wired:
+        _serve(wired)
 
-    gate, sandbox = harness.named['gate'], harness.named['sandbox']
+    gate, sandbox = wired.named['gate'], wired.named['sandbox']
     assert (gate.forwards, gate.self_tests) == ([], 1)
-    assert [forwarded.guest_port for forwarded in sandbox.forwards] == [harness.guest_port]
+    assert [forwarded.guest_port for forwarded in sandbox.forwards] == [wired.guest_port]
     assert sandbox.self_tests == 1
     assert serving_at_the_self_test == [(1, 0)]
-    assert harness.named['file_sandbox'].self_tests == harness.named['git_sandbox'].self_tests == 0
+    assert wired.named['file_sandbox'].self_tests == wired.named['git_sandbox'].self_tests == 0
 
 
 @pytest.mark.usefixtures('_env')
 def test_a_family_scope_asks_checks_and_proves_between_the_self_test_and_the_restore(
     monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
 ) -> None:
-    with _wired_serve(monkeypatch, tmp_path, session=registry_harness.family_session(_FAMILY)) as harness:
-        asyncio.run(worker._serve_until_terminated())
+    with _wired_serve(monkeypatch, tmp_path, session=registry_harness.family_session(_FAMILY)) as wired:
+        _serve(wired)
 
-    assert harness.work_queue.acked == [_WORK_ID]
-    assert harness.work_queue.stopped == []
-    assert harness.registry_asked == [[_FAMILY]]
+    assert wired.registry_asked == [[_FAMILY]]
     # The file channel's process was started with the whole of the session's file map, and the channel was proven
-    # by a read through it, before the workspace was restored and the item acked.
-    assert set(harness.process.files) == {
+    # by a read through it, before the workspace was restored and the lease asked for.
+    assert set(wired.process.files) == {
         _READS_GUEST_PATH,
         _READS_INDEX_GUEST_PATH,
         *dataset_fakes.REFERENCE_GUEST_PATHS,
     }
-    proof = harness.named['sandbox'].at_launch[0]
-    assert (proof.restored, proof.acked) == (False, [])
-    own_read, read_through_the_channel = harness.storage.media_requests()
+    proof = wired.named['sandbox'].at_launch[0]
+    assert (proof.restored, proof.lease_calls) == (False, [])
+    own_read, read_through_the_channel = wired.storage.media_requests()
     assert own_read.path == read_through_the_channel.path
-    _assert_cleaned_up(harness)
+    _assert_cleaned_up(wired)
 
 
 @pytest.mark.usefixtures('_env')
 def test_the_file_map_names_each_file_by_its_guest_path_at_the_generation_storage_holds(
     monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
 ) -> None:
-    with _wired_serve(monkeypatch, tmp_path, session=registry_harness.family_session(_FAMILY)) as harness:
-        reads = harness.storage.put(_PROJECT_BUCKET, _READS_OBJECT, b'reads of s-712')
-        asyncio.run(worker._serve_until_terminated())
+    with _wired_serve(monkeypatch, tmp_path, session=registry_harness.family_session(_FAMILY)) as wired:
+        reads = wired.storage.put(_PROJECT_BUCKET, _READS_OBJECT, b'reads of s-712')
+        _serve(wired)
 
-    files = harness.process.files
+    files = wired.process.files
     assert files[_READS_GUEST_PATH] == object_storage.PinnedObject(_PROJECT_BUCKET, _READS_OBJECT, reads, 14)
     reference = files[_REFERENCE.guest_fasta]
     assert (reference.bucket, reference.name) == (_RESOURCES_BUCKET, _REFERENCE.fasta_object)
@@ -2082,34 +3139,35 @@ def test_the_file_channels_port_is_forwarded_into_the_sandbox_the_agents_command
     monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, mapped: bool
 ) -> None:
     if mapped:
-        _under_a_host_identity(monkeypatch)
+        _under_host_identities(monkeypatch)
     control_modes: list[int] = []
 
-    async def during_session(harness: _Harness, _factory: _ToolsFactory) -> None:
-        (forwarded,) = harness.named['sandbox'].forwards
+    def program(harness: _FakeHarness) -> int:
+        (forwarded,) = harness.wired.named['sandbox'].forwards
         control_modes.append(stat.S_IMODE(pathlib.Path(forwarded.handler).parent.stat().st_mode))
+        return _idles_at_once(harness)
 
     with _wired_serve(
-        monkeypatch, tmp_path, session=registry_harness.family_session(_FAMILY), on_session=during_session
-    ) as harness:
-        asyncio.run(worker._serve_until_terminated())
+        monkeypatch, tmp_path, session=registry_harness.family_session(_FAMILY), program=program
+    ) as wired:
+        _serve(wired)
 
-    (forwarded,) = harness.named['sandbox'].forwards
-    assert forwarded.guest_port == harness.guest_port
+    (forwarded,) = wired.named['sandbox'].forwards
+    assert forwarded.guest_port == wired.guest_port
     # Each launch's listener is handed over at the control socket that the file channel's process was started with.
-    assert harness.process.control == pathlib.Path(forwarded.handler)
+    assert wired.process.control == pathlib.Path(forwarded.handler)
     # A file tool reaches nothing beyond /workspace, and git reads none of the session's files.
-    assert harness.named['file_sandbox'].hatches == []
-    assert harness.named['file_sandbox'].forwards == []
-    assert harness.named['git_sandbox'].forwards == []
+    assert wired.named['file_sandbox'].hatches == []
+    assert wired.named['file_sandbox'].forwards == []
+    assert wired.named['git_sandbox'].forwards == []
     # The control socket lies in a directory of its own, which only the worker's uid can enter whatever uid
     # bubblewrap runs as. It is there until the process is reaped, and gone with the execution. No launch binds it.
     control_dir = pathlib.Path(forwarded.handler).parent
     assert control_dir.name.startswith('themis-forward-')
     assert control_modes == [0o700]
-    assert [reaped.control_directory for reaped in harness.process.reaps] == [True]
+    assert [reaped.control_directory for reaped in wired.process.reaps] == [True]
     assert not control_dir.exists()
-    profiles = [sandbox.profile for sandbox in harness.sandboxes]
+    profiles = [sandbox.profile for sandbox in wired.sandboxes]
     bound = [source for profile in profiles for source, _ in profile.required_ro_binds + profile.ro_binds]
     assert not any(pathlib.Path(source).is_relative_to(control_dir) for source in bound)
     # No file of a dataset or of the reference genome is in any guest's file system.
@@ -2123,26 +3181,26 @@ def test_the_workers_own_git_launches_without_the_file_channel_and_without_the_g
 ) -> None:
     # Git reads none of the session's files, and a repository's hooks and config are the agent's: with no port
     # of the channel in its guest they can read no dataset file through the worker's clone or push.
-    with _wired_serve(monkeypatch, tmp_path, session=registry_harness.family_session(_FAMILY)) as harness:
-        asyncio.run(worker._serve_until_terminated())
+    with _wired_serve(monkeypatch, tmp_path, session=registry_harness.family_session(_FAMILY)) as wired:
+        _serve(wired)
 
-    git = harness.named['git_sandbox']
-    assert 'clone' in _git_launched(harness)
-    assert 'push' in harness.torn_down()
+    git = wired.named['git_sandbox']
+    assert 'clone' in _git_launched(wired)
+    assert 'push' in wired.git_since_the_restore()
     assert git.forwards == []
     # The hatches of the agent's sandbox, and none of them is the channel's.
     assert len(git.hatches) == 3
-    assert git.hatches == harness.named['sandbox'].hatches
+    assert git.hatches == wired.named['sandbox'].hatches
     # The start resolved the session, and no launch of git asked the auth service again.
-    assert harness.auth.calls == 1
+    assert wired.auth.calls == 1
 
 
-def _the_auth_service_refuses_the_session(harness: _Harness) -> None:
-    harness.auth.answer = grpc.StatusCode.PERMISSION_DENIED
+def _the_auth_service_refuses_the_session(wired: _Wired) -> None:
+    wired.auth.answer = grpc.StatusCode.PERMISSION_DENIED
 
 
-def _the_auth_service_cannot_answer(harness: _Harness) -> None:
-    harness.auth.answer = grpc.StatusCode.UNAVAILABLE
+def _the_auth_service_cannot_answer(wired: _Wired) -> None:
+    wired.auth.answer = grpc.StatusCode.UNAVAILABLE
 
 
 @pytest.mark.usefixtures('_env')
@@ -2151,31 +3209,32 @@ def _the_auth_service_cannot_answer(harness: _Harness) -> None:
     [_the_auth_service_refuses_the_session, _the_auth_service_cannot_answer],
     ids=['the auth service refuses the session', 'the auth service cannot answer'],
 )
-def test_what_stops_the_agents_launches_does_not_stop_the_teardown_push(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, break_it: Callable[[_Harness], None]
+def test_what_stops_the_agents_launches_does_not_stop_the_push_at_the_runs_end(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, break_it: Callable[[_Wired], None]
 ) -> None:
+    results: list[harness_host_pb2.ToolResult] = []
     committed_sha: list[str] = []
 
-    async def during_session(harness: _Harness, factory: _ToolsFactory) -> None:
-        break_it(harness)
-        by_name = _session_tools(harness, factory)
-        with pytest.raises(launch_gate.NoLaunchError):
-            await by_name['shell'].call({'command': 'ls scratch', 'intent': 'list'})
-        with pytest.raises(launch_gate.NoLaunchError):
-            await by_name['write'].call({'file_path': 'notes.txt', 'content': 'alpha\n'})
-        committed_sha.append(_commit_in_workspace(harness.workspace, 'report.md', 'agent finding\n'))
+    def program(harness: _FakeHarness) -> int:
+        break_it(harness.wired)
+        results.append(_run_tool(harness, 'shell', {'command': 'ls scratch', 'intent': 'list'}))
+        results.append(_run_tool(harness, 'write', {'file_path': 'notes.txt', 'content': 'alpha\n'}))
+        committed_sha.append(_commit_in_workspace(harness.wired.workspace, 'report.md', 'agent finding\n'))
+        return _idles_at_once(harness)
 
     with _wired_serve(
-        monkeypatch, tmp_path, session=registry_harness.family_session(_FAMILY), on_session=during_session
-    ) as harness:
-        asyncio.run(worker._serve_until_terminated())
+        monkeypatch, tmp_path, session=registry_harness.family_session(_FAMILY), program=program
+    ) as wired:
+        _serve(wired)
 
+    # The model reads of each call that its launch was not made.
+    assert [result.is_error for result in results] == [True, True]
     # The work the agent committed is still pushed, from the guest that has no port of the file channel.
-    assert harness.store.read().refs['refs/heads/main'] == committed_sha[0]
-    assert harness.named['git_sandbox'].forwards == []
+    assert wired.store.read().refs['refs/heads/main'] == committed_sha[0]
+    assert wired.named['git_sandbox'].forwards == []
     # Neither sandbox that serves the agent launched anything for it: the one launch with the port was the proof's.
-    assert len(harness.named['sandbox'].launches) == 1
-    assert harness.named['file_sandbox'].launches == []
+    assert len(wired.named['sandbox'].launches) == 1
+    assert wired.named['file_sandbox'].launches == []
 
 
 @pytest.mark.usefixtures('_env')
@@ -2183,10 +3242,10 @@ def test_what_stops_the_agents_launches_does_not_stop_the_teardown_push(
 def test_no_profile_binds_anything_of_a_dataset_whatever_the_sessions_scope(
     monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, session: auth_pb2.SessionContext
 ) -> None:
-    with _wired_serve(monkeypatch, tmp_path, session=session) as harness:
-        asyncio.run(worker._serve_until_terminated())
+    with _wired_serve(monkeypatch, tmp_path, session=session) as wired:
+        _serve(wired)
 
-    (requests,) = harness.request_dirs
+    (requests,) = wired.request_dirs
     # Field for field: the guest's file system is the same with and without a family's files to read.
     unbound = postern.SandboxProfile(
         rootfs=pathlib.Path('/opt/guest-root'),
@@ -2204,12 +3263,14 @@ def test_no_profile_binds_anything_of_a_dataset_whatever_the_sessions_scope(
         host_uid=None,
         host_gid=None,
     )
-    # The file tools' differs in the one variable: ripgrep reads the `grep` tool's config there.
+    # A sandbox that serves the agent has the image's skills as well.
+    with_skills = [*unbound.required_ro_binds, (str(tmp_path / 'image' / 'skills'), '/skills')]
+    # The file tools' differs in one variable more: ripgrep reads the `grep` tool's config there.
     grep_tool = {'RIPGREP_CONFIG_PATH': '/usr/local/share/themis/ripgreprc-grep-tool'}
-    assert {sandbox.name: sandbox.profile for sandbox in harness.sandboxes} == {
+    assert {sandbox.name: sandbox.profile for sandbox in wired.sandboxes} == {
         'gate': unbound,
-        'sandbox': unbound,
-        'file_sandbox': dataclasses.replace(unbound, env=unbound.env | grep_tool),
+        'sandbox': dataclasses.replace(unbound, required_ro_binds=with_skills),
+        'file_sandbox': dataclasses.replace(unbound, required_ro_binds=with_skills, env=unbound.env | grep_tool),
         'git_sandbox': unbound,
     }
 
@@ -2221,11 +3282,11 @@ def test_no_interpreter_in_any_guest_reads_a_per_user_site_directory(
 ) -> None:
     # The guest has no HOME, so that directory would lie in /workspace, where the agent writes: a `.pth` file
     # there would run at the start of every later launch, before the program the worker launched.
-    with _wired_serve(monkeypatch, tmp_path, session=session) as harness:
-        asyncio.run(worker._serve_until_terminated())
+    with _wired_serve(monkeypatch, tmp_path, session=session) as wired:
+        _serve(wired)
 
-    assert len(harness.sandboxes) == 4  # the self-test and three sandboxes
-    assert all(sandbox.profile.env.get('PYTHONNOUSERSITE') == '1' for sandbox in harness.sandboxes)
+    assert len(wired.sandboxes) == 4  # the self-test and three sandboxes
+    assert all(sandbox.profile.env.get('PYTHONNOUSERSITE') == '1' for sandbox in wired.sandboxes)
 
 
 @pytest.mark.usefixtures('_env')
@@ -2235,10 +3296,10 @@ def test_ripgrep_reads_the_grep_tools_config_in_the_file_tools_guest_and_the_gen
 ) -> None:
     # The `grep` tool's config names the file before a match and cuts a long line, also where `rg` reads a pipe:
     # in the guest that runs the agent's commands it would change what the agent's own `rg` prints.
-    with _wired_serve(monkeypatch, tmp_path, session=session) as harness:
-        asyncio.run(worker._serve_until_terminated())
+    with _wired_serve(monkeypatch, tmp_path, session=session) as wired:
+        _serve(wired)
 
-    assert {sandbox.name: sandbox.profile.env['RIPGREP_CONFIG_PATH'] for sandbox in harness.sandboxes} == {
+    assert {sandbox.name: sandbox.profile.env['RIPGREP_CONFIG_PATH'] for sandbox in wired.sandboxes} == {
         'gate': '/usr/local/share/themis/ripgreprc',
         'sandbox': '/usr/local/share/themis/ripgreprc',
         'file_sandbox': '/usr/local/share/themis/ripgreprc-grep-tool',
@@ -2254,11 +3315,11 @@ def test_no_guest_is_pointed_at_a_reference_cache_or_a_reference_server(
     # htslib looks a CRAM's references up by checksum along REF_PATH and keeps a copy of each one it fetches under
     # REF_CACHE, or under HOME. In the guest such a copy would lie in memory or in the Analysis's repository, so a
     # reader is handed the served FASTA by name and the environment names none of the three.
-    with _wired_serve(monkeypatch, tmp_path, session=session) as harness:
-        asyncio.run(worker._serve_until_terminated())
+    with _wired_serve(monkeypatch, tmp_path, session=session) as wired:
+        _serve(wired)
 
-    assert len(harness.sandboxes) == 4
-    assert not any({'REF_CACHE', 'REF_PATH', 'HOME'} & set(sandbox.profile.env) for sandbox in harness.sandboxes)
+    assert len(wired.sandboxes) == 4
+    assert not any({'REF_CACHE', 'REF_PATH', 'HOME'} & set(sandbox.profile.env) for sandbox in wired.sandboxes)
 
 
 @pytest.mark.usefixtures('_env')
@@ -2269,14 +3330,14 @@ def test_with_a_familys_files_in_the_map_every_launch_that_serves_the_agent_goes
         monkeypatch,
         tmp_path,
         session=registry_harness.family_session(_FAMILY),
-        on_session=_call_shell_and_a_file_tool,
-    ) as harness:
-        asyncio.run(worker._serve_until_terminated())
+        program=_calls_shell_and_a_file_tool,
+    ) as wired:
+        _serve(wired)
 
     # The start's call, and one before the launch of each of the two tool calls.
-    assert harness.auth.calls == 3
-    assert len(harness.named['sandbox'].launches) == 2
-    assert len(harness.named['file_sandbox'].launches) == 1
+    assert wired.auth.calls == 3
+    assert len(wired.named['sandbox'].launches) == 2
+    assert len(wired.named['file_sandbox'].launches) == 1
 
 
 @pytest.mark.usefixtures('_env')
@@ -2289,96 +3350,99 @@ def test_with_the_reference_data_alone_in_the_map_no_launch_is_gated(
 ) -> None:
     # The gate asks whether the session still resolves, and no session's access decides who reads reference data.
     with _wired_serve(
-        monkeypatch, tmp_path, session=session, records=records, on_session=_call_shell_and_a_file_tool
-    ) as harness:
-        asyncio.run(worker._serve_until_terminated())
+        monkeypatch, tmp_path, session=session, records=records, program=_calls_shell_and_a_file_tool
+    ) as wired:
+        _serve(wired)
 
-    assert harness.auth.calls == 1
-    assert len(harness.named['sandbox'].launches) == 2
-    assert len(harness.named['file_sandbox'].launches) == 1
+    assert wired.auth.calls == 1
+    assert len(wired.named['sandbox'].launches) == 2
+    assert len(wired.named['file_sandbox'].launches) == 1
 
 
 @pytest.mark.usefixtures('_env')
 @_NO_DATASET_FILE
-def test_with_no_dataset_file_the_file_channel_serves_the_reference_data_alone_and_is_proven_before_the_ack(
+def test_with_no_dataset_file_the_file_channel_serves_the_reference_data_alone_and_is_proven_before_the_take(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: pathlib.Path,
     session: auth_pb2.SessionContext,
     records: Sequence[object],
 ) -> None:
     # Reference data is no family's, so a session reads it whatever its scope lists.
-    with _wired_serve(monkeypatch, tmp_path, session=session, records=records) as harness:
-        asyncio.run(worker._serve_until_terminated())
+    with _wired_serve(monkeypatch, tmp_path, session=session, records=records) as wired:
+        _serve(wired)
 
     # The map the file channel's process serves, whose names are what it lists to a guest that asks for them.
-    assert set(harness.process.files) == set(dataset_fakes.REFERENCE_GUEST_PATHS)
-    proof = harness.named['sandbox'].at_launch[0]
-    assert (proof.restored, proof.acked) == (False, [])
-    assert len(harness.storage.media_requests()) == 2
-    assert harness.work_queue.acked == [_WORK_ID]
-    assert harness.work_queue.stopped == []
+    assert set(wired.process.files) == set(dataset_fakes.REFERENCE_GUEST_PATHS)
+    proof = wired.named['sandbox'].at_launch[0]
+    assert (proof.restored, proof.lease_calls) == (False, [])
+    assert len(wired.storage.media_requests()) == 2
 
 
 @pytest.mark.usefixtures('_env')
 def test_a_session_of_the_empty_scope_asks_neither_the_registry_nor_a_projects_storage(
     monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
 ) -> None:
-    with _wired_serve(monkeypatch, tmp_path) as harness:
-        asyncio.run(worker._serve_until_terminated())
+    with _wired_serve(monkeypatch, tmp_path) as wired:
+        _serve(wired)
 
-    assert harness.registry_asked == []
+    assert wired.registry_asked == []
     # The requests to storage are those of the reference data: one for the bucket, one that lists the snapshots of
     # PanelApp Australia, one for each file, and the two reads of the proof.
-    assert all(f'/b/{_RESOURCES_BUCKET}/' in asked.path for asked in harness.storage.asked)
-    reads = harness.storage.media_requests()
+    assert all(f'/b/{_RESOURCES_BUCKET}/' in asked.path for asked in wired.storage.asked)
+    reads = wired.storage.media_requests()
     assert len(reads) == 2
-    assert len(harness.storage.asked) - len(reads) == dataset_fakes.REFERENCE_REQUESTS
+    assert len(wired.storage.asked) - len(reads) == dataset_fakes.REFERENCE_REQUESTS
 
 
 def _starting(
     session: dataset_fakes.Answer | None = None,
-    change: Callable[[_Harness], None] | None = None,
+    change: Callable[[_Wired], None] | None = None,
     *,
     records: Sequence[object] = (_READS,),
     channel_start_error: Exception | None = None,
 ) -> _ScenarioSetup:
-    """A start whose auth service answers `session`, over storage that `change` has changed."""
+    """A start whose auth service answers `session`, over storage that `change` has changed, and which fails."""
 
-    def prepare(stack: contextlib.ExitStack, monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> _Harness:
-        harness = stack.enter_context(
+    def prepare(stack: contextlib.ExitStack, monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> _Wired:
+        wired = stack.enter_context(
             _wired_serve(
-                monkeypatch, tmp_path, session=session, records=records, channel_start_error=channel_start_error
+                monkeypatch,
+                tmp_path,
+                session=session,
+                records=records,
+                channel_start_error=channel_start_error,
+                port=_takes_one_record(),
             )
         )
         if change is not None:
-            change(harness)
-        return harness
+            change(wired)
+        return wired
 
     return prepare
 
 
-def _the_projects_storage_refuses(harness: _Harness) -> None:
-    harness.storage.refuse(_PROJECT_BUCKET)
+def _the_projects_storage_refuses(wired: _Wired) -> None:
+    wired.storage.refuse(_PROJECT_BUCKET)
 
 
-def _the_resources_bucket_refuses(harness: _Harness) -> None:
-    harness.storage.refuse(_RESOURCES_BUCKET)
+def _the_resources_bucket_refuses(wired: _Wired) -> None:
+    wired.storage.refuse(_RESOURCES_BUCKET)
 
 
-def _storage_fails(harness: _Harness) -> None:
-    harness.storage.failing.append(501)
+def _storage_fails(wired: _Wired) -> None:
+    wired.storage.failing.append(501)
 
 
-def _the_reads_have_no_index(harness: _Harness) -> None:
-    harness.storage.remove(_PROJECT_BUCKET, _READS_INDEX_OBJECT)
+def _the_reads_have_no_index(wired: _Wired) -> None:
+    wired.storage.remove(_PROJECT_BUCKET, _READS_INDEX_OBJECT)
 
 
-def _the_genome_has_no_fasta(harness: _Harness) -> None:
-    harness.storage.remove(_RESOURCES_BUCKET, _REFERENCE.fasta_object)
+def _the_genome_has_no_fasta(wired: _Wired) -> None:
+    wired.storage.remove(_RESOURCES_BUCKET, _REFERENCE.fasta_object)
 
 
-def _the_genome_has_no_index(harness: _Harness) -> None:
-    harness.storage.remove(_RESOURCES_BUCKET, _REFERENCE.index_object)
+def _the_genome_has_no_index(wired: _Wired) -> None:
+    wired.storage.remove(_RESOURCES_BUCKET, _REFERENCE.index_object)
 
 
 _A_FAMILY = registry_harness.family_session(_FAMILY)
@@ -2386,40 +3450,73 @@ _TWO_ACTIVE_CRAMS = (
     _READS,
     registry_harness.indexed('24', registry_harness.ALIGNED_READS, ['s-712'], 'cram/inst-0042-rerun.cram'),
 )
+# How the record of a failed start begins when the step that failed is the first one after the boot gate.
+_WHILE_DECIDING = "the start of the execution failed while deciding which files the session's guest reads"
 
 
 @pytest.mark.usefixtures('_env')
 @pytest.mark.parametrize(
-    ('prepare', 'verdict'),
+    ('prepare', 'verdict', 'reason'),
     [
-        (_starting(grpc.StatusCode.PERMISSION_DENIED), session_files.Verdict.SESSION_TOKEN),
-        (_starting(grpc.StatusCode.INTERNAL), session_files.Verdict.SESSION_RECORD),
-        (_starting(registry_harness.scopeless_session()), session_files.Verdict.NO_DATA_SCOPE),
-        (_starting(_A_FAMILY, _the_projects_storage_refuses), session_files.Verdict.PROJECT_STORAGE),
-        (_starting(_A_FAMILY, records=_TWO_ACTIVE_CRAMS), session_files.Verdict.REGISTRY_RECORDS),
-        (_starting(_A_FAMILY, _the_reads_have_no_index), session_files.Verdict.FILE_CHECK),
+        (
+            _starting(grpc.StatusCode.PERMISSION_DENIED),
+            session_files.Verdict.SESSION_TOKEN,
+            _WHILE_DECIDING + ': the auth service refuses the session token: the session is unknown, expired or '
+            'revoked, or its Project is no longer in the ACL',
+        ),
+        (
+            _starting(grpc.StatusCode.INTERNAL),
+            session_files.Verdict.SESSION_RECORD,
+            _WHILE_DECIDING + ": the auth service cannot read the session's stored record: its data scope or its "
+            'ClinVar mask is malformed, and stays so until the record is corrected',
+        ),
+        (
+            _starting(registry_harness.scopeless_session()),
+            session_files.Verdict.NO_DATA_SCOPE,
+            _WHILE_DECIDING + ': the resolved session states no data scope, as an auth service that predates data '
+            'scopes answers; the worker serves files by the scope and does not start without one',
+        ),
+        (
+            _starting(_A_FAMILY, _the_projects_storage_refuses),
+            session_files.Verdict.PROJECT_STORAGE,
+            _WHILE_DECIDING + ": the storage of the dataset of Project 'ds-a' refuses the sandbox account, or does "
+            "not exist under the name the deployment's storage template gives it",
+        ),
+        (
+            _starting(_A_FAMILY, records=_TWO_ACTIVE_CRAMS),
+            session_files.Verdict.REGISTRY_RECORDS,
+            _WHILE_DECIDING + ": the sample metadata service reports a fault in the registry's records: sample "
+            "'s-712' of family 'f-7' has 2 active file sets of kind FILE_SET_KIND_ALIGNED_READS, records '21' and "
+            "'24'; a sample has at most one",
+        ),
+        (
+            _starting(_A_FAMILY, _the_reads_have_no_index),
+            session_files.Verdict.FILE_CHECK,
+            _WHILE_DECIDING + ": the file at /data/f-7/s-712/s-712.cram.crai of file set '21' fails the check that "
+            'it exists in that storage as an object: the storage holds no such object',
+        ),
     ],
-    ids=lambda value: value.name if isinstance(value, session_files.Verdict) else '',
+    ids=['SESSION_TOKEN', 'SESSION_RECORD', 'NO_DATA_SCOPE', 'PROJECT_STORAGE', 'REGISTRY_RECORDS', 'FILE_CHECK'],
 )
-def test_a_verdict_at_the_start_acks_and_stops_the_item_without_restoring_or_serving(
+def test_a_verdict_at_the_start_is_recorded_and_ends_the_execution_cleanly_without_restoring_or_serving(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: pathlib.Path,
     prepare: _ScenarioSetup,
     verdict: session_files.Verdict,
+    reason: str,
     recorded_spans: in_memory_span_exporter.InMemorySpanExporter,
 ) -> None:
     with contextlib.ExitStack() as stack:
-        harness = prepare(stack, monkeypatch, tmp_path)
-        asyncio.run(worker._serve_until_terminated())
+        wired = prepare(stack, monkeypatch, tmp_path)
+        _serve(wired)
 
-    assert harness.work_queue.acked == [_WORK_ID]
-    assert harness.work_queue.stopped == [_WORK_ID]
+    # The record has the verdict's own message, which is written for a curator.
+    assert wired.port.calls == [lease_fakes.StartFailure(holder='execution-under-test', reason=reason, final=True)]
     # No sandbox was built for the session, so no guest can have run, and no file channel's process was started.
-    _assert_start_cleaned_up(harness)
-    assert harness.process_starts == 0
-    assert harness.at_restored == []
-    assert harness.sessions_served == 0
-    # The verdict is in the session's trace by its name; its message, which names ids, stays in the log.
+    _assert_start_cleaned_up(wired)
+    assert wired.process_starts == 0
+    assert wired.at_restored == []
+    # The verdict is in the session's trace by its name; its message, which names ids, stays out of it.
     (session,) = (span for span in recorded_spans.get_finished_spans() if span.name == 'sandbox session')
     assert session.status.status_code is trace.StatusCode.ERROR
     assert session.attributes is not None
@@ -2444,27 +3541,35 @@ class _RecordTwiceRegistry(registry_harness.FilesOnlyBackend):
 
 def _the_registry_adapter_is_broken(
     stack: contextlib.ExitStack, monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
-) -> _Harness:
-    return stack.enter_context(_wired_serve(monkeypatch, tmp_path, session=_A_FAMILY, registry=_RecordTwiceRegistry()))
+) -> _Wired:
+    return stack.enter_context(
+        _wired_serve(
+            monkeypatch, tmp_path, session=_A_FAMILY, registry=_RecordTwiceRegistry(), port=_takes_one_record()
+        )
+    )
 
 
 @pytest.mark.usefixtures('_env')
 @pytest.mark.parametrize(
-    'prepare',
+    ('prepare', 'reason'),
     [
-        _starting(grpc.StatusCode.UNAVAILABLE),
-        _starting(dataset_fakes.Unmarked(grpc.StatusCode.PERMISSION_DENIED)),
-        _starting(_A_FAMILY, _storage_fails),
-        _the_registry_adapter_is_broken,
+        # A call of a service that failed is recorded by its status.
+        (_starting(grpc.StatusCode.UNAVAILABLE), _WHILE_DECIDING + ' (UNAVAILABLE from a service)'),
+        (
+            _starting(dataset_fakes.Unmarked(grpc.StatusCode.PERMISSION_DENIED)),
+            _WHILE_DECIDING + ' (PERMISSION_DENIED from a service)',
+        ),
+        (_starting(_A_FAMILY, _storage_fails), _WHILE_DECIDING + ' (StorageFaultError)'),
+        (_the_registry_adapter_is_broken, _WHILE_DECIDING + ' (INTERNAL from a service)'),
         # The reference data is the deployment's own to hold and to grant, so every way of failing to read it
-        # leaves the item for a retry: a session's work item is never ended over it. Every session reads it, so
-        # the fault is the same for one whose scope lists no family.
-        _starting(_A_FAMILY, _the_resources_bucket_refuses),
-        _starting(_A_FAMILY, _the_genome_has_no_fasta),
-        _starting(_A_FAMILY, _the_genome_has_no_index),
-        _starting(None, _the_resources_bucket_refuses),
-        _starting(None, _the_genome_has_no_fasta),
-        _starting(None, _the_genome_has_no_index),
+        # is a fault, which a fresh execution may not meet again. Every session reads it, so the fault is the
+        # same for one whose scope lists no family.
+        (_starting(_A_FAMILY, _the_resources_bucket_refuses), _WHILE_DECIDING + ' (ReferenceFaultError)'),
+        (_starting(_A_FAMILY, _the_genome_has_no_fasta), _WHILE_DECIDING + ' (ReferenceFaultError)'),
+        (_starting(_A_FAMILY, _the_genome_has_no_index), _WHILE_DECIDING + ' (ReferenceFaultError)'),
+        (_starting(None, _the_resources_bucket_refuses), _WHILE_DECIDING + ' (ReferenceFaultError)'),
+        (_starting(None, _the_genome_has_no_fasta), _WHILE_DECIDING + ' (ReferenceFaultError)'),
+        (_starting(None, _the_genome_has_no_index), _WHILE_DECIDING + ' (ReferenceFaultError)'),
     ],
     ids=[
         'the auth service cannot answer',
@@ -2479,61 +3584,66 @@ def _the_registry_adapter_is_broken(
         'the empty scope: no index of the reference genome',
     ],
 )
-def test_a_fault_at_the_start_leaves_the_item_unacked_and_builds_no_sandbox(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, prepare: _ScenarioSetup
+def test_a_fault_at_the_start_is_recorded_and_raised_and_builds_no_sandbox(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, prepare: _ScenarioSetup, reason: str
 ) -> None:
     faults = (grpc.RpcError, object_storage.StorageFaultError, reference_data.ReferenceFaultError)
     with contextlib.ExitStack() as stack:
-        harness = prepare(stack, monkeypatch, tmp_path)
+        wired = prepare(stack, monkeypatch, tmp_path)
         with pytest.raises(faults):
-            asyncio.run(worker._serve_until_terminated())
+            _serve(wired)
 
-    assert harness.work_queue.acked == []
-    assert harness.work_queue.stopped == []
-    _assert_start_cleaned_up(harness)
-    assert harness.process_starts == 0
+    # The record has the step and the type of the fault, and none of the fault's text.
+    assert wired.port.calls == [lease_fakes.StartFailure(holder='execution-under-test', reason=reason, final=False)]
+    _assert_start_cleaned_up(wired)
+    assert wired.process_starts == 0
 
 
 @pytest.mark.usefixtures('_env')
 @_EITHER_SCOPE
-def test_a_file_channel_that_cannot_be_proven_is_a_fault_before_the_restore_and_the_ack(
+def test_a_file_channel_that_cannot_be_proven_is_a_fault_before_the_restore_and_the_take(
     monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, session: auth_pb2.SessionContext
 ) -> None:
-    # Every file passed its check, and a guest still cannot read one: found here, before the ack, and not by the
-    # first tool call of an execution that is no longer retried. The proof's launch has no listener on its port.
+    # Every file passed its check, and a guest still cannot read one: found here, before the lease, and not by the
+    # first tool call of a run. The proof's launch has no listener on its port.
     with (
-        _wired_serve(monkeypatch, tmp_path, session=session, hands_over=False) as harness,
+        _wired_serve(monkeypatch, tmp_path, session=session, hands_over=False, port=_takes_one_record()) as wired,
         pytest.raises(channel_proof.ChannelProofError, match='nothing listens'),
     ):
-        asyncio.run(worker._serve_until_terminated())
+        _serve(wired)
 
-    assert harness.at_restored == []
-    assert not (harness.workspace / '.git').exists()
-    assert harness.work_queue.acked == []
-    assert harness.work_queue.stopped == []
+    assert wired.at_restored == []
+    assert not (wired.workspace / '.git').exists()
+    assert wired.port.calls == [
+        lease_fakes.StartFailure(
+            holder='execution-under-test',
+            reason='the start of the execution failed while proving the file channel (ChannelProofError)',
+            final=False,
+        )
+    ]
     # The channel's process and everything built beside it is taken down again.
-    _assert_cleaned_up(harness)
+    _assert_cleaned_up(wired)
 
 
 @pytest.mark.usefixtures('_env')
 def test_each_client_is_built_on_the_channel_to_its_own_service(
     monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
 ) -> None:
-    with _wired_serve(monkeypatch, tmp_path, session=registry_harness.family_session(_FAMILY)) as harness:
-        asyncio.run(worker._serve_until_terminated())
+    with _wired_serve(monkeypatch, tmp_path, session=registry_harness.family_session(_FAMILY)) as wired:
+        _serve(wired)
 
     # The start's two calls arrived at the services they are for.
-    assert harness.auth.calls == 1
-    assert harness.registry_asked == [[_FAMILY]]
-    assert harness.forwarders == {
+    assert wired.auth.calls == 1
+    assert wired.registry_asked == [[_FAMILY]]
+    assert wired.forwarders == {
         'hello': _HELLO_TARGET,
         'evidence': _EVIDENCE_TARGET,
         'sample metadata': _SAMPLE_METADATA_TARGET,
     }
     # One channel per service: the start's call for the file locations and the hatch's forwarder share theirs.
-    assert sorted(harness.opened) == sorted([_HELLO_TARGET, _EVIDENCE_TARGET, _AUTH_TARGET, _SAMPLE_METADATA_TARGET])
+    assert sorted(wired.opened) == sorted([_HELLO_TARGET, _EVIDENCE_TARGET, _AUTH_TARGET, _SAMPLE_METADATA_TARGET])
     # Each channel presents a token minted for the service it dials: the platform refuses any other audience.
-    assert harness.audiences == {
+    assert wired.audiences == {
         _AUTH_TARGET: 'https://auth.themis.example',
         _SAMPLE_METADATA_TARGET: 'https://sample-metadata.themis.example',
         _HELLO_TARGET: 'https://hello.themis.example',
@@ -2546,28 +3656,29 @@ def test_the_channels_of_the_starts_two_calls_bound_the_wait_between_two_attempt
     monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
 ) -> None:
     # Each of the two calls waits for its connection, which comes at one of its channel's attempts to connect.
-    with _wired_serve(monkeypatch, tmp_path, session=registry_harness.family_session(_FAMILY)) as harness:
-        asyncio.run(worker._serve_until_terminated())
+    with _wired_serve(monkeypatch, tmp_path, session=registry_harness.family_session(_FAMILY)) as wired:
+        _serve(wired)
 
     bounded = connection_wait.reconnecting_within(session_files.RECONNECT_WAIT_S)
-    assert harness.channel_options[_AUTH_TARGET] == bounded
-    assert harness.channel_options[_SAMPLE_METADATA_TARGET] == bounded
+    assert wired.channel_options[_AUTH_TARGET] == bounded
+    assert wired.channel_options[_SAMPLE_METADATA_TARGET] == bounded
 
 
 @pytest.mark.usefixtures('_env')
 def test_the_start_and_each_launch_give_the_auth_service_the_deadline_that_fits_them(
     monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
 ) -> None:
-    async def during_session(harness: _Harness, factory: _ToolsFactory) -> None:
-        await _session_tools(harness, factory)['shell'].call({'command': 'true', 'intent': 'nothing'})
+    def program(harness: _FakeHarness) -> int:
+        _run_tool(harness, 'shell', {'command': 'true', 'intent': 'nothing'})
+        return _idles_at_once(harness)
 
     with _wired_serve(
-        monkeypatch, tmp_path, session=registry_harness.family_session(_FAMILY), on_session=during_session
-    ) as harness:
-        asyncio.run(worker._serve_until_terminated())
+        monkeypatch, tmp_path, session=registry_harness.family_session(_FAMILY), program=program
+    ) as wired:
+        _serve(wired)
 
     # The start can wait for an auth service that has to start first; a launch has what a tool call leaves it.
-    of_the_start, of_the_launch = harness.auth.deadlines
+    of_the_start, of_the_launch = wired.auth.deadlines
     assert of_the_start == pytest.approx(session_files.RESOLVE_TIMEOUT_S, abs=5)
     assert of_the_launch == pytest.approx(launch_gate.RESOLVE_TIMEOUT_S, abs=5)
     assert launch_gate.RESOLVE_TIMEOUT_S + 10 < session_files.RESOLVE_TIMEOUT_S
@@ -2578,103 +3689,806 @@ def test_the_start_and_each_launch_give_the_auth_service_the_deadline_that_fits_
 def test_each_tool_launches_in_its_own_sandbox_with_the_hatches_that_sandbox_is_for(
     monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, session: auth_pb2.SessionContext
 ) -> None:
-    with _wired_serve(monkeypatch, tmp_path, session=session, on_session=_call_shell_and_a_file_tool) as harness:
-        asyncio.run(worker._serve_until_terminated())
+    with _wired_serve(monkeypatch, tmp_path, session=session, program=_calls_shell_and_a_file_tool) as wired:
+        _serve(wired)
 
-    assert [sandbox.name for sandbox in harness.sandboxes] == ['gate', 'sandbox', 'file_sandbox', 'git_sandbox']
-    sandbox, file_sandbox, git_sandbox = harness.sandboxes[1:]
+    assert [sandbox.name for sandbox in wired.sandboxes] == ['gate', 'sandbox', 'file_sandbox', 'git_sandbox']
+    sandbox, file_sandbox, git_sandbox = wired.sandboxes[1:]
     # After the proof's launch, the `shell` call's; the file tool's; and the worker's own git's.
     assert [(tuple(launched[:3]), launched[-1]) for launched in sandbox.launches[1:]] == [(worker._GUEST_SHELL, 'true')]
-    assert [tuple(launched[:3]) for launched in file_sandbox.launches] == [worker._GUEST_FILE_TOOL]
+    assert [tuple(launched[:-1]) for launched in file_sandbox.launches] == [worker._GUEST_FILE_TOOL]
     assert {launched[0] for launched in git_sandbox.launches} == {'git'}
-    assert 'clone' in _git_launched(harness)
-    assert 'push' in harness.torn_down()
+    assert 'clone' in _git_launched(wired)
+    assert 'push' in wired.git_since_the_restore()
     # A file tool reaches nothing beyond /workspace; the agent's commands and the worker's git reach the service
     # hatch and both git hatches, and the agent's commands the file channel's port, whatever the session's scope.
     assert file_sandbox.hatches == []
     assert len(git_sandbox.hatches) == 3
     assert sandbox.hatches == git_sandbox.hatches
-    assert [forwarded.guest_port for forwarded in sandbox.forwards] == [harness.guest_port]
+    assert [forwarded.guest_port for forwarded in sandbox.forwards] == [wired.guest_port]
     assert file_sandbox.forwards == git_sandbox.forwards == []
     # The service hatch is the one built over the sample metadata forwarder with the others.
-    (service_hatch,) = harness.grpc_hatches
+    (service_hatch,) = wired.grpc_hatches
     assert service_hatch in sandbox.hatches
 
 
 @pytest.mark.usefixtures('_env')
-def test_the_settings_keep_the_two_credentials_out_of_their_repr() -> None:
-    shown = repr(worker._settings())
-    assert _SESSION_TOKEN not in shown
-    assert _ENVIRONMENT_KEY not in shown
-    assert _SESSION_ID in shown
+def test_a_start_that_outruns_its_deadline_is_a_fault(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> None:
+    # The bound on the start's checks, after which a second execution would be started beside this one.
+    monkeypatch.setattr(session_files, 'START_TIMEOUT_S', 0.2)
+    with _wired_serve(
+        monkeypatch, tmp_path, session=registry_harness.family_session(_FAMILY), port=_takes_one_record()
+    ) as wired:
+        wired.auth.stall_s = 1.0
+        with pytest.raises(TimeoutError):
+            _serve(wired)
+
+    assert wired.at_restored == []
+    _assert_start_cleaned_up(wired)
+
+
+_TAKE = lease_fakes.Take(holder='execution-under-test', storage_format=3)
+_STOP = harness_host_pb2.IdleResponse.ANSWER_STOP
+_CONTINUE = harness_host_pb2.IdleResponse.ANSWER_CONTINUE
+# What of the journal a test of the end's order reads.
+_END = frozenset(
+    {
+        'tool launch closed',
+        'harness terminate',
+        'harness closed',
+        'file channel stop',
+        'renew',
+        'git fetch',
+        'git push',
+        'release',
+        'file channel reap',
+    }
+)
+
+
+def _status_of(call: Iterator[harness_host_pb2.RunToolResponse]) -> grpc.StatusCode:
+    """Read a call's reply to its end, and give the status it ended with."""
+    try:
+        for _ in call:
+            pass
+    except grpc.RpcError as error:
+        return session_store_harness.code_of(error)
+    return grpc.StatusCode.OK
+
+
+def _hung_call(harness: _FakeHarness) -> Iterator[harness_host_pb2.RunToolResponse]:
+    """Send a `shell` call whose launch stays open, and return its reply once the launch has started."""
+    call = harness.host.RunTool(_tool_request('shell', {'command': _HANGS, 'intent': 'hang'}))
+    assert harness.wired.hung_started.wait(_WAIT_S)
+    return call
+
+
+class _BreaksOnAConnection(socket.socket):
+    """A loopback listener that fails for good at the first connection it would accept."""
+
+    def __init__(self) -> None:
+        with socket.create_server(('127.0.0.1', 0)) as listener:
+            super().__init__(fileno=listener.detach())
+
+    @override
+    def accept(self) -> tuple[socket.socket, tuple[str, int]]:
+        connection, _ = super().accept()
+        connection.close()
+        raise OSError(errno.EBADF, 'Bad file descriptor')
 
 
 @pytest.mark.usefixtures('_env')
-def test_a_start_that_outruns_its_deadline_is_a_fault(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> None:
-    # A start that ran past the reclaim window would be dispatched again underneath itself.
-    monkeypatch.setattr(session_files, 'START_TIMEOUT_S', 0.2)
-    with _wired_serve(monkeypatch, tmp_path, session=registry_harness.family_session(_FAMILY)) as harness:
-        harness.auth.stall_s = 1.0
-        with pytest.raises(TimeoutError):
-            asyncio.run(worker._serve_until_terminated())
+def test_a_run_that_ends_in_good_order_is_pushed_and_released_before_the_harness_and_the_file_channel_stop(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    committed_sha: list[str] = []
+    answers: list[harness_host_pb2.IdleResponse.Answer] = []
 
-    assert harness.work_queue.acked == []
-    assert harness.work_queue.stopped == []
-    assert harness.at_restored == []
-    _assert_start_cleaned_up(harness)
+    def program(harness: _FakeHarness) -> int:
+        committed_sha.append(_commit_in_workspace(harness.wired.workspace, 'report.md', 'agent finding\n'))
+        answers.append(harness.host.Idle(harness_host_pb2.IdleRequest()).answer)
+        return 0
+
+    port = lease_fakes.FakeLeasePort(take=[_GRANT], renew=[lease_fakes.EXPIRES_AT], release=[True])
+    with _wired_serve(monkeypatch, tmp_path, port=port, program=program) as wired:
+        _serve(wired)
+
+    assert answers == [_STOP]
+    assert wired.store.read().refs['refs/heads/main'] == committed_sha[0]
+    assert port.calls == [
+        _TAKE,
+        lease_fakes.Renew(epoch=7, timeout=10.0),
+        lease_fakes.Release(epoch=7, timer=None, workspace_not_saved=None),
+    ]
+    # One push, made under a lease that a renewal had just confirmed. The harness exits by itself once it is told
+    # that the lease is released, and the file channel's process is asked to stop after it.
+    assert wired.since_the_launch(_END) == [
+        'renew',
+        'git push',
+        'git fetch',
+        'release',
+        'harness closed',
+        'file channel stop',
+        'file channel reap',
+    ]
+    assert wired.launcher.running.terminated == []
+    _assert_cleaned_up(wired)
+
+
+@pytest.mark.usefixtures('_env')
+def test_the_earliest_timer_that_the_harness_reports_reaches_the_release(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    due = datetime.datetime(2031, 5, 17, 11, 45, tzinfo=datetime.UTC)
+
+    def program(harness: _FakeHarness) -> int:
+        request = harness_host_pb2.IdleRequest()
+        request.earliest_timer_at.FromDatetime(due)
+        harness.host.Idle(request)
+        return 0
+
+    with _wired_serve(monkeypatch, tmp_path, program=program) as wired:
+        _serve(wired)
+
+    assert wired.port.calls[-1] == lease_fakes.Release(
+        epoch=7, timer=datetime.datetime(2031, 5, 17, 11, 45, tzinfo=datetime.UTC), workspace_not_saved=None
+    )
+
+
+@pytest.mark.usefixtures('_env')
+def test_a_lease_that_the_session_store_keeps_sends_the_harness_back_to_work_under_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    answers: list[harness_host_pb2.IdleResponse.Answer] = []
+    results: list[harness_host_pb2.ToolResult] = []
+
+    def program(harness: _FakeHarness) -> int:
+        answers.append(harness.host.Idle(harness_host_pb2.IdleRequest()).answer)
+        results.append(_run_tool(harness, 'shell', {'command': 'printf "back at work\\n"', 'intent': 'continue'}))
+        answers.append(harness.host.Idle(harness_host_pb2.IdleRequest()).answer)
+        return 0
+
+    port = lease_fakes.FakeLeasePort(
+        take=[_GRANT], renew=[lease_fakes.EXPIRES_AT, lease_fakes.EXPIRES_AT], release=[False, True]
+    )
+    with _wired_serve(monkeypatch, tmp_path, port=port, program=program) as wired:
+        _serve(wired)
+
+    assert answers == [_CONTINUE, _STOP]
+    assert [(_text(result), result.is_error) for result in results] == [('back at work', False)]
+    # The harness and the file channel's process stayed up through the first exchange, and each report was
+    # answered with a push before its release.
+    assert wired.since_the_launch(_END) == [
+        'renew',
+        'git push',
+        'git fetch',
+        'release',
+        'renew',
+        'git push',
+        'git fetch',
+        'release',
+        'harness closed',
+        'file channel stop',
+        'file channel reap',
+    ]
+    _assert_cleaned_up(wired)
+
+
+@pytest.mark.usefixtures('_env')
+def test_a_push_that_fails_at_the_runs_end_is_recorded_with_the_release(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    answers: list[harness_host_pb2.IdleResponse.Answer] = []
+
+    def the_fetch_of_the_push_fails(_wired: _Wired, sandbox: _HostSandbox, argv: list[str]) -> None:
+        if sandbox.name == 'git_sandbox' and argv[1] == 'fetch':
+            raise OSError(errno.ENOSPC, 'No space left on device', '/workspace/.git/objects')
+
+    def program(harness: _FakeHarness) -> int:
+        answers.append(harness.host.Idle(harness_host_pb2.IdleRequest()).answer)
+        return 0
+
+    port = lease_fakes.FakeLeasePort(take=[_GRANT], renew=[lease_fakes.EXPIRES_AT], release=[True])
+    with _wired_serve(
+        monkeypatch, tmp_path, port=port, program=program, on_launch=the_fetch_of_the_push_fails
+    ) as wired:
+        _serve(wired)
+
+    # The run is over all the same. The reason has the error's type, and nothing of its text.
+    assert answers == [_STOP]
+    assert port.calls[-1] == lease_fakes.Release(
+        epoch=7,
+        timer=None,
+        workspace_not_saved=(
+            'the last push of the workspace failed (OSError), so the changes that the run committed and left '
+            'unpushed are not saved'
+        ),
+    )
+    _assert_cleaned_up(wired)
+
+
+@contextlib.contextmanager
+def _serving_session_store(
+    session: auth_pb2.SessionContext,
+) -> Iterator[tuple[str, session_store_pb2_grpc.SessionStoreStub, session_store_harness.Clock]]:
+    """The session store over its fixture storage on loopback, with a kickoff for the session of the worker's token.
+
+    The gate takes a caller that presents the web tier's bearer for the web tier, and every other caller for the
+    sandbox job's account, since the worker's loopback channel presents no ID token.
+
+    Yields:
+        The server's target, a stub for the test's own calls, and the service's clock, which the test moves.
+    """
+
+    async def session_resolver(session_token: str) -> auth_pb2.SessionContext:
+        if session_token != _SESSION_TOKEN:
+            raise session_mod.UnresolvedSessionError
+        return session
+
+    async def verify_caller(context: grpc.aio.ServicerContext) -> str:
+        presented = dict(context.invocation_metadata() or ()).get('authorization')
+        return auth_fixture.WEB_EMAIL if presented == 'Bearer web' else auth_fixture.SANDBOX_JOB_EMAIL
+
+    authorizer = dataclasses.replace(
+        auth_fixture.authorizer(), session_resolver=session_resolver, verify_caller=verify_caller
+    )
+    clock = session_store_harness.Clock()
+    servicer = session_store_servicer.Servicer(
+        session_store_fixture.FixtureStorage({session.analysis_id: 'session-under-test'}),
+        session_store_harness.RecordedWakeUps(),
+        clock=clock,
+        settings=session_store_harness.SETTINGS,
+    )
+    with (
+        in_process_grpc.serving_in_thread(
+            lambda server: session_store_pb2_grpc.add_SessionStoreServicer_to_server(servicer, server),
+            server_interceptors=(interceptor_mod.AuthInterceptor(authorizer),),
+        ) as target,
+        grpc.insecure_channel(target) as channel,
+    ):
+        stub = session_store_pb2_grpc.SessionStoreStub(channel)
+        stub.AppendInbound(
+            session_store_pb2.AppendInboundRequest(request_id='kickoff-1', message=session_store_harness.kickoff()),
+            metadata=(*auth_fixture.WEB, *auth_fixture.claim(sandbox_options_pb2.CALLING_AS_SELF, _SESSION_TOKEN)),
+        )
+        yield target, stub, clock
+
+
+@pytest.mark.usefixtures('_env')
+def test_the_harnesss_storage_calls_reach_the_session_store_under_the_epoch_of_the_executions_lease(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    # The session store admits a commit and an acknowledgement under the epoch of the session's lease alone, and
+    # neither request of the harness has a field for it.
+    unread: list[str] = []
+    answers: list[harness_host_pb2.IdleResponse.Answer] = []
+
+    def program(harness: _FakeHarness) -> int:
+        inbound = harness.store.ReadInbound(session_store_pb2.ReadInboundRequest())
+        unread.extend(message.request_id for message in inbound.messages)
+        harness.store.Commit(
+            session_store_pb2.CommitRequest(
+                expected_next_seq=1,
+                next_seq=2,
+                next_id=2,
+                changes=[session_store_harness.entry(1, record='{"written by": "the harness"}')],
+                commit_token='commit-of-the-harness',
+            )
+        )
+        harness.store.AckInbound(
+            session_store_pb2.AckInboundRequest(
+                request_id='kickoff-1', delivered=session_store_pb2.AckInboundRequest.Delivered()
+            )
+        )
+        answers.append(harness.host.Idle(harness_host_pb2.IdleRequest()).answer)
+        return 0
+
+    def over_the_channel(channel: grpc.Channel) -> lease.LeasePort:
+        return lease.SessionStoreLease(channel, session_token=_SESSION_TOKEN)
+
+    as_the_worker = auth_fixture.claim(sandbox_options_pb2.CALLING_AS_WORKER_SESSION, _SESSION_TOKEN)
+    with (
+        _serving_session_store(registry_harness.empty_scope_session()) as (target, stub, clock),
+        _wired_serve(
+            monkeypatch, tmp_path, session_store=target, lease_port=over_the_channel, program=program
+        ) as wired,
+    ):
+        # The lease of an earlier execution ran out, so this execution's lease is the session's second and its
+        # epoch is one that no session starts with.
+        earlier = stub.TakeLease(
+            session_store_pb2.TakeLeaseRequest(holder='an-earlier-execution', storage_format=_STORAGE_FORMAT),
+            metadata=as_the_worker,
+        )
+        clock.advance(session_store_harness.SETTINGS.lease_duration)
+        _serve(wired)
+        stored = stub.ScanEntries(
+            session_store_pb2.ScanEntriesRequest(order=session_store_pb2.SCAN_ORDER_ASCENDING, limit=10),
+            metadata=as_the_worker,
+        )
+
+    assert earlier.granted.epoch == 1
+    assert unread == ['kickoff-1']
+    assert [entry.record for entry in stored.entries] == ['{"written by": "the harness"}']
+    # The acknowledgement landed too: the session store keeps the lease of a session with an unread message.
+    assert answers == [_STOP]
+
+
+@pytest.mark.usefixtures('_env')
+def test_the_harnesss_telemetry_reaches_the_sink_under_the_resource_of_the_harness_side(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    sent = trace_service_pb2.ExportTraceServiceRequest(
+        resource_spans=[
+            trace_pb2.ResourceSpans(
+                resource=_resource(origin='the-harness-itself'),
+                scope_spans=[trace_pb2.ScopeSpans(spans=[trace_pb2.Span(name='agent turn')])],
+            )
+        ]
+    )
+
+    def program(harness: _FakeHarness) -> int:
+        harness.host.ExportTelemetry(harness_host_pb2.ExportTelemetryRequest(traces=sent.SerializeToString()))
+        return _idles_at_once(harness)
+
+    with _wired_serve(monkeypatch, tmp_path, program=program) as wired:
+        _serve(wired)
+
+    # The relay exports what it holds before the worker ends.
+    (exported,) = wired.exported
+    assert isinstance(exported, trace_service_pb2.ExportTraceServiceRequest)
+    (resource_spans,) = exported.resource_spans
+    assert resource_spans.resource == _resource(origin='traces-of-the-test')
+    assert [span.name for scope in resource_spans.scope_spans for span in scope.spans] == ['agent turn']
+
+
+def _sigterm_arrives(harness: _FakeHarness) -> None:
+    harness.wired.on_loop(_sigterm_was_handled)
+
+
+def _the_file_channels_process_dies(harness: _FakeHarness) -> None:
+    harness.wired.process.exit_unasked(file_channel_process.SERVING_FAILED)
+
+
+def _the_model_exits_listener_breaks(harness: _FakeHarness) -> None:
+    port = harness.wired.launcher.running.listener.getsockname()[1]
+    socket.create_connection(('127.0.0.1', port), timeout=_WAIT_S).close()
 
 
 @pytest.mark.usefixtures('_env')
 @pytest.mark.parametrize(
-    'serve_error',
-    [None, RuntimeError('lease lost'), _SIGTERM],
-    ids=['the session ends', 'the session loop raises', 'SIGTERM'],
+    ('cause', 'error'),
+    [
+        (_sigterm_arrives, execution.TerminatedError),
+        (_the_file_channels_process_dies, channel_supervisor.FileChannelDiedError),
+        (_the_model_exits_listener_breaks, worker.ModelExitStoppedError),
+    ],
+    ids=['SIGTERM', "the file channel's process dies", "the model exit's listener breaks"],
 )
-def test_the_file_channels_process_is_stopped_before_the_push_and_reaped_after_it_on_every_way_out(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, serve_error: Exception | None
+def test_a_cause_of_an_early_end_cuts_the_open_call_stops_the_harness_and_pushes_without_a_release(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pathlib.Path,
+    cause: Callable[[_FakeHarness], None],
+    error: type[Exception],
 ) -> None:
-    ends_as = {None: None, _SIGTERM: worker.TerminatedError}.get(serve_error, RuntimeError)
-    with (
-        _wired_serve(
-            monkeypatch, tmp_path, session=registry_harness.family_session(_FAMILY), serve_error=serve_error
-        ) as harness,
-        contextlib.nullcontext() if ends_as is None else pytest.raises(ends_as),
-    ):
-        asyncio.run(worker._serve_until_terminated())
+    committed_sha: list[str] = []
+    cut_off: list[grpc.StatusCode] = []
 
-    # The stop is asked as soon as the session's loop has ended: the push launches without the process's port. The
-    # process's exit is waited for once the push is done, and before anything a launch used is closed.
-    assert harness.sessions_served == 1
-    (stopped,) = harness.process.stops
-    (reaped,) = harness.process.reaps
-    assert stopped.acked == [_WORK_ID]
-    assert 'push' not in harness.torn_down(stopped)
-    assert 'push' in harness.torn_down(reaped)
-    assert reaped.closed == []
-    # The process unlinks its control socket as it stops, so the socket's directory outlasts the reap.
-    assert reaped.control_directory
-    assert not harness.process.control.parent.exists()
-    # The storage client outlasts every sandbox, and is closed once.
-    assert harness.closed.count('storage client') == 1
-    closed_at = harness.closed.index
-    assert max(closed_at(name) for name in ('sandbox', 'file_sandbox', 'git_sandbox')) < closed_at('storage client')
-    _assert_cleaned_up(harness)
+    def program(harness: _FakeHarness) -> int:
+        committed_sha.append(_commit_in_workspace(harness.wired.workspace, 'partial.md', 'saved at the end\n'))
+        call = _hung_call(harness)
+        cause(harness)
+        cut_off.append(_status_of(call))
+        return harness.until_asked_to_stop()
+
+    port = lease_fakes.FakeLeasePort(take=[_GRANT], renew=[lease_fakes.EXPIRES_AT])
+    # The listener fails once something connects to it, which the model exit's cause alone does.
+    with (
+        _wired_serve(monkeypatch, tmp_path, port=port, program=program, listener=_BreaksOnAConnection()) as wired,
+        pytest.raises(error),
+    ):
+        _serve(wired)
+
+    # The open call's launch was killed and had exited, and the harness was told that its call was cut off.
+    (hung,) = wired.hung
+    assert (hung.killed.is_set(), hung.closed) == (True, True)
+    assert cut_off == [grpc.StatusCode.UNAVAILABLE]
+    # The harness had three seconds to close before its kill.
+    assert wired.launcher.running.terminated == [3.0]
+    assert wired.since_the_launch(_END) == [
+        'tool launch closed',
+        'harness terminate',
+        'harness closed',
+        'file channel stop',
+        'renew',
+        'git push',
+        'git fetch',
+        'file channel reap',
+    ]
+    # The last push was made under a lease that a renewal had confirmed within three seconds, and the lease is
+    # left to run out.
+    assert wired.store.read().refs['refs/heads/main'] == committed_sha[0]
+    assert port.calls == [_TAKE, lease_fakes.Renew(epoch=7, timeout=3.0)]
+    _assert_cleaned_up(wired)
+
+
+@pytest.mark.usefixtures('_env')
+def test_a_harness_that_exits_unasked_ends_the_execution_and_its_open_calls_launch_is_killed_before_the_push(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    committed_sha: list[str] = []
+    left_open: list[Iterator[harness_host_pb2.RunToolResponse]] = []
+
+    def program(harness: _FakeHarness) -> int:
+        committed_sha.append(_commit_in_workspace(harness.wired.workspace, 'partial.md', 'saved at the end\n'))
+        left_open.append(_hung_call(harness))
+        return 3
+
+    port = lease_fakes.FakeLeasePort(take=[_GRANT], renew=[lease_fakes.EXPIRES_AT])
+    with (
+        _wired_serve(monkeypatch, tmp_path, port=port, program=program) as wired,
+        pytest.raises(execution.HarnessExitedError) as raised,
+    ):
+        _serve(wired)
+
+    assert raised.value.status == 3
+    (hung,) = wired.hung
+    assert (hung.killed.is_set(), hung.closed) == (True, True)
+    assert wired.since_the_launch(_END) == [
+        'tool launch closed',
+        'harness terminate',
+        'harness closed',
+        'file channel stop',
+        'renew',
+        'git push',
+        'git fetch',
+        'file channel reap',
+    ]
+    assert wired.store.read().refs['refs/heads/main'] == committed_sha[0]
+    assert port.calls == [_TAKE, lease_fakes.Renew(epoch=7, timeout=3.0)]
+    _assert_cleaned_up(wired)
+
+
+@pytest.mark.usefixtures('_env')
+def test_the_reason_of_a_harness_that_could_not_start_is_recorded_as_the_reason_of_a_failed_start(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    def program(harness: _FakeHarness) -> int:
+        harness.prints_on_stderr('harness: cannot start: entry 2 of the list of models is in no catalogue')
+        return 2
+
+    port = lease_fakes.FakeLeasePort(take=[_GRANT], renew=[lease_fakes.EXPIRES_AT], record_start_failure=[None])
+    with (
+        _wired_serve(monkeypatch, tmp_path, port=port, program=program) as wired,
+        pytest.raises(execution.HarnessExitedError) as raised,
+    ):
+        _serve(wired)
+
+    assert raised.value.status == 2
+    # The record is made under the lease, which is left to run out: no release follows it.
+    assert port.calls == [
+        _TAKE,
+        lease_fakes.Renew(epoch=7, timeout=3.0),
+        lease_fakes.StartFailure(
+            holder='execution-under-test',
+            reason=(
+                'the start of the execution failed while launching the harness: entry 2 of the list of models is '
+                'in no catalogue'
+            ),
+            final=True,
+        ),
+    ]
+
+
+@pytest.mark.usefixtures('_env')
+@pytest.mark.parametrize(
+    ('status', 'last_line'),
+    [
+        (2, 'harness: started (image commit-1, pi 1.8.0)'),
+        (3, 'harness: cannot start: entry 2 of the list of models is in no catalogue'),
+    ],
+    ids=['the status without the line', 'the line under another status'],
+)
+def test_a_harness_that_exits_unasked_without_both_the_status_and_the_line_of_a_failed_start_records_none(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, status: int, last_line: str
+) -> None:
+    def program(harness: _FakeHarness) -> int:
+        harness.prints_on_stderr(last_line)
+        return status
+
+    port = lease_fakes.FakeLeasePort(take=[_GRANT], renew=[lease_fakes.EXPIRES_AT])
+    with (
+        _wired_serve(monkeypatch, tmp_path, port=port, program=program) as wired,
+        pytest.raises(execution.HarnessExitedError),
+    ):
+        _serve(wired)
+
+    assert port.calls == [_TAKE, lease_fakes.Renew(epoch=7, timeout=3.0)]
+
+
+@pytest.mark.usefixtures('_env')
+def test_a_harness_that_calls_its_hatch_no_more_is_stopped_and_the_execution_ends_without_a_release(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    # A harness is silent for the bound as soon as it is launched, and this one never calls.
+    monkeypatch.setattr(harness_hatch, 'SILENT_AFTER_S', 0.0)
+
+    def program(harness: _FakeHarness) -> int:
+        return harness.until_asked_to_stop()
+
+    port = lease_fakes.FakeLeasePort(take=[_GRANT], renew=[lease_fakes.EXPIRES_AT])
+    with (
+        _wired_serve(monkeypatch, tmp_path, port=port, program=program) as wired,
+        pytest.raises(execution.HarnessSilentError),
+    ):
+        _serve(wired)
+
+    assert wired.since_the_launch(_END) == [
+        'harness terminate',
+        'harness closed',
+        'file channel stop',
+        'renew',
+        'git push',
+        'git fetch',
+        'file channel reap',
+    ]
+    # The renewal is the one before the last push. No release follows, so the lease runs out and the sweep starts
+    # a fresh execution.
+    assert port.calls == [_TAKE, lease_fakes.Renew(epoch=7, timeout=3.0)]
+    _assert_cleaned_up(wired)
+
+
+@pytest.mark.usefixtures('_env')
+def test_a_harness_whose_run_advances_no_more_is_stopped_and_the_execution_ends_without_a_release(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    # A run has not advanced for the bound as soon as its harness is launched, and this one commits nothing.
+    monkeypatch.setattr(harness_hatch, 'STALLED_AFTER_S', 0.0)
+
+    def program(harness: _FakeHarness) -> int:
+        return harness.until_asked_to_stop()
+
+    port = lease_fakes.FakeLeasePort(take=[_GRANT], renew=[lease_fakes.EXPIRES_AT])
+    with (
+        _wired_serve(monkeypatch, tmp_path, port=port, program=program) as wired,
+        pytest.raises(execution.RunStalledError),
+    ):
+        _serve(wired)
+
+    assert wired.since_the_launch(_END) == [
+        'harness terminate',
+        'harness closed',
+        'file channel stop',
+        'renew',
+        'git push',
+        'git fetch',
+        'file channel reap',
+    ]
+    # The renewal is the one before the last push. No release follows, so the lease runs out and the sweep starts
+    # a fresh execution.
+    assert port.calls == [_TAKE, lease_fakes.Renew(epoch=7, timeout=3.0)]
+    _assert_cleaned_up(wired)
+
+
+@pytest.mark.usefixtures('_env')
+def test_a_renewal_that_the_session_store_refuses_ends_the_execution_and_strands_what_is_unpushed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    # The first renewal is due at once, and the port holds it until the harness has a call open.
+    monkeypatch.setattr(lease, 'RENEW_INTERVAL_S', 0)
+    refused = lease.LeaseLostError('the session store refused to renew the lease of epoch 7')
+    port = lease_fakes.FakeLeasePort(take=[_GRANT], renew=[refused])
+    renewal = port.hold('renew')
+    committed_sha: list[str] = []
+    main_before: list[str] = []
+    cut_off: list[grpc.StatusCode] = []
+
+    def program(harness: _FakeHarness) -> int:
+        main_before.append(harness.wired.store.read().refs['refs/heads/main'])
+        committed_sha.append(_commit_in_workspace(harness.wired.workspace, 'partial.md', 'kept aside\n'))
+        call = _hung_call(harness)
+        renewal.let_go()
+        cut_off.append(_status_of(call))
+        return harness.until_asked_to_stop()
+
+    with (
+        _wired_serve(monkeypatch, tmp_path, port=port, program=program) as wired,
+        pytest.raises(lease.LeaseLostError) as raised,
+    ):
+        _serve(wired)
+
+    assert raised.value is refused
+    assert cut_off == [grpc.StatusCode.UNAVAILABLE]
+    # The refused renewal is the last call: the worker asks for no second one before its push, and for no release.
+    assert port.calls == [_TAKE, lease_fakes.Renew(epoch=7, timeout=10.0)]
+    # Another worker may have restored the workspace by now, so the branch itself is not pushed.
+    refs = wired.store.read().refs
+    assert refs['refs/heads/main'] == main_before[0]
+    assert refs['refs/stranded/session-under-test/execution-under-test/main'] == committed_sha[0]
+    pushed = [argv[2:] for argv in wired.named['git_sandbox'].launches if argv[1] == 'push']
+    assert pushed[-1] == ['origin', 'refs/heads/main:refs/stranded/session-under-test/execution-under-test/main']
+    assert wired.since_the_launch(_END - {'renew'}) == [
+        'tool launch closed',
+        'harness terminate',
+        'harness closed',
+        'file channel stop',
+        'git fetch',
+        'git push',
+        'file channel reap',
+    ]
+    _assert_cleaned_up(wired)
+
+
+@pytest.mark.usefixtures('_env')
+def test_a_session_store_that_gives_no_answer_to_the_release_ends_the_execution_on_that(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    unanswered = lease.StoreUnreachableError('the session store did not answer ReleaseLease (UNAVAILABLE)')
+    unconfirmed = lease.StoreUnreachableError('the session store did not answer RenewLease (UNAVAILABLE)')
+    refused_with: list[grpc.StatusCode] = []
+
+    def program(harness: _FakeHarness) -> int:
+        with pytest.raises(grpc.RpcError) as refused:
+            harness.host.Idle(harness_host_pb2.IdleRequest())
+        refused_with.append(session_store_harness.code_of(refused.value))
+        return harness.until_asked_to_stop()
+
+    port = lease_fakes.FakeLeasePort(
+        take=[_GRANT],
+        renew=[lease_fakes.EXPIRES_AT, unconfirmed],
+        release=[unanswered, unanswered, unanswered],
+    )
+    with (
+        _wired_serve(monkeypatch, tmp_path, port=port, program=program) as wired,
+        pytest.raises(
+            execution.ReleaseUnansweredError, match=r'^the session store did not answer ReleaseLease \(UNAVAILABLE\)$'
+        ),
+    ):
+        _serve(wired)
+
+    assert refused_with == [grpc.StatusCode.UNAVAILABLE]
+    # Whether the lease is released is not known, so the worker pushes no branch again: it looks for what is
+    # unpublished, which the push before the release has left nothing of.
+    assert wired.since_the_launch(_END) == [
+        'renew',
+        'git push',
+        'git fetch',
+        'release',
+        'release',
+        'release',
+        'harness terminate',
+        'harness closed',
+        'file channel stop',
+        'renew',
+        'git fetch',
+        'file channel reap',
+    ]
+    _assert_cleaned_up(wired)
+
+
+@pytest.mark.usefixtures('_env')
+def test_a_sigterm_during_the_push_of_the_runs_end_lets_the_push_land_and_no_release_is_asked_for(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    committed_sha: list[str] = []
+    refused_with: list[grpc.StatusCode] = []
+
+    def sigterm_during_the_push(wired: _Wired, sandbox: _HostSandbox, argv: list[str]) -> None:
+        # The restore pushes the repository's first commit: the push of the run's end is the one after it.
+        if sandbox.name == 'git_sandbox' and argv[1] == 'push' and wired.at_restored and not refused_with:
+            wired.on_loop(_sigterm_was_handled)
+
+    def program(harness: _FakeHarness) -> int:
+        committed_sha.append(_commit_in_workspace(harness.wired.workspace, 'report.md', 'agent finding\n'))
+        with pytest.raises(grpc.RpcError) as refused:
+            harness.host.Idle(harness_host_pb2.IdleRequest())
+        refused_with.append(session_store_harness.code_of(refused.value))
+        return harness.until_asked_to_stop()
+
+    port = lease_fakes.FakeLeasePort(take=[_GRANT], renew=[lease_fakes.EXPIRES_AT, lease_fakes.EXPIRES_AT])
+    with (
+        _wired_serve(monkeypatch, tmp_path, port=port, program=program, on_launch=sigterm_during_the_push) as wired,
+        pytest.raises(execution.TerminatedError),
+    ):
+        _serve(wired)
+
+    assert wired.store.read().refs['refs/heads/main'] == committed_sha[0]
+    # The harness is told that the execution is ending, and the lease is left to run out.
+    assert refused_with == [grpc.StatusCode.UNAVAILABLE]
+    assert [type(call) for call in port.calls] == [lease_fakes.Take, lease_fakes.Renew, lease_fakes.Renew]
+    _assert_cleaned_up(wired)
+
+
+@pytest.mark.usefixtures('_env')
+def test_a_second_cause_is_logged_and_the_execution_ends_on_the_first(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    def program(harness: _FakeHarness) -> int:
+        harness.wired.on_loop(_sigterm_was_handled)
+        # Told on the supervisor's thread before the harness exits, so the loop acts on it while it stops the
+        # harness, which is before it asks the process to stop.
+        harness.wired.process.exit_unasked(file_channel_process.SERVING_FAILED)
+        return harness.until_asked_to_stop()
+
+    port = lease_fakes.FakeLeasePort(take=[_GRANT], renew=[lease_fakes.EXPIRES_AT])
+    with (
+        caplog.at_level(logging.ERROR),
+        _wired_serve(monkeypatch, tmp_path, port=port, program=program) as wired,
+        pytest.raises(execution.TerminatedError),
+    ):
+        _serve(wired)
+
+    # The second cause reaches `execution.Ending`, which logs it once, and the worker adds no line of its own.
+    ours = (worker.__name__, execution.__name__)
+    logged = [(record.name, record.getMessage()) for record in caplog.records if record.name in ours]
+    assert logged == [
+        (
+            'themis.services.sandbox_worker.execution',
+            "the file channel's process exited with status 4 while nothing had asked it to stop; the execution "
+            'was ending already',
+        )
+    ]
+    # One end, with one push.
+    assert wired.since_the_launch({'harness terminate', 'file channel stop', 'git push'}) == [
+        'harness terminate',
+        'file channel stop',
+        'git push',
+    ]
+    _assert_cleaned_up(wired)
+
+
+@pytest.mark.usefixtures('_env')
+def test_an_execution_that_is_asked_to_end_before_its_start_runs_no_step_and_records_nothing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    async def serve_after_sigterm(wired: _Wired) -> None:
+        ending = execution.Ending()
+        ending.ask(signal.SIGTERM)
+        await worker._serve(ending, harness_side=wired.side)
+
+    with _wired_serve(monkeypatch, tmp_path) as wired, pytest.raises(execution.TerminatedError):
+        _run(serve_after_sigterm(wired))
+
+    assert wired.sandboxes == []
+    assert wired.auth.calls == 0
+    assert wired.port.calls == []
+
+
+@pytest.mark.usefixtures('_env')
+def test_the_end_of_an_execution_that_ends_early_is_in_the_sessions_trace(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pathlib.Path,
+    recorded_spans: in_memory_span_exporter.InMemorySpanExporter,
+) -> None:
+    def program(harness: _FakeHarness) -> int:
+        harness.wired.on_loop(_sigterm_was_handled)
+        return harness.until_asked_to_stop()
+
+    port = lease_fakes.FakeLeasePort(take=[_GRANT], renew=[lease_fakes.EXPIRES_AT])
+    with (
+        _wired_serve(monkeypatch, tmp_path, port=port, program=program) as wired,
+        pytest.raises(execution.TerminatedError),
+    ):
+        _serve(wired)
+
+    # The last push is a step of the session, and the session's span says what ended it.
+    session, children = _session_and_its_children(recorded_spans)
+    assert [span.name for span in children][-2:] == ['sandbox.restore', 'sandbox.teardown']
+    assert session.attributes is not None
+    assert session.attributes['error.type'] == 'themis.services.sandbox_worker.execution.TerminatedError'
 
 
 @pytest.mark.usefixtures('_env')
 def test_the_file_channels_process_is_started_with_none_of_the_workers_credentials_or_addresses(
     monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
 ) -> None:
-    with _wired_serve(monkeypatch, tmp_path, session=registry_harness.family_session(_FAMILY)) as harness:
-        asyncio.run(worker._serve_until_terminated())
+    with _wired_serve(monkeypatch, tmp_path, session=registry_harness.family_session(_FAMILY)) as wired:
+        _serve(wired)
 
     # The environment the supervisor builds from nothing, and not the worker's own: none of the names the worker
-    # requires for itself is in it, so neither credential and no address of a service is.
-    environment = harness.process.environment
+    # requires for itself is in it, so neither the session token nor an address of a service is.
+    environment = wired.process.environment
     assert not set(_REQUIRED_ENV) & set(environment)
-    held = ' '.join(environment.values())
-    assert _SESSION_TOKEN not in held
-    assert _ENVIRONMENT_KEY not in held
+    assert _SESSION_TOKEN not in ' '.join(environment.values())
     # The fraction of traces recorded is the worker's, so the two agree about a trace.
     assert environment['THEMIS_TRACE_SAMPLE_RATIO'] == '0'
 
@@ -2685,10 +4499,14 @@ def test_the_workers_own_storage_client_is_built_for_the_starts_checks_and_no_mo
 ) -> None:
     # The checks make that many requests at once and the proof's own read is one. The connections that the guest's
     # reads take are those of the file channel's process.
-    with _wired_serve(monkeypatch, tmp_path, session=registry_harness.family_session(_FAMILY)) as harness:
-        asyncio.run(worker._serve_until_terminated())
+    with _wired_serve(monkeypatch, tmp_path, session=registry_harness.family_session(_FAMILY)) as wired:
+        _serve(wired)
 
-    assert harness.storage_connections == [file_checks.REQUESTS_AT_ONCE]
+    assert wired.storage_connections == [file_checks.REQUESTS_AT_ONCE]
+    # The storage client outlasts every sandbox, and is closed once.
+    assert wired.closed.count('storage client') == 1
+    closed_at = wired.closed.index
+    assert max(closed_at(name) for name in ('sandbox', 'file_sandbox', 'git_sandbox')) < closed_at('storage client')
 
 
 @pytest.mark.usefixtures('_env')
@@ -2703,58 +4521,72 @@ def test_the_worker_builds_no_file_channel_in_its_own_process(
             super().__init__(*args, **kwargs)  # pyright: ignore[reportArgumentType]
 
     monkeypatch.setattr(file_channel, 'FileChannel', _Recorded)
-    with _wired_serve(monkeypatch, tmp_path, session=registry_harness.family_session(_FAMILY)) as harness:
-        asyncio.run(worker._serve_until_terminated())
+    with _wired_serve(monkeypatch, tmp_path, session=registry_harness.family_session(_FAMILY)) as wired:
+        _serve(wired)
 
     # The one channel is that of what stands in for the file channel's process, which served the proof's launch.
-    assert built == [harness.process.channel]
+    assert built == [wired.process.channel]
 
 
 @pytest.mark.usefixtures('_env')
 @pytest.mark.parametrize(
-    'start_error',
+    ('start_error', 'reason'),
     [
-        channel_supervisor.FileChannelStartError(
-            "the file channel's process did not say that it serves in time, and was killed", -signal.SIGKILL
+        (
+            channel_supervisor.FileChannelStartError(
+                "the file channel's process did not say that it serves in time, and was killed", -signal.SIGKILL
+            ),
+            "the start of the execution failed while starting the file channel's process (FileChannelStartError)",
         ),
-        channel_supervisor.FileChannelStartError(
-            "the file channel's process ended its readiness descriptor without saying that it serves, and exited "
-            'with status 3',
-            file_channel_process.COULD_NOT_START,
+        (
+            channel_supervisor.FileChannelStartError(
+                "the file channel's process ended its readiness descriptor without saying that it serves, and "
+                'exited with status 3',
+                file_channel_process.COULD_NOT_START,
+            ),
+            "the start of the execution failed while starting the file channel's process (FileChannelStartError)",
         ),
-        file_channel_process.MalformedFileMapError('the file map is a line of 9000000 bytes, and one may have 8388608'),
+        (
+            file_channel_process.MalformedFileMapError(
+                'the file map is a line of 9000000 bytes, and one may have 8388608'
+            ),
+            "the start of the execution failed while starting the file channel's process (MalformedFileMapError)",
+        ),
     ],
     ids=['the process was not ready in time', 'the process could not start', 'the file map is too long for its line'],
 )
-def test_a_file_channel_process_that_does_not_start_is_a_fault_before_the_ack_and_builds_no_sandbox(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, start_error: Exception
+def test_a_file_channel_process_that_does_not_start_is_a_recorded_fault_that_builds_no_sandbox(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, start_error: Exception, reason: str
 ) -> None:
     with (
         _wired_serve(
-            monkeypatch, tmp_path, session=registry_harness.family_session(_FAMILY), channel_start_error=start_error
-        ) as harness,
+            monkeypatch,
+            tmp_path,
+            session=registry_harness.family_session(_FAMILY),
+            channel_start_error=start_error,
+            port=_takes_one_record(),
+        ) as wired,
         pytest.raises(type(start_error)) as raised,
     ):
-        asyncio.run(worker._serve_until_terminated())
+        _serve(wired)
 
-    # The error leaves the worker as it is, so the execution's log has its message and the item stays for a retry.
+    # The error leaves the worker as it is, so the execution's log has its message.
     assert raised.value is start_error
-    assert harness.process_starts == 1
-    assert harness.work_queue.acked == []
-    assert harness.work_queue.stopped == []
-    _assert_start_cleaned_up(harness)
+    assert wired.process_starts == 1
+    assert wired.port.calls == [lease_fakes.StartFailure(holder='execution-under-test', reason=reason, final=False)]
+    _assert_start_cleaned_up(wired)
 
 
-def _sigterm_during_the_start(times: int = 1) -> Callable[[_Harness], None]:
+def _sigterm_during_the_start(times: int = 1) -> Callable[[_Wired], None]:
     """Have SIGTERM arrive while the file channel's process starts, `times` over, and nowhere else.
 
     The start's thread has the event loop send each signal and waits until the loop has run the worker's handler
     for it, so every request for the serving's end is made before the start returns or raises.
     """
 
-    def sigterm_and_wait(harness: _Harness) -> None:
+    def sigterm_and_wait(wired: _Wired) -> None:
         for _ in range(times):
-            harness.on_loop(_sigterm_was_handled)
+            wired.on_loop(_sigterm_was_handled)
 
     return sigterm_and_wait
 
@@ -2768,15 +4600,15 @@ def test_a_cancellation_while_the_file_channels_process_starts_waits_for_the_sta
     # that thread starts, so the wait itself reaps it. A wait for the start that a second cancellation ended would
     # leave what the start's thread goes on to start with nothing that stops or reaps it.
     with (
-        _wired_serve(monkeypatch, tmp_path, during_channel_start=_sigterm_during_the_start(times)) as harness,
-        pytest.raises(worker.TerminatedError),
+        _wired_serve(monkeypatch, tmp_path, during_channel_start=_sigterm_during_the_start(times)) as wired,
+        pytest.raises(execution.TerminatedError),
     ):
-        asyncio.run(worker._serve_until_terminated())
+        _serve(wired)
 
-    assert len(harness.process.reaps) == 1
-    assert harness.work_queue.acked == []
-    assert harness.work_queue.stopped == []
-    _assert_start_cleaned_up(harness)
+    assert len(wired.process.reaps) == 1
+    # No step of the start failed, so no failure of it is recorded.
+    assert wired.port.calls == []
+    _assert_start_cleaned_up(wired)
 
 
 @pytest.mark.usefixtures('_env')
@@ -2787,21 +4619,21 @@ def test_a_start_that_fails_while_a_cancellation_waits_for_it_is_logged_and_the_
         "the file channel's process did not say that it serves in time, and was killed", -signal.SIGKILL
     )
     with (
-        caplog.at_level(logging.ERROR, logger=worker.__name__),
+        caplog.at_level(logging.ERROR, logger=execution.__name__),
         _wired_serve(
             monkeypatch,
             tmp_path,
             channel_start_error=start_error,
             during_channel_start=_sigterm_during_the_start(),
-        ) as harness,
-        pytest.raises(worker.TerminatedError),
+        ) as wired,
+        pytest.raises(execution.TerminatedError) as raised,
     ):
-        asyncio.run(worker._serve_until_terminated())
+        _serve(wired)
 
+    assert raised.value.__cause__ is start_error
     assert [record.exc_info[1] for record in caplog.records if record.exc_info] == [start_error]
-    assert harness.processes == []
-    assert harness.work_queue.acked == []
-    assert harness.work_queue.stopped == []
+    assert wired.processes == []
+    assert wired.port.calls == []
 
 
 @pytest.mark.usefixtures('_env')
@@ -2812,10 +4644,10 @@ def test_a_process_that_does_not_stop_cleanly_after_a_cancelled_start_is_logged(
         caplog.at_level(logging.ERROR, logger=worker.__name__),
         _wired_serve(
             monkeypatch, tmp_path, stop_status=-signal.SIGKILL, during_channel_start=_sigterm_during_the_start()
-        ),
-        pytest.raises(worker.TerminatedError),
+        ) as wired,
+        pytest.raises(execution.TerminatedError),
     ):
-        asyncio.run(worker._serve_until_terminated())
+        _serve(wired)
 
     logged = [record.getMessage() for record in caplog.records if record.name == worker.__name__]
     assert logged == ["the file channel's process did not stop cleanly: it was ended by signal 9"]
@@ -2842,55 +4674,31 @@ def test_a_process_that_does_not_stop_cleanly_after_a_cancelled_start_is_logged(
     ],
     ids=['a port opener of another version', 'a control socket that takes no connection'],
 )
-def test_a_forwarded_sandbox_that_does_not_pass_its_self_test_is_refused_before_the_proof_and_the_ack(
+def test_a_forwarded_sandbox_that_does_not_pass_its_self_test_is_refused_before_the_proof_and_the_take(
     monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, error: Exception, message: str
 ) -> None:
     with (
-        _wired_serve(monkeypatch, tmp_path, forwarded_verify_error=error) as harness,
+        _wired_serve(monkeypatch, tmp_path, forwarded_verify_error=error, port=_takes_one_record()) as wired,
         pytest.raises(SystemExit) as raised,
     ):
-        asyncio.run(worker._serve_until_terminated())
+        _serve(wired)
 
     assert str(raised.value) == message
     assert raised.value.__cause__ is error
     # Nothing was proven or restored, and the process that was started for the execution is reaped all the same.
-    assert harness.named['sandbox'].launches == []
-    assert harness.at_restored == []
-    assert harness.work_queue.acked == []
-    assert harness.work_queue.stopped == []
-    _assert_cleaned_up(harness)
-
-
-async def _the_process_fails_serving(harness: _Harness, _factory: _ToolsFactory) -> None:
-    harness.process.exit_unasked(file_channel_process.SERVING_FAILED)
-
-
-@pytest.mark.usefixtures('_env')
-def test_a_file_channel_process_that_dies_under_a_session_cancels_its_loop_and_the_push_still_runs(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: pathlib.Path,
-    recorded_spans: in_memory_span_exporter.InMemorySpanExporter,
-) -> None:
-    # No later launch could read a file. The execution ends as it does under SIGTERM: the session loop is
-    # cancelled, which is what lets the SDK stop the work item it holds, and the push runs before the worker ends.
-    with (
-        _wired_serve(
-            monkeypatch, tmp_path, serve_error=_UNTIL_CANCELLED, on_session=_the_process_fails_serving
-        ) as harness,
-        pytest.raises(channel_supervisor.FileChannelDiedError) as raised,
-    ):
-        asyncio.run(worker._serve_until_terminated())
-
-    assert raised.value.status == file_channel_process.SERVING_FAILED
-    assert harness.loop_left_cancelled
-    assert 'push' in harness.torn_down()
-    assert harness.work_queue.acked == [_WORK_ID]
-    assert harness.work_queue.stopped == []
-    _assert_cleaned_up(harness)
-    # The session's trace says what ended it.
-    (session,) = (span for span in recorded_spans.get_finished_spans() if span.name == 'sandbox session')
-    assert session.attributes is not None
-    assert session.attributes['error.type'] == f'{channel_supervisor.__name__}.FileChannelDiedError'
+    assert wired.named['sandbox'].launches == []
+    assert wired.at_restored == []
+    assert wired.port.calls == [
+        lease_fakes.StartFailure(
+            holder='execution-under-test',
+            reason=(
+                "the start of the execution failed while testing the sandbox that has the file channel's port "
+                f'({type(error).__name__})'
+            ),
+            final=False,
+        )
+    ]
+    _assert_cleaned_up(wired)
 
 
 def _is_the_proof(sandbox: _HostSandbox) -> bool:
@@ -2899,70 +4707,53 @@ def _is_the_proof(sandbox: _HostSandbox) -> bool:
 
 
 @pytest.mark.usefixtures('_env')
-def test_a_file_channel_process_that_dies_before_the_ack_leaves_the_item_unacked(
+def test_a_file_channel_process_that_dies_during_the_proof_ends_the_start_before_the_take(
     monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
 ) -> None:
-    def dies_during_the_proof(harness: _Harness, sandbox: _HostSandbox, _argv: list[str]) -> None:
+    def dies_during_the_proof(wired: _Wired, sandbox: _HostSandbox, _argv: list[str]) -> None:
         if _is_the_proof(sandbox):
-            harness.process.exit_unasked(-signal.SIGKILL)
+            wired.process.exit_unasked(-signal.SIGKILL)
 
     with (
-        _wired_serve(monkeypatch, tmp_path, on_launch=dies_during_the_proof) as harness,
+        _wired_serve(monkeypatch, tmp_path, on_launch=dies_during_the_proof, port=_takes_one_record()) as wired,
         pytest.raises(channel_supervisor.FileChannelDiedError) as raised,
     ):
-        asyncio.run(worker._serve_until_terminated())
+        _serve(wired)
 
     assert raised.value.status == -signal.SIGKILL
-    assert harness.work_queue.acked == []
-    assert harness.work_queue.stopped == []
-    assert harness.at_restored == []
-    _assert_cleaned_up(harness)
+    assert wired.at_restored == []
+    assert wired.port.calls == [
+        lease_fakes.StartFailure(
+            holder='execution-under-test',
+            reason='the start of the execution failed while proving the file channel (FileChannelDiedError)',
+            final=False,
+        )
+    ]
+    _assert_cleaned_up(wired)
 
 
 @pytest.mark.usefixtures('_env')
-def test_an_exit_of_the_process_that_is_reported_once_the_worker_is_stopping_it_ends_nothing(
+def test_an_exit_of_the_process_that_is_told_once_the_worker_reaps_it_after_a_run_ends_nothing(
     monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    # The process exits as the session ends, before the stop is asked, and the report reaches the event loop while
-    # the push runs. Cancelling then would end the push's wait for nothing.
-    async def exits_as_the_session_ends(harness: _Harness, _factory: _ToolsFactory) -> None:
-        harness.process.exit_unasked(0)
+    # The process exits as the run ends, and the supervisor tells of it only during the reap. The worker was
+    # stopping the process itself by then, so the execution ends as any other whose run ended in good order.
+    def program(harness: _FakeHarness) -> int:
+        harness.wired.process.exit_unasked(0, told_at_the_reap=True)
+        return _idles_at_once(harness)
 
     with (
         caplog.at_level(logging.ERROR, logger=worker.__name__),
-        _wired_serve(monkeypatch, tmp_path, on_session=exits_as_the_session_ends) as harness,
+        _wired_serve(monkeypatch, tmp_path, program=program) as wired,
     ):
-        asyncio.run(worker._serve_until_terminated())
+        _serve(wired)
 
-    assert 'push' in harness.torn_down()
-    assert harness.work_queue.acked == [_WORK_ID]
-    assert harness.work_queue.stopped == []
-    _assert_cleaned_up(harness)
+    _assert_cleaned_up(wired)
     (reported,) = (record.getMessage() for record in caplog.records if record.name == worker.__name__)
-    assert 'exited with status 0 while nothing had asked it to stop' in reported
-
-
-@pytest.mark.usefixtures('_env')
-def test_an_exit_of_the_process_under_a_sigterms_cancellation_does_not_cancel_the_session_loop_again(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
-) -> None:
-    # SIGTERM came first, and the worker ends on it.
-    with (
-        _wired_serve(
-            monkeypatch,
-            tmp_path,
-            serve_error=_SIGTERM,
-            when_cancelled=lambda harness: harness.process.exit_unasked(0),
-        ) as harness,
-        pytest.raises(worker.TerminatedError),
-    ):
-        asyncio.run(worker._serve_until_terminated())
-
-    # The session loop got to the end of what it does when it is cancelled, which a second cancellation would cut
-    # short.
-    assert harness.loop_left_cancelled
-    assert 'push' in harness.torn_down()
-    _assert_cleaned_up(harness)
+    assert reported == (
+        "the file channel's process exited with status 0 while nothing had asked it to stop; the execution was "
+        'ending already'
+    )
 
 
 @pytest.mark.usefixtures('_env')
@@ -2979,144 +4770,136 @@ def test_a_file_channel_process_that_does_not_stop_cleanly_fails_the_execution_o
 ) -> None:
     with (
         caplog.at_level(logging.ERROR, logger=worker.__name__),
-        _wired_serve(monkeypatch, tmp_path, stop_status=status) as harness,
+        _wired_serve(monkeypatch, tmp_path, stop_status=status) as wired,
         pytest.raises(worker.FileChannelStopError) as raised,
     ):
-        asyncio.run(worker._serve_until_terminated())
+        _serve(wired)
 
     assert raised.value.status == status
-    # The session was served to its end, pushed and cleaned up before the worker failed.
-    assert harness.sessions_served == 1
-    assert 'push' in harness.torn_down()
-    assert harness.work_queue.acked == [_WORK_ID]
-    assert harness.work_queue.stopped == []
-    _assert_cleaned_up(harness)
+    # The run was served to its end, pushed, released and cleaned up before the worker failed.
+    assert [type(call) for call in wired.port.calls] == [lease_fakes.Take, lease_fakes.Renew, lease_fakes.Release]
+    assert 'push' in wired.git_since_the_restore()
+    _assert_cleaned_up(wired)
     (logged,) = (record.getMessage() for record in caplog.records if record.name == worker.__name__)
     assert logged == str(raised.value)
 
 
+def _sigterm_ends_the_run(harness: _FakeHarness) -> int:
+    harness.wired.on_loop(_sigterm_was_handled)
+    return harness.until_asked_to_stop()
+
+
 @pytest.mark.usefixtures('_env')
-def test_what_ended_the_session_first_is_what_the_worker_ends_on_when_the_process_also_stops_uncleanly(
+def test_what_ended_the_execution_first_is_what_the_worker_ends_on_when_the_process_also_stops_uncleanly(
     monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     with (
         caplog.at_level(logging.ERROR, logger=worker.__name__),
-        _wired_serve(
-            monkeypatch, tmp_path, stop_status=-signal.SIGKILL, serve_error=RuntimeError('lease lost')
-        ) as harness,
-        pytest.raises(RuntimeError, match='lease lost'),
+        _wired_serve(monkeypatch, tmp_path, stop_status=-signal.SIGKILL, program=_sigterm_ends_the_run) as wired,
+        pytest.raises(execution.TerminatedError),
     ):
-        asyncio.run(worker._serve_until_terminated())
+        _serve(wired)
 
-    _assert_cleaned_up(harness)
+    _assert_cleaned_up(wired)
     # The process's own end is in the log and changes nothing else.
     (logged,) = (record.getMessage() for record in caplog.records if record.name == worker.__name__)
-    assert 'did not stop cleanly: it was ended by signal 9' in logged
+    assert logged == "the file channel's process did not stop cleanly: it was ended by signal 9"
+
+
+def _the_process_fails_serving(harness: _FakeHarness) -> int:
+    harness.wired.process.exit_unasked(file_channel_process.SERVING_FAILED)
+    return harness.until_asked_to_stop()
 
 
 @pytest.mark.usefixtures('_env')
-def test_a_process_that_died_under_a_session_is_in_the_log_once_as_the_exit_that_it_was(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+def test_a_process_that_died_under_a_run_is_in_the_log_once_as_the_exit_that_it_was(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pathlib.Path,
+    caplog: pytest.LogCaptureFixture,
+    recorded_spans: in_memory_span_exporter.InMemorySpanExporter,
 ) -> None:
     with (
-        caplog.at_level(logging.ERROR, logger=worker.__name__),
-        _wired_serve(monkeypatch, tmp_path, serve_error=_UNTIL_CANCELLED, on_session=_the_process_fails_serving),
+        caplog.at_level(logging.ERROR),
+        _wired_serve(monkeypatch, tmp_path, program=_the_process_fails_serving) as wired,
         pytest.raises(channel_supervisor.FileChannelDiedError) as raised,
     ):
-        asyncio.run(worker._serve_until_terminated())
+        _serve(wired)
 
+    assert raised.value.status == file_channel_process.SERVING_FAILED
     # The reap gives that exit's status, which is no stop that failed.
-    logged = [record.getMessage() for record in caplog.records if record.name == worker.__name__]
-    assert logged == [f'{raised.value}; cancelling the serving of the session']
+    ours = (worker.__name__, execution.__name__)
+    logged = [record.getMessage() for record in caplog.records if record.name in ours]
+    assert logged == [
+        "the file channel's process exited with status 4 while nothing had asked it to stop; ending the execution"
+    ]
+    # The session's trace says what ended it.
+    (session,) = (span for span in recorded_spans.get_finished_spans() if span.name == 'sandbox session')
+    assert session.attributes is not None
+    assert session.attributes['error.type'] == f'{channel_supervisor.__name__}.FileChannelDiedError'
+    _assert_cleaned_up(wired)
 
 
 @pytest.mark.usefixtures('_env')
-def test_an_exit_that_is_told_while_the_worker_reaps_the_process_ends_nothing(
+def test_an_exit_that_is_told_while_the_worker_reaps_the_process_after_a_refused_restore_ends_nothing(
     monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
 ) -> None:
     # The process had exited, with status 0, when the restore ended on a verdict, and the supervisor tells of it
     # only during the reap, which no stop preceded. The worker was ending the process itself by then, so the
     # execution ends as any other whose restore was refused.
-    def exits_and_is_told_at_the_reap(harness: _Harness, sandbox: _HostSandbox, _argv: list[str]) -> None:
+    def exits_and_is_told_at_the_reap(wired: _Wired, sandbox: _HostSandbox, _argv: list[str]) -> None:
         if _is_the_proof(sandbox):
-            harness.process.exit_unasked(0, told_at_the_reap=True)
+            wired.process.exit_unasked(0, told_at_the_reap=True)
 
     refusing_backend = sheaf.LocalBackend(tmp_path / 'refusing-store')
     with (
         _serving_sheaf(refusing_backend, None) as target,
-        _wired_serve(monkeypatch, tmp_path, sheaf_target=target, on_launch=exits_and_is_told_at_the_reap) as harness,
+        _wired_serve(
+            monkeypatch,
+            tmp_path,
+            sheaf_target=target,
+            on_launch=exits_and_is_told_at_the_reap,
+            port=_takes_one_record(),
+        ) as wired,
     ):
-        asyncio.run(worker._serve_until_terminated())
+        _serve(wired)
 
-    assert harness.work_queue.acked == [_WORK_ID]
-    assert harness.work_queue.stopped == [_WORK_ID]
+    assert wired.port.calls == [
+        lease_fakes.StartFailure(
+            holder='execution-under-test',
+            reason='the start of the execution failed while restoring the workspace (ServiceFault)',
+            final=True,
+        )
+    ]
 
 
 @pytest.mark.usefixtures('_env')
-def test_an_exit_told_before_the_acknowledgement_keeps_the_item_unacked_before_the_event_loop_has_acted_on_it(
+def test_an_exit_told_before_the_take_ends_the_start_before_the_event_loop_has_acted_on_it(
     monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
 ) -> None:
     # The supervisor's thread has told of the exit, and the event loop has had no turn to act on the report when
-    # the restore returns. The worker looks at the report itself before it acknowledges.
+    # the restore returns. The worker looks at the report itself before it asks for the lease.
     with (
         _wired_serve(
             monkeypatch,
             tmp_path,
-            on_restored=lambda harness: harness.process.exit_unasked(file_channel_process.SERVING_FAILED),
-        ) as harness,
+            on_restored=lambda wired: wired.process.exit_unasked(file_channel_process.SERVING_FAILED),
+            port=_takes_one_record(),
+        ) as wired,
         pytest.raises(channel_supervisor.FileChannelDiedError) as raised,
     ):
-        asyncio.run(worker._serve_until_terminated())
+        _serve(wired)
 
     assert raised.value.status == file_channel_process.SERVING_FAILED
-    assert len(harness.at_restored) == 1
-    assert harness.work_queue.acked == []
-    assert harness.work_queue.stopped == []
-
-
-@pytest.mark.usefixtures('_env')
-def test_a_sigterm_during_the_push_lets_the_push_end_and_is_what_the_worker_ends_on(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
-) -> None:
-    committed_sha: list[str] = []
-
-    async def commit(harness: _Harness, _factory: _ToolsFactory) -> None:
-        committed_sha.append(_commit_in_workspace(harness.workspace, 'report.md', 'agent finding\n'))
-
-    def sigterm_during_the_push(harness: _Harness, sandbox: _HostSandbox, argv: list[str]) -> None:
-        # The restore pushes the repository's first commit: the teardown's push is the one after it.
-        if sandbox.name == 'git_sandbox' and argv[1] == 'push' and harness.at_restored:
-            harness.on_loop(_sigterm_was_handled)
-
-    with (
-        _wired_serve(monkeypatch, tmp_path, on_session=commit, on_launch=sigterm_during_the_push) as harness,
-        pytest.raises(worker.TerminatedError),
-    ):
-        asyncio.run(worker._serve_until_terminated())
-
-    assert harness.store.read().refs['refs/heads/main'] == committed_sha[0]
-    _assert_cleaned_up(harness)
-
-
-@pytest.mark.usefixtures('_env')
-def test_a_sigterm_before_the_start_ends_the_execution_before_the_start(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
-) -> None:
-    class _ClientThatOpensSlowly(_Client):
-        @override
-        async def __aenter__(self) -> Self:
-            await _sigterm_was_handled()
-            return await super().__aenter__()
-
-    with (
-        _wired_serve(monkeypatch, tmp_path, client_class=_ClientThatOpensSlowly) as harness,
-        pytest.raises(worker.TerminatedError),
-    ):
-        asyncio.run(worker._serve_until_terminated())
-
-    assert harness.auth.calls == 0
-    assert harness.work_queue.acked == []
-    assert harness.work_queue.stopped == []
+    assert len(wired.at_restored) == 1
+    # The lease was not asked for yet, so the step in the record is still the restore.
+    assert wired.port.calls == [
+        lease_fakes.StartFailure(
+            holder='execution-under-test',
+            reason='the start of the execution failed while restoring the workspace (FileChannelDiedError)',
+            final=False,
+        )
+    ]
+    assert wired.launcher.told == []
 
 
 @pytest.mark.usefixtures('_env')
@@ -3125,16 +4908,14 @@ def test_a_fault_between_the_start_of_the_process_and_the_sessions_sandboxes_rea
 ) -> None:
     hatch_error = RuntimeError('the hatch could not bind its socket')
     with (
-        _wired_serve(monkeypatch, tmp_path, hatch_error=hatch_error) as harness,
+        _wired_serve(monkeypatch, tmp_path, hatch_error=hatch_error, port=_takes_one_record()) as wired,
         pytest.raises(RuntimeError) as raised,
     ):
-        asyncio.run(worker._serve_until_terminated())
+        _serve(wired)
 
     assert raised.value is hatch_error
-    assert len(harness.process.reaps) == 1
-    assert harness.work_queue.acked == []
-    assert harness.work_queue.stopped == []
-    assert [sandbox.name for sandbox in harness.sandboxes] == ['gate']
+    assert len(wired.process.reaps) == 1
+    assert [sandbox.name for sandbox in wired.sandboxes] == ['gate']
 
 
 @pytest.mark.usefixtures('_env')
@@ -3143,76 +4924,22 @@ def test_a_process_that_exits_before_its_start_returns_ends_the_execution_as_its
 ) -> None:
     # The supervisor can tell of an exit before the start has returned the process to the worker.
     with (
-        caplog.at_level(logging.ERROR, logger=worker.__name__),
-        _wired_serve(monkeypatch, tmp_path, exits_as_it_starts=file_channel_process.SERVING_FAILED) as harness,
+        caplog.at_level(logging.ERROR),
+        _wired_serve(
+            monkeypatch, tmp_path, exits_as_it_starts=file_channel_process.SERVING_FAILED, port=_takes_one_record()
+        ) as wired,
         pytest.raises(channel_supervisor.FileChannelDiedError) as raised,
     ):
-        asyncio.run(worker._serve_until_terminated())
+        _serve(wired)
 
     assert raised.value.status == file_channel_process.SERVING_FAILED
-    assert len(harness.process.reaps) == 1
-    assert harness.work_queue.acked == []
-    assert harness.work_queue.stopped == []
-    _assert_start_cleaned_up(harness)
-    logged = [record.getMessage() for record in caplog.records if record.name == worker.__name__]
-    assert logged == [f'{raised.value}; cancelling the serving of the session']
-
-
-def _the_process_dies(harness: _Harness) -> None:
-    harness.process.exit_unasked(file_channel_process.SERVING_FAILED)
-
-
-def _sigterm_arrives_now(_harness: _Harness) -> None:
-    _sigterm()
-
-
-@pytest.mark.parametrize(
-    ('asked_by', 'ends_as'),
-    [(_the_process_dies, channel_supervisor.FileChannelDiedError), (_sigterm_arrives_now, worker.TerminatedError)],
-    ids=["the process's exit", 'SIGTERM'],
-)
-@pytest.mark.usefixtures('_env')
-def test_what_the_session_loop_raises_while_it_is_ended_is_the_cause_of_the_error_the_worker_ends_on(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: pathlib.Path,
-    caplog: pytest.LogCaptureFixture,
-    recorded_spans: in_memory_span_exporter.InMemorySpanExporter,
-    asked_by: Callable[[_Harness], None],
-    ends_as: type[Exception],
-) -> None:
-    # A task group raises what its tasks raised while it was cancelled, as a group and in place of the
-    # cancellation. The SDK's loop is such a group: a task of it that fails as the loop is cancelled leaves so.
-    failure = RuntimeError('a task of the session loop failed as it was cancelled')
-
-    async def fails_when_cancelled() -> None:
-        try:
-            await anyio.sleep_forever()
-        except asyncio.CancelledError:
-            raise failure from None
-
-    async def a_loop_with_a_task_that_fails(harness: _Harness, _factory: _ToolsFactory) -> None:
-        async with anyio.create_task_group() as tasks:
-            tasks.start_soon(fails_when_cancelled)
-            asked_by(harness)
-            await anyio.sleep(_WAIT_S)  # what asks for the end cancels this long before
-            raise _UNTIL_CANCELLED
-
-    with (
-        caplog.at_level(logging.ERROR, logger=worker.__name__),
-        _wired_serve(monkeypatch, tmp_path, on_session=a_loop_with_a_task_that_fails) as harness,
-        pytest.raises(ends_as) as raised,
-    ):
-        asyncio.run(worker._serve_until_terminated())
-
-    raised_meanwhile = raised.value.__cause__
-    assert isinstance(raised_meanwhile, ExceptionGroup)
-    assert raised_meanwhile.exceptions == (failure,)
-    assert [record.exc_info[1] for record in caplog.records if record.exc_info] == [raised_meanwhile]
-    assert 'push' in harness.torn_down()
-    # The session's trace names what asked for the end, and not what the loop raised on its way out.
-    (session,) = (span for span in recorded_spans.get_finished_spans() if span.name == 'sandbox session')
-    assert session.attributes is not None
-    assert session.attributes['error.type'] == f'{ends_as.__module__}.{ends_as.__qualname__}'
+    assert len(wired.process.reaps) == 1
+    _assert_start_cleaned_up(wired)
+    ours = (worker.__name__, execution.__name__)
+    logged = [record.getMessage() for record in caplog.records if record.name in ours]
+    assert logged == [
+        "the file channel's process exited with status 4 while nothing had asked it to stop; ending the execution"
+    ]
 
 
 @pytest.mark.usefixtures('_env')
@@ -3222,14 +4949,14 @@ def test_the_event_loop_runs_while_the_sandbox_with_the_port_is_self_tested(
     # The report of an exit of the file channel's process reaches the worker through the event loop.
     turned: list[bool] = []
 
-    def a_turn_of_the_loop(harness: _Harness) -> None:
-        assert harness.loop is not None
+    def a_turn_of_the_loop(wired: _Wired) -> None:
+        assert wired.loop is not None
         turn = threading.Event()
-        harness.loop.call_soon_threadsafe(turn.set)
+        wired.loop.call_soon_threadsafe(turn.set)
         turned.append(turn.wait(_WAIT_S))
 
-    with _wired_serve(monkeypatch, tmp_path, during_forwarded_self_test=a_turn_of_the_loop):
-        asyncio.run(worker._serve_until_terminated())
+    with _wired_serve(monkeypatch, tmp_path, during_forwarded_self_test=a_turn_of_the_loop) as wired:
+        _serve(wired)
 
     assert turned == [True]
 
@@ -3241,8 +4968,11 @@ def test_a_failed_self_test_of_the_sandbox_with_the_port_is_a_span_with_the_type
     recorded_spans: in_memory_span_exporter.InMemorySpanExporter,
 ) -> None:
     error = ConnectionError('port forward 7375: cannot hand the listener over: [Errno 111] Connection refused')
-    with _wired_serve(monkeypatch, tmp_path, forwarded_verify_error=error), pytest.raises(SystemExit):
-        asyncio.run(worker._serve_until_terminated())
+    with (
+        _wired_serve(monkeypatch, tmp_path, forwarded_verify_error=error, port=_takes_one_record()) as wired,
+        pytest.raises(SystemExit),
+    ):
+        _serve(wired)
 
     (self_test,) = (
         span for span in recorded_spans.get_finished_spans() if span.name == 'sandbox.self_test_port_forward'
@@ -3251,6 +4981,17 @@ def test_a_failed_self_test_of_the_sandbox_with_the_port_is_a_span_with_the_type
     assert self_test.attributes is not None
     # What the launch raised, and not the exit that the worker makes of it.
     assert self_test.attributes['error.type'] == 'builtins.ConnectionError'
+
+
+def _main(monkeypatch: pytest.MonkeyPatch, wired: _Wired) -> None:
+    """Run `worker.main`, with the run's stand-ins as the harness's side of the execution it serves."""
+    serve_until_terminated = worker._serve_until_terminated
+
+    async def with_the_stand_ins() -> None:
+        await _ended_within_the_bound(serve_until_terminated(harness_side=wired.side))
+
+    monkeypatch.setattr(worker, '_serve_until_terminated', with_the_stand_ins)
+    worker.main()
 
 
 @pytest.mark.usefixtures('_env')
@@ -3284,14 +5025,12 @@ def test_a_failed_self_test_of_the_sandbox_with_the_port_is_a_span_with_the_type
 def test_the_worker_exits_on_a_dead_file_channel_process_with_a_message_that_names_it_and_its_status(
     monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, status: _Status, message: str
 ) -> None:
-    async def the_process_exits(harness: _Harness, _factory: _ToolsFactory) -> None:
-        harness.process.exit_unasked(status)
+    def program(harness: _FakeHarness) -> int:
+        harness.wired.process.exit_unasked(status)
+        return harness.until_asked_to_stop()
 
-    with (
-        _wired_serve(monkeypatch, tmp_path, serve_error=_UNTIL_CANCELLED, on_session=the_process_exits),
-        pytest.raises(SystemExit) as exited,
-    ):
-        worker.main()
+    with _wired_serve(monkeypatch, tmp_path, program=program) as wired, pytest.raises(SystemExit) as exited:
+        _main(monkeypatch, wired)
 
     # An exit with a message prints it and has the status 1.
     assert exited.value.code == message
@@ -3301,10 +5040,66 @@ def test_the_worker_exits_on_a_dead_file_channel_process_with_a_message_that_nam
 def test_the_worker_exits_on_sigterm_with_a_message_of_its_own(
     monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
 ) -> None:
-    with _wired_serve(monkeypatch, tmp_path, serve_error=_SIGTERM), pytest.raises(SystemExit) as exited:
-        worker.main()
+    with (
+        _wired_serve(monkeypatch, tmp_path, program=_sigterm_ends_the_run) as wired,
+        pytest.raises(SystemExit) as exited,
+    ):
+        _main(monkeypatch, wired)
 
     assert exited.value.code == 'terminated by SIGTERM; teardown attempted'
+
+
+@pytest.mark.usefixtures('_env')
+def test_the_worker_exits_on_a_harness_that_exited_unasked_with_a_message_that_names_its_status(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    with (
+        _wired_serve(monkeypatch, tmp_path, program=lambda _harness: 3) as wired,
+        pytest.raises(SystemExit) as exited,
+    ):
+        _main(monkeypatch, wired)
+
+    assert exited.value.code == 'the harness exited with status 3 while nothing had asked it to stop'
+
+
+@pytest.mark.usefixtures('_env')
+def test_the_worker_exits_on_a_lost_lease_with_the_refusal_as_its_message(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    # The first renewal is due at once, and the port holds it until the harness runs.
+    monkeypatch.setattr(lease, 'RENEW_INTERVAL_S', 0)
+    refused = lease.LeaseLostError('the session store refused to renew the lease of epoch 7')
+    port = lease_fakes.FakeLeasePort(take=[_GRANT], renew=[refused])
+    renewal = port.hold('renew')
+
+    def program(harness: _FakeHarness) -> int:
+        renewal.let_go()
+        return harness.until_asked_to_stop()
+
+    with (
+        _wired_serve(monkeypatch, tmp_path, port=port, program=program) as wired,
+        pytest.raises(SystemExit) as exited,
+    ):
+        _main(monkeypatch, wired)
+
+    assert exited.value.code == 'the session store refused to renew the lease of epoch 7'
+
+
+@pytest.mark.usefixtures('_env')
+def test_the_worker_exits_on_a_model_exit_that_stopped_with_a_message_that_has_the_errors_type_alone(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    def program(harness: _FakeHarness) -> int:
+        _the_model_exits_listener_breaks(harness)
+        return harness.until_asked_to_stop()
+
+    with (
+        _wired_serve(monkeypatch, tmp_path, program=program, listener=_BreaksOnAConnection()) as wired,
+        pytest.raises(SystemExit) as exited,
+    ):
+        _main(monkeypatch, wired)
+
+    assert exited.value.code == 'the model exit stopped serving (OSError)'
 
 
 @pytest.mark.usefixtures('_env')
@@ -3325,10 +5120,20 @@ def test_the_worker_exits_on_sigterm_with_a_message_of_its_own(
 def test_the_worker_exits_non_zero_on_a_file_channel_process_that_did_not_stop_cleanly(
     monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, status: _Status, message: str
 ) -> None:
-    with _wired_serve(monkeypatch, tmp_path, stop_status=status), pytest.raises(SystemExit) as exited:
-        worker.main()
+    with _wired_serve(monkeypatch, tmp_path, stop_status=status) as wired, pytest.raises(SystemExit) as exited:
+        _main(monkeypatch, wired)
 
     assert exited.value.code == message
+
+
+@pytest.mark.usefixtures('_env')
+def test_the_worker_returns_from_a_run_that_ended_in_good_order(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    with _wired_serve(monkeypatch, tmp_path) as wired:
+        _main(monkeypatch, wired)
+
+    assert [type(call) for call in wired.port.calls] == [lease_fakes.Take, lease_fakes.Renew, lease_fakes.Release]
 
 
 @pytest.mark.usefixtures('_env')
@@ -3344,7 +5149,7 @@ def test_a_storage_template_that_names_no_projects_bucket_fails_at_boot(
     # the same storage.
     monkeypatch.setenv('THEMIS_DATASET_STORAGE_TEMPLATE', template)
     with pytest.raises(SystemExit, match='THEMIS_DATASET_STORAGE_TEMPLATE'):
-        asyncio.run(worker._serve_until_terminated())
+        _run(worker._serve_until_terminated())
 
 
 @pytest.mark.usefixtures('_env')
@@ -3359,7 +5164,7 @@ def test_a_resources_bucket_setting_that_is_no_bucket_name_fails_at_boot(
     # Before the session is resolved, as for the template: every session's start asks storage about the bucket.
     monkeypatch.setenv('THEMIS_RESOURCES_BUCKET', name)
     with pytest.raises(SystemExit, match='THEMIS_RESOURCES_BUCKET'):
-        asyncio.run(worker._serve_until_terminated())
+        _run(worker._serve_until_terminated())
 
 
 # The steps of a start whose scope lists a family, in the design's order, as the session's trace names them.
@@ -3391,8 +5196,8 @@ def test_each_step_of_a_start_with_files_is_a_span_under_the_sessions_that_shows
     tmp_path: pathlib.Path,
     recorded_spans: in_memory_span_exporter.InMemorySpanExporter,
 ) -> None:
-    with _wired_serve(monkeypatch, tmp_path, session=registry_harness.family_session(_FAMILY)):
-        asyncio.run(worker._serve_until_terminated())
+    with _wired_serve(monkeypatch, tmp_path, session=registry_harness.family_session(_FAMILY)) as wired:
+        _serve(wired)
 
     session, children = _session_and_its_children(recorded_spans)
     steps = {span.name: span for span in children if span.name in _START_STEPS}
@@ -3408,8 +5213,8 @@ def test_each_step_of_a_start_with_files_is_a_span_under_the_sessions_that_shows
         tool_tracing.FILES_COUNT: len(dataset_fakes.REFERENCE_GUEST_PATHS)
     }
     # The session's id is on the session's own span, which was open before the first step, and on no other.
-    assert session.attributes == {'gen_ai.conversation.id': _SESSION_ID}
-    assert _SESSION_ID not in _shown(children)
+    assert session.attributes == {'gen_ai.conversation.id': 'session-under-test'}
+    assert 'session-under-test' not in _shown(children)
     assert all(set(span.attributes or {}) <= _START_KEYS for span in steps.values())
     never_shown = (
         str(tmp_path),
@@ -3420,8 +5225,7 @@ def test_each_step_of_a_start_with_files_is_a_span_under_the_sessions_that_shows
         's-712',
         'inst-0042',
         _SESSION_TOKEN,
-        _WORK_ID,
-        _ENVIRONMENT_KEY,
+        'execution-under-test',
     )
     shown = _shown(recorded_spans.get_finished_spans())
     assert not [never for never in never_shown if never in shown]
@@ -3433,8 +5237,8 @@ def test_a_start_of_the_empty_scope_has_a_span_for_the_reference_data_and_none_f
     tmp_path: pathlib.Path,
     recorded_spans: in_memory_span_exporter.InMemorySpanExporter,
 ) -> None:
-    with _wired_serve(monkeypatch, tmp_path):
-        asyncio.run(worker._serve_until_terminated())
+    with _wired_serve(monkeypatch, tmp_path) as wired:
+        _serve(wired)
 
     _, children = _session_and_its_children(recorded_spans)
     steps = {span.name: span for span in children if span.name in _START_STEPS}
@@ -3515,15 +5319,15 @@ def test_a_step_of_the_start_that_fails_marks_its_span_and_no_later_step_has_one
     failed: str,
     error_type: str,
 ) -> None:
-    # A verdict ends the work item and returns, and a fault propagates: the trace has the step either way.
+    # A verdict ends the execution cleanly, and a fault propagates: the trace has the step either way.
     faults = (
         object_storage.StorageFaultError,
         reference_data.ReferenceFaultError,
         channel_supervisor.FileChannelStartError,
     )
     with contextlib.ExitStack() as stack, contextlib.suppress(*faults):
-        prepare(stack, monkeypatch, tmp_path)
-        asyncio.run(worker._serve_until_terminated())
+        wired = prepare(stack, monkeypatch, tmp_path)
+        _serve(wired)
 
     session, children = _session_and_its_children(recorded_spans)
     steps = {span.name: span for span in children}
@@ -3549,10 +5353,10 @@ def test_a_failed_isolation_self_test_is_in_the_sessions_trace(
 ) -> None:
     unisolated = postern.IsolationError(f'no user namespace under {tmp_path}')
     with (
-        _wired_serve(monkeypatch, tmp_path, verify_error=unisolated),
+        _wired_serve(monkeypatch, tmp_path, verify_error=unisolated, port=_takes_one_record()) as wired,
         pytest.raises(SystemExit, match='isolation self-test failed'),
     ):
-        asyncio.run(worker._serve_until_terminated())
+        _serve(wired)
 
     session, (self_test,) = _session_and_its_children(recorded_spans)
     assert self_test.name == 'sandbox.self_test'
@@ -3566,888 +5370,3 @@ def test_a_failed_isolation_self_test_is_in_the_sessions_trace(
         assert span.attributes is not None
         assert span.attributes['error.type'] == error_type
     assert str(tmp_path) not in _shown([session, self_test])
-
-
-@pytest.mark.usefixtures('_env')
-def test_the_sdks_start_is_a_span_that_ends_when_the_sdk_asks_for_the_sessions_tools(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: pathlib.Path,
-    recorded_spans: in_memory_span_exporter.InMemorySpanExporter,
-) -> None:
-    """The SDK retrieves the session and downloads its skills before it asks, and serves the session after."""
-    ended: dict[str, bool] = {}
-
-    def sdk_start_ended() -> bool:
-        return any(span.name == 'sandbox.sdk_start' for span in recorded_spans.get_finished_spans())
-
-    async def asks_for_tools(harness: _Harness, factory: _ToolsFactory) -> None:
-        ended['before the tools were asked for'] = sdk_start_ended()
-        _session_tools(harness, factory)
-        ended['once they were'] = sdk_start_ended()
-        with tool_tracing.step('sandbox.serving'):
-            pass
-
-    with _wired_serve(monkeypatch, tmp_path, on_session=asks_for_tools):
-        asyncio.run(worker._serve_until_terminated())
-
-    assert ended == {'before the tools were asked for': False, 'once they were': True}
-    # What the session does after the start is the session's, not the start's.
-    _, children = _session_and_its_children(recorded_spans)
-    names = [span.name for span in children]
-    assert names.index('sandbox.sdk_start') < names.index('sandbox.serving')
-
-
-@pytest.mark.usefixtures('_env')
-def test_the_client_the_worker_builds_makes_every_request_a_span(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: pathlib.Path,
-    recorded_spans: in_memory_span_exporter.InMemorySpanExporter,
-) -> None:
-    with _wired_serve(monkeypatch, tmp_path) as harness:
-        asyncio.run(worker._serve_until_terminated())
-    recorded_spans.clear()
-
-    async def retrieve() -> None:
-        answering = httpx2.AsyncClient(transport=httpx2.MockTransport(lambda _request: httpx2.Response(200, json={})))
-        async with anthropic.AsyncAnthropic(
-            **harness.client_arguments,  # pyright: ignore[reportArgumentType]
-            http_client=answering,
-        ) as client:
-            await client.beta.sessions.retrieve(_SESSION_ID)
-
-    asyncio.run(retrieve())
-
-    (request,) = recorded_spans.get_finished_spans()
-    assert request.name == 'GET /v1/sessions/{id}'
-    assert _SESSION_ID not in _shown([request])
-
-
-# The keepalive options a platform has names for; the SDK sets them on the connections of its default client.
-_KEEPALIVE_OPTIONS = (
-    (socket.SOL_SOCKET, socket.SO_KEEPALIVE),
-    *(
-        (socket.IPPROTO_TCP, getattr(socket, name))
-        for name in ('TCP_KEEPIDLE', 'TCP_KEEPINTVL', 'TCP_KEEPCNT')
-        if hasattr(socket, name)
-    ),
-)
-
-
-@pytest.mark.usefixtures('_env')
-def test_the_event_streams_connection_of_the_client_the_worker_builds_has_the_sdks_keepalive_options(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: pathlib.Path,
-    recorded_spans: in_memory_span_exporter.InMemorySpanExporter,
-) -> None:
-    """The worker hands the SDK no HTTP client, so the stream's socket is set up as the SDK sets its own up."""
-    with _wired_serve(monkeypatch, tmp_path) as harness:
-        asyncio.run(worker._serve_until_terminated())
-    recorded_spans.clear()
-    for proxy in ('HTTP_PROXY', 'http_proxy', 'ALL_PROXY', 'all_proxy'):
-        monkeypatch.delenv(proxy, raising=False)
-
-    async def options_of(client: anthropic.AsyncAnthropic) -> list[int]:
-        async with client, client.beta.sessions.events.with_streaming_response.stream(_SESSION_ID) as response:
-            connection = response.http_response.extensions['network_stream'].get_extra_info('socket')
-            return [connection.getsockopt(level, option) for level, option in _KEEPALIVE_OPTIONS]
-
-    async def of_both_clients() -> tuple[list[int], list[int]]:
-        async def body(writer: asyncio.StreamWriter) -> None:
-            await writer.drain()
-
-        async with loopback_event_stream.serving(body) as base_url:
-            timeout = loopback_event_stream.CLIENT_TIMEOUT_S
-            plain = anthropic.AsyncAnthropic(auth_token='a-credential', base_url=base_url, timeout=timeout)
-            built_as_the_worker_does = anthropic.AsyncAnthropic(  # pyright: ignore[reportCallIssue]
-                **harness.client_arguments,  # pyright: ignore[reportArgumentType]
-                base_url=base_url,
-                timeout=timeout,
-            )
-            return await options_of(plain), await options_of(built_as_the_worker_does)
-
-    the_sdks, the_workers = asyncio.run(of_both_clients())
-
-    assert the_workers == the_sdks
-    # Off on a socket nobody set up, so the options compared are ones the SDK set.
-    assert the_workers[0] != 0
-    # The connection compared was the event stream's, read through the span that counts it.
-    assert [span.name for span in recorded_spans.get_finished_spans() if span.kind is trace.SpanKind.INTERNAL] == [
-        event_stream_tracing.SPAN_NAME
-    ]
-
-
-_SKILL_ID = 'skill_test0001'
-_SKILL_VERSION = '1700000000000001'
-# Every id that the path of one of a session's requests holds.
-_PATH_IDS = (_SESSION_ID, _WORK_ID, _ENVIRONMENT_ID, _SKILL_ID, _SKILL_VERSION)
-# The one command the scripted session's agent runs, and what it prints. The command's own text does not hold what
-# it prints, so a posted body that holds it is the command's output.
-_OUTPUT = 'summary.md'
-_COMMAND = "printf '%s.md\\n' summary"
-# The API's answer to a heartbeat of a work item that the worker holds and that nothing is stopping.
-_LEASE = {'last_heartbeat': 't1', 'ttl_seconds': 60, 'state': 'active', 'lease_extended': True}
-
-
-@dataclasses.dataclass(frozen=True)
-class _Request:
-    """One request the scripted API received: its method, its path and query, and the body it carried."""
-
-    method: str
-    path: str
-    query: str
-    body: str
-
-    @property
-    def route(self) -> str:
-        """The path with each id the session's requests carry replaced as a span's route replaces one."""
-        return '/'.join('{id}' if part in _PATH_IDS else part for part in self.path.split('/'))
-
-    @property
-    def call(self) -> str:
-        """The method and the last part of the path, which says what a request to the work queue asks for."""
-        return f'{self.method} {self.path.rsplit("/", 1)[-1]}'
-
-
-def _json(payload: object) -> httpx2.Response:
-    return httpx2.Response(200, json=payload)
-
-
-def _not_found() -> httpx2.Response:
-    """The API's answer for what it does not hold, which the SDK raises at once and does not send again."""
-    return httpx2.Response(404, json={'type': 'error', 'error': {'type': 'not_found_error', 'message': ''}})
-
-
-def _sse(event: dict[str, object]) -> bytes:
-    return f'event: {event["type"]}\ndata: {json.dumps(event)}\n\n'.encode()
-
-
-def _skill_archive() -> bytes:
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, 'w') as archive:
-        archive.writestr('a-skill/SKILL.md', '# A skill\n')
-    return buffer.getvalue()
-
-
-class _ScriptedApi:
-    """Stands in for the Anthropic API over one session, as the transport of the worker's client.
-
-    The session's agent has one skill. The event stream asks for one ``shell`` call and says that the session
-    has terminated once the call's result is posted, so the session lasts as long as the worker's own work.
-
-    A test can have something happen while a request is on its way, received by the API and not yet answered
-    (`answered`), which is where a cancellation of the task that sent it leaves the request without its answer.
-
-    Attributes:
-        requests: Each request received, in the order they arrived.
-        unscripted: The requests among them that the script has no answer for, each answered with a 404.
-        unanswered: The requests among them whose sender was cancelled before the answer.
-        events: What a read of the event stream that holds yields, in place of the one ``shell`` call; `None`
-            for that call. A test whose events need the run's harness sets it once it has the harness.
-        meanwhile: What happens while a request is on its way, by the request's `_Request.call`. A test whose
-            entry needs the run's harness adds it once it has the harness.
-    """
-
-    def __init__(
-        self,
-        *,
-        drops: int,
-        events: Callable[[], AsyncIterator[bytes]] | None = None,
-        meanwhile: Mapping[str, Callable[[], Awaitable[object]]] | None = None,
-        answers: Mapping[str, Callable[[], httpx2.Response]] | None = None,
-    ) -> None:
-        """Script the session.
-
-        Args:
-            drops: How many times the event stream breaks off after one event before one holds.
-            events: What a read of the event stream that holds yields, in place of the one ``shell`` call.
-            meanwhile: What happens while a request is on its way, by the request's `_Request.call`.
-            answers: The answer to a request, by its `_Request.call`, in place of the scripted one.
-        """
-        self.requests: list[_Request] = []
-        self.unscripted: list[_Request] = []
-        self.unanswered: list[_Request] = []
-        self.events = events
-        self.meanwhile: dict[str, Callable[[], Awaitable[object]]] = {} if meanwhile is None else dict(meanwhile)
-        self._drops_left = drops
-        self._answers_of_a_test = {} if answers is None else dict(answers)
-        self._result_posted = asyncio.Event()
-        work = f'/v1/environments/{_ENVIRONMENT_ID}/work/{_WORK_ID}'
-        session = f'/v1/sessions/{_SESSION_ID}'
-        version = f'/v1/skills/{_SKILL_ID}/versions/{_SKILL_VERSION}'
-        skill = {'skill_id': _SKILL_ID, 'type': 'custom', 'version': _SKILL_VERSION}
-        self._answers: dict[tuple[str, str], Callable[[], httpx2.Response]] = {
-            ('POST', f'{work}/ack'): lambda: _json({'id': _WORK_ID}),
-            ('POST', f'{work}/heartbeat'): lambda: _json(_LEASE),
-            ('POST', f'{work}/stop'): lambda: _json({'id': _WORK_ID}),
-            ('GET', session): lambda: _json(
-                {'id': _SESSION_ID, 'type': 'session', 'resources': [], 'agent': {'id': 'agent_1', 'skills': [skill]}}
-            ),
-            ('GET', version): lambda: _json({'id': 'skver_1', 'name': 'a-skill', **skill}),
-            ('GET', f'{version}/content'): lambda: httpx2.Response(
-                200, headers={'content-type': 'application/zip'}, content=_skill_archive()
-            ),
-            ('GET', f'{session}/events/stream'): self._attach,
-            ('GET', f'{session}/events'): lambda: _json({'data': []}),
-            ('POST', f'{session}/events'): self._take_result,
-        }
-
-    async def answered(self, request: httpx2.Request) -> httpx2.Response:
-        """Receive `request`, let what the test has happen meanwhile happen, and answer it.
-
-        Raises:
-            asyncio.CancelledError: The task that sent the request was cancelled meanwhile: no answer is given.
-        """
-        received = _Request(request.method, request.url.path, request.url.query.decode(), request.content.decode())
-        self.requests.append(received)
-        meanwhile = self.meanwhile.get(received.call)
-        if meanwhile is not None:
-            try:
-                await meanwhile()
-            except asyncio.CancelledError:
-                self.unanswered.append(received)
-                raise
-        answer = self._answers_of_a_test.get(received.call) or self._answers.get((received.method, received.path))
-        if answer is None:
-            self.unscripted.append(received)
-            return _not_found()
-        return answer()
-
-    def _attach(self) -> httpx2.Response:
-        drops = self._drops_left > 0
-        if drops:
-            self._drops_left -= 1
-        return httpx2.Response(200, headers={'content-type': 'text/event-stream'}, content=self._events(drops=drops))
-
-    async def _events(self, *, drops: bool) -> AsyncIterator[bytes]:
-        if drops:
-            yield _sse({'type': 'session.status_running', 'id': 'sevt_running'})
-            raise httpx2.ReadError('the stream dropped')
-        if self.events is not None:
-            async for event in self.events():
-                yield event
-            return
-        call = {'command': _COMMAND, 'intent': 'list the reports'}
-        yield _sse({'type': 'agent.custom_tool_use', 'id': 'sevt_shell', 'name': 'shell', 'input': call})
-        await self._result_posted.wait()
-        yield _sse({'type': 'session.status_terminated', 'id': 'sevt_terminated'})
-
-    def _take_result(self) -> httpx2.Response:
-        self._result_posted.set()
-        return _json({'data': []})
-
-
-def _commands(harness: _Harness) -> list[str]:
-    """The command of each launch of the shell shim for the agent: all but the first, the worker's proof's."""
-    return [launched[-1] for launched in harness.named['sandbox'].launches[1:]]
-
-
-@dataclasses.dataclass(frozen=True)
-class _ServedSession:
-    """What serving one scripted session left behind.
-
-    Attributes:
-        requests: Each request the API received, in the order they arrived.
-        spans: Every span of the run.
-        commands: The command of each launch of the shell shim for the agent.
-    """
-
-    requests: Sequence[_Request]
-    spans: Sequence[sdk_trace.ReadableSpan]
-    commands: Sequence[str]
-
-    @property
-    def request_spans(self) -> list[sdk_trace.ReadableSpan]:
-        """The spans of the client's requests."""
-        return [span for span in self.spans if api_tracing.METHOD in (span.attributes or {})]
-
-    @property
-    def in_turn(self) -> list[_Request]:
-        """The requests the worker and the session's loop send one after another: all but the lease's heartbeats."""
-        return [request for request in self.requests if not request.path.endswith('/heartbeat')]
-
-    @property
-    def heartbeats(self) -> list[_Request]:
-        """The lease's heartbeats, which a task of their own sends beside the rest."""
-        return [request for request in self.requests if request.path.endswith('/heartbeat')]
-
-    @property
-    def posted_results(self) -> list[str]:
-        """The body of each post to the session's events."""
-        return [request.body for request in self.requests if request.method == 'POST' and '/events' in request.path]
-
-
-def _serve_scripted_session(
-    monkeypatch: pytest.MonkeyPatch,
-    directory: pathlib.Path,
-    recorded: in_memory_span_exporter.InMemorySpanExporter,
-    *,
-    traced: bool,
-    drops: int = 0,
-) -> _ServedSession:
-    """Run the worker's serving with the SDK's own client and session loop, over a `_ScriptedApi`.
-
-    The session has run to its end on the reply of its one launch when this returns, and not on a launch's fault:
-    the agent's command was launched, and what it printed was posted.
-
-    Args:
-        monkeypatch: Patched for the length of the run only, so one test can serve several sessions.
-        directory: A directory of the run's own.
-        recorded: The span recorder, cleared before the run.
-        traced: Whether the client keeps the middleware the worker gives it.
-        drops: How many times the event stream breaks off before one holds.
-    """
-    api = _ScriptedApi(drops=drops)
-    with _wired_serve(monkeypatch, directory, api=api, traced=traced) as harness:
-        recorded.clear()
-        asyncio.run(worker._serve_until_terminated())
-    assert not api.unscripted
-    served = _ServedSession(api.requests, recorded.get_finished_spans(), _commands(harness))
-    assert served.commands == [_COMMAND]
-    assert [body for body in served.posted_results if _OUTPUT in body]
-    return served
-
-
-def _method_and_route(span: sdk_trace.ReadableSpan) -> tuple[str, str]:
-    attributes = span.attributes or {}
-    return str(attributes[api_tracing.METHOD]), str(attributes[api_tracing.ROUTE])
-
-
-def _route_parts(span: sdk_trace.ReadableSpan) -> set[str]:
-    return set(_method_and_route(span)[1].split('/'))
-
-
-def _recorded_for_the_worker(span: sdk_trace.ReadableSpan) -> bool:
-    """Whether a module of the worker's package recorded `span`, what stands in for the file channel's process too."""
-    scope = span.instrumentation_scope
-    return scope is not None and scope.name.startswith(f'{worker.__package__}.')
-
-
-def _start_and_end(span: sdk_trace.ReadableSpan) -> tuple[int, int]:
-    assert span.start_time is not None
-    assert span.end_time is not None
-    return span.start_time, span.end_time
-
-
-_HOLDS_OR_DROPS = pytest.mark.parametrize('drops', [0, 1], ids=['the stream holds', 'the stream drops once'])
-
-
-@_HOLDS_OR_DROPS
-@pytest.mark.usefixtures('_env')
-def test_the_spans_of_its_requests_change_nothing_that_a_session_sends_the_api(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: pathlib.Path,
-    recorded_spans: in_memory_span_exporter.InMemorySpanExporter,
-    drops: int,
-) -> None:
-    plain = _serve_scripted_session(monkeypatch, tmp_path / 'plain', recorded_spans, traced=False, drops=drops)
-    traced = _serve_scripted_session(monkeypatch, tmp_path / 'traced', recorded_spans, traced=True, drops=drops)
-
-    assert not plain.request_spans
-    assert traced.request_spans
-    assert traced.in_turn == plain.in_turn
-    assert traced.heartbeats == plain.heartbeats
-    assert traced.commands == plain.commands
-
-
-@_HOLDS_OR_DROPS
-@pytest.mark.usefixtures('_env')
-def test_every_request_of_a_session_is_one_client_span_whose_route_holds_no_id(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: pathlib.Path,
-    recorded_spans: in_memory_span_exporter.InMemorySpanExporter,
-    drops: int,
-) -> None:
-    served = _serve_scripted_session(monkeypatch, tmp_path, recorded_spans, traced=True, drops=drops)
-
-    spans = served.request_spans
-    requested = collections.Counter((request.method, request.route) for request in served.requests)
-    assert collections.Counter(_method_and_route(span) for span in spans) == requested
-    assert all(span.kind is trace.SpanKind.CLIENT for span in spans)
-    assert all(span.name == ' '.join(_method_and_route(span)) for span in spans)
-    # Every request's path held an id, and the session's own span is the one span that shows one.
-    assert all(request.route != request.path for request in served.requests)
-    shown = _shown([span for span in served.spans if span.name != 'sandbox session'])
-    assert not [held for held in _PATH_IDS if held in shown]
-
-
-@pytest.mark.usefixtures('_env')
-def test_every_span_of_a_session_descends_from_the_sessions_span_in_one_trace(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: pathlib.Path,
-    recorded_spans: in_memory_span_exporter.InMemorySpanExporter,
-) -> None:
-    served = _serve_scripted_session(monkeypatch, tmp_path, recorded_spans, traced=True)
-
-    # The services on loopback run in this process too, and each of their calls starts a trace of its own.
-    spans = [span for span in served.spans if _recorded_for_the_worker(span)]
-    contexts = [span.context for span in spans if span.context is not None]
-    span_ids = {context.span_id for context in contexts}
-    assert len(span_ids) == len(spans)
-    assert len({context.trace_id for context in contexts}) == 1
-    # One span has no parent and the parent of every other is a span of the run, so each one's ancestry ends at it.
-    (session,) = (span for span in spans if span.parent is None)
-    assert session.name == 'sandbox session'
-    assert all(span.parent.span_id in span_ids for span in spans if span.parent is not None)
-    # The run's work is spread over the worker's own task, the SDK's tasks, a launch's thread and what stands in
-    # for the file channel's process, which knows the launch's span by the launch's token alone.
-    by_name = {span.name: span for span in spans}
-    assert {'sandbox.sdk_start', 'execute_tool shell', 'sandbox.launch', 'sandbox.file_requests'} <= set(by_name)
-    proof, launch = by_name['sandbox.prove_file_channel'], by_name['sandbox.launch']
-    assert proof.context is not None
-    assert launch.context is not None
-    # Two launches had the file channel's port: the one of the worker's proof, and the one of the agent's command.
-    file_requests = {
-        span.parent.span_id: span
-        for span in spans
-        if span.name == file_request_spans.SPAN_NAME and span.parent is not None
-    }
-    assert set(file_requests) == {proof.context.span_id, launch.context.span_id}
-    of_the_command = file_requests[launch.context.span_id]
-    assert not [key for key in launch.attributes or {} if key.startswith('themis.sandbox.file_requests.')]
-    assert (of_the_command.attributes or {})[file_request_spans.FILE_REQUESTS_COUNT] == 0
-    assert {'ack', 'heartbeat', 'stream', 'stop'} <= set().union(*map(_route_parts, served.request_spans))
-
-
-@pytest.mark.usefixtures('_env')
-def test_the_sdks_start_covers_what_the_sdk_requests_before_it_asks_for_the_sessions_tools(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: pathlib.Path,
-    recorded_spans: in_memory_span_exporter.InMemorySpanExporter,
-) -> None:
-    """The SDK retrieves the session and downloads its skill, asks for the tools, and attaches to the stream after."""
-    served = _serve_scripted_session(monkeypatch, tmp_path, recorded_spans, traced=True)
-
-    (sdk_start,) = (span for span in served.spans if span.name == 'sandbox.sdk_start')
-    (tool_call,) = (span for span in served.spans if span.name == 'execute_tool shell')
-    started, ended = _start_and_end(sdk_start)
-    # Neither the work item's requests, which the worker and the lease send, nor the ones for the session's events.
-    of_the_start = [span for span in served.request_spans if not {'work', 'events'} & _route_parts(span)]
-    of_the_events = [span for span in served.request_spans if 'events' in _route_parts(span)]
-    assert {'sessions', 'skills'} <= set().union(*map(_route_parts, of_the_start))
-    assert of_the_events
-    for span in of_the_start:
-        assert started <= _start_and_end(span)[0]
-        assert _start_and_end(span)[1] <= ended
-    for span in (*of_the_events, tool_call):
-        assert ended <= _start_and_end(span)[0]
-    assert sdk_start.status.status_code is trace.StatusCode.UNSET
-
-
-@pytest.mark.usefixtures('_env')
-def test_a_stream_that_drops_is_attached_to_again_and_the_session_runs_as_one_whose_stream_held(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: pathlib.Path,
-    recorded_spans: in_memory_span_exporter.InMemorySpanExporter,
-) -> None:
-    held = _serve_scripted_session(monkeypatch, tmp_path / 'held', recorded_spans, traced=True)
-    dropped = _serve_scripted_session(monkeypatch, tmp_path / 'dropped', recorded_spans, traced=True, drops=1)
-
-    def attachments(served: _ServedSession) -> list[sdk_trace.ReadableSpan]:
-        return [span for span in served.request_spans if 'stream' in _route_parts(span)]
-
-    assert len(attachments(held)) == 1
-    assert len(attachments(dropped)) == 2
-    # The stream had answered before it dropped, so neither attachment's span is a failed one.
-    for span in attachments(dropped):
-        assert span.status.status_code is trace.StatusCode.UNSET
-        assert span.attributes is not None
-        assert span.attributes[api_tracing.STREAMED] is True
-    # The call reached the session's loop once and its result was posted once, as when the stream held.
-    assert dropped.commands == held.commands == [_COMMAND]
-    assert dropped.posted_results == held.posted_results
-    assert len(dropped.posted_results) == 1
-
-
-@pytest.mark.usefixtures('_env')
-def test_each_connection_of_a_sessions_event_stream_is_a_span_over_its_attachment_that_says_how_it_ended(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: pathlib.Path,
-    recorded_spans: in_memory_span_exporter.InMemorySpanExporter,
-) -> None:
-    served = _serve_scripted_session(monkeypatch, tmp_path, recorded_spans, traced=True, drops=1)
-
-    connections = sorted(
-        (span for span in served.spans if span.name == event_stream_tracing.SPAN_NAME),
-        key=lambda span: _start_and_end(span)[0],
-    )
-    # The first connection broke off in a read, and the SDK left the second at the event that ended the session.
-    ends = [(span.attributes or {})[event_stream_tracing.END] for span in connections]
-    assert ends == [event_stream_tracing.Ending.ERROR.value, event_stream_tracing.Ending.CLIENT_CLOSE.value]
-    dropped, held = connections
-    assert (dropped.attributes or {})['error.type'] == 'httpx2.ReadError'
-    assert dropped.status.status_code is trace.StatusCode.ERROR
-    assert held.status.status_code is trace.StatusCode.UNSET
-    attachments = [span for span in served.request_spans if 'stream' in _route_parts(span)]
-    parents = [span.parent.span_id for span in attachments if span.parent is not None]
-    assert sorted(parents) == sorted(span.context.span_id for span in connections if span.context is not None)
-    assert len(parents) == 2
-
-
-_TERMINATED = 'terminated by SIGTERM; teardown attempted'
-_DIED_SERVING = (
-    "the file channel's process exited with status 4 while nothing had asked it to stop; the execution was ended"
-)
-
-
-def _session_that_waits(then: Callable[[], None]) -> Callable[[], AsyncIterator[bytes]]:
-    """An event stream on which the session runs and its agent asks for nothing.
-
-    `then` is called once the SDK's loop has read the stream's first event, and the stream then stays open until
-    its read is cancelled.
-    """
-
-    async def events() -> AsyncIterator[bytes]:
-        yield _sse({'type': 'session.status_running', 'id': 'sevt_running'})
-        then()
-        await asyncio.sleep(_WAIT_S)  # what ends the session cancels this read long before
-        raise _UNTIL_CANCELLED
-
-    return events
-
-
-def _dies_and_is_reported(harness: _Harness) -> Callable[[], Awaitable[None]]:
-    """The file channel's process exits while a request is on its way, and the worker has the report by its answer."""
-
-    async def dies() -> None:
-        harness.process.exit_unasked(file_channel_process.SERVING_FAILED)
-        # The report is with the event loop by here, which runs it in the turn that this gives up.
-        await asyncio.sleep(0)
-
-    return dies
-
-
-def _sigterm_arrives(_harness: _Harness) -> Callable[[], Awaitable[None]]:
-    return _sigterm_was_handled
-
-
-def _calls(api: _ScriptedApi) -> list[str]:
-    return [request.call for request in api.requests]
-
-
-@pytest.mark.usefixtures('_env')
-def test_a_process_that_dies_during_a_tool_call_lets_the_call_end_and_the_sdk_stop_the_item(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
-) -> None:
-    # The SDK's loop finishes a call in progress and posts its result before it lets a cancellation out, and it
-    # stops the work item after that. The worker's push follows, and the reap of the process comes last.
-    api = _ScriptedApi(drops=0)
-
-    def the_process_dies(harness: _Harness, sandbox: _HostSandbox, argv: list[str]) -> None:
-        # The launch of the agent's command alone: the proof of the file channel is that sandbox's launch too.
-        if sandbox.name == 'sandbox' and argv[-1] == _COMMAND:
-            harness.process.exit_unasked(file_channel_process.SERVING_FAILED)
-
-    with (
-        _wired_serve(monkeypatch, tmp_path, api=api, on_launch=the_process_dies) as harness,
-        pytest.raises(SystemExit) as exited,
-    ):
-        worker.main()
-
-    assert exited.value.code == _DIED_SERVING
-    posted = [position for position, request in enumerate(api.requests) if _OUTPUT in request.body]
-    assert len(posted) == 1
-    assert posted[0] < _calls(api).index('POST stop')
-    assert api.unanswered == []
-    (reaped,) = harness.process.reaps
-    assert 'push' in harness.torn_down(reaped)
-
-
-@pytest.mark.usefixtures('_env')
-def test_a_process_that_dies_while_the_session_waits_for_an_event_has_the_sdk_stop_the_item(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    api = _ScriptedApi(drops=0)
-
-    with (
-        caplog.at_level(logging.ERROR, logger=worker.__name__),
-        _wired_serve(monkeypatch, tmp_path, api=api) as harness,
-    ):
-        api.events = _session_that_waits(lambda: harness.process.exit_unasked(-signal.SIGKILL))
-        with pytest.raises(SystemExit) as exited:
-            worker.main()
-
-    assert exited.value.code == (
-        "the file channel's process was ended by signal 9 while nothing had asked it to stop; the execution was ended"
-    )
-    assert 'POST stop' in _calls(api)
-    assert api.unanswered == []
-    (reaped,) = harness.process.reaps
-    assert 'push' in harness.torn_down(reaped)
-    # The exit cancelled the stream's read. A read that nothing cancels ends by raising, which the worker logs.
-    assert [record.getMessage() for record in caplog.records if record.exc_info] == []
-
-
-@pytest.mark.usefixtures('_env')
-def test_a_process_that_dies_while_the_sdk_stops_the_item_under_sigterm_cancels_nothing(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
-) -> None:
-    # SIGTERM has cancelled the session's loop, and the SDK's request that stops the work item is on its way when
-    # the process dies. A second cancellation would end that request before its answer.
-    api = _ScriptedApi(drops=0, events=_session_that_waits(_sigterm))
-
-    with _wired_serve(monkeypatch, tmp_path, api=api) as harness:
-        api.meanwhile['POST stop'] = _dies_and_is_reported(harness)
-        with pytest.raises(SystemExit) as exited:
-            worker.main()
-
-    assert 'POST stop' in _calls(api)
-    assert api.unanswered == []
-    assert 'push' in harness.torn_down()
-    assert exited.value.code == _TERMINATED
-
-
-@pytest.mark.usefixtures('_env')
-def test_a_sigterm_while_the_sdk_stops_the_item_for_a_dead_process_cancels_nothing(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
-) -> None:
-    api = _ScriptedApi(drops=0, meanwhile={'POST stop': _sigterm_was_handled})
-
-    with _wired_serve(monkeypatch, tmp_path, api=api) as harness:
-        api.events = _session_that_waits(lambda: harness.process.exit_unasked(file_channel_process.SERVING_FAILED))
-        with pytest.raises(SystemExit) as exited:
-            worker.main()
-
-    assert 'POST stop' in _calls(api)
-    assert api.unanswered == []
-    assert 'push' in harness.torn_down()
-    # The process's exit came first, and the worker ends on it.
-    assert exited.value.code == _DIED_SERVING
-
-
-@pytest.mark.usefixtures('_env')
-def test_a_second_sigterm_while_the_sdk_stops_the_item_cancels_nothing(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
-) -> None:
-    api = _ScriptedApi(drops=0, events=_session_that_waits(_sigterm), meanwhile={'POST stop': _sigterm_was_handled})
-
-    with _wired_serve(monkeypatch, tmp_path, api=api) as harness, pytest.raises(SystemExit) as exited:
-        worker.main()
-
-    assert 'POST stop' in _calls(api)
-    assert api.unanswered == []
-    assert 'push' in harness.torn_down()
-    assert exited.value.code == _TERMINATED
-
-
-@pytest.mark.parametrize(
-    ('asked_by', 'exit_text'),
-    [(_the_process_dies, _DIED_SERVING), (_sigterm_arrives_now, _TERMINATED)],
-    ids=["the process's exit", 'SIGTERM'],
-)
-@pytest.mark.usefixtures('_env')
-def test_what_asks_for_the_end_while_the_sdk_ends_the_session_for_the_api_is_what_the_worker_ends_on(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: pathlib.Path,
-    asked_by: Callable[[_Harness], None],
-    exit_text: str,
-) -> None:
-    # A heartbeat's answer says that the work item is stopping, so the SDK cancels its own tasks, the one that
-    # serves the session among them. That cancellation is none that the worker asked for: what asks for the end
-    # while it is under way is the first cause, and the worker ends on it.
-    attached = asyncio.Event()
-    api = _ScriptedApi(
-        drops=0,
-        meanwhile={'POST heartbeat': attached.wait},
-        answers={'POST heartbeat': lambda: _json({**_LEASE, 'state': 'stopping'})},
-    )
-
-    with _wired_serve(monkeypatch, tmp_path, api=api) as harness:
-
-        async def events() -> AsyncIterator[bytes]:
-            yield _sse({'type': 'session.status_running', 'id': 'sevt_running'})
-            attached.set()
-            try:
-                await asyncio.sleep(_WAIT_S)
-            except asyncio.CancelledError:
-                asked_by(harness)
-                raise
-            raise _UNTIL_CANCELLED
-
-        api.events = events
-        with pytest.raises(SystemExit) as exited:
-            worker.main()
-
-    assert exited.value.code == exit_text
-    assert 'POST stop' in _calls(api)
-    assert api.unanswered == []
-    assert 'push' in harness.torn_down()
-
-
-@pytest.mark.parametrize(
-    ('asked_by', 'exit_text'),
-    [(_dies_and_is_reported, _DIED_SERVING), (_sigterm_arrives, _TERMINATED)],
-    ids=["the process's exit", 'SIGTERM'],
-)
-@pytest.mark.usefixtures('_env')
-def test_the_first_request_for_the_end_while_the_sdk_stops_the_item_of_a_session_that_ended_leaves_the_stop_its_answer(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: pathlib.Path,
-    asked_by: Callable[[_Harness], Callable[[], Awaitable[None]]],
-    exit_text: str,
-) -> None:
-    # The session ended by itself, and the SDK's request that stops the work item is on its way when the first
-    # cause asks for the end. The SDK makes that request inside a shielded scope, which a cancellation through a
-    # scope waits at and a cancellation of the task would pass.
-    api = _ScriptedApi(drops=0)
-
-    with _wired_serve(monkeypatch, tmp_path, api=api) as harness:
-        api.meanwhile['POST stop'] = asked_by(harness)
-        with pytest.raises(SystemExit) as exited:
-            worker.main()
-
-    assert 'POST stop' in _calls(api)
-    assert api.unanswered == []
-    assert 'push' in harness.torn_down()
-    assert exited.value.code == exit_text
-
-
-@pytest.mark.parametrize(
-    ('cancelled_by', 'exit_text'),
-    [(_dies_and_is_reported, _DIED_SERVING), (_sigterm_arrives, _TERMINATED)],
-    ids=["the process's exit", 'SIGTERM'],
-)
-@pytest.mark.usefixtures('_env')
-def test_an_item_that_was_acknowledged_as_a_cancellation_arrived_is_stopped_by_the_worker(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: pathlib.Path,
-    cancelled_by: Callable[[_Harness], Callable[[], Awaitable[None]]],
-    exit_text: str,
-) -> None:
-    # The API has taken the acknowledgement when the cancellation arrives, before the answer. The SDK's loop then
-    # never starts, so nothing but the worker can stop the item, which no other execution is handed.
-    api = _ScriptedApi(drops=0)
-
-    with _wired_serve(monkeypatch, tmp_path, api=api) as harness:
-        api.meanwhile['POST ack'] = cancelled_by(harness)
-        with pytest.raises(SystemExit) as exited:
-            worker.main()
-
-    assert _calls(api) == ['POST ack', 'POST stop']
-    assert api.unanswered == []
-    # The stop that the SDK's loop makes of the item it ends with.
-    assert json.loads(api.requests[-1].body) == {'force': True}
-    assert exited.value.code == exit_text
-    assert len(harness.process.reaps) == 1
-
-
-@pytest.mark.usefixtures('_env')
-def test_an_acknowledgement_that_failed_as_a_cancellation_arrived_is_followed_by_no_stop(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    # The item is unacknowledged, so a fresh execution is handed it: a stop would end the session instead.
-    api = _ScriptedApi(drops=0, answers={'POST ack': _not_found})
-
-    with (
-        caplog.at_level(logging.ERROR, logger=worker.__name__),
-        _wired_serve(monkeypatch, tmp_path, api=api) as harness,
-    ):
-        api.meanwhile['POST ack'] = _dies_and_is_reported(harness)
-        with pytest.raises(SystemExit) as exited:
-            worker.main()
-
-    assert _calls(api) == ['POST ack']
-    assert exited.value.code == _DIED_SERVING
-    assert [type(record.exc_info[1]) for record in caplog.records if record.exc_info] == [anthropic.NotFoundError]
-
-
-@pytest.mark.usefixtures('_env')
-def test_a_stop_of_the_acknowledged_item_that_fails_is_logged_and_the_cancellation_stands(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    api = _ScriptedApi(drops=0, answers={'POST stop': _not_found})
-
-    with (
-        caplog.at_level(logging.ERROR, logger=worker.__name__),
-        _wired_serve(monkeypatch, tmp_path, api=api) as harness,
-    ):
-        api.meanwhile['POST ack'] = _dies_and_is_reported(harness)
-        with pytest.raises(SystemExit) as exited:
-            worker.main()
-
-    assert _calls(api) == ['POST ack', 'POST stop']
-    assert exited.value.code == _DIED_SERVING
-    assert [type(record.exc_info[1]) for record in caplog.records if record.exc_info] == [anthropic.NotFoundError]
-
-
-@pytest.mark.parametrize('on_its_way', ['POST ack', 'POST stop'])
-@pytest.mark.usefixtures('_env')
-def test_a_cancellation_while_a_verdicts_item_is_acked_and_stopped_leaves_neither_request_without_its_answer(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, on_its_way: str
-) -> None:
-    api = _ScriptedApi(drops=0)
-
-    with _wired_serve(monkeypatch, tmp_path, api=api) as harness:
-        _name_a_pack_that_is_gone(harness, tmp_path)
-        api.meanwhile[on_its_way] = _dies_and_is_reported(harness)
-        with pytest.raises(SystemExit) as exited:
-            worker.main()
-
-    assert _calls(api) == ['POST ack', 'POST stop']
-    assert api.unanswered == []
-    assert exited.value.code == _DIED_SERVING
-
-
-def _already_stopped() -> httpx2.Response:
-    """The API's answer to the stop of a work item that is stopped already. Nothing reads its body."""
-    return httpx2.Response(409, json={'type': 'error', 'error': {'type': 'error', 'message': ''}})
-
-
-def _stops_that_found_it_stopped(caplog: pytest.LogCaptureFixture) -> list[str]:
-    """The level of each line of the worker's log that says a work item was stopped already."""
-    of_the_worker = [record for record in caplog.records if record.name == worker.__name__]
-    return [record.levelname for record in of_the_worker if 'was stopped already' in record.getMessage()]
-
-
-@pytest.mark.usefixtures('_env')
-def test_a_verdicts_item_is_stopped_by_the_request_that_stops_it_at_once(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
-) -> None:
-    # Without the flag the queue only marks the item as stopping and waits for a worker's heartbeat, which the
-    # item of a session that is never served gets from nobody.
-    api = _ScriptedApi(drops=0)
-
-    with _wired_serve(monkeypatch, tmp_path, api=api) as harness:
-        _name_a_pack_that_is_gone(harness, tmp_path)
-        worker.main()
-
-    assert _calls(api) == ['POST ack', 'POST stop']
-    assert json.loads(api.requests[-1].body) == {'force': True}
-
-
-@pytest.mark.usefixtures('_env')
-def test_a_verdicts_item_that_is_stopped_already_ends_the_execution_as_any_other_verdict(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    api = _ScriptedApi(drops=0, answers={'POST stop': _already_stopped})
-
-    with (
-        caplog.at_level(logging.INFO, logger=worker.__name__),
-        _wired_serve(monkeypatch, tmp_path, api=api) as harness,
-    ):
-        _name_a_pack_that_is_gone(harness, tmp_path)
-        worker.main()
-
-    # The SDK's client sends a request that was answered so again before it raises, so the stop may be there twice.
-    assert _calls(api)[:2] == ['POST ack', 'POST stop']
-    assert set(_calls(api)[1:]) == {'POST stop'}
-    assert _stops_that_found_it_stopped(caplog) == ['INFO']
-
-
-@pytest.mark.usefixtures('_env')
-def test_a_stop_of_the_acknowledged_item_that_finds_it_stopped_already_is_no_failure(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    api = _ScriptedApi(drops=0, answers={'POST stop': _already_stopped})
-
-    with (
-        caplog.at_level(logging.INFO, logger=worker.__name__),
-        _wired_serve(monkeypatch, tmp_path, api=api) as harness,
-    ):
-        api.meanwhile['POST ack'] = _dies_and_is_reported(harness)
-        with pytest.raises(SystemExit) as exited:
-            worker.main()
-
-    assert _calls(api)[:2] == ['POST ack', 'POST stop']
-    assert exited.value.code == _DIED_SERVING
-    assert _stops_that_found_it_stopped(caplog) == ['INFO']
-    assert not [record for record in caplog.records if record.exc_info]

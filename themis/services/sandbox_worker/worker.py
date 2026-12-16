@@ -1,50 +1,50 @@
-"""Worker entrypoint: verify isolation, restore /workspace, serve one session, push what is left (sandbox-worker.md).
+"""Worker entrypoint: verify isolation, restore /workspace, take the lease, host the harness, end the execution.
 
-One trusted process per Job execution. The dispatcher claims a work item and injects its per-execution env
-(``ANTHROPIC_WORK_ID`` / ``_ENVIRONMENT_ID`` / ``_SESSION_ID`` / ``_ENVIRONMENT_KEY``, plus the minted
-``THEMIS_SESSION_TOKEN``); the deploy supplies the service URLs (``THEMIS_HELLO_URL`` / ``_EVIDENCE_URL`` /
-``_SHEAF_URL`` / ``_AUTH_URL`` / ``_SAMPLE_METADATA_URL``), the template that names a Project's dataset storage
-(``THEMIS_DATASET_STORAGE_TEMPLATE``), the resources bucket that holds the reference data
-(``THEMIS_RESOURCES_BUCKET``), the fraction of sessions traced (``THEMIS_TRACE_SAMPLE_RATIO``) and, optionally,
-the uid and gid bwrap runs as (``THEMIS_SANDBOX_HOST_UID`` / ``_GID``, both or neither). The worker:
+One trusted process for each execution of the sandbox job (sandbox-worker.md). The dispatcher starts an execution
+with the session's id and its token (``THEMIS_SESSION_ID``, ``THEMIS_SESSION_TOKEN``), and Cloud Run names the
+execution (``CLOUD_RUN_EXECUTION``). The deploy supplies the rest (`settings_from_env`): the service URLs, the template
+that names a Project's dataset storage, the resources bucket, the region, the federation rule for model requests,
+the fraction of executions traced, the harness's root file system and its manifest, the skills directory, and the
+host users that the agent's guests and the harness run as. The worker:
 
-1. ``Sandbox.verify()`` — a fail-closed boot gate: refuse to serve unless isolation is actually enforced here
-   (empty netns, userns created, non-root guest, seccomp/arch covered). Off-platform (no bubblewrap) this raises,
-   so the worker never runs model code unsandboxed. The gate's sandbox has no port forward: the first launch that
-   opens the file channel's port in a guest is the self-test of step 3.
+1. ``Sandbox.verify()``, a fail-closed boot gate: refuse to serve unless isolation is enforced here (empty netns,
+   userns created, non-root guest, seccomp/arch covered). Off-platform (no bubblewrap) this raises, so the worker
+   never runs model code unsandboxed. The gate's sandbox has no port forward: the first launch that opens the file
+   channel's port in a guest is the self-test of step 3.
 2. Resolve the session with the auth service and decide what its guest can read (``session_files``): where the
    session's data scope lists a family, ask the sample metadata service which files the session may read, check
    each one against the storage of the session's Project, and enter it in the session's file map at the generation
-   storage holds of its object.
-   Every session's map also holds the reference data, under names outside ``/data`` (``reference_data``),
-   whatever the data scope lists. A verdict here acks and stops the work item, as one at restore does.
+   storage holds of its object. Every session's map also holds the reference data, under names outside ``/data``
+   (``reference_data``), whatever the data scope lists.
 3. Start the file channel's process (``channel_supervisor``), which serves the map's files to the guest
    (``file_channel_process``, ``file_channel``): the worker serves no file itself. The process is given the map,
    the path of its control socket and an environment that holds none of the credentials in the worker's, and it
    runs as the worker's uid. Its port is forwarded into the launches that run the agent's commands
    (``channel_sandbox``). Once the process serves, postern's self-test of that sandbox checks the program that
-   opens the port, and one launch reads a file through the whole path (``channel_proof``), both before the ack.
+   opens the port, and one launch reads a file through the whole path (``channel_proof``).
 4. Restore ``/workspace``: a guest-side ``git clone`` of the Analysis repository over the hatch, fail-closed. The
    repository is reached through the Sheaf service, which scopes every call by the session token the worker
-   presents — the worker holds no bucket credential for it.
-5. Ack the work item, restore proven — this moves it out of the dispatcher's reclaimable set
-   (``reclaim_older_than_ms``), so a session running longer than that window is not reclaimed and
-   re-dispatched mid-flight. A spawn that dies before restore stays unacked and re-surfaces.
-6. Run ``EnvironmentWorker.handle_item()`` — the SDK loop for the one claimed session. Its tools are the
-   ``agent_toolset_20260401`` file tools (read/write/edit/glob/grep), each call run in a guest launch of its own
-   (``file_tools``), plus ``shell`` — the sandboxed replacement for ``bash`` that marshals every command into the
-   guest behind the hatch that forwards to hello, evidence and sample metadata. A session with a memory store
-   attached is refused. With a dataset's files in the map, each of these launches first passes ``launch_gate``.
-7. Ask the file channel's process to stop, push every branch the agent committed and left unpushed, from a guest
-   without the file channel's port, wait for the process's exit, and exit. One execution serves one spawn, which
-   keeps scale-to-zero.
+   presents, and the worker holds no bucket credential for it.
+5. Take the writer lease from the session store (``lease``), as this execution and for the storage format of the
+   image's harness (``harness_manifest``), and renew it from then on. A lease that is held elsewhere, a session
+   without work and a refused storage format each end the execution here, cleanly and without a harness.
+6. Launch the harness (``harness_launch``) in a sandbox of its own, with its hatch (``harness_hatch``) and the
+   model exit (``model_exit``) as its two exits. The harness runs the agent loop. Each tool call it forwards is
+   one guest launch (``tool_calls``): ``shell`` in the sandbox with the hatches and the file channel's port, the
+   file tools in one with neither. With a dataset's files in the map, each of these launches first passes
+   ``launch_gate``. Every launch that serves the agent binds the image's skills read-only at ``/skills``.
+7. End the execution (``execution``). In good order the harness reports that nothing is left to run, and the
+   worker pushes the workspace, has the lease released, stops the harness and the file channel's process, and
+   exits. On an early end it cancels the open tool calls, stops the harness, asks the file channel's process to
+   stop, and pushes without a release.
 
-The file channel's process is watched from its start to its stop (`_FileChannelWatch`). If it exits while nothing
-asked it to, no later launch can read a file, so the worker ends the execution: it cancels the serving of the
-session, as SIGTERM does, which lets the SDK stop the work item it holds and lets step 7 run, and it exits non-zero.
-The worker never ends itself from the thread that learns of the exit. The serving is cancelled through a cancel
-scope of anyio's and never by a cancellation of its task, which would pass the shield the SDK stops its work item
-under. The worker's exit is that of whichever of SIGTERM and the process's exit asks first (`_ServingEnd`).
+A step of 1 to 6 that fails is a failed start. The worker records its reason with the session store, where the web
+tier reads it (`_recording_a_failed_start`), and exits. Nothing is pushed then, because no tool has run.
+
+The file channel's process and the harness are watched from their start to their stop (`_FileChannelWatch`,
+`_HostedHarness`). If either exits while nothing asked it to, the worker ends the execution: it cancels the
+serving, as SIGTERM does, which lets step 7 run, and it exits non-zero. The worker never ends itself from the
+thread that learns of an exit. The worker's exit is that of whichever cause asks first (`execution.Ending`).
 
 The session token reaches the mirror's pre-receive hook by a file under the mirror's host-only root (`_mirror`), named
 by path in the sync state the hook reads; the git processes that read guest bytes — the hatches' `upload-pack` and
@@ -53,9 +53,10 @@ worker's environment.
 
 Host uid mapping. With ``THEMIS_SANDBOX_HOST_UID`` set the worker (root in its container) runs bwrap as that uid,
 so every file the guest creates is owned by a uid that owns nothing else on the host, and a host-side ``git`` in
-``/workspace`` fails git's ownership check. The deploy has to make every bind source reachable by that uid —
-the guest rootfs and ``/workspace`` are world-traversable already, and the hatch sockets and the file tools' requests
-are bound from directories the worker opens to that uid for traversal here.
+``/workspace`` fails git's ownership check. The harness's sandbox runs as a second such uid
+(``THEMIS_HARNESS_HOST_UID``). The deploy has to make every bind source reachable by the uid that binds it: the
+guest rootfs, the skills and ``/workspace`` for the guests, the harness's root file system for the harness. The
+hatch sockets and the file tools' requests are bound from directories the worker opens to that uid for traversal.
 """
 
 from __future__ import annotations
@@ -63,56 +64,66 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
+import datetime
 import functools
 import logging
 import os
 import pathlib
+import re
 import shutil
 import signal
 import tempfile
+import time
 import urllib.parse
-from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 
-import anthropic
 import anyio
 import grpc
 import postern
-from anthropic.lib import environments, tools
-from anthropic.lib.tools import agent_toolset
+from anthropic.lib import credentials as anthropic_credentials
+from opentelemetry import context as otel_context
 from opentelemetry import trace
+from opentelemetry.proto.resource.v1 import resource_pb2
+from opentelemetry.sdk import metrics as sdk_metrics
+from opentelemetry.sdk.metrics import export as metrics_export
+from postern import grpc as postern_grpc
 
 from themis import sheaf
-from themis.clients import id_token
+from themis.clients import anthropic_wif, id_token
 from themis.clients.sheaf import store as remote_mod
-from themis.clients.work_queue import client as work_queue_mod
 from themis.rpc import sandbox_options_pb2
 from themis.services.sandbox_worker import (
-    api_tracing,
     channel_proof,
     channel_sandbox,
     channel_supervisor,
     connection_wait,
     dataset_storage,
-    event_stream_tracing,
+    execution,
     file_checks,
     file_tools,
     git_hatches,
     guest_git,
-    launch_gate,
-    launch_tracing,
+    guest_launch,
+    harness_hatch,
+    harness_launch,
+    harness_manifest,
+    lease,
+    model_exit,
     object_storage,
     service_name,
     session_files,
     session_scope,
     span_failure,
+    survived_failures,
+    telemetry_relay,
+    tool_calls,
     tool_tracing,
 )
 from themis.services.sandbox_worker import hatch as hatch_mod
 from themis.services.sandbox_worker import sync as sync_mod
-from themis.services.sandbox_worker import tool as tool_mod
-from themis.services.sandbox_worker.guest import file_tool
 from themis.sheaf.wire import bare
-from themis.telemetry import tracing
+from themis.telemetry import metrics as telemetry_metrics
+from themis.telemetry import names, request_tokens, telemetry_api, tracing
 
 # The guest rootfs the Dockerfile assembles; postern binds it read-only as the guest's system dirs.
 _GUEST_ROOTFS = '/opt/guest-root'
@@ -123,44 +134,80 @@ _GUEST_GITCONFIG = '/etc/gitconfig'
 # /usr/bin/awk -> /etc/alternatives/awk -> /usr/bin/gawk. Without it those commands dangle in the guest.
 _GUEST_ALTERNATIVES = '/etc/alternatives'
 _WORKSPACE_ROOT = '/workspace'
+# Where a launch that serves the agent shows the image's skills: outside the workspace, so that nothing of them
+# lies in the Analysis's repository. The file tools read there as well (`_GUEST_FILE_TOOL`).
+GUEST_SKILLS = '/skills'
 # The file-tool entry point the guest stage lands, run by path under -I so nothing in /workspace is on its import path.
-_GUEST_FILE_TOOL = ('python3', '-I', '/usr/local/lib/python3.13/site-packages/themis/agent/file_tool.py')
+_GUEST_FILE_TOOL = (
+    'python3',
+    '-I',
+    '/usr/local/lib/python3.13/site-packages/themis/agent/file_tool.py',
+    '--read-only-root',
+    GUEST_SKILLS,
+)
 # The shim each `shell` call runs its command through, landed and run the same way.
 _GUEST_SHELL = ('python3', '-I', '/usr/local/lib/python3.13/site-packages/themis/agent/shell.py')
 # Per-command bounds on the worker's own guest git, which runs outside any tool call; local mirror to local tree
-# over a socket, a clone is disk-bound. The teardown's commands run after the ack and a push's wall time includes
-# the hook's pack upload, so they get their own.
+# over a socket, a clone is disk-bound. A push's wall time includes the hook's pack upload, so the pushes at the
+# end of a run get their own.
 #
-# The restore's commands run before the ack, after five steps that each have a bound. A launch has two bounds: the
-# one the worker gives its program, and postern's own for its start, which waits for bubblewrap's report of the
-# guest for at most 30 s and, with the file channel's port, for the port's opening and for its hand-over for at
-# most 10 s each. The isolation self-test runs postern's launcher and then one launch, each program for at most
-# `_SELF_TEST_TIMEOUT_S`: 30 s + 30 s + 30 s. The start's steps have `session_files.START_TIMEOUT_S` (300 s), and
-# the start of the file channel's process has `channel_supervisor.READY_WITHIN_S` (30 s). The self-test of the
-# sandbox with the file channel's port runs a third program, the one that opens the port, and its launch has the
-# port: 3 x 30 s + 50 s. The proof of the file channel is one launch with the port, whose program has
-# `channel_proof.PROOF_TIMEOUT_S`: 30 s + 50 s. The restore is up to seven launches of at most 30 s + 120 s, so
-# the six are bounded at 640 s + 7 x 150 s, which is more than the queue's reclaim time
-# of 600 s (`_RECLAIM_OLDER_THAN_MS` in `infra/__main__.py`). The bounds cap each step and do not keep the whole
-# inside that time. An execution still unacked after it is not stopped: the dispatcher's next poll takes the item
-# again and starts a second execution for the session beside the first.
+# Each step of the start has a bound, and the bounds cap each step and not the start as a whole. A launch has two:
+# the one the worker gives its program, and postern's own for its start, which waits for bubblewrap's report of the
+# guest for at most 30 s and, with a forwarded port, for the port's opening and for its hand-over for at most 10 s
+# each. A start that outlasts the session store's start allowance gets a second execution beside it, and the two
+# meet at the lease.
 _HYDRATE_TIMEOUT_S = 120
 _TEARDOWN_TIMEOUT_S = 600
 # postern's deadline for each program its self-test of a sandbox runs.
 _SELF_TEST_TIMEOUT_S = 30
+# How long the launches of cancelled tool calls may take to exit at the end of an execution, before the worker
+# goes on to its push without them.
+_CALLS_CLOSED_WITHIN_S = 15.0
+# How long the harness may take to close after SIGTERM before it is killed, at an early end. Cloud Run kills the
+# container ten seconds after its own SIGTERM, and the last push shares those seconds.
+_HARNESS_STOP_GRACE_S = 3.0
+# How long the harness may take to exit by itself once it was told that the lease is released.
+_HARNESS_EXIT_WITHIN_S = 15.0
+# How long the harness's output may take to end once the harness has exited, before the worker goes on without the
+# reason that its last line may state.
+_HARNESS_OUTPUT_ENDS_WITHIN_S = 5.0
+# How long the last exports of the harness's telemetry and of the token counter may take.
+_TELEMETRY_CLOSE_WITHIN_S = 5.0
+_METRIC_EXPORT_INTERVAL = datetime.timedelta(seconds=60)
+_METRIC_EXPORT_TIMEOUT = datetime.timedelta(seconds=30)
 # How the worker's exit names the self-test of the sandbox that has the file channel's port. The page for a failed
 # execution quotes it (`infra/themis_infra/sandbox.py`).
 PORT_FORWARD_SELF_TEST = "self-test of the file channel's port forward"
-# handle_item() reads these from the env deep in the SDK; listed here to fail loud at the boundary.
-_SDK_ITEM_ENV = ('ANTHROPIC_WORK_ID', 'ANTHROPIC_ENVIRONMENT_ID', 'ANTHROPIC_SESSION_ID')
+# What the dispatcher hands an execution, and the name Cloud Run gives it, which is the holder of its lease.
+SESSION_ID_ENV = 'THEMIS_SESSION_ID'
+SESSION_TOKEN_ENV = 'THEMIS_SESSION_TOKEN'  # noqa: S105 — the variable's name, not a token
+EXECUTION_ENV = 'CLOUD_RUN_EXECUTION'
 _HOST_UID_ENV = 'THEMIS_SANDBOX_HOST_UID'
 _HOST_GID_ENV = 'THEMIS_SANDBOX_HOST_GID'
+# The host user the harness's sandbox runs as, which is not the agent guests'.
+HARNESS_HOST_UID_ENV = 'THEMIS_HARNESS_HOST_UID'
+HARNESS_HOST_GID_ENV = 'THEMIS_HARNESS_HOST_GID'
 # The four settings the sandbox job hands the worker for a session's files, under the names the deployment's
 # program gives them (`infra/tests/test_sandbox_job.py` holds the two to each other).
 AUTH_URL_ENV = 'THEMIS_AUTH_URL'
 SAMPLE_METADATA_URL_ENV = 'THEMIS_SAMPLE_METADATA_URL'
 DATASET_STORAGE_TEMPLATE_ENV = 'THEMIS_DATASET_STORAGE_TEMPLATE'
 RESOURCES_BUCKET_ENV = 'THEMIS_RESOURCES_BUCKET'
+# What the job image and the deploy hand the worker for the harness: the session store, the harness's root file
+# system and its manifest, the directory of the agent's skills, and the region the job's metrics are written under.
+SESSION_STORE_URL_ENV = 'THEMIS_SESSION_STORE_URL'
+HARNESS_ROOTFS_ENV = 'THEMIS_HARNESS_ROOTFS'
+HARNESS_MANIFEST_ENV = 'THEMIS_HARNESS_MANIFEST'
+SKILLS_DIR_ENV = 'THEMIS_SKILLS_DIR'
+LOCATION_ENV = 'THEMIS_SANDBOX_LOCATION'
+# The federation rule under which the job's account gets the access token for model requests
+# (`themis.clients.anthropic_wif`). Plain ids, and no credential. The start checks them (`_check_model_access`).
+FEDERATION_RULE_ID_ENV = 'ANTHROPIC_FEDERATION_RULE_ID'
+ORGANIZATION_ID_ENV = 'ANTHROPIC_ORGANIZATION_ID'
+SERVICE_ACCOUNT_ID_ENV = 'ANTHROPIC_SERVICE_ACCOUNT_ID'
+WORKSPACE_ID_ENV = 'ANTHROPIC_WORKSPACE_ID'
+# A session id names the stranded refs of its execution, so it has to be a component of a ref's name.
+_SESSION_ID = re.compile(r'^[A-Za-z0-9_-]+$')
 # Python adds a per-user site directory to every interpreter's path and runs the `.pth` files in it. The guest has
 # no HOME and no passwd entry, so that directory is `~/.local/...` taken relative to the working directory: a file
 # the agent wrote in /workspace would run at the start of every later launch, before the program the worker
@@ -168,8 +215,8 @@ RESOURCES_BUCKET_ENV = 'THEMIS_RESOURCES_BUCKET'
 _GUEST_PYTHON_ENV = {'PYTHONNOUSERSITE': '1'}
 # ripgrep reads the arguments in the file RIPGREP_CONFIG_PATH names before its own, and by itself passes over hidden
 # files and the files git ignores. The guest stage lands two such files. The first makes ripgrep read both kinds of
-# file, for the agent's own `rg`. The SDK's `grep` file tool searches with `rg` when the PATH holds one and hands
-# the output to the model, so the second adds what that search needs: `$` matching before a carriage return, an
+# file, for the agent's own `rg`. The Anthropic SDK's `grep` file tool searches with `rg` when the PATH holds one and
+# hands the output to the model, so the second adds what that search needs: `$` matching before a carriage return, an
 # order, a bound on a line's length, and the path before every line. Those arguments change what `rg` prints in the
 # agent's shell, at the end of a pipe and in the output a later command reads, so no other launch has them.
 _GUEST_RIPGREP_CONFIG = '/usr/local/share/themis/ripgreprc'
@@ -183,11 +230,10 @@ _CONTROL_SOCKET = 'files-control.sock'
 _REPOSITORY = 'workspace'
 # The Sheaf service's verdicts on the session token itself; every other status it answers is a fault.
 _TOKEN_REFUSED = frozenset({'PERMISSION_DENIED', 'UNAUTHENTICATED'})
-# The session span's error type when the repository's verdict ends the session before it is served.
+# The session span's error type when the repository's verdict ends the start.
 _RESTORE_REFUSED = 'restore_refused'
-# The status the API answers the stop of a work item that is stopped already with. The SDK's own stop of the item
-# it served takes it for no failure (`anthropic.lib.environments._worker`).
-_ALREADY_STOPPED = 409
+# The control socket of the model exit's port forward, in a directory of its own.
+_MODEL_EXIT_CONTROL_SOCKET = 'model-exit-control.sock'
 _logger = logging.getLogger(__name__)
 
 
@@ -204,21 +250,43 @@ def _grpc_target(url: str) -> str:
     return host if ':' in host else f'{host}:443'
 
 
-def _host_identity() -> tuple[int, int] | None:
-    """The ``(uid, gid)`` bwrap runs as, from the env; ``None`` leaves it at the worker's own.
+def _identity(uid_env: str, gid_env: str) -> tuple[int, int] | None:
+    """A ``(uid, gid)`` bwrap runs as, from the two variables; ``None`` leaves it at the worker's own.
 
     Raises:
         SystemExit: If one of the pair is set without the other, or either is not an integer.
     """
-    uid, gid = os.environ.get(_HOST_UID_ENV), os.environ.get(_HOST_GID_ENV)
+    uid, gid = os.environ.get(uid_env), os.environ.get(gid_env)
     if uid is None and gid is None:
         return None
     if uid is None or gid is None:
-        raise SystemExit(f'{_HOST_UID_ENV} and {_HOST_GID_ENV} are set together or not at all')
+        raise SystemExit(f'{uid_env} and {gid_env} are set together or not at all')
     try:
         return int(uid), int(gid)
     except ValueError as exc:
-        raise SystemExit(f'{_HOST_UID_ENV} and {_HOST_GID_ENV} must be integers: {exc}') from exc
+        raise SystemExit(f'{uid_env} and {gid_env} must be integers: {exc}') from exc
+
+
+def _host_identities() -> tuple[tuple[int, int] | None, tuple[int, int] | None]:
+    """The host users of the agent's guests and of the harness, from the env; ``None`` for the worker's own.
+
+    The two are set together, and they name different users: the kernel counts the limit on processes for each
+    user across the whole job, so a harness under the guests' user would share its limit with a fork bomb.
+
+    Raises:
+        SystemExit: If a pair is malformed, if one identity is set without the other, if both name one uid, or
+            if they are set and the worker is not root, from which alone postern drops bwrap to another uid.
+    """
+    guests = _identity(_HOST_UID_ENV, _HOST_GID_ENV)
+    harness = _identity(HARNESS_HOST_UID_ENV, HARNESS_HOST_GID_ENV)
+    if (guests is None) != (harness is None):
+        raise SystemExit(f'{_HOST_UID_ENV} and {HARNESS_HOST_UID_ENV} are set together or not at all')
+    if guests is not None and harness is not None:
+        if guests[0] == harness[0]:
+            raise SystemExit(f"{HARNESS_HOST_UID_ENV} is the agent guests' uid; the harness runs as a user of its own")
+        if os.geteuid() != 0:
+            raise SystemExit(f'{_HOST_UID_ENV} is set but the worker is not root')
+    return guests, harness
 
 
 def _storage_template() -> dataset_storage.StorageTemplate:
@@ -247,88 +315,162 @@ def _resources_bucket() -> str:
     return name
 
 
+def _directory(name: str) -> pathlib.Path:
+    """The directory that the variable `name` names.
+
+    Raises:
+        SystemExit: If the variable is unset, or names no directory.
+    """
+    path = pathlib.Path(_require(name))
+    if not path.is_dir():
+        raise SystemExit(f'{name} names {path}, which is no directory')
+    return path
+
+
+def _harness_manifest() -> harness_manifest.HarnessManifest:
+    """The manifest of the image's harness, from the file that the env names.
+
+    Raises:
+        SystemExit: If the variable is unset, or the file is missing or malformed.
+    """
+    try:
+        return harness_manifest.read(pathlib.Path(_require(HARNESS_MANIFEST_ENV)))
+    except harness_manifest.MalformedManifestError as exc:
+        raise SystemExit(f'{HARNESS_MANIFEST_ENV}: {exc}') from exc
+
+
+def _session_id() -> str:
+    """The id of the session this execution serves, from the env.
+
+    Raises:
+        SystemExit: If it is unset, or cannot be a component of a ref's name.
+    """
+    session_id = _require(SESSION_ID_ENV)
+    if not _SESSION_ID.match(session_id):
+        raise SystemExit(f'{SESSION_ID_ENV} is no component of a ref name, which a session id has to be')
+    return session_id
+
+
 @dataclasses.dataclass(frozen=True)
 class _Settings:
-    """What the dispatcher and the deploy hand one execution, read from the env once.
+    """What the dispatcher, the platform, the image and the deploy hand one execution, read from the env once.
 
-    The two credentials stay out of the repr. The rest is plain configuration.
+    The session token and the model ids stay out of the repr. The rest is plain configuration.
     """
 
     session_token: str = dataclasses.field(repr=False)
-    environment_key: str = dataclasses.field(repr=False)
+    session_id: str
+    execution: str
     hello_url: str
     evidence_url: str
     sheaf_url: str
     auth_url: str
     sample_metadata_url: str
+    session_store_url: str
     storage_template: dataset_storage.StorageTemplate
     resources_bucket: str
-    session_id: str
-    work_id: str
-    environment_id: str
+    location: str
+    harness_rootfs: pathlib.Path
+    harness: harness_manifest.HarnessManifest
+    skills: pathlib.Path
+    federation_rule_id: str
+    organization_id: str
+    service_account_id: str
+    workspace_id: str
+    trace_sample_ratio: str
+    # The JSON list as the env states it, which the harness parses.
+    agent_model_ids: str = dataclasses.field(repr=False)
 
 
-def _settings() -> _Settings:
+def settings_from_env() -> _Settings:
     """Every setting the worker needs, whatever the session's data scope turns out to be.
 
     Raises:
-        SystemExit: If one is unset or empty, or the storage template or the resources bucket's name is malformed.
+        SystemExit: If one is unset, empty or malformed, or names a directory or a manifest that is not there.
     """
-    for name in _SDK_ITEM_ENV:
-        _require(name)
     return _Settings(
-        session_token=_require('THEMIS_SESSION_TOKEN'),
-        environment_key=_require('ANTHROPIC_ENVIRONMENT_KEY'),
+        session_token=_require(SESSION_TOKEN_ENV),
+        session_id=_session_id(),
+        execution=_require(EXECUTION_ENV),
         hello_url=_require('THEMIS_HELLO_URL'),
         evidence_url=_require('THEMIS_EVIDENCE_URL'),
         sheaf_url=_require('THEMIS_SHEAF_URL'),
         auth_url=_require(AUTH_URL_ENV),
         sample_metadata_url=_require(SAMPLE_METADATA_URL_ENV),
+        session_store_url=_require(SESSION_STORE_URL_ENV),
         storage_template=_storage_template(),
         resources_bucket=_resources_bucket(),
-        session_id=os.environ['ANTHROPIC_SESSION_ID'],
-        work_id=os.environ['ANTHROPIC_WORK_ID'],
-        environment_id=os.environ['ANTHROPIC_ENVIRONMENT_ID'],
+        location=_require(LOCATION_ENV),
+        harness_rootfs=_directory(HARNESS_ROOTFS_ENV),
+        harness=_harness_manifest(),
+        skills=_directory(SKILLS_DIR_ENV),
+        federation_rule_id=_require(FEDERATION_RULE_ID_ENV),
+        organization_id=_require(ORGANIZATION_ID_ENV),
+        service_account_id=_require(SERVICE_ACCOUNT_ID_ENV),
+        workspace_id=_require(WORKSPACE_ID_ENV),
+        trace_sample_ratio=_require(tracing.SAMPLE_RATIO_VAR),
+        agent_model_ids=_require(harness_launch.MODEL_IDS_ENV),
     )
+
+
+def _check_model_access(settings: _Settings) -> None:
+    """Hold the four ids of the federation to a deployment whose sandbox job is registered with Anthropic.
+
+    A stack holds a placeholder for the job's federation rule and service account until an admin of the Anthropic
+    organization has registered them. A run under it would take the lease and fail at every model request.
+
+    Raises:
+        session_files.StartVerdictError: An id is the placeholder.
+    """
+    stated = {
+        FEDERATION_RULE_ID_ENV: settings.federation_rule_id,
+        ORGANIZATION_ID_ENV: settings.organization_id,
+        SERVICE_ACCOUNT_ID_ENV: settings.service_account_id,
+        WORKSPACE_ID_ENV: settings.workspace_id,
+    }
+    unregistered = [name for name, value in stated.items() if value == anthropic_wif.UNREGISTERED_ID]
+    if unregistered:
+        raise session_files.StartVerdictError(
+            session_files.Verdict.MODEL_ACCESS,
+            'model access is not configured for this deployment, because the sandbox job is not registered with '
+            f'Anthropic ({", ".join(unregistered)} still a placeholder)',
+        )
 
 
 def _build_profile(
     host_identity: tuple[int, int] | None,
     requests: pathlib.Path,
     *,
+    skills: pathlib.Path | None = None,
     ripgrep_config: str = _GUEST_RIPGREP_CONFIG,
 ) -> postern.SandboxProfile:
-    """The profile the worker serves with.
+    """The profile of a sandbox of the agent's guests.
 
-    The guest rootfs, one writable /workspace, the host uid mapping, and two read-only binds that are required, so
-    that a launch fails rather than start without one: the rootfs's alternatives directory and the file tools'
-    ``requests`` directory. The guest's environment is postern's, with ``_GUEST_PYTHON_ENV`` beside it and ripgrep
-    pointed at ``ripgrep_config``: the ``grep`` tool's config for the launches that serve the file tools, and the
-    general one for every other launch.
+    The guest rootfs, one writable /workspace, the host uid mapping, and read-only binds that are required, so
+    that a launch fails rather than start without one: the rootfs's alternatives directory, the file tools'
+    ``requests`` directory and, for a launch that serves the agent, the image's ``skills`` at `GUEST_SKILLS`. The
+    worker's own git launches are built without the skills, which git reads none of. The guest's environment is
+    postern's, with ``_GUEST_PYTHON_ENV`` beside it and ripgrep pointed at ``ripgrep_config``: the ``grep`` tool's
+    config for the launches that serve the file tools, and the general one for every other launch.
     """
     uid, gid = host_identity if host_identity is not None else (None, None)
+    required = [
+        (_GUEST_ROOTFS + _GUEST_ALTERNATIVES, _GUEST_ALTERNATIVES),
+        (str(requests), file_tools.GUEST_REQUESTS),
+    ]
+    if skills is not None:
+        required.append((str(skills), GUEST_SKILLS))
     profile = postern.SandboxProfile(
         rootfs=pathlib.Path(_GUEST_ROOTFS),
         workspace=pathlib.Path(_WORKSPACE_ROOT),
         ro_binds=[(_GUEST_ROOTFS + _GUEST_GITCONFIG, _GUEST_GITCONFIG)],
-        required_ro_binds=[
-            (_GUEST_ROOTFS + _GUEST_ALTERNATIVES, _GUEST_ALTERNATIVES),
-            (str(requests), file_tools.GUEST_REQUESTS),
-        ],
+        required_ro_binds=required,
         host_uid=uid,
         host_gid=gid,
     )
     profile.env.update(_GUEST_PYTHON_ENV)
     profile.env[_RIPGREP_CONFIG_ENV] = ripgrep_config
     return profile
-
-
-def _guest(
-    sandbox: launch_gate.Sandbox, gate: launch_gate.LaunchGate | None
-) -> launch_tracing.TracedSandbox | launch_gate.GatedGuest:
-    """What a launch that serves the agent goes through: a span over it, and ``gate`` first where there is one."""
-    traced = launch_tracing.TracedSandbox(sandbox)
-    return traced if gate is None else launch_gate.GatedGuest(traced, gate)
 
 
 def _socket_dir(host_identity: tuple[int, int] | None) -> pathlib.Path:
@@ -354,186 +496,6 @@ def _control_dir() -> pathlib.Path:
     one bubblewrap runs as included.
     """
     return pathlib.Path(tempfile.mkdtemp(prefix='themis-forward-'))
-
-
-def _tools_for_session(
-    ctx: agent_toolset.AgentToolContext,
-    shell: tools.BetaAsyncFunctionTool,
-    runner: file_tools.GuestRunner,
-    host_identity: tuple[int, int] | None,
-) -> Sequence[environments.BetaAnyRunnableTool]:
-    """The session's tools: the ``agent_toolset_20260401`` file tools, run by ``runner`` in the guest, and ``shell``.
-
-    ``bash`` is dropped and ``shell``, which marshals into the guest, takes its place. Each call to any of them is a
-    span in the session's trace. Under a host uid mapping the skills download, which the SDK has made by the time it
-    asks for the tools, is opened to the guest's reading.
-
-    Raises:
-        ValueError: If ``ctx`` carries no session, or the session has a memory store attached: the worker serves
-            none, so the agent would be told of memory it cannot reach. ``handle_item`` force-stops the work item
-            when this raises, as it does on any error while it holds the lease.
-        RuntimeError: If the SDK's toolset, ``bash`` aside, is not the file tools the guest entry point serves.
-    """
-    if ctx.session is None:
-        raise ValueError('the tool context carries no session to check for memory stores')
-    stores = [resource for resource in ctx.session.resources if resource.type == 'memory_store']
-    if stores:
-        raise ValueError(
-            f'session {ctx.session.id} has {len(stores)} memory store(s) attached; this worker serves none'
-        )
-    sdk_tools = [tool for tool in agent_toolset.beta_agent_toolset_20260401(ctx) if tool.name != 'bash']
-    names = sorted(tool.name for tool in sdk_tools)
-    if set(names) != file_tool.FILE_TOOLS:
-        raise RuntimeError(f'the SDK toolset is {names}, not the file tools the guest entry point serves')
-    if host_identity is not None:
-        file_tools.open_to_reading(pathlib.Path(ctx.workdir) / 'skills')
-    guest_tools = [file_tools.GuestFileTool(tool, runner) for tool in sdk_tools]
-    return [tool_tracing.TracedTool(tool) for tool in (*guest_tools, shell)]
-
-
-class TerminatedError(Exception):
-    """SIGTERM asked the execution to end."""
-
-    def __init__(self) -> None:
-        super().__init__('terminated by SIGTERM; teardown attempted')
-
-
-class _ServingEnd:
-    """What asked the serving of the session to end, and the cancel scope of anyio's that it is ended through.
-
-    SIGTERM and an exit of the file channel's process that nothing asked for each end the execution. The stretches
-    of the serving that such a request has to end run inside `cancellable`, a cancel scope of anyio's, and the
-    request cancels the scope that is open. The SDK stops the work item it holds inside a shielded scope of
-    anyio's. A cancellation that anyio delivers waits at such a scope until the scope is left, where a
-    `Task.cancel` passes it, ends the stop's request before its answer and leaves an acknowledged item that
-    nothing stops. So nothing here cancels a task.
-
-    The first cause is the one the execution ends on. A later one is logged and changes nothing.
-
-    Attributes:
-        cause: What first asked for the end, ``signal.SIGTERM`` or the error of the process's exit. `None` while
-            nothing has.
-    """
-
-    def __init__(self) -> None:
-        self.cause: signal.Signals | channel_supervisor.FileChannelDiedError | None = None
-        self._ended: Exception | None = None
-        self._scope: anyio.CancelScope | None = None
-
-    def ask(self, cause: signal.Signals | channel_supervisor.FileChannelDiedError) -> bool:
-        """End the serving for `cause`, unless an earlier cause has asked for its end. Called on the event loop.
-
-        Returns:
-            Whether `cause` is what the serving ends on.
-        """
-        named, level = (
-            (cause.name, logging.WARNING) if isinstance(cause, signal.Signals) else (str(cause), logging.ERROR)
-        )
-        if self.cause is not None:
-            _logger.log(level, '%s; the execution was ending already', named)
-            return False
-        _logger.log(level, '%s; cancelling the serving of the session', named)
-        self.cause = cause
-        self._ended = TerminatedError() if isinstance(cause, signal.Signals) else cause
-        if self._scope is not None:
-            self._scope.cancel()
-        return True
-
-    def check(self) -> None:
-        """Raise the error of the cause that has asked for the end, where one has.
-
-        Raises:
-            TerminatedError: SIGTERM asked first.
-            channel_supervisor.FileChannelDiedError: The exit of the file channel's process asked first.
-        """
-        if self._ended is not None:
-            raise self._ended
-
-    @contextlib.contextmanager
-    def cancellable(self) -> Iterator[None]:
-        """A stretch of the serving that a request for its end cancels.
-
-        The block is left before anything of the teardown runs, so no cancellation reaches the teardown. Where a
-        cause has asked for the end, what leaves the block is that cause's error, whatever the block did. What
-        the block itself raised meanwhile, as a task group of the SDK's loop raises what its tasks raised in
-        place of a cancellation, is logged with its traceback and is the cause of that error.
-
-        Raises:
-            TerminatedError: SIGTERM asked for the end, before the block or in it.
-            channel_supervisor.FileChannelDiedError: The exit of the file channel's process did.
-        """
-        self.check()
-        self._scope = anyio.CancelScope()
-        try:
-            with self._scope:
-                yield
-        except (Exception, SystemExit) as raised:
-            if self._ended is None or raised is self._ended:
-                raise
-            _logger.error('the serving raised while a request for its end was ending it', exc_info=raised)
-            raise self._ended from raised
-        finally:
-            self._scope = None
-        self.check()
-
-
-async def _stop_item(work_queue: work_queue_mod.WorkQueue, work_id: str) -> None:
-    """Stop a work item at once. An item that is stopped already is as this would leave it, and no failure.
-
-    Raises:
-        Exception: The request failed in any other way.
-    """
-    try:
-        await work_queue.stop(work_id)
-    except anthropic.APIStatusError as error:
-        if error.status_code != _ALREADY_STOPPED:
-            raise
-        _logger.info('the work item %s was stopped already', work_id)
-
-
-async def _fail_item(work_queue: work_queue_mod.WorkQueue, work_id: str) -> None:
-    """Ack and stop an item whose session can never be served: acked to stop reclaim, stopped to end it.
-
-    The two requests are made inside a shielded scope, so a request for the serving's end that arrives meanwhile
-    waits for both answers: an item that the API has acknowledged is stopped here.
-
-    Raises:
-        Exception: A request failed. An acknowledgement that failed is followed by no stop.
-    """
-    with anyio.CancelScope(shield=True):
-        await work_queue.ack(work_id)
-        await _stop_item(work_queue, work_id)
-
-
-async def _ack_to_serve(
-    work_queue: work_queue_mod.WorkQueue, work_id: str, ending: _ServingEnd, channel_process: _ServingFileChannel
-) -> None:
-    """Acknowledge the work item whose session the caller goes on to serve, unless something has asked for the end.
-
-    The queue hands an acknowledged item to no other execution. So nothing is acknowledged once a cause has asked
-    for the end, an exit of the file channel's process that the event loop has not been told of yet included: the
-    item then stays for a fresh execution. The acknowledgement is made inside a shielded scope, and so has its
-    answer whatever arrives meanwhile. Where a cause asked for the end meanwhile, the SDK's loop never starts, so
-    the item is stopped here, by the request that loop ends an item with. That stop is the worker's own duty: the
-    SDK stops only an item that `handle_item` was given.
-
-    Raises:
-        TerminatedError: SIGTERM asked for the end, before the acknowledgement or before its answer.
-        channel_supervisor.FileChannelDiedError: The exit of the file channel's process did.
-        Exception: The acknowledgement failed. No stop follows it.
-    """
-    channel_process.heed()
-    ending.check()
-    # An acknowledged item is always stopped by this execution or served by the SDK's loop, which stops it.
-    with anyio.CancelScope(shield=True):
-        await work_queue.ack(work_id)
-        if ending.cause is not None:
-            _logger.warning('the work item %s was acknowledged as a cancellation arrived; stopping it', work_id)
-            try:
-                await _stop_item(work_queue, work_id)
-            except Exception:
-                _logger.exception('the stop of the acknowledged work item %s failed', work_id)
-    ending.check()
 
 
 def _remove_mirror(root: pathlib.Path, token_file: pathlib.Path) -> None:
@@ -587,83 +549,17 @@ def _mirror(sheaf_url: str, session_token: str) -> Iterator[bare.BareRepo]:
 
 
 def _is_verdict(exc: Exception) -> bool:
-    """Whether a restore error is the repository's verdict a respawn would meet again, rather than a fault it might not.
+    """Whether a restore error is the repository's verdict, which a fresh execution would meet again, and no fault.
 
     A verdict: the Sheaf service refusing the session token; a ref document that is corrupt or names a pack
     that is gone. A fault: the service out of reach or out of time, or a token file this worker wrote and
-    cannot read back — the next spawn writes its own.
+    cannot read back — the next execution writes its own.
     """
     if isinstance(exc, sheaf.ServiceFault):
         return exc.code in _TOKEN_REFUSED
     if isinstance(exc, sheaf.CredentialsUnusable):
         return False
     return isinstance(exc, sheaf.SheafError)
-
-
-async def _files_or_fail_item(
-    start: Callable[[], session_files.SessionFiles], work_queue: work_queue_mod.WorkQueue, work_id: str
-) -> session_files.SessionFiles | session_files.Verdict:
-    """Decide what the execution's guest can read of the dataset; on a verdict, ack + stop the work item instead.
-
-    The steps run before the ack, so a fault propagates and leaves the item for a fresh spawn, as a fault at restore
-    does (`_restore_or_fail_item`).
-
-    Args:
-        start: `session_files.files_at_start`, bound to its collaborators. Blocking, so it runs on a thread.
-        work_queue: Where the item is acked and stopped.
-        work_id: The claimed work item.
-
-    Returns:
-        The session's file map with the gate in front of its launches, or the verdict the item was ended on.
-
-    Raises:
-        TimeoutError: If the start ran past `session_files.START_TIMEOUT_S`. Its thread ends when the request it
-            waits on does, at that request's own bound.
-        Exception: Any other failure of the start that is not a verdict.
-    """
-    try:
-        return await asyncio.wait_for(asyncio.to_thread(start), session_files.START_TIMEOUT_S)
-    except session_files.StartVerdictError as exc:
-        _logger.error('the start ended on a verdict; acking and stopping the work item %s: %s', work_id, exc)
-        await _fail_item(work_queue, work_id)
-        return exc.verdict
-
-
-async def _restore_or_fail_item(
-    workspace_sync: sync_mod.WorkspaceSync,
-    work_queue: work_queue_mod.WorkQueue,
-    work_id: str,
-    ending: _ServingEnd,
-    channel_process: _ServingFileChannel,
-) -> bool:
-    """Restore ``/workspace``, then ack the work item; on a verdict, ack + stop it instead.
-
-    The ack is deferred until restore proves: acking moves the item out of the dispatcher's reclaimable set
-    (``reclaim_older_than_ms``), so a session outliving that window is not reclaimed and re-dispatched
-    mid-flight, while a spawn that dies before restore stays unacked and correctly re-surfaces. A verdict
-    (`_is_verdict`) is terminal: a respawn would hit the same failure, so the item is acked to stop
-    reclaim and stopped to end it, rather than left to loop. Anything else — a guest git failure, a local disk
-    write, the service out of reach — is not terminal: it propagates, leaving the item unacked so reclaim
-    retries it on a fresh spawn, which can clear a node-local fault or outlive an outage.
-
-    Returns:
-        Whether restore succeeded and the caller should serve the session.
-
-    Raises:
-        Exception: Any restore error that is not a verdict — propagated uncaught so the unacked item
-            reclaims onto a fresh spawn. And what `_ack_to_serve` raises where something has asked for the end.
-    """
-    try:
-        await workspace_sync.restore()
-    except Exception as exc:
-        if not _is_verdict(exc):
-            raise
-        _logger.exception('restore failed; acking and stopping the work item %s', work_id)
-        await _fail_item(work_queue, work_id)
-        return False
-    _logger.info('restored /workspace; acking work item %s', work_id)
-    await _ack_to_serve(work_queue, work_id, ending, channel_process)
-    return True
 
 
 @contextlib.contextmanager
@@ -753,8 +649,8 @@ class _FileChannelWatch:
 
     The supervisor reports such an exit on a thread of its own (`channel_supervisor.FileChannelProcess`), and
     `died` records the report and hands it to the event loop. On the loop, the report asks for the end of the
-    serving, as SIGTERM does (`_ServingEnd`): that lets the SDK stop the work item it holds and lets the teardown
-    run, where an exit from that thread would skip both. A report that is acted on once the worker has begun to
+    serving, as SIGTERM does (`execution.Ending`): that lets the end of the execution run, where an exit from
+    that thread would skip it. A report that is acted on once the worker has begun to
     stop the process, or once the serving is ending on an earlier cause, is logged and ends nothing.
 
     Attributes:
@@ -762,7 +658,7 @@ class _FileChannelWatch:
             on the supervisor's thread before the report goes to the loop, so a reap that has returned finds it.
     """
 
-    def __init__(self, loop: asyncio.AbstractEventLoop, ending: _ServingEnd) -> None:
+    def __init__(self, loop: asyncio.AbstractEventLoop, ending: execution.Ending) -> None:
         """Watch on `loop`, which runs the serving whose end `ending` holds."""
         self._loop = loop
         self._ending = ending
@@ -840,7 +736,7 @@ async def _started_file_channel(
     files: Mapping[str, object_storage.PinnedObject],
     control: pathlib.Path,
     watch: _FileChannelWatch,
-    ending: _ServingEnd,
+    ending: execution.Ending,
 ) -> _ServingFileChannel:
     """Start the file channel's process on a thread, and return once it serves.
 
@@ -858,7 +754,7 @@ async def _started_file_channel(
         channel_supervisor.FileChannelStartError: The process could not be spawned or did not come to serve.
         file_channel_process.MalformedFileMapError: `files` is too long for the line that carries it.
         ValueError: The worker's environment lacks a setting that the process's is built from.
-        TerminatedError: SIGTERM asked for the end while the process started.
+        execution.TerminatedError: SIGTERM asked for the end while the process started.
         channel_supervisor.FileChannelDiedError: The process exited before its start had returned.
     """
     start = functools.partial(
@@ -880,13 +776,13 @@ async def _started_file_channel(
 
 @contextlib.asynccontextmanager
 async def _file_channel(
-    files: Mapping[str, object_storage.PinnedObject], control: pathlib.Path, ending: _ServingEnd
+    files: Mapping[str, object_storage.PinnedObject], control: pathlib.Path, ending: execution.Ending
 ) -> AsyncIterator[_ServingFileChannel]:
     """The file channel's process for the block: started and serving before it, stopped and reaped after it.
 
     The start is one step of the session's trace. An exit of the process while nothing has asked for it asks
     `ending` for the end of the serving (`_FileChannelWatch`), which the stretches of the block that it ends then
-    leave as that exit's error (`_ServingEnd.cancellable`).
+    leave as that exit's error (`execution.Ending.cancellable`).
 
     Whatever the block raises leaves it as it is, and a process that then does not stop cleanly is only logged. A
     block that ends without an exception raises for such a process, after everything in the block has run.
@@ -899,7 +795,7 @@ async def _file_channel(
     Raises:
         channel_supervisor.FileChannelStartError: The process could not be spawned or did not come to serve.
         file_channel_process.MalformedFileMapError: `files` is too long for the line that carries it.
-        TerminatedError: SIGTERM asked for the end while the process started.
+        execution.TerminatedError: SIGTERM asked for the end while the process started.
         channel_supervisor.FileChannelDiedError: The process exited before its start had returned.
         FileChannelStopError: The block ended without an exception, and the process did not stop with status 0.
     """
@@ -916,12 +812,308 @@ async def _file_channel(
         raise FileChannelStopError(status)
 
 
-async def _serve(ending: _ServingEnd) -> None:
-    settings = _settings()
-    host_identity = _host_identity()
-    if host_identity is not None and os.geteuid() != 0:
-        # postern drops bwrap to the mapped uid only from root.
-        raise SystemExit(f'{_HOST_UID_ENV} is set but the worker is not root')
+class ModelExitStoppedError(Exception):
+    """The model exit stopped accepting the harness's connections, so no further model request can leave."""
+
+    def __init__(self, error: BaseException) -> None:
+        super().__init__(f'the model exit stopped serving ({type(error).__name__})')
+
+
+@dataclasses.dataclass(frozen=True)
+class HarnessSide:
+    """What the worker reaches the harness and the session store through, and where the harness's telemetry goes.
+
+    `_harness_side` builds it for an execution. A test hands `_serve` one made of stand-ins.
+
+    Attributes:
+        lease_port: The session store's lease rpcs for the worker's session.
+        session_store: The channel the harness's storage calls are forwarded over.
+        launcher: Launches the harness.
+        token_source: Exchanges the job's identity for the access token of a model request.
+        tokens: Counts the tokens of each model response.
+        failures: Counts each failure that the execution outlives.
+        telemetry: Takes the harness's export requests once they carry the worker's resource.
+        trace_resource: The resource that replaces a trace export's own.
+        metric_resource: The resource that replaces a metrics export's own.
+    """
+
+    lease_port: lease.LeasePort
+    session_store: grpc.Channel
+    launcher: harness_launch.Launcher
+    token_source: anthropic_credentials.AccessTokenProvider
+    tokens: model_exit.TokenCounter
+    failures: survived_failures.SurvivedFailures
+    telemetry: telemetry_relay.Sink
+    trace_resource: resource_pb2.Resource
+    metric_resource: resource_pb2.Resource
+
+
+@contextlib.contextmanager
+def _harness_side(settings: _Settings, harness_identity: tuple[int, int] | None) -> Iterator[HarnessSide]:
+    """The harness's side of one execution on the platform, closed when the block is left.
+
+    The token counter and the counter of failures that the execution outlives export every minute and once more
+    when the block is left. Their series carry the job's name, its region and this execution as their instance,
+    since two executions that wrote one series would overwrite each other's counts.
+
+    Raises:
+        google.auth.exceptions.DefaultCredentialsError: No Application Default Credentials are configured.
+        ValueError: The credentials name no project.
+    """
+    credentials, project = telemetry_api.application_default_credentials()
+    placed = {
+        telemetry_metrics.CLOUD_REGION: settings.location,
+        telemetry_metrics.SERVICE_INSTANCE_ID: settings.execution,
+    }
+    reader = metrics_export.PeriodicExportingMetricReader(
+        telemetry_metrics.telemetry_api_exporter(credentials, timeout=_METRIC_EXPORT_TIMEOUT),
+        export_interval_millis=_METRIC_EXPORT_INTERVAL.total_seconds() * 1000,
+        export_timeout_millis=_METRIC_EXPORT_TIMEOUT.total_seconds() * 1000,
+    )
+    meters = sdk_metrics.MeterProvider(
+        metric_readers=[reader],
+        resource=telemetry_metrics.workload_resource(
+            project=project, service_name=service_name.SERVICE_NAME, attributes=placed
+        ),
+        shutdown_on_exit=False,
+    )
+    harness = {
+        telemetry_api.GCP_PROJECT_ID: project,
+        telemetry_metrics.SERVICE_NAME: telemetry_relay.HARNESS_SERVICE_NAME,
+    }
+    control_dir = _control_dir()
+    store = grpc.secure_channel(
+        _grpc_target(settings.session_store_url),
+        id_token.channel_credentials(settings.session_store_url),
+        options=harness_hatch.SESSION_STORE_CHANNEL_OPTIONS,
+    )
+    telemetry = grpc.secure_channel(
+        _grpc_target(telemetry_api.ENDPOINT), telemetry_api.channel_credentials(credentials)
+    )
+    try:
+        yield HarnessSide(
+            lease_port=lease.SessionStoreLease(store, session_token=settings.session_token),
+            session_store=store,
+            launcher=harness_launch.PosternLauncher(
+                rootfs=settings.harness_rootfs,
+                command=settings.harness.command,
+                host_identity=harness_identity,
+                control=control_dir / _MODEL_EXIT_CONTROL_SOCKET,
+            ),
+            token_source=anthropic_wif.credentials(
+                federation_rule_id=settings.federation_rule_id,
+                organization_id=settings.organization_id,
+                service_account_id=settings.service_account_id,
+                workspace_id=settings.workspace_id,
+            ),
+            tokens=request_tokens.RequestTokens(meters.get_meter(names.METER_NAME)),
+            failures=survived_failures.SurvivedFailures(meters.get_meter(names.METER_NAME)),
+            telemetry=telemetry_relay.TelemetryApiSink(telemetry),
+            trace_resource=telemetry_relay.resource(harness),
+            metric_resource=telemetry_relay.resource({**harness, **placed}),
+        )
+    finally:
+        try:
+            meters.shutdown(timeout_millis=_TELEMETRY_CLOSE_WITHIN_S * 1000)
+        except Exception:
+            _logger.exception('the last export of the token counter failed')
+        telemetry.close()
+        store.close()
+        shutil.rmtree(control_dir, ignore_errors=True)
+
+
+_HarnessSideFactory = Callable[[_Settings, tuple[int, int] | None], contextlib.AbstractContextManager[HarnessSide]]
+
+
+def _status_of(raised: BaseException) -> str | None:
+    """How a failed call of a service is told in a record, or None for an error that is no such call."""
+    if not isinstance(raised, grpc.RpcError) or not isinstance(raised, grpc.Call):
+        return None
+    return f'{raised.code().name} from a service'
+
+
+class _Start:
+    """How far the start of an execution has got, and the record of a start that fails.
+
+    A start that fails records its reason with the session store, where the web tier reads it (sandbox-worker.md
+    §"What a failure at the start leads to"). The reason is for a curator and an operator. A verdict's own message
+    is written for a curator and goes in as it is, and so does the reason that a harness gave for not starting.
+    Any other error's text can name the worker's paths or an address, so the reason has the step that failed and
+    the error's type. A start that SIGTERM ended records nothing: no step of it failed.
+
+    A verdict is recorded as final, because an execution that is started again would meet it again: the session
+    store then starts none until a new inbound message arrives. The verdicts are a `StartVerdictError`, the
+    repository's verdict at the restore, and a harness that could not start on what the worker told it. Every
+    other failure is a fault that can pass, and is recorded as one that a later start may not meet.
+
+    Attributes:
+        step: What the start is doing, in words that follow "while".
+        over: Whether the start is over, because the harness runs or the lease was not granted. A failure after
+            that is none of the start.
+    """
+
+    def __init__(self, port: lease.LeasePort, holder: str, ending: execution.Ending) -> None:
+        self._port = port
+        self._holder = holder
+        self._ending = ending
+        self.step = "reading the deployment's settings"
+        self.over = False
+
+    async def record(self, error: BaseException, *, final: bool) -> None:
+        """Record why the start failed. A record that the session store does not take is logged and raises nothing.
+
+        Args:
+            error: What ended the start.
+            final: Whether `error` is a verdict, which a start of another execution would meet again.
+        """
+        if isinstance(error, session_files.StartVerdictError):
+            reason = f'the start of the execution failed while {self.step}: {error}'
+        elif isinstance(error, execution.HarnessExitedError) and error.cannot_start is not None:
+            reason = f'the start of the execution failed while {self.step}: {error.cannot_start}'
+        else:
+            # A refused self-test leaves as the worker's exit, whose cause is what postern raised.
+            raised = error.__cause__ if isinstance(error, SystemExit) and error.__cause__ is not None else error
+            # A failed call of a service is told by its status. Its class is grpc's own, and its text has an address.
+            told = _status_of(raised) or type(raised).__name__
+            reason = f'the start of the execution failed while {self.step} ({told})'
+        record = functools.partial(self._port.record_start_failure, holder=self._holder, reason=reason, final=final)
+        recording = asyncio.ensure_future(asyncio.to_thread(record))
+        with anyio.CancelScope(shield=True):
+            await asyncio.wait([recording])
+        try:
+            recording.result()
+        except lease.LeaseLostError:
+            _logger.info('the failed start was not recorded: another execution serves the Analysis')
+        except lease.StoreUnreachableError as unreached:
+            _logger.error('the failed start was not recorded: %s', unreached)
+
+    @contextlib.asynccontextmanager
+    async def recording(self) -> AsyncIterator[None]:
+        """Record the error that leaves the block while the start is not over, and let it go on."""
+        try:
+            yield
+        except (Exception, SystemExit) as error:
+            if not self.over and not isinstance(error, execution.TerminatedError):
+                await self.record(error, final=isinstance(error, session_files.StartVerdictError))
+            raise
+
+
+class _HostedHarness:
+    """The harness of one execution and the model exit that serves it, from the launch to the stop.
+
+    The harness's launch is watched. An exit while nothing asked for it, and a model exit that stops accepting,
+    each ask for the end of the execution on the event loop, as SIGTERM does.
+    """
+
+    def __init__(self, ending: execution.Ending) -> None:
+        self._ending = ending
+        self._running: harness_launch.Running | None = None
+        self._exit: model_exit.ModelExit | None = None
+        self._stopping = False
+        self._logging: asyncio.Future[str | None] | None = None
+        self._tasks: list[asyncio.Future[None]] = []
+
+    @property
+    def launched(self) -> bool:
+        """Whether the harness was launched, so that a tool may have run."""
+        return self._running is not None
+
+    async def launch(
+        self,
+        side: HarnessSide,
+        door: postern_grpc.GrpcHatch,
+        told: Mapping[str, str],
+        calls: harness_hatch.HarnessCalls,
+    ) -> None:
+        """Launch the harness with `door` as its hatch, and serve its model exit, which notes each request on `calls`.
+
+        Raises:
+            Exception: The launch could not be started, or its port could not be opened or handed over.
+        """
+        self._running = await side.launcher.launch(door, told)
+        self._exit = model_exit.ModelExit(
+            self._running.listener,
+            token_source=side.token_source,
+            tokens=side.tokens,
+            requests=calls,
+            failures=side.failures,
+            clock=time.time,
+        )
+        await self._exit.start()
+        self._logging = asyncio.ensure_future(self._log(self._running))
+        self._tasks = [
+            asyncio.ensure_future(self._watch(self._running, self._logging)),
+            asyncio.ensure_future(self._watch_exit(self._exit)),
+        ]
+
+    async def _log(self, running: harness_launch.Running) -> str | None:
+        try:
+            return await harness_launch.log_output(running)
+        except Exception as unread:
+            # A harness whose output nobody reads blocks on its next line, with the lease held.
+            _logger.exception("the reading of the harness's output failed")
+            self._ending.ask(unread)
+            return None
+
+    async def _watch(self, running: harness_launch.Running, logging_it: asyncio.Future[str | None]) -> None:
+        try:
+            status = await running.wait()
+        except Exception as unwatched:
+            # Without its watch an exit of the harness would go unseen, and the execution would hold its lease.
+            _logger.exception("the wait for the harness's exit failed")
+            self._ending.ask(unwatched)
+            return
+        cannot_start: str | None = None
+        if status == harness_launch.CANNOT_START_STATUS:
+            # The reason is the harness's last line, which is read once its output has ended.
+            with contextlib.suppress(TimeoutError):
+                cannot_start = await asyncio.wait_for(asyncio.shield(logging_it), _HARNESS_OUTPUT_ENDS_WITHIN_S)
+        if not self._stopping and not self._ending.finished:
+            self._ending.ask(execution.HarnessExitedError(status, cannot_start=cannot_start))
+
+    async def _watch_exit(self, exit_: model_exit.ModelExit) -> None:
+        try:
+            await exit_.wait()
+        except Exception as error:
+            _logger.exception('the model exit stopped serving')
+            if not self._stopping:
+                self._ending.ask(ModelExitStoppedError(error))
+
+    async def stop(self, *, in_good_order: bool) -> None:
+        """Stop the harness and its model exit, and wait for the launch to end.
+
+        Args:
+            in_good_order: Whether the harness was told that the lease is released, after which it exits by
+                itself. Otherwise it is sent SIGTERM, so that it closes its storage, and killed after
+                `_HARNESS_STOP_GRACE_S`.
+        """
+        running, exit_ = self._running, self._exit
+        if running is None:
+            return
+        self._stopping = True
+        within = _HARNESS_EXIT_WITHIN_S if in_good_order else _HARNESS_STOP_GRACE_S + 2
+        try:
+            if not in_good_order:
+                running.terminate(grace=_HARNESS_STOP_GRACE_S)
+            try:
+                status = await asyncio.wait_for(running.wait(), within)
+            except TimeoutError:
+                _logger.warning('the harness did not exit within %g s; its launch is ended', within)
+            else:
+                _logger.info('the harness exited with status %d', status)
+            if exit_ is not None:
+                await exit_.aclose()
+        finally:
+            await running.aclose()
+            tasks = [*self._tasks, *([self._logging] if self._logging is not None else [])]
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+
+async def _serve(ending: execution.Ending, *, harness_side: _HarnessSideFactory = _harness_side) -> None:
+    settings = settings_from_env()
+    host_identity, harness_identity = _host_identities()
     requests = file_tools.request_directory(host_identity)
     control_dir = _control_dir()
     control = control_dir / _CONTROL_SOCKET
@@ -936,9 +1128,8 @@ async def _serve(ending: _ServingEnd) -> None:
         cleanup.callback(reads.close)
         # The session's id is the dispatcher's to hand over, so the span that carries it opens before the first step.
         with tool_tracing.session(settings.session_id) as span:
-            _verify_isolation(_build_profile(host_identity, requests))
-            _logger.info('isolation verified; serving session %s (work %s)', settings.session_id, settings.work_id)
-
+            side = cleanup.enter_context(harness_side(settings, harness_identity))
+            start = _Start(side.lease_port, settings.execution, ending)
             # The start's two calls wait for their connection, which comes at one of the channel's attempts to connect.
             reconnecting = connection_wait.reconnecting_within(session_files.RECONNECT_WAIT_S)
             # The session check before a launch runs on the launch's thread, so these are synchronous channels too.
@@ -951,42 +1142,48 @@ async def _serve(ending: _ServingEnd) -> None:
                 id_token.channel_credentials(settings.sample_metadata_url),
                 options=reconnecting,
             )
+            files_at_start = functools.partial(
+                session_files.files_at_start,
+                resolver=session_scope.SessionResolver(auth_sync, settings.session_token),
+                locations=session_files.FamilyFileLocations(sample_metadata_sync, settings.session_token),
+                template=settings.storage_template,
+                reads=reads,
+                resources_bucket=settings.resources_bucket,
+            )
             try:
-                async with anthropic.AsyncAnthropic(
-                    auth_token=settings.environment_key,
-                    default_headers={'anthropic-beta': environments.MANAGED_AGENTS_BETA},
-                    # Outermost first: a connection of the event stream is the parent of its request.
-                    middleware=[event_stream_tracing.TracedEventStream(), api_tracing.traced_request],
-                ) as client:
-                    work_queue = work_queue_mod.AnthropicWorkQueue(client, environment_id=settings.environment_id)
-                    start = functools.partial(
-                        session_files.files_at_start,
-                        resolver=session_scope.SessionResolver(auth_sync, settings.session_token),
-                        locations=session_files.FamilyFileLocations(sample_metadata_sync, settings.session_token),
-                        template=settings.storage_template,
-                        reads=reads,
-                        resources_bucket=settings.resources_bucket,
-                    )
+                async with start.recording():
                     with ending.cancellable():
-                        served = await _files_or_fail_item(start, work_queue, settings.work_id)
-                    if isinstance(served, session_files.Verdict):
-                        span_failure.mark_failed(span, served.value)
-                        return
+                        _check_model_access(settings)
+                        start.step = 'checking the isolation of the sandbox'
+                        _verify_isolation(_build_profile(host_identity, requests))
+                        _logger.info(
+                            'isolation verified; serving session %s as %s', settings.session_id, settings.execution
+                        )
+                        start.step = "deciding which files the session's guest reads"
+                        served = await asyncio.wait_for(
+                            asyncio.to_thread(files_at_start), session_files.START_TIMEOUT_S
+                        )
+                    start.step = "starting the file channel's process"
                     async with _file_channel(served.files, control, ending) as channel_process:
                         await _serve_session(
                             settings,
-                            client,
-                            work_queue,
+                            side,
                             span,
                             served,
                             reads,
                             host_identity,
+                            harness_identity,
                             requests,
                             control,
                             sample_metadata_sync,
                             channel_process=channel_process,
                             ending=ending,
+                            start=start,
                         )
+            except session_files.StartVerdictError as verdict:
+                # Recorded by the block above. A verdict is no fault of the platform, so the execution ends clean.
+                _logger.error('the start ended on a verdict: %s', verdict)
+                span_failure.mark_failed(span, verdict.verdict.value)
             finally:
                 auth_sync.close()
                 sample_metadata_sync.close()
@@ -994,47 +1191,44 @@ async def _serve(ending: _ServingEnd) -> None:
 
 async def _serve_session(
     settings: _Settings,
-    client: anthropic.AsyncAnthropic,
-    work_queue: work_queue_mod.WorkQueue,
+    side: HarnessSide,
     span: trace.Span,
     served: session_files.SessionFiles,
     reads: object_storage.CloudStorage,
     host_identity: tuple[int, int] | None,
+    harness_identity: tuple[int, int] | None,
     requests: pathlib.Path,
     control: pathlib.Path,
     sample_metadata_sync: grpc.Channel,
     *,
     channel_process: _ServingFileChannel,
-    ending: _ServingEnd,
+    ending: execution.Ending,
+    start: _Start,
 ) -> None:
-    """Prove the file channel, restore ``/workspace``, serve the session, and push what is left.
+    """Prove the file channel, restore ``/workspace``, take the lease, host the harness, and end the execution.
 
     The launches that run the agent's ``shell`` commands have the file channel's port, through which the guest
     reads the files of the session's map from the file channel's process. That sandbox passes postern's self-test
     and one of its launches proves the channel, both before the restore. Those launches and the file tools' pass
     the execution's gate first, where it has one. A file tool reaches nothing beyond ``/workspace``, so its launches
-    have no hatch and no port. The worker's own git at restore and teardown launches without the channel: git reads
-    none of the session's files, and without the port nothing a repository's hooks or config run can read one
-    through it. Those launches need no gate either, so an auth outage or a revoked session does not cost the
-    teardown push. Only the launches with the port pay for it: postern holds a guest and opens the port for a launch
-    of the one sandbox that was built with the forward.
+    have no hatch and no port. The worker's own git at restore and at the end launches without the channel: git
+    reads none of the session's files, and without the port nothing a repository's hooks or config run can read one
+    through it. Those launches need no gate either, so an auth outage or a revoked session does not cost the last
+    push. Only the launches with the port pay for it: postern holds a guest and opens the port for a launch of the
+    one sandbox that was built with the forward.
 
-    The file channel's process is asked to stop as soon as the session's loop has ended, since the teardown's
-    launches have no port of it, and its exit is waited for once the teardown has run, before anything a launch
-    used is closed.
-
-    Everything up to the end of the session's loop is one stretch that a request for the serving's end cancels
-    (`_ServingEnd.cancellable`). The stop of the process, the push and what follows them run once that stretch is
-    left, so no cancellation reaches them.
+    Everything up to the end of the run is a stretch that a cause for the execution's end cancels
+    (`execution.Ending.cancellable`). The stop of the harness and of the file channel's process, the push and
+    what follows them run once that stretch is left, so no cancellation reaches them.
 
     Args:
         settings: The execution's settings.
-        client: The Anthropic client the session loop runs over.
-        work_queue: Where the work item is acked, or stopped on a verdict at restore.
+        side: The session store, the harness's launcher and where the harness's telemetry goes.
         span: The session's span, marked failed when the restore ends on a verdict.
         served: The session's file map, and the gate in front of each launch that serves the agent.
         reads: Reads the bytes of the proof's one read from storage.
-        host_identity: The ``(uid, gid)`` bwrap runs as.
+        host_identity: The ``(uid, gid)`` bwrap runs the agent's guests as.
+        harness_identity: The ``(uid, gid)`` bwrap runs the harness as.
         requests: The file tools' request directory.
         control: The path of the control socket of the file channel's port forward, where `channel_process`
             listens.
@@ -1042,24 +1236,28 @@ async def _serve_session(
             and the caller closes.
         channel_process: The file channel's process, which serves the files of `served` and which the caller
             reaps if this has not.
-        ending: What asks for the end of the serving.
+        ending: What ends the execution.
+        start: The start of the execution, which records the step that fails.
 
     Raises:
-        Exception: Any fault before the ack, the self-test of the forwarded sandbox and the proof of the file
-            channel among them, which leaves the work item for a fresh spawn.
-        TerminatedError: SIGTERM asked for the end of the serving.
-        channel_supervisor.FileChannelDiedError: The exit of the file channel's process did.
+        Exception: Any fault of the start, the self-test of the forwarded sandbox, the proof of the file channel
+            and the launch of the harness among them, and the error of the cause that ended the execution early.
     """
-    session_id, work_id, gate = settings.session_id, settings.work_id, served.gate
-    profile = _build_profile(host_identity, requests)
-    file_tool_profile = _build_profile(host_identity, requests, ripgrep_config=_GUEST_GREP_TOOL_RIPGREP_CONFIG)
+    gate = served.gate
+    start.step = 'building the sandboxes and the hatches'
+    profile = _build_profile(host_identity, requests, skills=settings.skills)
+    file_tool_profile = _build_profile(
+        host_identity, requests, skills=settings.skills, ripgrep_config=_GUEST_GREP_TOOL_RIPGREP_CONFIG
+    )
     hello_credentials = id_token.channel_credentials(settings.hello_url)
     evidence_credentials = id_token.channel_credentials(settings.evidence_url)
-    # The hatch runs a synchronous grpc.server, so its forwarders dial over synchronous channels, as does the
+    # The hatches run a synchronous grpc.server, so their forwarders dial over synchronous channels, as does the
     # mirror's store.
     hello_sync = grpc.secure_channel(_grpc_target(settings.hello_url), hello_credentials)
     evidence_sync = grpc.secure_channel(_grpc_target(settings.evidence_url), evidence_credentials)
     socket_dir = _socket_dir(host_identity)
+    # A directory of its own for the harness's hatch, which no launch of the agent's binds.
+    harness_socket_dir = _socket_dir(harness_identity)
     hatch = hatch_mod.build_hatch(
         hello_channel=hello_sync,
         evidence_channel=evidence_sync,
@@ -1067,17 +1265,28 @@ async def _serve_session(
         session_token=settings.session_token,
         socket_path=socket_dir / 'hatch.sock',
     )
-    # The mirror is the one host-side git, at a path the guest never sees.
-    with _mirror(settings.sheaf_url, settings.session_token) as mirror:
+    with contextlib.ExitStack() as closing:
+        closing.callback(shutil.rmtree, harness_socket_dir, ignore_errors=True)
+        closing.callback(shutil.rmtree, socket_dir, ignore_errors=True)
+        closing.callback(evidence_sync.close)
+        closing.callback(hello_sync.close)
+        closing.callback(hatch.close)
+        # The mirror is the one host-side git, at a path the guest never sees.
+        mirror = closing.enter_context(_mirror(settings.sheaf_url, settings.session_token))
         hatches = git_hatches.GitHatches(mirror, protection=git_hatches.PROTECTION, socket_dir=socket_dir)
+        closing.callback(hatches.close)
         service_hatches = [hatch, *hatches.hatches]
         forwarded = postern.Sandbox(profile, hatch=service_hatches, forwards=[channel_sandbox.port_forward(control)])
         sandbox = channel_sandbox.ChannelSandbox(forwarded)
+        closing.callback(sandbox.close)
         # No hatch and no port: a file tool reaches nothing beyond /workspace.
-        file_sandbox = postern.Sandbox(file_tool_profile)
-        # The hatches of the agent's sandbox, without the file channel's port.
-        git_sandbox = postern.Sandbox(_build_profile(host_identity, requests), hatch=service_hatches)
-        guest, file_guest = _guest(sandbox, gate), _guest(file_sandbox, gate)
+        file_sandbox = closing.enter_context(postern.Sandbox(file_tool_profile))
+        # The hatches of the agent's sandbox, without the file channel's port and without the skills.
+        git_sandbox = closing.enter_context(
+            postern.Sandbox(_build_profile(host_identity, requests), hatch=service_hatches)
+        )
+        # Reaped before anything a launch used is closed.
+        closing.callback(channel_process.reap)
         fetch_url, push_url = hatches.guest_urls(profile)
         repository = guest_git.GuestGit(
             git_sandbox,
@@ -1086,100 +1295,268 @@ async def _serve_session(
             push_url=push_url,
             hydrate_timeout=_HYDRATE_TIMEOUT_S,
             teardown_timeout=_TEARDOWN_TIMEOUT_S,
+            execution=guest_git.ref_component(settings.execution),
         )
         workspace_sync = sync_mod.WorkspaceSync(
             workspace=sandbox.workspace, repository=repository, guest_owner=host_identity
         )
-        loop_began = False
-        try:
+        with ending.cancellable():
+            start.step = "testing the sandbox that has the file channel's port"
+            await asyncio.to_thread(_verify_port_forward, forwarded)
+            start.step = 'proving the file channel'
+            # From the sandbox itself: the session was resolved a moment ago, and the proof is the worker's own.
+            await asyncio.to_thread(channel_proof.prove, sandbox, _GUEST_SHELL, served.files, reads)
+            start.step = 'restoring the workspace'
             try:
-                with ending.cancellable():
-                    await asyncio.to_thread(_verify_port_forward, forwarded)
-                    # From the sandbox itself: the session was resolved a moment ago, and the proof is the worker's own.
-                    await asyncio.to_thread(channel_proof.prove, sandbox, _GUEST_SHELL, served.files, reads)
-                    if not await _restore_or_fail_item(workspace_sync, work_queue, work_id, ending, channel_process):
-                        span_failure.mark_failed(span, _RESTORE_REFUSED)
-                        return
-                    shell = tool_mod.make_shell(guest, _GUEST_SHELL)
-                    runner = file_tools.GuestRunner(file_guest, requests, _GUEST_FILE_TOOL, tool_mod.SHELL_TIMEOUT_S)
-                    # No check for a request to end lies between the acknowledgement and the SDK's loop, which
-                    # stops the acknowledged item when such a request cancels it.
-                    loop_began = True
-                    await _session_loop(client, sandbox.workspace, shell, runner, host_identity)
-            except BaseException:
-                if loop_began:
-                    # As below: the stop is asked before the push on every way out of the session's loop.
-                    channel_process.stop()
-                    # The session loop failing is no reason to lose what the agent committed: push, then
-                    # re-raise.
-                    try:
-                        await workspace_sync.teardown(session_id)
-                    except Exception:
-                        _logger.exception('teardown after a failed session loop failed too')
-                raise
-            # No launch with the file channel's port follows: the teardown launches in the sandbox without it.
-            channel_process.stop()
-            await workspace_sync.teardown(session_id)
-            _logger.info('session %s complete; branches pushed', session_id)
-        finally:
-            channel_process.reap()
-            hatch.close()
-            hatches.close()
-            hello_sync.close()
-            evidence_sync.close()
-            sandbox.close()
-            file_sandbox.close()
-            git_sandbox.close()
-            shutil.rmtree(socket_dir, ignore_errors=True)
-
-
-async def _session_loop(
-    client: anthropic.AsyncAnthropic,
-    workdir: pathlib.Path,
-    shell: tools.BetaAsyncFunctionTool,
-    runner: file_tools.GuestRunner,
-    host_identity: tuple[int, int] | None,
-) -> None:
-    """Serve the claimed session with the SDK's loop, until the session ends or the loop is cancelled."""
-    # The SDK asks for the tools once it has retrieved the session and downloaded its skills, and attaches to the
-    # event stream after that.
-    with tool_tracing.until_called('sandbox.sdk_start') as sdk_started:
-
-        def tools_for(ctx: agent_toolset.AgentToolContext) -> Sequence[environments.BetaAnyRunnableTool]:
-            sdk_started()
-            return _tools_for_session(ctx, shell, runner, host_identity)
-
-        worker = environments.EnvironmentWorker(
-            client,
-            tools=tools_for,
-            workdir=workdir,
-            # Off, so no store is downloaded: `_tools_for_session` refuses a session that has one.
-            memory_sync_interval=None,
+                await workspace_sync.restore()
+            except Exception as exc:
+                if not _is_verdict(exc):
+                    raise
+                _logger.exception('the restore ended on a verdict of the repository')
+                await start.record(exc, final=True)
+                start.over = True
+                span_failure.mark_failed(span, _RESTORE_REFUSED)
+                return
+            _logger.info('restored /workspace; asking for the lease')
+            # An exit of the file channel's process that the event loop has not acted on yet ends the start here.
+            channel_process.heed()
+            ending.check()
+            start.step = 'taking the writer lease'
+            held = await _lease_taken(side.lease_port, settings)
+            if isinstance(held, lease.Refusal):
+                start.over = True
+                _logger.info('the lease was not granted (%s); the execution ends without a harness', held.value)
+                return
+            start.step = 'launching the harness'
+        guests = tool_calls.Guests(
+            shell=guest_launch.Guest(sandbox, gate),
+            shim=_GUEST_SHELL,
+            files=guest_launch.Guest(file_sandbox, gate),
+            file_tool=_GUEST_FILE_TOOL,
+            requests=requests,
         )
-        await worker.handle_item()
+        await _host_harness(
+            settings,
+            side,
+            held,
+            tool_calls.ToolCalls(guests),
+            repository,
+            harness_socket_dir / 'hatch.sock',
+            channel_process=channel_process,
+            ending=ending,
+            start=start,
+        )
 
 
-async def _serve_until_terminated() -> None:
-    """Run `_serve`, turning SIGTERM into a request for the serving's end so the teardown push gets its chance.
+async def _lease_taken(port: lease.LeasePort, settings: _Settings) -> lease.HeldLease | lease.Refusal:
+    """Ask the session store for the lease, and wait for its answer whatever asks for the execution's end meanwhile.
+
+    The call is made on a thread that nothing reaches, over a channel that the end of the execution closes. So
+    the wait is inside a shielded scope, and the worker knows the answer before it goes on to end.
+
+    Raises:
+        lease.StoreUnreachableError: The session store could not be reached.
+    """
+    take = functools.partial(
+        lease.take, port, holder=settings.execution, storage_format=settings.harness.storage_format
+    )
+    taking = asyncio.ensure_future(asyncio.to_thread(take))
+    with anyio.CancelScope(shield=True):
+        await asyncio.wait([taking])
+    return taking.result()
+
+
+def _idle(run_end: execution.RunEnd, session: otel_context.Context, timer: datetime.datetime | None) -> bool:
+    """The exchange that ends a run, as a span of the session's trace. Called on a thread of the harness's hatch."""
+    with tool_tracing.step('sandbox.idle', parent=session):
+        return run_end.idle(timer)
+
+
+def _last_push(run_end: execution.RunEnd) -> None:
+    with tool_tracing.step('sandbox.teardown'):
+        run_end.last_push()
+
+
+async def _host_harness(
+    settings: _Settings,
+    side: HarnessSide,
+    held: lease.HeldLease,
+    tools: tool_calls.ToolCalls,
+    repository: guest_git.GuestGit,
+    socket_path: pathlib.Path,
+    *,
+    channel_process: _ServingFileChannel,
+    ending: execution.Ending,
+    start: _Start,
+) -> None:
+    """Hold the lease, launch the harness, serve it until the execution ends, and end it.
+
+    The end has one order on every way out (sandbox-worker.md §"The end of an execution"). The open tool calls
+    are cancelled and their launches killed, the harness is stopped, the file channel's process is asked to stop,
+    and the workspace is pushed. After a run that ended in good order the push has been made already, before the
+    release, and the harness exits by itself.
+
+    Raises:
+        Exception: A failed launch of the harness, or the error of the cause that ended the execution early.
+    """
+    loop = asyncio.get_running_loop()
+    session = otel_context.get_current()
+    run_over = asyncio.Event()
+    run_end = execution.RunEnd(
+        session_id=settings.session_id,
+        held=held,
+        tools=tools,
+        repository=repository,
+        ending=ending,
+        loop=loop,
+        released=run_over.set,
+        failures=side.failures,
+    )
+    relay = telemetry_relay.Relay(side.telemetry)
+    calls = harness_hatch.HarnessCalls(time.monotonic)
+    host = harness_hatch.HarnessHost(
+        tools=tools,
+        idle=functools.partial(_idle, run_end, session),
+        telemetry=relay,
+        trace_resource=side.trace_resource,
+        metric_resource=side.metric_resource,
+        session=session,
+        calls=calls,
+    )
+    door = harness_hatch.build_hatch(
+        session_store_channel=side.session_store,
+        session_token=settings.session_token,
+        lease_epoch=held.epoch,
+        host=host,
+        socket_path=socket_path,
+    )
+    hosted = _HostedHarness(ending)
+    renewing = asyncio.ensure_future(_renewed(held, ending))
+    watching = asyncio.ensure_future(_harness_watched(calls, ending))
+    try:
+        relay.start()
+        try:
+            with ending.cancellable():
+                told = harness_launch.environment(
+                    sample_ratio=settings.trace_sample_ratio, model_ids=settings.agent_model_ids, span=session
+                )
+                # Shielded, so that a cause which arrives meanwhile finds a harness that this can stop, and never a
+                # launch that was cut off half way.
+                with anyio.CancelScope(shield=True):
+                    await hosted.launch(side, door, told, calls)
+                start.over = True
+                _logger.info('the harness runs under the lease of epoch %d', held.epoch)
+                await run_over.wait()
+        finally:
+            # The harness is stopped from here on, and its silence is no cause.
+            watching.cancel()
+            await _ended(tools, hosted, channel_process, run_end, in_good_order=ending.finished)
+            cause = ending.cause
+            if isinstance(cause, execution.HarnessExitedError) and cause.cannot_start is not None:
+                # The lease is still held, so the session store takes the record (`RecordStartFailure`).
+                await start.record(cause, final=True)
+        if ending.finished:
+            _logger.info('the run of session %s ended and the lease is released', settings.session_id)
+    finally:
+        renewing.cancel()
+        # Cancelled above on every way out but a failed start of the relay.
+        watching.cancel()
+        await asyncio.gather(renewing, watching, return_exceptions=True)
+        await asyncio.to_thread(relay.close, _TELEMETRY_CLOSE_WITHIN_S)
+        door.close()
+
+
+async def _renewed(held: lease.HeldLease, ending: execution.Ending) -> None:
+    """Renew `held` until it is released or lost. A loss, and a renewing that fails, each end the execution."""
+    try:
+        await lease.renewing(held, lost=ending.ask, renew=asyncio.to_thread, pause=asyncio.sleep)
+    except Exception as unrenewed:
+        # Without its renewals the lease would run out under a harness that still runs.
+        _logger.exception('the renewing of the lease failed')
+        ending.ask(unrenewed)
+
+
+async def _harness_watched(calls: harness_hatch.HarnessCalls, ending: execution.Ending) -> None:
+    """End the execution once the harness is silent or its run has stopped advancing.
+
+    The harness is silent when it has made no call on its hatch for `harness_hatch.SILENT_AFTER_S`, and its run has
+    stopped when it has not advanced for `harness_hatch.STALLED_AFTER_S`. A harness that hangs keeps its launch,
+    and so does one whose loop turns under a run that moves no more. The worker would renew the lease under either
+    until the job's timeout.
+    """
+    cause = await harness_hatch.unresponsive(
+        calls,
+        silent_after=harness_hatch.SILENT_AFTER_S,
+        stalled_after=harness_hatch.STALLED_AFTER_S,
+        pause=asyncio.sleep,
+    )
+    ending.ask(cause)
+
+
+async def _ended(
+    tools: tool_calls.ToolCalls,
+    hosted: _HostedHarness,
+    channel_process: _ServingFileChannel,
+    run_end: execution.RunEnd,
+    *,
+    in_good_order: bool,
+) -> None:
+    """End what served the run, in the one order of every way out. A step that fails is logged, and the rest run."""
+    try:
+        tools.shut()
+        if not await asyncio.to_thread(tools.wait_closed, _CALLS_CLOSED_WITHIN_S):
+            _logger.error('a tool call was still open %g s after the execution began to end', _CALLS_CLOSED_WITHIN_S)
+    except Exception:
+        _logger.exception('the open tool calls could not be ended')
+    try:
+        await hosted.stop(in_good_order=in_good_order)
+    except Exception:
+        _logger.exception('the harness could not be stopped')
+    try:
+        # No launch with the file channel's port follows: the push launches in the sandbox without it.
+        channel_process.stop()
+    except Exception:
+        _logger.exception("the file channel's process could not be asked to stop")
+    if hosted.launched and not in_good_order:
+        try:
+            await asyncio.to_thread(_last_push, run_end)
+        except Exception:
+            _logger.exception('the push at the end of the execution failed')
+
+
+async def _serve_until_terminated(*, harness_side: _HarnessSideFactory = _harness_side) -> None:
+    """Run `_serve`, turning SIGTERM into a cause for the execution's end so the last push gets its chance.
 
     Cloud Run delivers SIGTERM on the task timeout and on cancellation, then SIGKILL after a short
     grace period; left as the default, the process dies with the agent's unpushed commits. The handler asks
-    `_ServingEnd` for the end instead, which cancels the stretch of the serving that is under way and leaves the
-    teardown to run. Best-effort: the cancellation is delivered only once the in-flight tool call returns, and
-    the push then has to fit in what remains of the grace period.
+    `execution.Ending` for the end instead, which cancels the stretch of the serving that is under way and leaves
+    the end of the execution to run. Best-effort: the push has to fit in what remains of the grace period.
 
     Raises:
-        TerminatedError: SIGTERM arrived and no exit of the file channel's process had asked for the end before
-            it, whether it cancelled anything or arrived during the teardown.
+        execution.TerminatedError: SIGTERM arrived and nothing had ended the execution before it.
+        Exception: The error of another cause that ended the execution first.
     """
     loop = asyncio.get_running_loop()
-    ending = _ServingEnd()
+    ending = execution.Ending()
     loop.add_signal_handler(signal.SIGTERM, ending.ask, signal.SIGTERM)
     try:
-        await _serve(ending)
+        await _serve(ending, harness_side=harness_side)
         ending.check()
     finally:
         loop.remove_signal_handler(signal.SIGTERM)
+
+
+# What ends an execution early with a message of its own and nothing else to say.
+_CAUSES = (
+    execution.TerminatedError,
+    execution.HarnessExitedError,
+    execution.HarnessSilentError,
+    execution.RunStalledError,
+    execution.ReleaseUnansweredError,
+    lease.LeaseLostError,
+    ModelExitStoppedError,
+    FileChannelStopError,
+)
 
 
 def main() -> None:
@@ -1188,12 +1565,10 @@ def main() -> None:
     tracing.install_from_env(service_name.SERVICE_NAME, detectors=())
     try:
         asyncio.run(_serve_until_terminated())
-    except TerminatedError as terminated:
-        raise SystemExit(str(terminated)) from None
     except channel_supervisor.FileChannelDiedError as died:
         raise SystemExit(f'{died}; the execution was ended') from None
-    except FileChannelStopError as unclean:
-        raise SystemExit(str(unclean)) from None
+    except _CAUSES as cause:
+        raise SystemExit(str(cause)) from None
 
 
 if __name__ == '__main__':

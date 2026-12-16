@@ -9,8 +9,8 @@ Three kinds of name are held. A Python import, in a snippet or in a code span, h
 lands, or for a third-party module to a distribution of the locked `guest` group, which is all the stage installs.
 A module that a sentence names as the one a keyword argument is passed in, as in "`reference_filename=` in `pysam`",
 is held as an import of it. An attribute read off an imported module of the guest's own has to be a name that module
-defines. An absolute path under `/usr/` has to be a file the stage lands, and one under `/workspace/skills/` a file of
-a skill. A command, which is a code span or a line of a shell block that opens with a word and goes on with an option
+defines. An absolute path under `/usr/` has to be a file the stage lands, and one under `/skills/` a file of a
+skill. A command, which is a code span or a line of a shell block that opens with a word and goes on with an option
 or a path, has to be a program the guest's image carries, and the module it runs with `python3 -m` one the stage
 lands. A program that a sentence says is on the PATH, which is each code span of one word in that sentence, has to be
 one too. A path under `/workspace` is made when a session runs, and nothing here can hold it.
@@ -29,10 +29,10 @@ be one the SQL helper makes. The skill that says what the tables hold names colu
 rpc's message bare, so every code span of it that is one lower-case name has to be a view, a column or an effect
 of the table's contract, a field of `SpliceAi2Site`, or a chromosome the table has a file for.
 
-The agent's declaration is read by the same model. Its `system` is held as a skill's text is, and a module that a
-tool's description names is held as well. So is every figure in seconds that its `system` or a tool's description
-states: each is one of the two bounds the code sets. An address is held wherever the model reads one, a tool's
-description included.
+The agent's system text and the declarations of its tools are read by the same model. The system text is held as a
+skill's text is, and a path that it names is held outside a code span as well. A module that a description in the
+tools' declarations names is held too. So is every figure in seconds that the system text or such a description
+states: each is a bound the code sets. An address is held wherever the model reads one, a description included.
 
 The module docstring of a helper in `themis.agent` is read by the same model as well. A path that one names is held
 as a skill's is, so a docstring that names a skill's file fails here once the skill has no such file.
@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import ast
 import importlib.metadata
+import json
 import pathlib
 import re
 import sys
@@ -49,26 +50,25 @@ import textwrap
 from collections.abc import Iterable, Iterator
 
 import pytest
-import yaml
 
 from themis.family_data import guest_paths
 from themis.reference_data import panelapp_australia_snapshot, spliceai2_scores
 from themis.rpc import splice_pb2
 from themis.services.evidence.gene_disease.refresh.panelapp_australia import tables as snapshot_tables
-from themis.services.sandbox_worker import file_channel, reference_data, reference_genome, tool
+from themis.services.sandbox_worker import file_channel, reference_data, reference_genome, tool, tool_declarations
 from themis.services.sandbox_worker.guest import channel, sql
 from themis.services.sandbox_worker.tests import skill_markdown, test_guest_rootfs
 
 _SITE_PACKAGES = '/usr/local/lib/python3.13/site-packages/'
-_SKILLS_IN_THE_GUEST = '/workspace/skills/'
+_SKILLS_IN_THE_GUEST = '/skills/'
 _IMPORT_IN_A_SPAN = re.compile(r'\b(?:from\s+([\w.]+)\s+import\s+([\w, ]+)|import\s+([\w.]+))')
 # A keyword argument and the module it is passed in: "`reference_filename=` in `pysam`".
 _ARGUMENT_IN_A_MODULE = re.compile(r'`\w+=`\s+in\s+`([a-z_][\w.]*)`')
-_SECONDS = re.compile(r'\b(\d+(?:\.\d+)?) s\b')
+_SECONDS = re.compile(r'\b(\d+(?:\.\d+)?) (?:s|seconds?)\b')
 _DOTTED = re.compile(r'^(themis(?:\.[a-z_][a-z_0-9]*)+)(?:\(\))?$')
 _PATH_START = r'(?<![\w.<>-])'
 _PATH_REST = r"/[^\s'\"`),;\]]*"
-_PATH = re.compile(rf'{_PATH_START}(/(?:usr|workspace){_PATH_REST})')
+_PATH = re.compile(rf'{_PATH_START}(/(?:usr|workspace|skills){_PATH_REST})')
 _COMMAND = re.compile(r'^([a-z][a-z0-9]*)\s+(?:-{1,2}[A-Za-z]|/|[a-z]+\s+-{1,2}[A-Za-z])')
 _SAYS_ON_THE_PATH = re.compile(r'\bon the PATH\b')
 _ONE_WORD = re.compile(r'[a-z][a-z0-9]*')
@@ -81,7 +81,6 @@ _DECLARED_IN_A_PROTO = re.compile(r'^(?:message|enum) (\w+)', re.MULTILINE)
 # What the guest's base image, a Python image on a Debian userland, carries without the stage installing it.
 _IN_THE_BASE_IMAGE = frozenset({'python3', 'cat'})
 _SKILL_IDS = [skill.name for skill in skill_markdown.SKILLS]
-_DECLARATIONS = skill_markdown.DECLARATIONS
 _MODULE_IN_PROSE = re.compile(r'\bthemis(?:\.[a-z_][a-z_0-9]*)+')
 # An HTTP address on a numbered port: its base, and the name after the base where it has one.
 _ADDRESS = re.compile(rf'(http://[\w.-]+:\d+)({_PATH_REST})?')
@@ -291,7 +290,7 @@ def test_a_module_defines_every_name_a_snippet_reads_off_it(skill: pathlib.Path)
 
 
 def _files_the_guest_lacks(lines: Iterable[str]) -> set[str]:
-    """Every path under `/usr/` or under `/workspace/skills/` that `lines` name and the guest does not have."""
+    """Every path under `/usr/` or under `/skills/` that `lines` name and the guest does not have."""
     landings = _rootfs()
     missing = set()
     for line in lines:
@@ -374,12 +373,27 @@ def test_a_program_a_sentence_says_is_on_the_path_is_held_as_a_command(tmp_path:
     assert _commands_the_guest_cannot_run(tmp_path) == {'nosuchprogram'}
 
 
+def _descriptions(declared: object) -> Iterator[str]:
+    """Every description in the tools' declarations: each tool's own, and each one inside its input schema."""
+    if isinstance(declared, dict):
+        for key, value in declared.items():
+            if key == 'description' and isinstance(value, str):
+                yield value
+            else:
+                yield from _descriptions(value)
+    elif isinstance(declared, list):
+        for entry in declared:
+            yield from _descriptions(entry)
+
+
+def _tool_descriptions() -> list[str]:
+    return list(_descriptions(json.loads(tool_declarations.PATH.read_text('utf-8'))))
+
+
 def _texts_the_agent_reads() -> dict[str, str]:
-    """Every text the model reads, by the name of its file: a skill's markdown, a declaration's `system` and tools."""
+    """Every text the model reads, by the name of its source: a skill, the system text and the tools' declarations."""
     texts = {skill.name: skill_markdown.text(skill) for skill in skill_markdown.SKILLS}
-    for declaration in _DECLARATIONS:
-        tools = yaml.safe_load(declaration.read_text('utf-8'))['tools']
-        texts[declaration.name] += '\n' + '\n'.join(entry.get('description', '') for entry in tools)
+    texts[tool_declarations.PATH.name] = '\n'.join(_tool_descriptions())
     return texts
 
 
@@ -516,7 +530,7 @@ def _score_table_names_astray(spans: Iterable[str]) -> list[str]:
 
 
 def test_every_view_of_the_score_table_that_a_text_names_is_one_the_sql_helper_makes() -> None:
-    """A skill, a declaration and a helper's docstring each tell the agent a view by its name, in plain words."""
+    """A skill, the system text and a helper's docstring each tell the agent a view by its name, in plain words."""
     texts = {**_texts_the_agent_reads(), **_helper_docstrings()}
     assert any(_OF_THE_SCORE_TABLE.search(text) for text in texts.values()), 'no text names a view of the score table'
     astray = {source: _score_table_views_astray(text) for source, text in texts.items()}
@@ -596,24 +610,27 @@ def _modules_the_guest_lacks(description: str) -> list[str]:
 
 
 def test_the_guest_has_every_module_a_tool_description_names() -> None:
-    """A tool's description in the agent's declaration is read by the same model, in plain prose."""
-    missing = [
-        module
-        for declaration in _DECLARATIONS
-        for tool in yaml.safe_load(declaration.read_text('utf-8'))['tools']
-        for module in _modules_the_guest_lacks(tool.get('description', ''))
-    ]
+    """A description in the tools' declarations is read by the same model, in plain prose."""
+    descriptions = _tool_descriptions()
+    assert descriptions, 'the declarations hold no description, so the reading of the file has moved'
+    missing = [module for description in descriptions for module in _modules_the_guest_lacks(description)]
     assert not missing, f'a tool description names what the guest stage does not land: {missing}'
 
 
-def test_every_figure_in_seconds_a_declaration_states_is_a_bound_the_code_sets() -> None:
-    """The model is told how long a `shell` call and an rpc get, and plans by both figures."""
-    set_in_code = {float(tool.COMMAND_TIMEOUT_S), channel.DEFAULT_TIMEOUT_S}
-    for declaration in _DECLARATIONS:
-        loaded = yaml.safe_load(declaration.read_text('utf-8'))
-        texts = [loaded['system'], *(entry.get('description', '') for entry in loaded['tools'])]
-        stated = {float(seconds) for text in texts for seconds in _SECONDS.findall(text)}
-        assert stated == set_in_code, f'{declaration.name} states {sorted(stated)} s, not {sorted(set_in_code)}'
+def test_the_guest_has_every_file_the_system_text_names_outside_a_code_span() -> None:
+    """The system text names a service's contract by its path in plain prose, with no backticks around it."""
+    text = skill_markdown.text(skill_markdown.SYSTEM_DIR)
+    assert '/usr/' in text, 'the system text names no file of the guest, so there is nothing to hold'
+    missing = _files_the_guest_lacks(text.splitlines())
+    assert not missing, f'the system text names files the guest does not have: {sorted(missing)}'
+
+
+def test_every_figure_in_seconds_the_agent_is_told_is_a_bound_the_code_sets() -> None:
+    """The model is told how long an rpc and a `shell` call get, and plans by both figures."""
+    set_in_code = {channel.DEFAULT_TIMEOUT_S, float(tool.DEFAULT_TIMEOUT_S)}
+    texts = [skill_markdown.text(skill_markdown.SYSTEM_DIR), *_tool_descriptions()]
+    stated = {float(seconds) for text in texts for seconds in _SECONDS.findall(text)}
+    assert stated == set_in_code, f'the agent is told {sorted(stated)} s, and the code sets {sorted(set_in_code)}'
 
 
 def test_a_module_a_description_names_is_held_to_the_guest_stage() -> None:

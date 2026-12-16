@@ -1,0 +1,186 @@
+[
+  {
+    "name": "shell",
+    "description": "Run a shell command in the sandbox's /workspace and return its combined output.\n\nEach call runs the command under bash as a new process in a sandbox of its own, so no variable, changed directory or background process lasts from one call to the next, and every process the command starts is killed when the call ends. The command can write under /workspace, whose files last across calls, and under /tmp, which is new in each call. /skills and the system's own directories are read-only. The command reaches no network outside its sandbox. What it prints is shown to the user while it runs. The command is ended after 120 seconds unless timeout_s asks for more, up to 1800.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "description": "The command, run under bash in /workspace."
+        },
+        "intent": {
+          "type": "string",
+          "description": "A short present-tense phrase that says what the command does. It is shown to the user as this action's label."
+        },
+        "timeout_s": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1800,
+          "description": "Seconds the command may run before it is ended: 120 when omitted, 1800 at most."
+        }
+      },
+      "required": [
+        "command",
+        "intent"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "read",
+    "description": "Read a file under /workspace or /skills. A relative path is taken from /workspace.",
+    "input_schema": {
+      "additionalProperties": true,
+      "properties": {
+        "file_path": {
+          "title": "File Path",
+          "type": "string"
+        },
+        "view_range": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "View Range"
+        }
+      },
+      "required": [
+        "file_path"
+      ],
+      "title": "BetaManagedAgentsAgentToolset20260401ReadInput",
+      "type": "object"
+    }
+  },
+  {
+    "name": "write",
+    "description": "Write a file under /workspace, in place of the whole content of a file that exists, and create its parent directories as needed. A relative path is taken from /workspace.",
+    "input_schema": {
+      "additionalProperties": true,
+      "properties": {
+        "content": {
+          "title": "Content",
+          "type": "string"
+        },
+        "file_path": {
+          "title": "File Path",
+          "type": "string"
+        }
+      },
+      "required": [
+        "content",
+        "file_path"
+      ],
+      "title": "BetaManagedAgentsAgentToolset20260401WriteInput",
+      "type": "object"
+    }
+  },
+  {
+    "name": "edit",
+    "description": "Replace text in a file under /workspace by exact string match. old_string has to occur exactly once in the file unless replace_all is set. A relative path is taken from /workspace.",
+    "input_schema": {
+      "additionalProperties": true,
+      "properties": {
+        "file_path": {
+          "title": "File Path",
+          "type": "string"
+        },
+        "new_string": {
+          "title": "New String",
+          "type": "string"
+        },
+        "old_string": {
+          "title": "Old String",
+          "type": "string"
+        },
+        "replace_all": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Replace All"
+        }
+      },
+      "required": [
+        "file_path",
+        "new_string",
+        "old_string"
+      ],
+      "title": "BetaManagedAgentsAgentToolset20260401EditInput",
+      "type": "object"
+    }
+  },
+  {
+    "name": "glob",
+    "description": "List the files under /workspace or /skills that match a glob pattern, newest first. The pattern is relative to path, a directory, which is /workspace when omitted.",
+    "input_schema": {
+      "additionalProperties": true,
+      "properties": {
+        "pattern": {
+          "title": "Pattern",
+          "type": "string"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Path"
+        }
+      },
+      "required": [
+        "pattern"
+      ],
+      "title": "BetaManagedAgentsAgentToolset20260401GlobInput",
+      "type": "object"
+    }
+  },
+  {
+    "name": "grep",
+    "description": "Search the contents of files under /workspace or /skills for a regular expression, and return the matching lines. path is the file or directory to search, which is /workspace when omitted.",
+    "input_schema": {
+      "additionalProperties": true,
+      "properties": {
+        "pattern": {
+          "title": "Pattern",
+          "type": "string"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Path"
+        }
+      },
+      "required": [
+        "pattern"
+      ],
+      "title": "BetaManagedAgentsAgentToolset20260401GrepInput",
+      "type": "object"
+    }
+  }
+]

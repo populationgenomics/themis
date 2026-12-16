@@ -31,6 +31,10 @@ status (rpc-authorization.md, "Default-deny is enforced at the interceptor").
 
 ``gated_server`` is the one way a data-plane image builds its server: a server built any other way has
 no interceptor, and default-deny would depend on remembering to add one.
+
+The gate records on the span in progress, which is the rpc's server span where a tracing observer is
+installed, who the verified caller is and which Analysis the claim's session resolved to. A call that names
+no session has no Analysis on its span, and no span carries a token.
 """
 
 from __future__ import annotations
@@ -57,6 +61,11 @@ from themis.rpc import auth_pb2, sandbox_options_pb2
 _HEALTH_SERVICE = '/grpc.health.v1.Health/'
 
 _TRACER = trace.get_tracer(__name__)
+
+# The verified service-account email of the caller, on the span of every call whose ID token verified.
+CALLER_ATTRIBUTE = 'themis.caller'
+# The Analysis that the claim's session token resolved to, on the span of a call that named a session.
+ANALYSIS_ID_ATTRIBUTE = 'themis.analysis.id'
 
 # A grpc.aio handler's behaviour, per shape: the stubs type handlers for the sync API, so the aio
 # shapes are named here and cast to.
@@ -130,6 +139,7 @@ def gated_server(
     *,
     observers: Sequence[grpc.aio.ServerInterceptor] = (),
     interceptors: Sequence[grpc.aio.ServerInterceptor] = (),
+    options: Sequence[tuple[str, int]] = (),
 ) -> grpc.aio.Server:
     """A ``grpc.aio`` server with the auth interceptor installed ahead of any interceptor that acts on a call.
 
@@ -139,8 +149,10 @@ def gated_server(
             interceptor, whose server span has to cover the gate's own caller verification and session
             resolution. An observer sees every call, the gate's denials included.
         interceptors: Interceptors behind the gate, which see only the calls it admits.
+        options: Channel arguments of the server, such as ``grpc.max_receive_message_length`` for a
+            service whose requests exceed gRPC's default of 4 MiB.
     """
-    return grpc.aio.server(interceptors=[*observers, AuthInterceptor(authorizer), *interceptors])
+    return grpc.aio.server(interceptors=[*observers, AuthInterceptor(authorizer), *interceptors], options=list(options))
 
 
 AUTHORIZER_VAR = 'THEMIS_AUTHORIZER_BACKEND'
@@ -236,6 +248,8 @@ async def _build_context(context: grpc.aio.ServicerContext, authorizer: Authoriz
         caller = await authorizer.verify_caller(context)
     if caller is None:
         raise StatusError(grpc.StatusCode.UNAUTHENTICATED, 'the caller presented no ID token this service can verify')
+    span = trace.get_current_span()
+    span.set_attribute(CALLER_ATTRIBUTE, caller)
     try:
         claim = claim_mod.read(context)
     except claim_mod.MalformedClaimError as e:
@@ -255,7 +269,9 @@ async def _build_context(context: grpc.aio.ServicerContext, authorizer: Authoriz
     session = None
     if claim.session_token:
         session = await _resolve_session(claim.session_token, authorizer.session_resolver)
-    return context_mod.AuthContext(caller=caller, calling_as=calling_as, session=session)
+        span.set_attribute(ANALYSIS_ID_ATTRIBUTE, session.analysis_id)
+    lease_epoch = claim.lease_epoch if claim.HasField('lease_epoch') else None
+    return context_mod.AuthContext(caller=caller, calling_as=calling_as, session=session, lease_epoch=lease_epoch)
 
 
 async def _resolve_session(token: str, resolver: session_mod.SessionResolver) -> auth_pb2.SessionContext:

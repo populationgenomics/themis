@@ -7,6 +7,9 @@ credential (sandbox-worker.md). The structural guard is the host uid mapping, wh
 enable; this scan is the tripwire that holds regardless — for the shapes a reviewer would otherwise have to spot,
 not for code written to evade it.
 
+A launch that the worker starts and does not wait for (`start`, `astart`) is no route for a git argv. Those launches
+run the shell shim, the file tools' entry point and the harness, so a git argv that is handed to one is flagged.
+
 Two modules in the package spawn a process, and each is held to its one spawn. `guest/shell.py` is the shim that
 runs the model's command. It runs in the guest and never in the worker, and no other module of the package may
 import it. `channel_supervisor.py` runs in the worker and starts the file channel's process. Its one spawn is held
@@ -148,7 +151,15 @@ def _unrouted_git_argvs(tree: ast.AST) -> list[int]:
 
 
 def test_the_scan_covers_the_package() -> None:
-    assert {path.name for path in _SOURCES} >= {'worker.py', 'guest_git.py', 'git_hatches.py', 'sync.py'}
+    assert {path.name for path in _SOURCES} >= {
+        'worker.py',
+        'guest_git.py',
+        'git_hatches.py',
+        'sync.py',
+        'guest_launch.py',
+        'tool_calls.py',
+        'harness_launch.py',
+    }
 
 
 @pytest.mark.parametrize('source', _SPAWN_FREE_SOURCES, ids=lambda path: path.relative_to(_PACKAGE).as_posix())
@@ -281,3 +292,5 @@ def test_the_guard_recognises_a_host_side_git() -> None:
     assert (
         _unrouted_git_argvs(ast.parse("sandbox.run(['git', 'status'])\nstream.Process(['git', 'upload-pack'])\n")) == []
     )
+    # A launch that is started and not waited for carries no git argv of the worker's.
+    assert _unrouted_git_argvs(ast.parse("sandbox.start(['git', 'status'])\n")) == [1]

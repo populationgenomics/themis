@@ -1,6 +1,6 @@
 ---
 name: diagnosing-family-cases
-description: What an agent has to know about one family's data to work its rare-disease case. Covers how the sample registry describes the family, how to open the SQL engine over the family's annotation tables, where the notes on those tables are, how a CRAM is read, and how members, zygosity, origin and phase are stated for a curator. Covers also what an analysis of a family's case ends with: a case overview and ranked entries of candidate diagnoses, each written as a typed record and embedded in a working document for a curator. Use whenever a request starts from a family (a family id, a case, a pedigree with sequencing data) and not from one named variant.
+description: "What an agent has to know about one family's data to work its rare-disease case. Covers how the sample registry describes the family, how to open the SQL engine over the family's annotation tables, where the notes on those tables are, how a CRAM is read, and how members, zygosity, origin and phase are stated for a curator. Covers also what an analysis of a family's case ends with: a case overview and ranked entries of candidate diagnoses, each written as a typed record and embedded in a working document for a curator. Use whenever a request starts from a family (a family id, a case, a pedigree with sequencing data) and not from one named variant."
 ---
 
 # Working a family's case
@@ -41,7 +41,7 @@ This skill holds what a run cannot find out for itself, and what an analysis of 
 - Where the document shows the labels of phenotype terms, state the answer's `phenotype_ontology_release` once. The
   ontology's terms of use ask for it.
 - A full text that you capture from the literature service is licensed and enters no commit. How a paper is read and
-  cited is in two parts of `/workspace/skills/classifying-sequence-variants/SKILL.md`: the paragraph "The literature
+  cited is in two parts of `/skills/classifying-sequence-variants/SKILL.md`: the paragraph "The literature
   sweep" and the bullet "Citations".
 
 ## Sub-agents

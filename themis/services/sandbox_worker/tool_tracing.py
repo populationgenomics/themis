@@ -1,18 +1,20 @@
 """Spans over a session, the steps of its start and each tool call it makes, read in Cloud Trace.
 
-One trace per session: `session` opens its root span, and everything the worker does for the session is a span
+One trace per execution: `session` opens its root span, and everything the worker does for the session is a span
 under it. `step` covers one piece of the worker's own work, a step of the start or a launch, and every tool call
-the SDK dispatches is a span named for the tool, so a call's wall time is read off the session's timeline and
-divided by the spans under it. A span carries names and numbers: the tool's name, a count, an exit status, a size
+the harness forwards is a span named for the tool (`tool_call`), so a call's wall time is read off the session's
+timeline and divided by the spans under it. A tool call's span is a child of the span whose context the harness
+sent with the call, which is the harness's own span for it, so the launch reads under the model's request for it
+(agent-harness.md §Telemetry). A span carries names and numbers: the tool's name, a count, an exit status, a size
 in bytes and, for work that failed or was cancelled, the exception's type. It never carries a call's input, its
 result or an exception's message, which hold the agent's working data, nor a storage location, a file name or an
 id, the session's own on its root span aside. The trace ends at the worker: the services the hatch and the mirror
 reach start traces of their own.
 
-A tool that raises the SDK's ``ToolError`` has worked: what it raised is its result, which the session posts to the
-model as an error. A file that is not there is one, and so is a command that exited non-zero. The span of such a call
-keeps its status unset and is marked as carrying a result of that kind, and the status is an error only when the tool
-itself failed. A ``shell`` call's span also carries the command's exit status, whichever way the command went.
+A tool whose result is an error has worked: the model reads the result. A file that is not there is one, and so
+is a command that exited non-zero. The span of such a call keeps its status unset and is marked as carrying a
+result of that kind (`mark_result_is_error`), and the status is an error only when the call itself failed. A
+``shell`` call's span also carries the command's exit status, whichever way the command went.
 
 A tool's span carries two durations its guest program measured itself and returned beside its result: from the
 program's first statement to the start of the tool function or the command, and that function's or command's own
@@ -30,11 +32,9 @@ from __future__ import annotations
 import contextlib
 import logging
 import math
-from collections.abc import Callable, Iterator, Mapping
-from typing import override
+from collections.abc import Iterator, Mapping
 
-from anthropic.lib import tools
-from anthropic.types import beta
+from opentelemetry import context as otel_context
 from opentelemetry import trace
 from opentelemetry.util import types as attribute_types
 
@@ -59,8 +59,6 @@ _CONVERSATION_ID = 'gen_ai.conversation.id'
 # No convention names a tool result that the model is given as an error, so this name is the worker's own.
 _RESULT_IS_ERROR = 'themis.tool.result.is_error'
 _EXECUTE_TOOL = 'execute_tool'
-# What the SDK runs when the session ends, looked up on the tool it was handed.
-_CLEANUPS = ('aclose', 'close', '_context_manager')
 # The members of the timings a guest program returns beside its result (`guest/file_tool.py`, `guest/shell.py`).
 _STARTUP_S = 'startup_s'
 _RUN_S = 'run_s'
@@ -112,23 +110,19 @@ def _span(
     attributes: Mapping[str, attribute_types.AttributeValue],
     *,
     kind: trace.SpanKind = trace.SpanKind.INTERNAL,
-    results: tuple[type[Exception], ...] = (),
+    parent: otel_context.Context | None = None,
 ) -> Iterator[trace.Span]:
     """A span over the block, which an exception out of the block marks failed.
 
-    An exception of one of the ``results`` types is the block's result, given to the model as an error, and marks
-    the span as carrying one.
+    The span is a child of the span that ``parent`` holds, or of the one in progress where there is no ``parent``.
     """
     # OpenTelemetry's default recording puts an exception's message on the span, and it can quote the workspace; it
-    # also misses a cancellation, which is how the SDK's per-call timeout ends a call.
+    # also misses a cancellation and the close of a generator.
     with _TRACER.start_as_current_span(
-        name, kind=kind, attributes=attributes, record_exception=False, set_status_on_exception=False
+        name, context=parent, kind=kind, attributes=attributes, record_exception=False, set_status_on_exception=False
     ) as span:
         try:
             yield span
-        except results:
-            span.set_attribute(_RESULT_IS_ERROR, True)
-            raise
         except BaseException as exc:
             span_failure.mark_failed(span, span_failure.type_name(exc))
             raise
@@ -147,6 +141,7 @@ def step(
     attributes: Mapping[str, attribute_types.AttributeValue] | None = None,
     *,
     kind: trace.SpanKind = trace.SpanKind.INTERNAL,
+    parent: otel_context.Context | None = None,
 ) -> Iterator[trace.Span]:
     """A span over one piece of the worker's own work, which an exception out of the block marks failed.
 
@@ -158,76 +153,27 @@ def step(
             never the session's data.
         attributes: What is known of the step before it starts. The block sets the rest on the span it is given.
         kind: The span's kind: ``CLIENT`` for a request to another service.
+        parent: The context that holds the span the step belongs under, for a step on a thread that has no span
+            in progress, as a thread of the harness's hatch has none.
     """
-    with _span(name, {} if attributes is None else attributes, kind=kind) as span:
+    with _span(name, {} if attributes is None else attributes, kind=kind, parent=parent) as span:
         yield span
 
 
 @contextlib.contextmanager
-def until_called(name: str) -> Iterator[Callable[[], None]]:
-    """A span from here until the function the block is given is first called.
+def tool_call(name: str, parent: otel_context.Context) -> Iterator[trace.Span]:
+    """The span of one call of the tool `name`, which is the span in progress inside the block.
 
-    For a stretch of work that ends inside code the worker does not own, which reports its end by calling back.
-    The span ends with the block when the function was never called, marked failed if the block raised by then.
-    It is not the span in progress inside the block: what the block starts stays a child of the block's own parent,
-    and so does what is started after the function was called.
+    Args:
+        name: The tool's name, one of the worker's six.
+        parent: The context that holds the span the call belongs under: the harness's span for the call where
+            the harness sent one, and the session's span otherwise.
     """
-    span = _TRACER.start_span(name)
-    ended = False
-
-    def end() -> None:
-        nonlocal ended
-        if not ended:
-            ended = True
-            span.end()
-
-    try:
-        yield end
-    except BaseException as exc:
-        if not ended:
-            span_failure.mark_failed(span, span_failure.type_name(exc))
-        raise
-    finally:
-        end()
-
-
-@contextlib.contextmanager
-def left_open(name: str) -> Iterator[trace.Span]:
-    """A span that is the one in progress inside the block and is still open after it.
-
-    For work that starts in the block and ends later, in code the block hands the span to: whoever holds the span
-    ends it. What the block starts is a child of the span, and what is started after the block is not. An exception
-    out of the block leaves the span open and unmarked, for the caller to mark and end.
-    """
-    span = _TRACER.start_span(name)
-    with trace.use_span(span, end_on_exit=False, record_exception=False, set_status_on_exception=False):
+    attributes = {_OPERATION_NAME: _EXECUTE_TOOL, _TOOL_NAME: name}
+    with _span(f'{_EXECUTE_TOOL} {name}', attributes, parent=parent) as span:
         yield span
 
 
-class TracedTool(tools.BetaAsyncBuiltinFunctionTool):
-    """An async tool as the session sees it, each call wrapped in a span named for the tool.
-
-    Attributes:
-        tool: The tool each call runs.
-    """
-
-    def __init__(self, tool: tools.BetaAsyncFunctionTool | tools.BetaAsyncBuiltinFunctionTool) -> None:
-        """Stand in for `tool`, whose name and schema the session is shown.
-
-        Raises:
-            ValueError: If `tool` has a cleanup the SDK runs when the session ends: the SDK finds it on the tool it
-                was handed, so behind this wrapper it would never run.
-        """
-        if any(getattr(tool, cleanup, None) is not None for cleanup in _CLEANUPS):
-            raise ValueError(f'tool {tool.name!r} has a cleanup the SDK would not find behind a span')
-        self.tool = tool
-
-    @override
-    def to_dict(self) -> beta.BetaToolUnionParam:
-        return self.tool.to_dict()
-
-    @override
-    async def call(self, input: object) -> tools.BetaFunctionToolResultType:
-        attributes = {_OPERATION_NAME: _EXECUTE_TOOL, _TOOL_NAME: self.name}
-        with _span(f'{_EXECUTE_TOOL} {self.name}', attributes, results=(tools.ToolError,)):
-            return await self.tool.call(input)
+def mark_result_is_error(span: trace.Span) -> None:
+    """Record on a tool call's `span` that the model is given the call's result as an error."""
+    span.set_attribute(_RESULT_IS_ERROR, True)

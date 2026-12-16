@@ -46,9 +46,9 @@ _RETRIED_STATUSES = (408, 429, 500, 502, 503, 504)
 # The wait before each further attempt. A response's `Retry-After` is not read.
 _RETRY_WAITS_S = (0.25, 0.5, 1.0)
 # What one request may take until its response's head is there or it has failed, its further attempts and the waits
-# before them included: a further attempt is made only while a whole one still fits. It is under a launch's deadline
-# (`tool.SHELL_TIMEOUT_S`), since a thread that waits for storage cannot be made to stop, whether the reader it
-# serves has gone or the checks at the start have run out of time.
+# before them included: a further attempt is made only while a whole one still fits. It is under the default time
+# limit of a `shell` call (`tool.DEFAULT_TIMEOUT_S`), since a thread that waits for storage cannot be made to stop,
+# whether the reader it serves has gone or the checks at the start have run out of time.
 REQUEST_BUDGET_S = 90.0
 # How much the worker reads of an answer it has no further use for, so that the connection can carry the next
 # request. Storage's answers about an error, a bucket or an object's metadata are well under this.

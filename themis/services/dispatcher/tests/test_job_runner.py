@@ -16,13 +16,7 @@ import pytest
 
 from themis.services.dispatcher import job_runner
 
-_BASELINE_REQUEST = job_runner.SpawnRequest(
-    session_id='sid',
-    work_id='wid',
-    environment_id='eid',
-    environment_key='ENV-KEY',
-    session_token='SESSION-TOKEN',
-)
+_BASELINE_REQUEST = job_runner.SpawnRequest(session_id='sid', session_token='SESSION-TOKEN')
 
 
 @dataclasses.dataclass(frozen=True)
@@ -107,16 +101,8 @@ def _spawn_against(
 
 
 def test_spawn_posts_the_worker_container_overrides_to_the_job_run_endpoint() -> None:
-    # The worker is a single trusted container (untrusted code runs only inside the postern sandbox),
-    # so it receives both the session ids and the credentials in one explicit override (§4).
     credentials = _Credentials(initial='dispatcher-token')
-    request = job_runner.SpawnRequest(
-        session_id='sess-42',
-        work_id='work-99',
-        environment_id='env-7',
-        environment_key='secret-env-key',
-        session_token='derived-session-token',
-    )
+    request = job_runner.SpawnRequest(session_id='sess-42', session_token='derived-session-token')
 
     [call] = _spawn_against(
         credentials,
@@ -140,16 +126,26 @@ def test_spawn_posts_the_worker_container_overrides_to_the_job_run_endpoint() ->
     [container] = container_overrides
     assert isinstance(container, dict)
     assert container['name'] == 'worker'
-    env_entries = container['env']
-    assert isinstance(env_entries, list)
-    assert len(env_entries) == 5
-    assert {entry['name']: entry['value'] for entry in env_entries if isinstance(entry, dict)} == {
-        'ANTHROPIC_SESSION_ID': 'sess-42',
-        'ANTHROPIC_WORK_ID': 'work-99',
-        'ANTHROPIC_ENVIRONMENT_ID': 'env-7',
-        'ANTHROPIC_ENVIRONMENT_KEY': 'secret-env-key',
-        'THEMIS_SESSION_TOKEN': 'derived-session-token',
-    }
+
+
+def test_an_execution_is_handed_the_session_id_and_the_session_token_and_nothing_else() -> None:
+    request = job_runner.SpawnRequest(session_id='sess-42', session_token='derived-session-token')
+
+    [call] = _spawn_against(_Credentials(), request=request)
+
+    overrides = call.body['overrides']
+    assert isinstance(overrides, dict)
+    [container] = overrides['containerOverrides']
+    assert container['env'] == [
+        {'name': 'THEMIS_SESSION_ID', 'value': 'sess-42'},
+        {'name': 'THEMIS_SESSION_TOKEN', 'value': 'derived-session-token'},
+    ]
+
+
+def test_a_spawn_request_keeps_the_session_token_out_of_its_repr() -> None:
+    request = job_runner.SpawnRequest(session_id='sess-42', session_token='derived-session-token')
+
+    assert 'derived-session-token' not in repr(request)
 
 
 def test_spawn_refreshes_an_expired_credential_once() -> None:
@@ -167,7 +163,14 @@ def test_spawn_raises_when_refreshing_credentials_mints_no_token() -> None:
         _spawn_against(credentials)
 
 
-def test_spawn_raises_on_a_non_2xx_response() -> None:
+@pytest.mark.parametrize('status', [429, 500, 503])
+def test_a_spawn_cloud_run_refuses_for_now_raises_as_unavailable(status: int) -> None:
+    with pytest.raises(job_runner.SpawnUnavailableError, match=str(status)):
+        _spawn_against(_Credentials(), status=status)
+
+
+@pytest.mark.parametrize('status', [403, 404])
+def test_a_spawn_cloud_run_refuses_for_the_request_itself_raises_its_status(status: int) -> None:
     with pytest.raises(aiohttp.ClientResponseError) as raised:
-        _spawn_against(_Credentials(), status=503)
-    assert raised.value.status == 503
+        _spawn_against(_Credentials(), status=status)
+    assert raised.value.status == status

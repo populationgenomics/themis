@@ -1,45 +1,108 @@
-"""The SDK's file tools, each call run in a guest launch of its own.
+"""The file tools, each call run in a guest launch of its own.
 
-See sandbox-worker.md §"Every tool that touches the workspace runs in the guest". `GuestFileTool` presents one of the
-SDK's file tools to the session, its name and schema unchanged, and hands every call to a `GuestRunner`. The runner
-writes the call to a request file in a host directory every launch binds read-only, launches the entry point the
-guest rootfs ships (`guest/file_tool.py`) on it, and turns the reply back into what the SDK's tool would have returned
-or raised in the worker.
+See sandbox-worker.md §"Every tool that touches the workspace runs in the guest". The five file tools are the
+Anthropic SDK's implementations, and they run in the guest: the entry point the guest rootfs ships
+(``guest/file_tool.py``) serves one call for each launch. The worker's part is the request and the reply. `request`
+writes a call to a file in a host directory that every launch binds read-only, and `outcome` turns the entry
+point's reply into what the model is given: text and images, or an error that it reads.
 
-The skills the SDK downloads stay the worker's; `open_to_reading` lets the guest read them.
+A tool result holds text and images, the two kinds of content that the harness can pass to the model
+(agent-harness.md §"A tool call, end to end"). The SDK's ``read`` returns a PDF as a document block, which is
+neither, so such a reply becomes an error that says so.
+
+The worker does not import the SDK's tools. The names of the five and the two markers of the entry point's reply
+are repeated here, and a test holds them to the guest's.
 """
 
 from __future__ import annotations
 
+import base64
+import binascii
+import contextlib
 import dataclasses
-import functools
 import json
 import os
 import pathlib
-import stat
 import tempfile
 import uuid
-from collections.abc import Sequence
-from typing import Protocol, override
+from collections.abc import Iterator, Mapping
+from typing import Protocol
 
 import postern
-from anthropic.lib import tools
-from anthropic.types import beta
-from anyio import to_thread
 
-from themis.services.sandbox_worker import launch_failure, launch_gate, tool_tracing
-from themis.services.sandbox_worker.guest import file_tool
+from themis.services.sandbox_worker import launch_failure, tool_tracing
 
+# The entry point's `FILE_TOOLS`, `STARTED` and `TIMINGS` (`guest/file_tool.py`): the tools it serves, what it
+# writes to stderr once it is about to run one, and the member of its reply that holds its timings.
+FILE_TOOLS = frozenset({'read', 'write', 'edit', 'glob', 'grep'})
+STARTED = '[file tool] started\n'
+TIMINGS = 'timings'
+# What the model is told of each file tool, with the roots as a guest has them. The SDK words its descriptions
+# for whoever runs its toolset and names no root, so the declarations carry these in their place
+# (`tool_declarations`).
+DESCRIPTIONS: Mapping[str, str] = {
+    'read': 'Read a file under /workspace or /skills. A relative path is taken from /workspace.',
+    'write': (
+        'Write a file under /workspace, in place of the whole content of a file that exists, and create its parent '
+        'directories as needed. A relative path is taken from /workspace.'
+    ),
+    'edit': (
+        'Replace text in a file under /workspace by exact string match. old_string has to occur exactly once in '
+        'the file unless replace_all is set. A relative path is taken from /workspace.'
+    ),
+    'glob': (
+        'List the files under /workspace or /skills that match a glob pattern, newest first. The pattern is '
+        'relative to path, a directory, which is /workspace when omitted.'
+    ),
+    'grep': (
+        'Search the contents of files under /workspace or /skills for a regular expression, and return the '
+        'matching lines. path is the file or directory to search, which is /workspace when omitted.'
+    ),
+}
 # Where every launch finds the request directory; postern binds nothing else under /run/themis.
 GUEST_REQUESTS = '/run/themis/file-tool-requests'
-# The largest reply is a `read` of a PDF at the SDK's 20 MiB cap, base64-encoded into JSON.
+# The largest reply is a `read` of a PDF at the SDK's 20 MiB cap, base64-encoded into JSON. The worker turns that
+# reply into an error, and reads it whole to do so.
 MAX_REPLY_BYTES = 32 * 1024 * 1024
+# The media types of the images that the SDK's `read` returns. A reply that states another one for an image did
+# not come from the SDK's tools.
+IMAGE_MEDIA_TYPES = frozenset({'image/png', 'image/jpeg', 'image/gif', 'image/webp'})
+_DOCUMENT = (
+    '{name}: the file is a document ({media_type}), and this tool returns text and images only, so it cannot '
+    'return the file'
+)
 
 
 class Launcher(Protocol):
-    """What runs a program in a fresh guest: `postern.Sandbox` in the worker."""
+    """What runs a program in a fresh guest and waits for it: `postern.Sandbox` in the worker."""
 
     def run(self, argv: list[str], *, timeout: float = 60, max_output: int | None = None) -> postern.ProcResult: ...
+
+
+@dataclasses.dataclass(frozen=True)
+class Image:
+    """An image in a tool's result.
+
+    Attributes:
+        data: The image file's bytes.
+        mime_type: The image's media type, such as ``image/png``.
+    """
+
+    data: bytes = dataclasses.field(repr=False)
+    mime_type: str
+
+
+@dataclasses.dataclass(frozen=True)
+class Outcome:
+    """What a tool call ended with, before the worker bounds it for the model.
+
+    Attributes:
+        blocks: The result's content in the order the model reads it: text and images.
+        is_error: Whether the call failed and `blocks` says how.
+    """
+
+    blocks: tuple[str | Image, ...]
+    is_error: bool
 
 
 def request_directory(host_identity: tuple[int, int] | None) -> pathlib.Path:
@@ -54,157 +117,117 @@ def request_directory(host_identity: tuple[int, int] | None) -> pathlib.Path:
     return path
 
 
-def _reply(name: str, result: postern.ProcResult, timeout: float) -> tools.BetaFunctionToolResultType:
-    """What the SDK's tool ``name`` returned in the guest, per the entry point's ``result``.
+@contextlib.contextmanager
+def request(requests: pathlib.Path, name: str, tool_input: Mapping[str, object]) -> Iterator[str]:
+    """Write one call of the tool ``name`` as a request file for the block, and give the file's path in the guest.
+
+    Args:
+        requests: The host directory that every launch binds at `GUEST_REQUESTS`.
+        name: One of `FILE_TOOLS`.
+        tool_input: The tool's input as the model gave it.
+    """
+    filename = f'{uuid.uuid4().hex}.json'
+    host_path = requests / filename
+    fd = os.open(host_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as file:
+            os.fchmod(file.fileno(), 0o644)  # past the umask: the guest's uid reads it
+            json.dump({'tool': name, 'input': tool_input}, file)
+        yield f'{GUEST_REQUESTS}/{filename}'
+    finally:
+        host_path.unlink()
+
+
+def outcome(name: str, result: postern.ProcResult, timeout: float) -> Outcome:
+    """What the tool ``name`` did in the guest, per the entry point's ``result``.
 
     The timings the entry point returns beside that are for the worker: they go on the span of the call in progress
     (`tool_tracing.record_guest_timings`) and are no part of what is returned or raised here.
 
+    Returns:
+        The tool's result, or the error it raised, which the model reads as the SDK's own loop would have sent
+        it. A result that holds a document is an error that says what the tool returns.
+
     Raises:
-        tools.ToolError: Carrying what the session runner would have sent back for the tool raising in the worker.
         launch_failure.GuestNotStartedError: If the launch exited non-zero, or was killed at postern's deadline,
             before the entry point said it was about to run the tool: bubblewrap did not start the guest, or the
             entry point refused its request. Nothing ran. What stderr holds may be bubblewrap's, host paths
             included, so it goes to the log alone.
         launch_failure.GuestDiedError: If the launch exited non-zero after the entry point said so: the tool
             started and its process ended without a reply, killed for memory, say. What it did is not known.
-        RuntimeError: If the launch failed otherwise: it overflowed, was killed at postern's deadline after the
-            entry point said so, or printed no reply.
+        launch_failure.NoReplyError: If the launch failed otherwise: it overflowed, was killed at postern's
+            deadline after the entry point said so, or printed no reply as the entry point writes one.
     """
     # Before the start line is looked for: output cut at the cap may have lost it.
     if result.truncated:
-        raise RuntimeError(f'{name}: the guest replied with more than {MAX_REPLY_BYTES} bytes')
+        raise launch_failure.NoReplyError(f'{name}: the guest replied with more than {MAX_REPLY_BYTES} bytes')
     if result.timed_out:
-        if file_tool.STARTED in result.stderr:
-            raise RuntimeError(f'{name}: the guest was killed after {timeout:g} s')
+        if STARTED in result.stderr:
+            raise launch_failure.NoReplyError(f'{name}: the guest was killed after {timeout:g} s')
         raise launch_failure.not_started(name, result)
     if result.returncode != 0:
-        if file_tool.STARTED in result.stderr:
+        if STARTED in result.stderr:
             raise launch_failure.died(name, result)
         raise launch_failure.not_started(name, result)
     try:
         reply = json.loads(result.stdout)
-    except json.JSONDecodeError as exc:
-        raise RuntimeError(f'{name}: the guest printed no reply: {result.stdout[:200]!r}') from exc
-    if not isinstance(reply, dict) or set(reply) - {file_tool.TIMINGS} not in ({'content'}, {'error'}):
-        raise RuntimeError(f'{name}: the guest printed a malformed reply: {result.stdout[:200]!r}')
-    tool_tracing.record_guest_timings(name, reply.get(file_tool.TIMINGS))
-    if 'error' in reply:
-        raise tools.ToolError(_checked(name, reply['error']))
-    return _checked(name, reply['content'])
+    except json.JSONDecodeError as error:
+        raise launch_failure.NoReplyError(f'{name}: the guest printed no reply') from error
+    if not isinstance(reply, dict) or set(reply) - {TIMINGS} not in ({'content'}, {'error'}):
+        raise launch_failure.NoReplyError(f'{name}: the guest printed a malformed reply')
+    tool_tracing.record_guest_timings(name, reply.get(TIMINGS))
+    is_error = 'error' in reply
+    return _checked(name, reply['error'] if is_error else reply['content'], is_error=is_error)
 
 
-def _checked(name: str, content: object) -> tools.BetaFunctionToolResultType:
+def _checked(name: str, content: object, *, is_error: bool) -> Outcome:
     """``content`` as the SDK's file tools produce it: a string, or text blocks and base64 images and documents.
 
-    Anything else came from a guest that is not running the SDK's tools, and is refused rather than passed on: the
-    session runner would fail on a malformed block outside its error handling, and an image or document by URL would
-    have Anthropic fetch an address the guest chose.
+    Anything else came from a guest that is not running the SDK's tools, and is refused.
 
     Raises:
-        RuntimeError: If ``content`` is not of that shape.
+        launch_failure.NoReplyError: If ``content`` is not of that shape.
     """
     if isinstance(content, str):
-        return content
-    if isinstance(content, list) and all(_is_sdk_block(block) for block in content):
-        return content
-    raise RuntimeError(f'{name}: the guest replied with content the SDK tools do not produce: {str(content)[:200]!r}')
-
-
-def _is_sdk_block(block: object) -> bool:
-    if not isinstance(block, dict):
-        return False
-    kind = block.get('type')
-    if kind == 'text':
-        return isinstance(block.get('text'), str)
-    source = block.get('source')
-    return kind in ('image', 'document') and isinstance(source, dict) and source.get('type') == 'base64'
+        return Outcome((content,), is_error)
+    if not isinstance(content, list):
+        raise launch_failure.NoReplyError(f'{name}: the guest replied with content the SDK tools do not produce')
+    blocks: list[str | Image] = []
+    for block in content:
+        read = _block(block)
+        if read is None:
+            raise launch_failure.NoReplyError(f'{name}: the guest replied with content the SDK tools do not produce')
+        if isinstance(read, _Document):
+            return Outcome((_DOCUMENT.format(name=name, media_type=read.media_type),), is_error=True)
+        blocks.append(read)
+    return Outcome(tuple(blocks), is_error)
 
 
 @dataclasses.dataclass(frozen=True)
-class GuestRunner:
-    """Runs one file-tool call in a fresh guest.
-
-    Attributes:
-        launcher: Launches each call; its profile binds ``requests`` read-only at `GUEST_REQUESTS`.
-        requests: The host directory request files are written to.
-        argv: The command that runs the entry point in the guest; the request's guest path is appended to it.
-        timeout: The deadline for one launch, under the SDK's per-tool deadline.
-    """
-
-    launcher: Launcher
-    requests: pathlib.Path
-    argv: Sequence[str]
-    timeout: float
-
-    async def call(self, name: str, tool_input: object) -> tools.BetaFunctionToolResultType:
-        """Run the SDK's tool ``name`` on ``tool_input`` in a guest, and return or raise what it did.
-
-        Raises:
-            tools.ToolError: As the SDK's tool raises it, or carrying the ``repr`` of anything else it raised.
-            launch_gate.NoLaunchError: If the launch gate let no guest be launched.
-            launch_failure.LaunchFaultError: If the launch raised in the worker. What it raised can name the
-                worker's own paths, so it goes to the log alone.
-            RuntimeError: If the launch itself failed.
-        """
-        filename = f'{uuid.uuid4().hex}.json'
-        host_path = self.requests / filename
-        fd = os.open(host_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
-        argv = [*self.argv, f'{GUEST_REQUESTS}/{filename}']
-        try:
-            with os.fdopen(fd, 'w', encoding='utf-8') as request:
-                os.fchmod(request.fileno(), 0o644)  # past the umask: the guest's uid reads it
-                json.dump({'tool': name, 'input': tool_input}, request)
-            launch = functools.partial(self.launcher.run, argv, timeout=self.timeout, max_output=MAX_REPLY_BYTES)
-            try:
-                result = await to_thread.run_sync(launch)
-            except launch_gate.NoLaunchError:
-                raise
-            except Exception as exc:  # noqa: BLE001 - `fault` logs it with its traceback
-                raise launch_failure.fault(name, exc) from None
-        finally:
-            host_path.unlink()
-        return _reply(name, result, self.timeout)
+class _Document:
+    media_type: str
 
 
-class GuestFileTool(tools.BetaAsyncBuiltinFunctionTool):
-    """One of the SDK's file tools as the session sees it, with every call run in a guest."""
-
-    def __init__(self, sdk_tool: tools.BetaAsyncFunctionTool, runner: GuestRunner) -> None:
-        """Stand in for ``sdk_tool``, whose name and schema the session is shown."""
-        self._sdk_tool = sdk_tool
-        self._runner = runner
-
-    @override
-    def to_dict(self) -> beta.BetaToolUnionParam:
-        return self._sdk_tool.to_dict()
-
-    @override
-    async def call(self, input: object) -> tools.BetaFunctionToolResultType:
-        return await self._runner.call(self.name, input)
-
-
-def open_to_reading(tree: pathlib.Path) -> None:
-    """Let any uid read ``tree`` and traverse its directories, leaving owner and write bits alone.
-
-    The SDK downloads skills owner-only, 0700, so under the mapping the guest could not read them. Symlinks are
-    skipped, never followed. A missing ``tree`` is left missing.
-
-    Raises:
-        ValueError: If ``tree`` is not a directory: a symlink there would have root open whatever it names.
-    """
+def _block(block: object) -> str | Image | _Document | None:
+    """One content block of the SDK's as the worker carries it, or None for a block the SDK's tools do not produce."""
+    if not isinstance(block, dict):
+        return None
+    kind = block.get('type')
+    if kind == 'text':
+        text = block.get('text')
+        return text if isinstance(text, str) else None
+    source = block.get('source')
+    if kind not in ('image', 'document') or not isinstance(source, dict) or source.get('type') != 'base64':
+        return None
+    media_type, data = source.get('media_type'), source.get('data')
+    if not isinstance(media_type, str) or not media_type or not isinstance(data, str):
+        return None
+    if kind == 'document':
+        return _Document(media_type)
+    if media_type not in IMAGE_MEDIA_TYPES:
+        return None
     try:
-        top = os.lstat(tree)
-    except FileNotFoundError:
-        return
-    if not stat.S_ISDIR(top.st_mode):
-        raise ValueError(f'{tree} is not a directory')
-    for dirpath, dirnames, filenames in os.walk(tree):
-        for name in [*dirnames, *filenames]:
-            path = pathlib.Path(dirpath, name)
-            st = os.lstat(path)
-            if stat.S_ISDIR(st.st_mode):
-                os.chmod(path, stat.S_IMODE(st.st_mode) | 0o555)  # noqa: S103 — read and traverse for the guest, by design
-            elif stat.S_ISREG(st.st_mode):
-                os.chmod(path, stat.S_IMODE(st.st_mode) | 0o444)
-    os.chmod(tree, stat.S_IMODE(top.st_mode) | 0o555)  # noqa: S103 — as above
+        decoded = base64.b64decode(data, validate=True)
+    except binascii.Error:
+        return None
+    return Image(decoded, media_type) if decoded else None

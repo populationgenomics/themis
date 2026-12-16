@@ -1,7 +1,7 @@
-"""The restore and the teardown are spans over the mirror's sync and each git command the worker runs in the guest.
+"""The restore and the last push are spans over the mirror's sync and each git command the worker runs in the guest.
 
 The repository is a real one behind the hatches, and the guest's git runs host-side (`fakes.HostGitSandbox`), so
-the commands are the ones a restore and a teardown make.
+the commands are the ones that a restore and the push at the end of an execution make.
 """
 
 from __future__ import annotations
@@ -17,9 +17,18 @@ from opentelemetry import trace
 from opentelemetry.sdk import trace as sdk_trace
 from opentelemetry.sdk.trace.export import in_memory_span_exporter
 
-from themis.services.sandbox_worker import git_hatches, guest_git, tool_tracing
+from themis.services.sandbox_worker import (
+    execution,
+    git_hatches,
+    guest_git,
+    guest_launch,
+    lease,
+    tool_calls,
+    tool_tracing,
+    worker,
+)
 from themis.services.sandbox_worker import sync as sync_mod
-from themis.services.sandbox_worker.tests import conftest, fakes
+from themis.services.sandbox_worker.tests import conftest, fakes, lease_fakes, survived_failure_counts
 
 _SESSION = 'sesn_test0001'
 _SECRET = 'refs/heads/variant-c.1A-G'
@@ -28,7 +37,7 @@ _GIT_KEYS = {tool_tracing.EXIT_CODE, 'error.type'}
 
 def _workspace_sync(
     analysis: conftest.Analysis, workspace: pathlib.Path
-) -> tuple[sync_mod.WorkspaceSync, fakes.HostGitSandbox]:
+) -> tuple[sync_mod.WorkspaceSync, guest_git.GuestGit, fakes.HostGitSandbox]:
     workspace.mkdir()
     guest = fakes.HostGitSandbox(workspace)
     repository = guest_git.GuestGit(
@@ -38,8 +47,29 @@ def _workspace_sync(
         push_url=fakes.HostGitSandbox.url(analysis.receive_pack),
         hydrate_timeout=60,
         teardown_timeout=60,
+        execution='execution-under-test',
     )
-    return sync_mod.WorkspaceSync(workspace=workspace, repository=repository, guest_owner=None), guest
+    return sync_mod.WorkspaceSync(workspace=workspace, repository=repository, guest_owner=None), repository, guest
+
+
+class _NoLaunch:
+    """A sandbox for the tool calls of an execution in which the harness sends none."""
+
+    def start(self, argv: list[str]) -> guest_launch.Process:
+        raise AssertionError(f'no tool call is made here, and {argv} was launched')
+
+
+def _no_tool_calls(requests: pathlib.Path) -> tool_calls.ToolCalls:
+    guest = guest_launch.Guest(_NoLaunch(), None)
+    return tool_calls.ToolCalls(
+        tool_calls.Guests(
+            shell=guest, shim=fakes.SHELL_ARGV, files=guest, file_tool=fakes.SHELL_ARGV, requests=requests
+        )
+    )
+
+
+def _never_released() -> None:
+    raise AssertionError('the last push released the lease')
 
 
 def _children(
@@ -61,7 +91,7 @@ def _shown(spans: list[sdk_trace.ReadableSpan]) -> str:
 def test_a_restore_is_a_span_over_the_mirrors_sync_and_each_git_command(
     analysis: conftest.Analysis, tmp_path: pathlib.Path, recorded_spans: in_memory_span_exporter.InMemorySpanExporter
 ) -> None:
-    workspace_sync, guest = _workspace_sync(analysis, tmp_path / 'ws')
+    workspace_sync, _, guest = _workspace_sync(analysis, tmp_path / 'ws')
 
     async def restore() -> None:
         with tool_tracing.session(_SESSION):
@@ -95,16 +125,31 @@ def test_a_restore_is_a_span_over_the_mirrors_sync_and_each_git_command(
     assert str(analysis.upload_pack.socket_path) not in shown
 
 
-def test_a_teardown_is_a_span_over_each_git_command_of_the_push(
+def test_the_last_push_is_a_teardown_span_over_each_git_command_of_the_push(
     analysis: conftest.Analysis, tmp_path: pathlib.Path, recorded_spans: in_memory_span_exporter.InMemorySpanExporter
 ) -> None:
-    workspace_sync, guest = _workspace_sync(analysis, tmp_path / 'ws')
+    workspace_sync, repository, guest = _workspace_sync(analysis, tmp_path / 'ws')
     asyncio.run(workspace_sync.restore())
     assert guest.run(['git', 'checkout', '-q', '-b', _SECRET.removeprefix('refs/heads/')]).ok
     restore_commands = len(guest.calls)
     recorded_spans.clear()
+    # The renewal before the push confirms the lease, so the branches are pushed and not stranded.
+    port = lease_fakes.FakeLeasePort(renew=[lease_fakes.EXPIRES_AT])
 
-    asyncio.run(workspace_sync.teardown(_SESSION))
+    async def last_push() -> None:
+        run_end = execution.RunEnd(
+            session_id=_SESSION,
+            held=lease.HeldLease(port, lease.Grant(7, lease_fakes.EXPIRES_AT)),
+            tools=_no_tool_calls(tmp_path),
+            repository=repository,
+            ending=execution.Ending(),
+            loop=asyncio.get_running_loop(),
+            released=_never_released,
+            failures=survived_failure_counts.Counted().failures,
+        )
+        await asyncio.to_thread(worker._last_push, run_end)
+
+    asyncio.run(last_push())
 
     teardown, commands = _children(recorded_spans, 'sandbox.teardown')
     assert teardown.status.status_code is trace.StatusCode.UNSET
@@ -147,6 +192,7 @@ def test_a_git_command_the_restore_needed_marks_its_span_when_it_fails_and_says_
         push_url='ext::push',
         hydrate_timeout=1,
         teardown_timeout=1,
+        execution='execution-under-test',
     )
 
     with pytest.raises(guest_git.GitError, match='cannot lock ref'):

@@ -16,7 +16,7 @@ nothing of it.
 
 The deployment's own jobs write the objects and the deployment grants the worker the bucket, so no session's
 records can be wrong about either. Every failure to read reference data is therefore the deployment's fault: it is
-raised as `ReferenceFaultError`, a fault that leaves the work item for a fresh spawn, and never a verdict.
+raised as `ReferenceFaultError`, a fault that a fresh execution may not meet again, and never a verdict.
 """
 
 from __future__ import annotations

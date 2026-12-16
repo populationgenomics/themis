@@ -7,7 +7,8 @@ SQLAlchemy, so it is imported only when the ``cloudsql`` backend is selected.
 
 Connections are pooled (``sql_pool.cloud_sql_engine``); answers are not. Every resolve runs the
 query, so a deleted row stops resolving on the next call. A resolve's query is a span, a child of the
-rpc's; a dial the checkout has to make is the pool's ``cloudsql.connect`` span, a child of the query's.
+rpc's. The checkout of its connection is the pool's ``cloudsql.checkout`` span, a child of the query's, and
+a dial the checkout has to make is the pool's ``cloudsql.connect`` span under that.
 
 The query names each column it reads and has no fallback for a table that lacks one: the table has to
 hold ``scope_family_ids`` and ``clinvar_mask`` already, and every resolve against one that does not fails.

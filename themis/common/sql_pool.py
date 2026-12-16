@@ -5,8 +5,10 @@ a warm connection costs a few milliseconds. `cloud_sql_engine` keeps connections
 pool tuned for Cloud Run, and dials through `sql.iam_connect`. Opening a connection is not bounded in
 time: the connector dials without a timeout, and pg8000's applies only to sockets it opens itself.
 
-Each dial is a `cloudsql.connect` span, a child of whatever span is current (opentelemetry-api's, a
-no-op where no tracer provider is installed).
+Each checkout is a `cloudsql.checkout` span, a child of whatever span is current (opentelemetry-api's, a
+no-op where no tracer provider is installed). It covers the wait for a free connection, the ping of a
+connection that has served before, and the dial where the pool has to open one, which is a
+`cloudsql.connect` span under it.
 
 Kept apart from `sql` so that only the services that pool pull in SQLAlchemy (the `sql_pool`
 dependency group).
@@ -18,6 +20,7 @@ import contextlib
 import logging
 import socket
 from collections.abc import Callable
+from typing import override
 
 import pg8000.dbapi
 import sqlalchemy
@@ -46,10 +49,25 @@ STATEMENT_TIMEOUT_S = 5
 # a silent socket belongs to a connection the network dropped without a reset, which would otherwise
 # block its thread for the kernel's ~15-minute retransmission limit.
 IO_TIMEOUT_S = 10
+# The server ends a connection that has held a transaction open for this long without running a
+# statement. The statements of a transaction follow each other within milliseconds, so only a transaction
+# whose thread has stalled reaches it: Cloud Run takes the CPU from an instance that serves no request,
+# and a call that its caller gave up leaves its thread in mid-transaction. Without the limit the row
+# locks of that transaction would hold until the instance runs again.
+IDLE_IN_TRANSACTION_TIMEOUT_S = 10
 
 
 class DialError(Exception):
     """Opening a new connection failed; the database is unreachable or refused the login."""
+
+
+class _TracedQueuePool(sqlalchemy.pool.QueuePool):
+    """A queue pool whose every checkout is a `cloudsql.checkout` span."""
+
+    @override
+    def connect(self) -> sqlalchemy.pool.PoolProxiedConnection:
+        with _TRACER.start_as_current_span('cloudsql.checkout', attributes={'db.system.name': 'postgresql'}):
+            return super().connect()
 
 
 def cloud_sql_engine(
@@ -91,6 +109,7 @@ def pooled_engine(
     recycle_s: float,
     statement_timeout_s: float = STATEMENT_TIMEOUT_S,
     io_timeout_s: float = IO_TIMEOUT_S,
+    idle_in_transaction_timeout_s: float = IDLE_IN_TRANSACTION_TIMEOUT_S,
 ) -> sqlalchemy.Engine:
     """A SQLAlchemy engine pooling pg8000 connections opened by `dial`.
 
@@ -99,6 +118,10 @@ def pooled_engine(
     finds it disconnected. Connections run in autocommit, which saves each use a BEGIN and a ROLLBACK
     round trip. A connection whose socket failed mid-statement is discarded, never returned to the
     pool. Statement parameters are left out of error messages.
+
+    A user that needs a transaction opens and commits it with statements of its own. A connection
+    that comes back with a transaction still open is rolled back before the pool takes it, so a
+    transaction that failed leaves nothing for the connection's next user.
 
     Args:
         dial: Opens one pg8000 connection over a TCP socket.
@@ -110,6 +133,8 @@ def pooled_engine(
             (https://docs.cloud.google.com/run/docs/container-contract).
         statement_timeout_s: The server-side limit on one statement.
         io_timeout_s: How long one socket read or write may block before the statement fails.
+        idle_in_transaction_timeout_s: How long a connection may hold a transaction open without
+            running a statement before the server ends the connection.
 
     Returns:
         An engine that dials nothing until its first checkout.
@@ -128,6 +153,7 @@ def pooled_engine(
             _socket_of(conn).settimeout(io_timeout_s)
             with contextlib.closing(conn.cursor()) as cursor:
                 cursor.execute(f'SET statement_timeout = {int(statement_timeout_s * 1000)}')
+                cursor.execute(f'SET idle_in_transaction_session_timeout = {int(idle_in_transaction_timeout_s * 1000)}')
             conn.commit()
         except BaseException:
             _close_quietly(conn)
@@ -137,13 +163,16 @@ def pooled_engine(
     engine = sqlalchemy.create_engine(
         'postgresql+pg8000://',
         creator=creator,
-        poolclass=sqlalchemy.pool.QueuePool,
+        poolclass=_TracedQueuePool,
         pool_size=pool_size,
         max_overflow=0,
         pool_timeout=POOL_TIMEOUT_S,
         pool_recycle=recycle_s,
         pool_pre_ping=True,
         isolation_level='AUTOCOMMIT',
+        # SQLAlchemy's default, stated because the rollback of a transaction left open rests on it: a
+        # connection is rolled back as it is given back. pg8000 sends nothing for one with no transaction.
+        skip_autocommit_rollback=False,
         hide_parameters=True,
     )
     sqlalchemy.event.listen(engine, 'handle_error', _socket_failure_is_a_disconnect)

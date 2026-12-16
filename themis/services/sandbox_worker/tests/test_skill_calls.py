@@ -94,7 +94,7 @@ def _accessors_named(skill: pathlib.Path) -> set[str]:
 
 def test_there_is_a_skill_to_hold_to_the_surface() -> None:
     """Parametrising over an empty set skips every case below and reports green."""
-    assert skill_markdown.SKILLS, 'no agents/skills/*/SKILL.md found'
+    assert sorted(skill_markdown.SKILLS_DIR.glob('*/SKILL.md')), 'no agents/skills/*/SKILL.md found'
 
 
 def test_the_skills_name_rpcs_and_accessors_for_the_patterns_to_find() -> None:

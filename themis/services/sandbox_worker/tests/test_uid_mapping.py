@@ -4,13 +4,13 @@
 (sandbox-worker.md §"The guest runs as a uid that owns nothing"): every file the guest creates is owned by a uid
 that owns nothing else on the host, so a host-side `git` in the working tree fails git's ownership check. The file
 tools run in the guest as that uid too, so what they make or rewrite stays the guest's, and the tests here hold both
-directions. Root is needed because bwrap drops only from a root worker; the `pytest-sandbox` CI job runs these under
-`sudo`.
+directions. The image's skills are the worker's own files, which every launch that serves the agent binds
+read-only at `/skills`, so a guest of that uid reads them and changes none. Root is needed because bwrap
+drops only from a root worker; the `pytest-sandbox` CI job runs these under `sudo`.
 """
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import os
 import pathlib
@@ -22,20 +22,21 @@ from collections.abc import Iterator
 
 import postern
 import pytest
-from anthropic.lib import tools
 from postern import stream
 
 from themis import sheaf
+from themis.harness.rpc import harness_host_pb2
 from themis.services.sandbox_worker import (
     channel_sandbox,
     file_channel,
     file_tools,
     git_hatches,
     object_storage,
+    tool_calls,
     worker,
 )
 from themis.services.sandbox_worker.guest import file_tool
-from themis.services.sandbox_worker.tests import fake_storage, fakes, real_channel_process
+from themis.services.sandbox_worker.tests import fake_storage, fakes, guest_calls, real_channel_process
 from themis.sheaf.wire import bare
 
 pytestmark = [pytest.mark.sandbox_root, pytest.mark.usefixtures('bubblewrap_root')]
@@ -52,6 +53,12 @@ GUEST_GIT = [
     '-c',
     f'user.email={git_hatches.AGENT_IDENTITY.email}',
 ]
+# The guests here have the host's userland rather than the guest rootfs, so the file tools' entry point runs on this
+# test's own interpreter and virtualenv, bound read-only at their own paths.
+_ENTRY_POINT = pathlib.Path(file_tool.__file__)
+_FILE_TOOL = (sys.executable, '-I', str(_ENTRY_POINT))
+# With the read-only root that the worker's own command names for the image's skills.
+_FILE_TOOL_WITH_THE_SKILLS = (*_FILE_TOOL, '--read-only-root', worker.GUEST_SKILLS)
 
 
 @pytest.fixture
@@ -125,32 +132,37 @@ def test_a_repository_the_guest_cloned_over_the_hatch_refuses_the_hosts_git(
     assert 'dubious ownership' in status.stderr
 
 
-@pytest.fixture
-def runner(workspace: pathlib.Path, root: pathlib.Path) -> Iterator[file_tools.GuestRunner]:
-    """Runs a file tool as the session does under the mapping: the entry point, in a guest launch as `HOST_UID`.
+def _entry_point_binds() -> list[tuple[str, str]]:
+    """The read-only binds that give a guest the file tools' entry point and the interpreter that runs it."""
+    return [*fakes.interpreter_binds(), (str(_ENTRY_POINT.parent), str(_ENTRY_POINT.parent))]
 
-    The guest here has the host's userland rather than the guest rootfs, so the entry point runs on this test's own
-    interpreter and virtualenv, bound read-only at their own paths.
-    """
-    requests = root / 'requests'
-    requests.mkdir(mode=0o711)
-    entry_point = pathlib.Path(file_tool.__file__)
-    binds = [*fakes.interpreter_binds(), (str(entry_point.parent), str(entry_point.parent))]
+
+@pytest.fixture
+def requests(root: pathlib.Path) -> pathlib.Path:
+    """The file tools' request directory, which `HOST_UID` gets through and cannot list."""
+    path = root / 'requests'
+    path.mkdir(mode=0o711)
+    return path
+
+
+@pytest.fixture
+def calls(workspace: pathlib.Path, requests: pathlib.Path) -> Iterator[tool_calls.ToolCalls]:
+    """The file tools as the worker runs them under the mapping: the entry point, in a guest launch as `HOST_UID`."""
     profile = postern.SandboxProfile(
         workspace=workspace,
         host_uid=HOST_UID,
         host_gid=HOST_GID,
-        required_ro_binds=[*binds, (str(requests), file_tools.GUEST_REQUESTS)],
+        required_ro_binds=[*_entry_point_binds(), (str(requests), file_tools.GUEST_REQUESTS)],
     )
     sandbox = postern.Sandbox(profile)
     try:
-        yield file_tools.GuestRunner(sandbox, requests, (sys.executable, '-I', str(entry_point)), 60)
+        yield guest_calls.file_tool_calls(sandbox, _FILE_TOOL, requests)
     finally:
         sandbox.close()
 
 
-def _call(runner: file_tools.GuestRunner, name: str, tool_input: dict[str, str]) -> object:
-    return asyncio.run(runner.call(name, tool_input))
+def _call(calls: tool_calls.ToolCalls, name: str, tool_input: dict[str, str]) -> harness_host_pb2.ToolResult:
+    return guest_calls.run(calls, name, tool_input).result
 
 
 @pytest.mark.parametrize(
@@ -161,26 +173,28 @@ def _call(runner: file_tools.GuestRunner, name: str, tool_input: dict[str, str])
     ],
 )
 def test_a_guest_file_the_file_tools_rewrote_stays_the_guests(
-    workspace: pathlib.Path, runner: file_tools.GuestRunner, name: str, tool_input: dict[str, str]
+    workspace: pathlib.Path, calls: tool_calls.ToolCalls, name: str, tool_input: dict[str, str]
 ) -> None:
     """The case a root worker failed: `protected_regular` refuses root's write to the guest's file in /workspace."""
     sandbox = postern.Sandbox(_profile(workspace))
     created = sandbox.run_python("open('guest.txt', 'w').write('from the guest')")
     assert created.ok, created.stderr
 
-    _call(runner, name, tool_input)
+    rewritten = _call(calls, name, tool_input)
     changed = sandbox.run_python(
         "import os\nopen('guest.txt', 'a').write(' and the guest')\nprint(open('guest.txt').read())\n"
         "os.unlink('guest.txt')"
     )
 
+    assert not rewritten.is_error, guest_calls.text(rewritten)
     assert changed.ok, changed.stderr
     assert changed.stdout.strip() == 'from the file tool and the guest'
 
 
-def test_what_the_file_tools_make_is_the_guests(workspace: pathlib.Path, runner: file_tools.GuestRunner) -> None:
-    _call(runner, 'write', {'file_path': 'a/b/note.md', 'content': 'from the file tool'})
+def test_what_the_file_tools_make_is_the_guests(workspace: pathlib.Path, calls: tool_calls.ToolCalls) -> None:
+    written = _call(calls, 'write', {'file_path': 'a/b/note.md', 'content': 'from the file tool'})
 
+    assert not written.is_error, guest_calls.text(written)
     for path in ('a', 'a/b', 'a/b/note.md'):
         made = (workspace / path).stat()
         assert (made.st_uid, made.st_gid) == (HOST_UID, HOST_GID), path
@@ -191,34 +205,93 @@ def test_what_the_file_tools_make_is_the_guests(workspace: pathlib.Path, runner:
     assert replaced.ok, replaced.stderr
 
 
-def test_a_file_tool_reads_what_the_guest_wrote(workspace: pathlib.Path, runner: file_tools.GuestRunner) -> None:
+def test_a_file_tool_reads_what_the_guest_wrote(workspace: pathlib.Path, calls: tool_calls.ToolCalls) -> None:
     created = postern.Sandbox(_profile(workspace)).run_python("open('guest.txt', 'w').write('from the guest')")
     assert created.ok, created.stderr
 
-    assert 'from the guest' in str(_call(runner, 'read', {'file_path': 'guest.txt'}))
+    read = _call(calls, 'read', {'file_path': 'guest.txt'})
+
+    assert not read.is_error
+    assert 'from the guest' in guest_calls.text(read)
 
 
-def test_skills_opened_to_reading_are_readable_by_the_guest_and_still_the_workers(
-    workspace: pathlib.Path, runner: file_tools.GuestRunner
+def _skills_of_the_image(root: pathlib.Path, skill: str) -> pathlib.Path:
+    """A skills directory as the image holds one: the worker's own files, which every user reads and no other writes."""
+    skills = root / 'skills'
+    (skills / 'one').mkdir(parents=True)
+    (skills / 'one' / 'SKILL.md').write_text(skill, 'utf-8')
+    skills.chmod(0o755)
+    (skills / 'one').chmod(0o755)
+    (skills / 'one' / 'SKILL.md').chmod(0o644)
+    return skills
+
+
+def _serving_the_agent(workspace: pathlib.Path, requests: pathlib.Path, skills: pathlib.Path) -> postern.Sandbox:
+    """A sandbox of the worker's profile for the launches that serve the agent under the mapping, which binds `skills`.
+
+    The guest has the host's userland in the place of the guest rootfs.
+    """
+    served = worker._build_profile((HOST_UID, HOST_GID), requests, skills=skills)
+    return postern.Sandbox(guest_calls.with_host_userland(served, workspace=workspace, binds=_entry_point_binds()))
+
+
+def test_a_guest_of_the_dedicated_uid_and_its_file_tools_read_the_images_skills_at_skills(
+    workspace: pathlib.Path, root: pathlib.Path, requests: pathlib.Path
 ) -> None:
-    skill = workspace / 'skills' / 'one'
-    skill.mkdir(parents=True, mode=0o700)  # as the SDK downloads it: owner-only
-    (workspace / 'skills').chmod(0o700)
-    (skill / 'SKILL.md').write_text('the skill')
-    (skill / 'SKILL.md').chmod(0o600)
+    skills = _skills_of_the_image(root, 'the skill')
+    sandbox = _serving_the_agent(workspace, requests, skills)
+    calls = guest_calls.file_tool_calls(sandbox, _FILE_TOOL_WITH_THE_SKILLS, requests)
 
-    file_tools.open_to_reading(workspace / 'skills')
-    sandbox = postern.Sandbox(_profile(workspace))
-    read = sandbox.run_python("print(open('skills/one/SKILL.md').read())")
-    overwritten = sandbox.run_python("open('skills/one/SKILL.md', 'w').write('changed')")
+    read = sandbox.run(['cat', '/skills/one/SKILL.md'], timeout=30)
+    by_the_tool = _call(calls, 'read', {'file_path': '/skills/one/SKILL.md'})
 
     assert read.ok, read.stderr
-    assert read.stdout.strip() == 'the skill'
-    assert not overwritten.ok
-    assert 'the skill' in str(_call(runner, 'read', {'file_path': 'skills/one/SKILL.md'}))
-    with pytest.raises(tools.ToolError, match='permission denied'):
-        _call(runner, 'write', {'file_path': 'skills/one/SKILL.md', 'content': 'changed'})
-    assert (skill / 'SKILL.md').read_text() == 'the skill'
+    assert read.stdout == 'the skill'
+    assert not by_the_tool.is_error, guest_calls.text(by_the_tool)
+    assert 'the skill' in guest_calls.text(by_the_tool)
+
+
+def test_neither_a_guest_of_the_dedicated_uid_nor_its_file_tools_change_the_images_skills(
+    workspace: pathlib.Path, root: pathlib.Path, requests: pathlib.Path
+) -> None:
+    skills = _skills_of_the_image(root, 'the skill')
+    sandbox = _serving_the_agent(workspace, requests, skills)
+    calls = guest_calls.file_tool_calls(sandbox, _FILE_TOOL_WITH_THE_SKILLS, requests)
+    # Both read the skill first, so the writes below are refused on a file that the launch has.
+    read = sandbox.run(['cat', '/skills/one/SKILL.md'], timeout=30)
+    read_by_the_tool = _call(calls, 'read', {'file_path': '/skills/one/SKILL.md'})
+    assert read.ok, read.stderr
+    assert read.stdout == 'the skill'
+    assert not read_by_the_tool.is_error, guest_calls.text(read_by_the_tool)
+    assert 'the skill' in guest_calls.text(read_by_the_tool)
+
+    rewritten = sandbox.run(['sh', '-c', 'echo changed > /skills/one/SKILL.md'], timeout=30)
+    written = _call(calls, 'write', {'file_path': '/skills/one/SKILL.md', 'content': 'changed'})
+    edit = {'file_path': '/skills/one/SKILL.md', 'old_string': 'the skill', 'new_string': 'changed'}
+    edited = _call(calls, 'edit', edit)
+
+    assert not rewritten.ok
+    # The tool's own refusal, and not a launch that failed for another reason.
+    assert written.is_error
+    assert 'read-only directory' in guest_calls.text(written)
+    assert edited.is_error
+    assert 'read-only directory' in guest_calls.text(edited)
+    assert (skills / 'one' / 'SKILL.md').read_text('utf-8') == 'the skill'
+
+
+def test_the_launches_that_bind_the_images_skills_leave_nothing_named_skills_in_the_workspace(
+    workspace: pathlib.Path, root: pathlib.Path, requests: pathlib.Path
+) -> None:
+    sandbox = _serving_the_agent(workspace, requests, _skills_of_the_image(root, 'the skill'))
+    calls = guest_calls.file_tool_calls(sandbox, _FILE_TOOL_WITH_THE_SKILLS, requests)
+
+    read = sandbox.run(['cat', '/skills/one/SKILL.md'], timeout=30)
+    by_the_tool = _call(calls, 'read', {'file_path': '/skills/one/SKILL.md'})
+
+    assert read.ok, read.stderr
+    assert not by_the_tool.is_error, guest_calls.text(by_the_tool)
+    # The workspace is the Analysis's repository, and a mount point made in it would stay after the launches.
+    assert not (workspace / 'skills').exists()
 
 
 def test_a_hatch_bound_under_a_directory_the_dedicated_uid_can_traverse_is_reachable(

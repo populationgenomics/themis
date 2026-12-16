@@ -1,0 +1,1 @@
+A request to classify a variant is covered by the skill classifying-sequence-variants. A request to analyse the case of a family is covered by the skill diagnosing-family-cases. What such a request delivers is stated in its skill.

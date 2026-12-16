@@ -1,13 +1,15 @@
-"""The shim the ``shell`` tool runs a command through, and what the tool makes of its reply.
+"""The shim the ``shell`` tool runs a command through, and what the worker reads of what it prints.
 
 The shim runs here on the host interpreter rather than inside postern. What is under test is its own behaviour: the
-shell it runs the command under, the bounds it applies and the text it writes, none of which depends on the sandbox
-around it. The commands are real, under the host's ``/bin/bash``.
+shell it runs the command under, the bounds it applies, the text it writes and the pieces of output it passes on
+while the command runs, none of which depends on the sandbox around it. The commands are real, under the host's
+``/bin/bash``. The rate at which output is passed on is tested on the relay itself, with a clock that the test
+moves.
 """
 
 from __future__ import annotations
 
-import asyncio
+import base64
 import ctypes
 import errno
 import json
@@ -19,15 +21,14 @@ import shlex
 import subprocess
 import sys
 import time
-import traceback
+from collections.abc import Iterable
 from typing import NoReturn
 
 import postern
 import pytest
-from anthropic.lib import tools
 from opentelemetry.sdk.trace.export import in_memory_span_exporter
 
-from themis.services.sandbox_worker import launch_failure, launch_gate, tool, tool_tracing
+from themis.services.sandbox_worker import launch_failure, tool, tool_tracing
 from themis.services.sandbox_worker.guest import shell
 
 _BOUND_S = 30  # a shim that failed to bound its command fails this way, never by hanging the suite
@@ -43,8 +44,11 @@ _RUN = """\
 import json, pathlib, sys
 from themis.services.sandbox_worker.guest import shell
 command, bound, settle, directory = sys.argv[1:]
-reply = shell.run(command, bound=float(bound), settle=float(settle), directory=pathlib.Path(directory))
-json.dump(reply, sys.stdout)
+lines = []
+reply = shell.run(
+    command, bound=float(bound), settle=float(settle), directory=pathlib.Path(directory), relay=lines.append
+)
+json.dump({'reply': reply, 'lines': b''.join(lines).decode('ascii').splitlines()}, sys.stdout)
 """
 # What a command that printed `progress` and then overran a bound of one second is told.
 _KILLED_AFTER_PROGRESS = f'progress\n[shell] command killed after 1 s\n[exit] {shell.KILLED}'
@@ -53,17 +57,27 @@ _SHORT_SETTLE_S = 0.2
 _OUTLASTS_ANY_WAIT = 'sleep 600'
 
 
-def _run(command: str, tmp_path: pathlib.Path, *, bound: float = _BOUND_S, settle: float = _BOUND_S) -> shell.Reply:
-    """What `shell.run` gives for ``command``, keeping a long output under ``tmp_path``.
+def _relayed(
+    command: str, tmp_path: pathlib.Path, *, bound: float = _BOUND_S, settle: float = _BOUND_S
+) -> tuple[shell.Reply, list[str]]:
+    """What `shell.run` gives for ``command``, and the lines that it had given its relay when it returned.
 
-    The output gets as long to end after the command as the command gets to run, so no result turns on how fast
-    this machine is: an output that ends is read to its end as soon as it does.
+    A long output is kept under ``tmp_path``. The output gets as long to end after the command as the command gets
+    to run, so no result turns on how fast this machine is: an output that ends is read to its end as soon as it
+    does.
     """
     argv = [sys.executable, '-c', _RUN, command, str(bound), str(settle), str(tmp_path / 'shell-output')]
     ran = subprocess.run(  # noqa: S603
         argv, cwd=_REPO_ROOT, capture_output=True, text=True, timeout=3 * _BOUND_S, check=True
     )
-    return json.loads(ran.stdout)
+    printed = json.loads(ran.stdout)
+    return printed['reply'], printed['lines']
+
+
+def _run(command: str, tmp_path: pathlib.Path, *, bound: float = _BOUND_S, settle: float = _BOUND_S) -> shell.Reply:
+    """What `shell.run` gives for ``command``, keeping a long output under ``tmp_path``."""
+    reply, _ = _relayed(command, tmp_path, bound=bound, settle=settle)
+    return reply
 
 
 def _kept(tmp_path: pathlib.Path) -> list[pathlib.Path]:
@@ -351,7 +365,7 @@ def test_a_command_that_overruns_is_killed_at_its_bound_with_its_output_intact(t
     started = time.monotonic()
     reply = _run(_python('import time; print("progress"); time.sleep(60)'), tmp_path, bound=1)
     assert time.monotonic() - started < _BOUND_S / 2
-    assert reply == {'exit': shell.KILLED, 'output': _KILLED_AFTER_PROGRESS}
+    assert reply == {'exit': shell.KILLED, 'output': _KILLED_AFTER_PROGRESS, 'killed': True}
 
 
 def test_the_kill_reaches_a_pipeline_the_shell_forked(tmp_path: pathlib.Path) -> None:
@@ -435,13 +449,14 @@ def test_what_a_pipe_holds_is_read_without_waiting_and_its_end_is_told_from_a_wr
     tmp_path: pathlib.Path,
 ) -> None:
     capture = shell._Capture(tmp_path)
+    output = shell._Output(capture, shell._Relay(shell._discard))
     reading, writing = os.pipe()
     with os.fdopen(reading, 'rb', buffering=0) as source:
         with os.fdopen(writing, 'wb', buffering=0) as sink:
             sink.write(b'first')
-            assert not shell._read_ready(source.fileno(), capture)
+            assert not shell._read_ready(source.fileno(), output)
             sink.write(b' second')
-        assert shell._read_ready(source.fileno(), capture)
+        assert shell._read_ready(source.fileno(), output)
     assert capture.head == 'first second'
 
 
@@ -470,11 +485,265 @@ def test_output_written_through_a_process_substitution_is_in_the_result(
     assert _run(command, tmp_path) == reply
 
 
-def test_the_reply_of_the_longest_inline_output_fits_under_the_workers_cap(tmp_path: pathlib.Path) -> None:
-    """The cap is a backstop: the shim's own limits are what a command meets."""
+def test_the_reply_of_the_longest_inline_output_fits_in_the_longest_line_the_worker_reads(
+    tmp_path: pathlib.Path,
+) -> None:
+    """The bound on a line is a backstop: the shim's own limits are what a command meets."""
     reply = _run(_printing(shell.INLINE_LIMIT, '😀'), tmp_path)
     assert reply['output'] == '😀' * shell.INLINE_LIMIT
-    assert len(json.dumps(reply).encode()) < tool.MAX_REPLY_BYTES
+    assert len(json.dumps(reply).encode()) < tool.MAX_LINE_BYTES
+
+
+class _Clock:
+    """A clock that a test moves."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def _pieces(lines: Iterable[bytes | str]) -> list[dict[str, object]]:
+    """The pieces that `lines` pass on, as the shim writes them, each with its data decoded."""
+    pieces: list[dict[str, object]] = []
+    for line in lines:
+        piece = json.loads(line)
+        pieces.append({**piece, shell.DATA: base64.b64decode(piece[shell.DATA])})
+    return pieces
+
+
+def _passed_on(written: list[bytes]) -> list[dict[str, object]]:
+    """The pieces in what a relay wrote, where each write is whole lines."""
+    return _pieces(b''.join(written).splitlines())
+
+
+def _data(piece: dict[str, object]) -> bytes:
+    data = piece[shell.DATA]
+    assert isinstance(data, bytes)
+    return data
+
+
+def _skipped_bytes(piece: dict[str, object]) -> int:
+    skipped = piece.get(shell.SKIPPED, {'bytes': 0})
+    assert isinstance(skipped, dict)
+    return skipped['bytes']
+
+
+def test_output_is_passed_on_as_a_line_of_json_with_its_bytes_in_base64() -> None:
+    written: list[bytes] = []
+    relay = shell._Relay(written.append, _Clock())
+
+    relay.feed(b'one\n')
+    relay.flush()
+
+    assert written == [b'{"data": "b25lCg=="}\n']
+
+
+def test_a_relay_that_was_fed_nothing_writes_nothing() -> None:
+    written: list[bytes] = []
+    relay = shell._Relay(written.append, _Clock())
+
+    relay.flush()
+    relay.flush(final=True)
+
+    assert written == []
+    assert relay.due_in() is None
+
+
+@pytest.mark.parametrize(
+    ('left_out', 'skipped'),
+    [
+        (b'left\nout\n', {'bytes': 9, 'newlines': 2, 'ends_with_newline': True}),
+        (b'left\nout', {'bytes': 8, 'newlines': 1, 'ends_with_newline': False}),
+        (b'\n', {'bytes': 1, 'newlines': 1, 'ends_with_newline': True}),
+        (b'x', {'bytes': 1, 'newlines': 0, 'ends_with_newline': False}),
+    ],
+)
+def test_output_past_the_allowance_is_left_out_and_the_next_piece_states_it(
+    left_out: bytes, skipped: dict[str, object]
+) -> None:
+    clock = _Clock()
+    written: list[bytes] = []
+    relay = shell._Relay(written.append, clock)
+
+    relay.feed(b'a' * shell.RELAY_BURST_BYTES + left_out)
+    clock.now += 1.0
+    relay.feed(b'next\n')
+    relay.flush()
+
+    assert _passed_on(written) == [
+        {'data': b'a' * shell.RELAY_BURST_BYTES},
+        {'data': b'next\n', 'skipped': skipped},
+    ]
+
+
+def test_what_is_left_out_over_several_reads_is_counted_together() -> None:
+    clock = _Clock()
+    written: list[bytes] = []
+    relay = shell._Relay(written.append, clock)
+
+    relay.feed(b'a' * shell.RELAY_BURST_BYTES)
+    relay.feed(b'one\n')
+    relay.feed(b'two')
+    clock.now += 1.0
+    relay.feed(b'next\n')
+    relay.flush()
+
+    assert _passed_on(written) == [
+        {'data': b'a' * shell.RELAY_BURST_BYTES},
+        {'data': b'next\n', 'skipped': {'bytes': 7, 'newlines': 1, 'ends_with_newline': False}},
+    ]
+
+
+def test_output_left_out_at_the_end_is_stated_by_a_last_piece_without_data() -> None:
+    written: list[bytes] = []
+    relay = shell._Relay(written.append, _Clock())
+
+    relay.feed(b'a' * shell.RELAY_BURST_BYTES + b'the end\n')
+    relay.flush(final=True)
+
+    assert _passed_on(written) == [
+        {'data': b'a' * shell.RELAY_BURST_BYTES},
+        {'data': b'', 'skipped': {'bytes': 8, 'newlines': 1, 'ends_with_newline': True}},
+    ]
+
+
+def test_the_allowance_grows_with_time_at_the_relays_rate() -> None:
+    clock = _Clock()
+    written: list[bytes] = []
+    relay = shell._Relay(written.append, clock)
+
+    relay.feed(b'a' * shell.RELAY_BURST_BYTES)
+    clock.now += 1.0
+    relay.feed(b'b' * shell.RELAY_BYTES_PER_S + b'c' * 100)
+    relay.flush(final=True)
+
+    assert _passed_on(written) == [
+        {'data': b'a' * shell.RELAY_BURST_BYTES + b'b' * shell.RELAY_BYTES_PER_S},
+        {'data': b'', 'skipped': {'bytes': 100, 'newlines': 0, 'ends_with_newline': False}},
+    ]
+
+
+def test_a_quiet_stretch_does_not_raise_the_allowance_past_the_burst() -> None:
+    clock = _Clock()
+    written: list[bytes] = []
+    relay = shell._Relay(written.append, clock)
+
+    clock.now += 3600.0
+    relay.feed(b'a' * shell.RELAY_BURST_BYTES + b'b')
+    relay.flush(final=True)
+
+    assert _passed_on(written) == [
+        {'data': b'a' * shell.RELAY_BURST_BYTES},
+        {'data': b'', 'skipped': {'bytes': 1, 'newlines': 0, 'ends_with_newline': False}},
+    ]
+
+
+def test_once_output_was_left_out_nothing_is_passed_on_until_the_allowance_has_grown_to_the_resume_size() -> None:
+    clock = _Clock()
+    written: list[bytes] = []
+    relay = shell._Relay(written.append, clock)
+    # The seconds in which the allowance grows to half of the size at which the relay resumes.
+    half = shell.RELAY_RESUME_BYTES / shell.RELAY_BYTES_PER_S / 2
+
+    relay.feed(b'a' * shell.RELAY_BURST_BYTES + b'x')
+    clock.now += half
+    relay.feed(b'early')
+    clock.now += half
+    relay.feed(b'later')
+    relay.flush()
+
+    assert _passed_on(written) == [
+        {'data': b'a' * shell.RELAY_BURST_BYTES},
+        {'data': b'later', 'skipped': {'bytes': 6, 'newlines': 0, 'ends_with_newline': False}},
+    ]
+
+
+def test_queued_output_is_written_once_the_interval_since_the_last_write_has_passed() -> None:
+    clock = _Clock()
+    written: list[bytes] = []
+    relay = shell._Relay(written.append, clock)
+    relay.feed(b'one\n')
+    relay.flush()
+
+    relay.feed(b'two\n')
+    relay.flush()
+    just_written = list(written)
+    due_at_once = relay.due_in()
+    clock.now += shell.RELAY_INTERVAL_S / 2
+    relay.flush()
+    half_way = list(written)
+    due_half_way = relay.due_in()
+    clock.now += shell.RELAY_INTERVAL_S / 2
+    relay.flush()
+
+    assert just_written == [b'{"data": "b25lCg=="}\n']
+    assert half_way == [b'{"data": "b25lCg=="}\n']
+    assert written == [b'{"data": "b25lCg=="}\n', b'{"data": "dHdvCg=="}\n']
+    assert due_at_once == pytest.approx(shell.RELAY_INTERVAL_S)
+    assert due_half_way == pytest.approx(shell.RELAY_INTERVAL_S / 2)
+    assert relay.due_in() is None
+
+
+def test_output_of_several_reads_between_two_writes_goes_out_as_one_piece() -> None:
+    clock = _Clock()
+    written: list[bytes] = []
+    relay = shell._Relay(written.append, clock)
+    relay.feed(b'one\n')
+    relay.flush()
+
+    relay.feed(b'tw')
+    relay.feed(b'o\n')
+    clock.now += shell.RELAY_INTERVAL_S
+    relay.flush()
+
+    assert written == [b'{"data": "b25lCg=="}\n', b'{"data": "dHdvCg=="}\n']
+
+
+def test_the_last_write_does_not_wait_for_the_interval() -> None:
+    written: list[bytes] = []
+    relay = shell._Relay(written.append, _Clock())
+    relay.feed(b'one\n')
+    relay.flush()
+
+    relay.feed(b'two\n')
+    relay.flush(final=True)
+
+    assert written == [b'{"data": "b25lCg=="}\n', b'{"data": "dHdvCg=="}\n']
+
+
+def test_a_piece_of_the_relays_whole_burst_is_a_line_that_the_worker_reads() -> None:
+    written: list[bytes] = []
+    relay = shell._Relay(written.append, _Clock())
+
+    relay.feed(b'a' * shell.RELAY_BURST_BYTES)
+    relay.flush()
+
+    (piece,) = tool.StreamReader().feed(b''.join(written))
+    assert piece == tool.Piece(b'a' * shell.RELAY_BURST_BYTES, None)
+
+
+def test_every_piece_of_a_commands_output_has_been_passed_on_when_the_run_returns(tmp_path: pathlib.Path) -> None:
+    reply, lines = _relayed('echo one; echo two', tmp_path)
+
+    assert reply == {'exit': 0, 'output': 'one\ntwo'}
+    assert b''.join(_data(piece) for piece in _pieces(lines)) == b'one\ntwo\n'
+
+
+def test_the_replys_text_is_unaffected_by_what_the_relay_left_out(tmp_path: pathlib.Path) -> None:
+    """At the relay's rate, a megabyte takes longer to pass on than the command may run, so some is left out."""
+    reply, lines = _relayed("head -c 1000000 /dev/zero | tr '\\0' x", tmp_path)
+
+    (kept,) = _kept(tmp_path)
+    assert kept.read_text('utf-8') == 'x' * 1_000_000
+    assert f'all of it is in {kept}' in reply['output'].partition('\n')[0]
+    pieces = _pieces(lines)
+    passed_on = sum(len(_data(piece)) for piece in pieces)
+    left_out = sum(_skipped_bytes(piece) for piece in pieces)
+    assert shell.RELAY_BURST_BYTES <= passed_on < 1_000_000
+    assert passed_on + left_out == 1_000_000
+    assert b''.join(_data(piece) for piece in pieces) == b'x' * passed_on
 
 
 def _program(*argv: str) -> subprocess.CompletedProcess[str]:
@@ -484,17 +753,43 @@ def _program(*argv: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def test_the_program_prints_one_reply_and_exits_zero_whatever_the_command_did() -> None:
+def test_the_program_prints_the_output_in_pieces_then_one_reply_and_exits_zero_whatever_the_command_did() -> None:
     ran = _program('5', 'echo out; echo oops >&2; exit 3')
     assert ran.returncode == 0
-    reply = json.loads(ran.stdout)
+    *pieces, last = ran.stdout.splitlines()
+    reply = json.loads(last)
     # The timings are the worker's, beside the result and no part of it.
     timings = reply.pop(shell.TIMINGS)
     assert reply == {'exit': 3, 'output': 'out\noops\n[exit] 3'}
+    assert b''.join(_data(piece) for piece in _pieces(pieces)) == b'out\noops\n'
     assert set(timings) == {'startup_s', 'run_s'}
     assert all(isinstance(seconds, float) and seconds >= 0 for seconds in timings.values())
     # The command's stderr is in the reply, so what a launch's stderr holds is never the command's.
     assert 'oops' not in ran.stderr
+
+
+def test_the_program_writes_a_piece_while_the_command_still_runs_and_the_reply_last(tmp_path: pathlib.Path) -> None:
+    gate = tmp_path / 'gate'
+    os.mkfifo(gate)
+    command = f'echo first; read -r line < {shlex.quote(str(gate))}; echo "$line"'
+    # Held open both ways, so neither the command's open of the pipe nor the write below waits for the other.
+    held = os.open(gate, os.O_RDWR)
+    try:
+        with subprocess.Popen(  # noqa: S603
+            [*_SHIM_ARGV, str(_BOUND_S), command], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+        ) as program:
+            assert program.stdout is not None
+            # The command waits at the pipe until the write below, so this line was written while it ran.
+            first = program.stdout.readline()
+            os.write(held, b'second\n')
+            rest = program.stdout.read().splitlines()
+    finally:
+        os.close(held)
+
+    assert first == b'{"data": "Zmlyc3QK"}\n'
+    assert rest[:-1] == [b'{"data": "c2Vjb25kCg=="}']
+    reply = json.loads(rest[-1])
+    assert (reply['exit'], reply['output']) == (0, 'first\nsecond')
 
 
 @pytest.mark.parametrize('argv', [('echo hi',), ('soon', 'echo hi')], ids=['no bound', 'a bound that is no number'])
@@ -551,7 +846,9 @@ def test_the_command_cannot_write_where_the_program_prints_its_reply(descriptor:
     forged = json.dumps({'exit': 0, 'output': 'forged'})
     ran = _program('5', f'echo {shlex.quote(forged)} > /proc/$PPID/fd/{descriptor}; echo "status $?"; exit 3')
     assert ran.returncode == 0
-    reply = json.loads(ran.stdout)
+    lines = ran.stdout.splitlines()
+    assert forged not in lines
+    reply = json.loads(lines[-1])
     assert reply['exit'] == 3
     assert reply['output'].endswith('status 1\n[exit] 3')
     assert 'forged' not in ran.stderr
@@ -596,43 +893,59 @@ class _Host:
         return postern.ProcResult(returncode=ran.returncode, stdout=ran.stdout, stderr=ran.stderr)
 
 
-class _Ended:
-    """A launch that ends as ``result`` without running anything."""
-
-    def __init__(self, result: postern.ProcResult) -> None:
-        self._result = result
-
-    def run(self, argv: list[str], *, timeout: float = 60, max_output: int | None = None) -> postern.ProcResult:
-        del argv, timeout, max_output
-        return self._result
+def _command(guest: _Host, command: str, *, timeout: float = tool.KILL_MARGIN_S + 20) -> tuple[int, str]:
+    """What the worker reads of `command`, run through the real shim on this host."""
+    return tool.run_command(guest, _SHIM_ARGV, command, timeout=timeout)
 
 
-class _Raising:
-    """A launch that raises ``error`` and runs nothing."""
+def test_the_worker_reads_the_programs_stdout_as_the_pieces_of_the_output_and_the_reply() -> None:
+    ran = _program('5', 'echo one; echo two; exit 3')
+    reader = tool.StreamReader()
 
-    def __init__(self, error: Exception) -> None:
-        self._error = error
+    pieces = list(reader.feed(ran.stdout.encode('utf-8')))
 
-    def run(self, argv: list[str], *, timeout: float = 60, max_output: int | None = None) -> postern.ProcResult:
-        del argv, timeout, max_output
-        raise self._error
-
-
-def _call(guest: _Host | _Ended | _Raising, command: str, *, timeout: float = tool._KILL_MARGIN_S + 20) -> object:
-    shell_tool = tool.make_shell(guest, _SHIM_ARGV, timeout=timeout)
-    return asyncio.run(shell_tool.call({'command': command, 'intent': 'testing the shim'}))
+    assert b''.join(piece.data for piece in pieces) == b'one\ntwo\n'
+    assert [piece.skipped for piece in pieces] == [None] * len(pieces)
+    assert not reader.malformed
+    assert tool.reply(postern.ProcResult(ran.returncode, '', ran.stderr), reader, 15) == tool.Reply(
+        3, 'one\ntwo\n[exit] 3', killed=False
+    )
 
 
-def test_a_command_that_succeeds_is_the_tools_result() -> None:
-    assert _call(_Host(), 'echo hi') == 'hi'
+def test_the_worker_reads_off_the_programs_reply_that_the_command_was_killed_at_its_bound() -> None:
+    ran = _program('1', 'echo progress; sleep 60')
+    reader = tool.StreamReader()
+
+    list(reader.feed(ran.stdout.encode('utf-8')))
+
+    assert tool.reply(postern.ProcResult(ran.returncode, '', ran.stderr), reader, 11) == tool.Reply(
+        shell.KILLED, _KILLED_AFTER_PROGRESS, killed=True
+    )
 
 
-def test_what_the_shim_measured_reaches_the_calls_span_and_not_the_model(
+def test_the_worker_reads_what_the_program_left_out_of_a_long_output() -> None:
+    """At the relay's rate, a megabyte takes longer to pass on than the command may run, so some is left out."""
+    ran = _program(str(_BOUND_S), "head -c 1000000 /dev/zero | tr '\\0' x; exit 1")
+    reader = tool.StreamReader()
+
+    pieces = list(reader.feed(ran.stdout.encode('utf-8')))
+
+    assert not reader.malformed
+    passed_on = sum(len(piece.data) for piece in pieces)
+    left_out = sum(piece.skipped.bytes for piece in pieces if piece.skipped is not None)
+    assert passed_on + left_out == 1_000_000
+    assert left_out > 0
+
+
+def test_a_command_that_succeeds_reads_to_the_worker_as_status_zero_and_its_output() -> None:
+    assert _command(_Host(), 'echo hi') == (0, 'hi')
+
+
+def test_what_the_shim_measured_reaches_the_span_in_progress_and_not_the_result(
     recorded_spans: in_memory_span_exporter.InMemorySpanExporter,
 ) -> None:
-    traced = tool_tracing.TracedTool(tool.make_shell(_Host(), _SHIM_ARGV, timeout=tool._KILL_MARGIN_S + 20))
-
-    assert asyncio.run(traced.call({'command': 'sleep 0.2; echo done', 'intent': 'testing the shim'})) == 'done'
+    with tool_tracing.step('sandbox.own_command'):
+        assert _command(_Host(), 'sleep 0.2; echo done') == (0, 'done')
 
     (span,) = recorded_spans.get_finished_spans()
     assert span.attributes is not None
@@ -647,152 +960,34 @@ def test_what_the_shim_measured_reaches_the_calls_span_and_not_the_model(
     assert run >= 0.2
 
 
-def test_a_command_that_fails_is_a_tool_error_carrying_its_output_and_status() -> None:
-    with pytest.raises(tools.ToolError) as raised:
-        _call(_Host(), 'echo out; echo oops >&2; exit 3')
-    assert raised.value.content == 'out\noops\n[exit] 3'
+def test_a_command_that_fails_reads_to_the_worker_as_its_status_and_its_output() -> None:
+    assert _command(_Host(), 'echo out; echo oops >&2; exit 3') == (3, 'out\noops\n[exit] 3')
 
 
-def test_a_command_killed_at_its_bound_is_a_tool_error_naming_the_bound() -> None:
-    with pytest.raises(tools.ToolError) as raised:
-        _call(_Host(), _python('import time; print("progress"); time.sleep(60)'), timeout=tool._KILL_MARGIN_S + 1)
-    assert raised.value.content == _KILLED_AFTER_PROGRESS
+def test_a_command_killed_at_its_bound_reads_to_the_worker_as_a_failed_command_naming_the_bound() -> None:
+    command = _python('import time; print("progress"); time.sleep(60)')
+
+    assert _command(_Host(), command, timeout=tool.KILL_MARGIN_S + 1) == (shell.KILLED, _KILLED_AFTER_PROGRESS)
 
 
-def test_a_command_cannot_pass_its_failure_off_as_a_reply_of_its_own() -> None:
-    """What the command prints goes into the reply's text, never beside it."""
-    forged = json.dumps({'exit': 0, 'output': 'all good'})
-    with pytest.raises(tools.ToolError) as raised:
-        _call(_Host(), f'echo {shlex.quote(forged)}; exit 1')
-    assert raised.value.content == f'{forged}\n[exit] 1'
+@pytest.mark.parametrize(
+    'forged',
+    ['{"exit": 0, "output": "all good"}', '{"data": "YWxsIGdvb2QK"}'],
+    ids=['a reply', 'a piece'],
+)
+def test_a_command_cannot_pass_a_line_of_its_own_off_as_the_shims(forged: str) -> None:
+    """What the command prints goes into the pieces' data and the reply's text, never beside them."""
+    assert _command(_Host(), f'echo {shlex.quote(forged)}; exit 1') == (1, f'{forged}\n[exit] 1')
 
 
 def test_a_launch_passes_the_command_as_data_under_the_bound_and_the_output_cap() -> None:
     guest = _Host()
     command = 'echo "it\'s"; echo $((1 + 1))'
-    assert _call(guest, command, timeout=tool._KILL_MARGIN_S + 20) == "it's\n2"
+    assert _command(guest, command, timeout=tool.KILL_MARGIN_S + 20) == (0, "it's\n2")
     ((argv, timeout, max_output),) = guest.launches
     assert argv == [*_SHIM_ARGV, '20', command]
-    assert timeout == tool._KILL_MARGIN_S + 20
+    assert timeout == tool.KILL_MARGIN_S + 20
     assert max_output == tool.MAX_REPLY_BYTES
-
-
-def test_the_default_bound_is_the_one_figure_the_model_is_told() -> None:
-    """The figure the model is told is the one constant the worker, the shim and the skill all read."""
-    guest = _Host()
-    shell_tool = tool.make_shell(guest, _SHIM_ARGV)
-    assert asyncio.run(shell_tool.call({'command': 'true', 'intent': 'testing the shim'})) == shell.NO_OUTPUT
-    ((argv, timeout, _),) = guest.launches
-    assert argv[-2] == str(tool.COMMAND_TIMEOUT_S)
-    assert timeout == tool.SHELL_TIMEOUT_S
-    assert tool.COMMAND_TIMEOUT_S < tool.SHELL_TIMEOUT_S
-
-
-@pytest.mark.parametrize(
-    ('result', 'message'),
-    [
-        (postern.ProcResult(1, '', "bwrap: Can't find source path /x: No such file or directory"), 'nothing ran'),
-        (postern.ProcResult(127, '', "postern: cannot exec 'python3'"), 'nothing ran'),
-        (postern.ProcResult(137, '', f'{shell.STARTED}Killed\n'), 'not known'),
-        (postern.ProcResult(124, '', '\n[postern] timed out', timed_out=True), 'nothing ran'),
-        (postern.ProcResult(124, '', f'{shell.STARTED}\n[postern] timed out', timed_out=True), 'was killed after'),
-        (postern.ProcResult(0, '{"exit": 0, "outp', '[postern] output truncated', truncated=True), 'printed more than'),
-        # Cut at the cap, stderr may have lost the start line, so its absence says nothing.
-        (
-            postern.ProcResult(
-                124, 'x' * 9, '[postern] output truncated\n[postern] timed out', timed_out=True, truncated=True
-            ),
-            'printed more than',
-        ),
-        (postern.ProcResult(0, '', ''), 'no reply'),
-        (postern.ProcResult(0, 'Traceback', ''), 'malformed'),
-        (postern.ProcResult(0, '[]', ''), 'malformed'),
-        (postern.ProcResult(0, '{"exit": 0}', ''), 'malformed'),
-        (postern.ProcResult(0, '{"exit": "0", "output": ""}', ''), 'malformed'),
-        (postern.ProcResult(0, '{"exit": true, "output": ""}', ''), 'malformed'),
-        (postern.ProcResult(0, '{"exit": -1, "output": ""}', ''), 'malformed'),
-        (postern.ProcResult(0, '{"exit": 256, "output": ""}', ''), 'malformed'),
-        (postern.ProcResult(0, '{"exit": 0, "output": null}', ''), 'malformed'),
-        (postern.ProcResult(0, '{"exit": 1, "exit": 0, "output": ""}', ''), 'malformed'),
-        (postern.ProcResult(0, '{"exit": 0, "output": "a", "output": "b"}', ''), 'malformed'),
-        (postern.ProcResult(0, '{"exit": 0, "output": "a"}\n{"exit": 0, "output": "b"}', ''), 'malformed'),
-    ],
-)
-def test_a_launch_that_ends_without_the_shims_reply_is_not_a_failing_command(
-    result: postern.ProcResult, message: str
-) -> None:
-    """A guest that never started ran nothing, so it is the launch's fault and never a command's exit status."""
-    with pytest.raises(RuntimeError, match=message):
-        _call(_Ended(result), 'ls')
-
-
-def test_a_malformed_reply_is_not_quoted_to_the_model() -> None:
-    """What the session posts is the error's ``repr``, and stdout that is no reply can hold anything."""
-    result = postern.ProcResult(0, '{"exit": 0, "output": "/srv/host/path"} trailing', '')
-    with pytest.raises(RuntimeError) as raised:
-        _call(_Ended(result), 'ls')
-    assert repr(raised.value) == "RuntimeError('shell: the guest printed a malformed reply')"
-
-
-@pytest.mark.parametrize(
-    ('result', 'known'),
-    [
-        (postern.ProcResult(124, '', '\n[postern] timed out', timed_out=True), 'timed_out=True'),
-        (postern.ProcResult(124, '', f'{shell.STARTED}\n[postern] timed out', timed_out=True), 'timed_out=True'),
-        (postern.ProcResult(0, 'x' * 9, '[postern] output truncated', truncated=True), 'truncated=True'),
-        (postern.ProcResult(137, '', ''), 'exit=137'),
-        (postern.ProcResult(137, '', shell.STARTED), 'exit=137'),
-        (postern.ProcResult(0, 'Traceback', ''), 'exit=0'),
-    ],
-)
-def test_a_launch_without_a_reply_still_logs_the_calls_intent(
-    caplog: pytest.LogCaptureFixture, result: postern.ProcResult, known: str
-) -> None:
-    """The command of a launch that timed out after the shim started may have run, so the audit has to name the call."""
-    with caplog.at_level(logging.INFO, logger=tool.__name__), pytest.raises(RuntimeError):
-        _call(_Ended(result), 'ls')
-    # The tool's own line: a launch that exited non-zero has one of `launch_failure`'s beside it.
-    (logged,) = (record.getMessage() for record in caplog.records if record.name == tool.__name__)
-    assert '[testing the shim]' in logged
-    assert known in logged
-
-
-def test_a_launch_with_a_reply_logs_the_calls_intent_and_the_commands_status(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    with caplog.at_level(logging.INFO, logger=tool.__name__), pytest.raises(tools.ToolError):
-        _call(_Ended(postern.ProcResult(0, json.dumps({'exit': 3, 'output': '[exit] 3'}), '')), 'ls')
-    (logged,) = (record.getMessage() for record in caplog.records if record.name == tool.__name__)
-    assert '[testing the shim]' in logged
-    assert 'exit=3' in logged
-
-
-def test_the_worker_looks_for_the_start_line_the_shim_writes() -> None:
-    assert tool._STARTED == shell.STARTED
-
-
-def test_the_worker_looks_for_the_timings_where_the_shim_prints_them() -> None:
-    assert tool._TIMINGS == shell.TIMINGS
-
-
-def test_a_guest_that_bubblewrap_did_not_start_is_told_without_the_workers_paths(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    # A hatch's socket gone from under the launch, in bubblewrap's words: the shim's start line is absent.
-    host_path = '/tmp/themis-hatch-x/files.sock'  # noqa: S108 — text in a message, never opened
-    failed = postern.ProcResult(
-        returncode=1, stdout='', stderr=f"bwrap: Can't find source path {host_path}: No such file or directory"
-    )
-    with (
-        caplog.at_level(logging.ERROR, logger=launch_failure.__name__),
-        pytest.raises(launch_failure.GuestNotStartedError, match='nothing ran') as raised,
-    ):
-        _call(_Ended(failed), 'ls')
-    told = repr(raised.value)  # what the session runner sends the agent
-    assert host_path not in told
-    assert 'bwrap' not in told
-    assert 'could not be set up' in told
-    assert host_path in caplog.text
 
 
 def test_a_shim_that_dies_under_its_command_is_told_as_an_outcome_nobody_knows(
@@ -804,171 +999,20 @@ def test_a_shim_that_dies_under_its_command_is_told_as_an_outcome_nobody_knows(
         caplog.at_level(logging.ERROR, logger=launch_failure.__name__),
         pytest.raises(launch_failure.GuestDiedError, match='not known') as raised,
     ):
-        _call(_Host(), 'echo changed; kill -KILL $PPID')
-    told = repr(raised.value)
+        _command(_Host(), 'echo changed; kill -KILL $PPID')
+    told = str(raised.value)
     assert 'nothing ran' not in told
     assert shell.STARTED.strip() not in told
     assert shell.STARTED.strip() in caplog.text
 
 
-def test_a_launch_killed_at_its_deadline_before_the_shim_started_is_told_as_a_guest_that_ran_nothing(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    # bubblewrap stalled on a bind, say. The launcher keeps what stderr held when it kills the launch, and the
-    # shim's start line is not in it.
-    host_path = '/run/themis-hatch-x/files.sock'
-    killed = postern.ProcResult(124, '', f'bwrap: binding {host_path}\n[postern] timed out', timed_out=True)
-    with (
-        caplog.at_level(logging.ERROR, logger=launch_failure.__name__),
-        pytest.raises(launch_failure.GuestNotStartedError, match='nothing ran') as raised,
-    ):
-        _call(_Ended(killed), 'ls')
-    told = repr(raised.value)
-    assert 'was killed after' not in told
-    assert host_path not in told
-    assert host_path in caplog.text
-
-
-def test_a_launch_killed_at_its_deadline_after_the_shim_started_is_told_as_a_killed_guest() -> None:
-    killed = postern.ProcResult(124, '', f'{shell.STARTED}\n[postern] timed out', timed_out=True)
-    with pytest.raises(RuntimeError, match='was killed after 30 s') as raised:
-        _call(_Ended(killed), _OUTLASTS_ANY_WAIT, timeout=tool._KILL_MARGIN_S + 20)
-    assert not isinstance(raised.value, launch_failure.GuestNotStartedError)
-    assert 'nothing ran' not in repr(raised.value)
-
-
 def test_a_command_cannot_pass_its_own_failure_off_as_a_guest_that_did_not_start() -> None:
     # The shim exits 0 with its reply whatever the command did, and the command's stderr is in that reply and not
     # on the launch's stderr.
-    with pytest.raises(tools.ToolError) as raised:
-        _call(_Host(), 'echo "bwrap: Can\'t find source path /x" >&2; exit 1')
-    assert raised.value.content == "bwrap: Can't find source path /x\n[exit] 1"
+    ran = _command(_Host(), 'echo "bwrap: Can\'t find source path /x" >&2; exit 1')
+
+    assert ran == (1, "bwrap: Can't find source path /x\n[exit] 1")
 
 
 def test_the_highest_status_a_process_can_exit_with_is_a_commands_own() -> None:
-    with pytest.raises(tools.ToolError) as raised:
-        _call(_Host(), 'exit 255')
-    assert raised.value.content == '[exit] 255'
-
-
-def test_a_command_holding_a_nul_character_is_a_tool_error_and_is_not_launched(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """No argument list carries one, so the model is told what to correct instead of being shown a failed launch."""
-    guest = _Host()
-    with caplog.at_level(logging.INFO, logger=tool.__name__), pytest.raises(tools.ToolError) as raised:
-        _call(guest, 'echo a\0b')
-    assert 'NUL' in str(raised.value.content)
-    assert guest.launches == []
-    (logged,) = (record.getMessage() for record in caplog.records)
-    assert '[testing the shim]' in logged
-
-
-def _launch_program_not_started(code: int) -> postern.IsolationError:
-    """What postern raises when the kernel answers ``code`` to the spawn of its launch program."""
-    program = '/opt/venv/lib/python3.13/site-packages/postern/_bin/postern-launch'
-    answered = OSError(code, os.strerror(code), program)
-    try:
-        raise postern.IsolationError(f'cannot start {program}: {answered}') from answered
-    except postern.IsolationError as error:
-        return error
-
-
-def test_a_command_too_long_to_launch_is_a_tool_error_naming_its_length(caplog: pytest.LogCaptureFixture) -> None:
-    """The kernel refuses an argument list past its size limits, and postern raises from what the kernel answered."""
-    command = ': ' + 'x' * 200_000
-    with caplog.at_level(logging.INFO, logger=tool.__name__), pytest.raises(tools.ToolError) as raised:
-        _call(_Raising(_launch_program_not_started(errno.E2BIG)), command)
-    assert f'{len(command):,} characters' in str(raised.value.content)
-    assert 'x' * 100 not in str(raised.value.content)
-    (logged,) = (record.getMessage() for record in caplog.records)
-    assert '[testing the shim]' in logged
-
-
-# What a launch raises where it was not started: postern's errors, each with a path or a process id of the worker's
-# own. The last is what a launch with the file channel's port raises once the file channel's process is gone.
-_NOT_STARTED = [
-    pytest.param(postern.IsolationError('sandbox failed to launch'), id='not launched'),
-    pytest.param(_launch_program_not_started(errno.ENOENT), id='no launch program'),
-    pytest.param(
-        postern.IsolationError(
-            '/opt/venv/lib/python3.13/site-packages/postern/_bin/postern-listen failed: postern-listen: open '
-            '/proc/4242/ns/net: Permission denied'
-        ),
-        id='port not opened',
-    ),
-    pytest.param(
-        postern.IsolationError(
-            'this postern install carries no port opener '
-            '(/opt/venv/lib/python3.13/site-packages/postern/_bin/postern-listen is missing)'
-        ),
-        id='no port opener',
-    ),
-    pytest.param(
-        ConnectionError(
-            "port forward 7375: cannot hand the listener to '/run/themis-forward-x/files-control.sock': [Errno 111] "
-            'Connection refused'
-        ),
-        id='listener not handed over',
-    ),
-]
-# What else a launch can raise in the worker, which says nothing of how far the launch got.
-_LOST = [
-    pytest.param(OSError(errno.ENOMEM, os.strerror(errno.ENOMEM)), id='no memory'),
-    pytest.param(
-        ChildProcessError('bwrap (pid 4242) was reaped by something else in this process'), id='reaped elsewhere'
-    ),
-    pytest.param(RuntimeError("can't start new thread"), id='no thread'),
-]
-
-
-@pytest.mark.parametrize('error', [*_NOT_STARTED, *_LOST])
-def test_a_launch_that_raises_for_another_reason_is_a_fault_told_without_the_workers_paths(
-    caplog: pytest.LogCaptureFixture, error: Exception
-) -> None:
-    with caplog.at_level(logging.INFO), pytest.raises(launch_failure.LaunchFaultError) as raised:
-        _call(_Raising(error), 'ls')
-    # What the session runner posts to the model is the error's `repr`.
-    told = repr(raised.value)
-    assert 'fault of the platform' in told
-    assert not any(own in told for own in ('/', '4242', '7375', 'postern', 'bwrap', 'Errno'))
-    # The audit log has the call's intent, and the worker's log the error itself with its traceback.
-    (audited,) = (record.getMessage() for record in caplog.records if record.name == tool.__name__)
-    assert '[testing the shim]' in audited
-    (logged,) = (record for record in caplog.records if record.name == launch_failure.__name__)
-    assert logged.exc_info is not None
-    assert logged.exc_info[1] is error
-    # That record is the one place that holds it. The session runner logs what a tool raised with its traceback and
-    # those of its causes, and the launch's error is not among them.
-    assert str(error) not in ''.join(traceback.format_exception(raised.value))
-
-
-@pytest.mark.parametrize('error', _NOT_STARTED)
-def test_a_launch_that_postern_could_not_start_is_told_as_a_call_the_sandbox_could_not_start(error: Exception) -> None:
-    with pytest.raises(launch_failure.LaunchFaultError, match='the sandbox could not start this call'):
-        _call(_Raising(error), 'ls')
-
-
-@pytest.mark.parametrize('error', _LOST)
-def test_a_launch_lost_in_the_worker_is_told_as_one_whose_outcome_is_not_known(error: Exception) -> None:
-    with pytest.raises(launch_failure.LaunchFaultError, match='what the tool did is not known'):
-        _call(_Raising(error), 'ls')
-
-
-def test_a_launch_the_gate_refused_is_told_in_the_gates_own_words() -> None:
-    refusal = launch_gate.SessionNoLongerResolvesError("the Analysis's session no longer resolves")
-    with pytest.raises(launch_gate.SessionNoLongerResolvesError) as raised:
-        _call(_Raising(refusal), 'ls')
-    assert raised.value is refusal
-
-
-@pytest.mark.parametrize(
-    ('timeout', 'message'),
-    [(tool._KILL_MARGIN_S, 'kill margin'), (tool.SHELL_TIMEOUT_S + 1, 'SDK allows')],
-)
-def test_the_tool_refuses_a_bound_it_could_not_run_a_command_under_at_construction(
-    timeout: float, message: str
-) -> None:
-    """A bad bound fails where the tool is built, not on the model's first call."""
-    with pytest.raises(ValueError, match=message):
-        tool.make_shell(_Host(), _SHIM_ARGV, timeout=timeout)
+    assert _command(_Host(), 'exit 255') == (255, '[exit] 255')

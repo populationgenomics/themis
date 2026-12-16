@@ -15,7 +15,9 @@ for each session, listed under `themis-sandbox`. The root span covers the sessio
 the first thing the worker does, to the final push. Under it are the steps of the worker's start, each tool call the
 agent made, and each request the worker sent to the Anthropic API, so a slow call shows on the session's timeline
 together with what it was waiting for. [Reading a session's trace](#reading-a-sessions-trace) walks through them. The
-trace stops at the worker: the calls it makes onward start traces of their own.
+trace stops at the worker: the calls it makes onward start traces of their own. Each of the worker's calls to the
+session store is one such trace, listed under `themis-session-store`. The server span of each of them has the Analysis's
+id as the attribute `themis.analysis.id`, so a filter on that attribute finds the session store's spans of one Analysis.
 
 The convert worker records two kinds of trace, both listed under `themis-convert-worker` or
 `themis-convert-bulk-worker`. A request the worker runs is one: the span `POST /convert` continues the trace Cloud Run
@@ -61,7 +63,8 @@ Here is the shape of a sheaf `ReadRefDoc` call, indented by parent:
   /themis.rpc.auth.Auth/ResolveSession        themis-sheaf   client span: the call to auth
     /themis.rpc.auth.Auth/ResolveSession      themis-auth    server span
       cloudsql.query                          themis-auth    the session_context lookup
-        cloudsql.connect                      themis-auth    a new IAM-authed connection, if the pool has none idle
+        cloudsql.checkout                     themis-auth    a connection taken from the pool, the wait for one included
+          cloudsql.connect                    themis-auth    a new IAM-authed connection, if the pool has none idle
   gcs.get_blob                                themis-sheaf   the ref document's metadata
   gcs.download                                themis-sheaf   its bytes, pinned to that generation
 ```
@@ -264,7 +267,7 @@ not in `themis.sandbox.file_requests.failed.count` for that reason, because that
   the write of the second piece waits 25 seconds, and the command closes its connection. That answer is in
   `themis.sandbox.file_requests.reader_left.count`, because its write waited 25 seconds and not 65. A command that
   pauses for longer than 30 seconds and then reads on is not counted either, and the process never cuts a slow reader
-  off. The job execution's log has a WARNING line from `file_channel` with the file's name in the guest, the seconds for
+  off. The job execution's log has an INFO line from `file_channel` with the file's name in the guest, the seconds for
   which the command's connection had taken nothing, and the bytes of the answer's body that it took before.
 - `themis.sandbox.file_requests.send_failed.count` is the number of answers that ended because a write failed with an
   error that is neither the command's close nor the end of its launch. Such an answer is counted here and not as

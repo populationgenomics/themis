@@ -941,7 +941,7 @@ def test_the_guest_stage_searches_under_each_ripgrep_config_for_a_match_ripgrep_
 
 def test_the_worker_launches_the_file_tool_entry_point_where_the_guest_stage_lands_it() -> None:
     """Every file-tool call fails, a session away from any other test, if the path the worker runs is not shipped."""
-    *_, entry_point = worker._GUEST_FILE_TOOL
+    _python, _isolated, entry_point, *_arguments = worker._GUEST_FILE_TOOL
     assert _guest_rootfs().get(entry_point) == pathlib.Path(file_tool.__file__)
 
 

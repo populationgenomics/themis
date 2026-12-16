@@ -35,12 +35,12 @@ _MAX_CONNECTIONS = 1
 # The agent's git identity. The guest's system gitconfig (the Dockerfile's guest stage) sets the same name and email,
 # so the agent's ordinary commits and tags carry it, and the hook refuses new ones carrying any other.
 AGENT_IDENTITY = protect.Identity(name='Themis agent', email='agent@localhost')
-# What the guest may never write: its ignored scratch, the skills the SDK lays down every spawn, and a `.mailmap`,
-# through which git's own readers would show the agent's commits under a curator's name. The bare names too: a
-# symlink committed at `skills` is recreated by the next session's clone, and the SDK resolves it before it writes.
-# And no push may alter a field a widget's schema gives to a user.
+# What the guest may never write: its ignored scratch, and a `.mailmap`, through which git's own readers would
+# show the agent's commits under a curator's name. The bare name `scratch` too: a symlink committed there is
+# recreated by the next execution's clone, where the worker makes that directory. And no push may alter a field
+# a widget's schema gives to a user.
 PROTECTION = protect.Protection(
-    paths=('scratch', 'scratch/**', 'skills', 'skills/**', '.mailmap', '**/.mailmap'),
+    paths=('scratch', 'scratch/**', '.mailmap', '**/.mailmap'),
     pusher=AGENT_IDENTITY,
     content_check='themis.services.sandbox_worker.widget_check:check',
 )

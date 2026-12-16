@@ -54,7 +54,9 @@ under the file's name in the guest.
 An answer that ends short of its last byte is counted by how it ended, as one of three endings, which `Counts`
 defines: a reader that left (`Counts.reader_left`), a stall (`Counts.stalled`) or a failed write
 (`Counts.send_failed`). A reader that left is the ordinary ending, as htslib leaves at every seek, and it is
-counted and not logged. A stall and a failed write are logged as well, once for each file.
+counted and not logged. A stall and a failed write are logged as well, once for each file. A stall is logged at
+INFO: a reader may rest in the middle of an answer for as long as its launch lasts and then leave, as htslib does
+with a full buffer, and the channel cannot tell that reader from one that hung. A failed write is logged at ERROR.
 
 What the channel knows of a reader is when the kernel takes bytes for the reader's connection (`_write`), and the
 kernel takes them ahead of the reader. So the bytes counted for an answer that ended short are those handed to the
@@ -969,7 +971,8 @@ class ServedLaunch:
         """Count `answer`, which `error` ended short of its last byte, as it stands and by how it ended.
 
         The ending is one of the three that `Counts` defines. A stall and a failed write are logged as well, once
-        for each file, with the bytes of the body that the kernel had taken for the reader.
+        for each file, with the bytes of the body that the kernel had taken for the reader: a stall at INFO, and a
+        failed write at ERROR.
         """
         idle = answer.idle
         # With no write broken, `error` is the `ConnectionAbortedError` that the channel raises for the launch's end.
@@ -988,7 +991,7 @@ class ServedLaunch:
             self._report(
                 name,
                 "a reader's connection stopped taking bytes of an answer, and the answer ended short of its last byte",
-                level=logging.WARNING,
+                level=logging.INFO,
                 detail=f' (it had taken none for {idle:.1f} s; {taken})',
             )
         else:

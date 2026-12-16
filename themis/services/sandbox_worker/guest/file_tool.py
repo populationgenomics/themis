@@ -5,7 +5,9 @@ neither the working directory nor this file's directory is on the import path. I
 — read, write, edit, glob or grep — as the guest's uid, against ``/workspace`` (sandbox-worker.md §"Every tool that
 touches the workspace runs in the guest").
 
-The only argument is the path of a request file, a JSON object ``{"tool": <name>, "input": <the tool's input>}``. The
+The arguments are any number of ``--read-only-root DIR`` pairs and then the path of a request file, a JSON object
+``{"tool": <name>, "input": <the tool's input>}``. A read-only root is a directory outside ``/workspace`` that the
+tools may read and may not change, as the image's skills are. The
 result is one JSON object on stdout: ``{"content": ...}`` holding what the tool returned, a string or a list of content
 blocks, or ``{"error": ...}`` holding what the session runner would have sent back with ``is_error`` set had the tool
 raised in the worker — a ``ToolError``'s own content, or the ``repr`` of any other exception. A request this program
@@ -42,6 +44,7 @@ STARTED = '[file tool] started\n'
 TIMINGS = 'timings'
 # Where postern binds the workspace in every guest.
 _WORKSPACE = '/workspace'
+_READ_ONLY_ROOT = '--read-only-root'
 
 
 def _request(path: pathlib.Path) -> tuple[str, dict[str, object]]:
@@ -61,14 +64,20 @@ def _request(path: pathlib.Path) -> tuple[str, dict[str, object]]:
     return name, tool_input
 
 
-def run(request_path: pathlib.Path, workdir: str) -> dict[str, object]:
+def run(request_path: pathlib.Path, workdir: str, read_only_roots: Sequence[str] = ()) -> dict[str, object]:
     """Serve the request at ``request_path`` against ``workdir``, as the reply this program prints.
+
+    Args:
+        request_path: The request file.
+        workdir: The directory the tools resolve paths against and may change.
+        read_only_roots: Directories outside ``workdir`` that the tools may read and may not change.
 
     Raises:
         SystemExit: If the file is not a request for one of the file tools.
     """
     name, tool_input = _request(request_path)
-    ctx = agent_toolset.AgentToolContext(workdir=workdir)
+    roots = [pathlib.Path(root) for root in read_only_roots]
+    ctx = agent_toolset.AgentToolContext(workdir=workdir, allowed_roots=roots, read_only_roots=roots)
     (tool,) = (t for t in agent_toolset.beta_agent_toolset_20260401(ctx) if t.name == name)
     sys.stderr.write(STARTED)
     sys.stderr.flush()
@@ -89,14 +98,16 @@ def _result(tool: tools.BetaAsyncFunctionTool, tool_input: dict[str, object]) ->
 
 
 def main(argv: Sequence[str]) -> None:
-    """Serve the request named by ``argv``'s one argument and print the reply.
+    """Serve the request that ``argv`` names, with the read-only roots it names, and print the reply.
 
     Raises:
-        SystemExit: If ``argv`` names no single request, or the file is not a request for one of the file tools.
+        SystemExit: If ``argv`` is not read-only roots and one request, or the file is not a request for one of
+            the file tools.
     """
-    if len(argv) != 1:
-        raise SystemExit('usage: file_tool.py REQUEST')
-    json.dump(run(pathlib.Path(argv[0]), _WORKSPACE), sys.stdout)
+    *options, request = argv or ['']
+    if not request or request == _READ_ONLY_ROOT or len(options) % 2 or set(options[::2]) - {_READ_ONLY_ROOT}:
+        raise SystemExit(f'usage: file_tool.py [{_READ_ONLY_ROOT} DIR]... REQUEST')
+    json.dump(run(pathlib.Path(request), _WORKSPACE, options[1::2]), sys.stdout)
 
 
 if __name__ == '__main__':

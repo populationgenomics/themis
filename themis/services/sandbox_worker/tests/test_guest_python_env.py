@@ -49,10 +49,12 @@ def test_the_profiles_environment_keeps_a_planted_pth_file_from_running(tmp_path
 
 
 def test_every_profile_the_worker_builds_carries_that_environment(tmp_path: pathlib.Path) -> None:
+    skills = tmp_path / 'skills'
     for profile in (
         worker._build_profile(None, tmp_path),
         worker._build_profile((61000, 61000), tmp_path),
-        worker._build_profile(None, tmp_path, ripgrep_config=worker._GUEST_GREP_TOOL_RIPGREP_CONFIG),
+        worker._build_profile(None, tmp_path, skills=skills),
+        worker._build_profile(None, tmp_path, skills=skills, ripgrep_config=worker._GUEST_GREP_TOOL_RIPGREP_CONFIG),
     ):
         assert profile.env['PYTHONNOUSERSITE'] == '1'
         assert profile.env['PATH']  # postern's own, kept: the guest still finds its programs

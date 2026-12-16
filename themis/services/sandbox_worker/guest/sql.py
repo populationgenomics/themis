@@ -37,12 +37,12 @@ statement.
   reads a file by its address.
 - Where the session's files hold the PanelApp Australia snapshot, its two tables are the views
   ``panelapp_australia.panels`` and ``panelapp_australia.entries``, and
-  ``/workspace/skills/reading-panelapp-australia/SKILL.md`` says what they do not show. In a session without the
+  ``/skills/reading-panelapp-australia/SKILL.md`` says what they do not show. In a session without the
   snapshot, the schema ``panelapp_australia`` does not exist. Where ``connect`` cannot make one of the two views, it
   raises ``PanelAppAustraliaTablesError``, which states the file, and leaves no engine open.
   ``connect(name_tables=False)`` has no view of the snapshot either.
 - Illumina's precomputed SpliceAI2 scores are the views ``spliceai2.snvs``, ``spliceai2.indels`` and
-  ``spliceai2.genes``, and ``/workspace/skills/reading-spliceai2-scores/SKILL.md`` says what a row and a missing
+  ``spliceai2.genes``, and ``/skills/reading-spliceai2-scores/SKILL.md`` says what a row and a missing
   row mean. ``snvs`` and ``indels`` read one file for each chromosome, and a query that compares ``chrom`` with
   constants reads those chromosomes' files alone.
 """
@@ -76,7 +76,9 @@ THREADS = 4
 # The engine reads both units as decimal: 2 * 10**9 bytes, reported as 1.8 GiB, and 10**9, reported as 953.6 MiB.
 MEMORY_LIMIT = '2GB'
 SPILL_LIMIT = '1GB'
-# No engine setting: the spill lies in the job's memory, which has to hold both limits and this much for the rest.
+# No engine setting: the spill lies in the job's memory, which has to hold both limits, this much for the process
+# that runs the agent loop, which nothing but the job's memory bounds, and this much for the rest.
+HARNESS_ALLOWANCE = '2GB'
 REST_OF_JOB_ALLOWANCE = '1GB'
 # The guest's /tmp is a tmpfs of its own, new at every launch.
 SPILL_DIRECTORY = pathlib.Path('/tmp/duckdb-spill')  # noqa: S108

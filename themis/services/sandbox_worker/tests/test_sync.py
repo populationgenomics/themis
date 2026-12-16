@@ -1,4 +1,4 @@
-"""Tests for the workspace sync orchestration: restore and the teardown push."""
+"""The restore of the workspace: the clone, and the `scratch` directory made after it."""
 
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ from themis.services.sandbox_worker.tests import conftest, fakes
 from themis.sheaf.wire import protect
 
 MAIN = 'refs/heads/main'
-SESSION = 'sesn_01ABC'
 
 
 def _sync(
@@ -29,6 +28,7 @@ def _sync(
         push_url=fakes.HostGitSandbox.url(analysis.receive_pack),
         hydrate_timeout=60,
         teardown_timeout=60,
+        execution='execution-under-test',
     )
     return sync.WorkspaceSync(workspace=root, repository=repository, guest_owner=guest_owner), guest
 
@@ -53,22 +53,14 @@ def test_restore_clones_the_repository(analysis: conftest.Analysis, tmp_path: pa
     assert state['store']['token_file'] == str(analysis.remote.token_file)
 
 
-def test_restore_removes_a_non_directory_the_clone_left_at_skills(
-    analysis: conftest.Analysis, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+def test_restore_makes_nothing_named_skills_in_the_workspace(
+    analysis: conftest.Analysis, tmp_path: pathlib.Path
 ) -> None:
-    # The hook refuses a push touching `skills`, so only a hook bypass could commit one; the restore still clears
-    # it, since the SDK resolves that name before it writes there as the worker.
-    monkeypatch.setattr(analysis.hatches, 'protection', protect.Protection.unprotected())
-    workspace_sync, guest = _sync(analysis, tmp_path / 'seed')
+    workspace_sync, guest = _sync(analysis, tmp_path / 'ws')
+
     asyncio.run(workspace_sync.restore())
-    (guest.workspace / 'skills').symlink_to('/etc')
-    _commit_and_push(guest, 'skills', force=True)
 
-    later, later_guest = _sync(analysis, tmp_path / 'later')
-    asyncio.run(later.restore())
-
-    assert not (later_guest.workspace / 'skills').exists()
-    assert not (later_guest.workspace / 'skills').is_symlink()
+    assert not (guest.workspace / 'skills').exists()
 
 
 def _record_chown(monkeypatch: pytest.MonkeyPatch) -> dict[pathlib.Path, tuple[int, int]]:
@@ -82,6 +74,28 @@ def _record_chown(monkeypatch: pytest.MonkeyPatch) -> dict[pathlib.Path, tuple[i
 
     monkeypatch.setattr(sync.os, 'chown', chown)
     return owners
+
+
+def test_under_a_mapped_uid_the_restore_hands_scratch_and_nothing_else_to_the_guest(
+    analysis: conftest.Analysis, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    owners = _record_chown(monkeypatch)
+    workspace_sync, guest = _sync(analysis, tmp_path / 'ws', (61000, 61001))
+
+    asyncio.run(workspace_sync.restore())
+
+    assert owners == {guest.workspace / 'scratch': (61000, 61001)}
+
+
+def test_without_a_mapped_uid_the_restore_hands_no_directory_over(
+    analysis: conftest.Analysis, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    owners = _record_chown(monkeypatch)
+    workspace_sync, _guest = _sync(analysis, tmp_path / 'ws')
+
+    asyncio.run(workspace_sync.restore())
+
+    assert owners == {}
 
 
 @pytest.mark.parametrize('guest_owner', [None, (61000, 61001)], ids=['the guest runs as the worker', 'a mapped uid'])
@@ -108,8 +122,8 @@ def test_restore_makes_the_scratch_directory_the_agent_is_told_it_has(
 def test_restore_replaces_a_non_directory_the_clone_left_at_scratch(
     analysis: conftest.Analysis, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # As for `skills`, only a hook bypass could commit one. Left there, the worker would hand the guest whatever
-    # the link names, or the agent's first `cd` would fail on a file.
+    # The hook refuses a push touching `scratch`, so only a hook bypass could commit one. Left there, the worker
+    # would hand the guest whatever the link names, or the agent's first `cd` would fail on a file.
     monkeypatch.setattr(analysis.hatches, 'protection', protect.Protection.unprotected())
     owners = _record_chown(monkeypatch)
     workspace_sync, guest = _sync(analysis, tmp_path / 'seed')
@@ -124,7 +138,7 @@ def test_restore_replaces_a_non_directory_the_clone_left_at_scratch(
     scratch = later_guest.workspace / 'scratch'
     assert scratch.is_dir()
     assert not scratch.is_symlink()
-    assert owners == {scratch: (61000, 61001)}
+    assert owners[scratch] == (61000, 61001)
 
 
 def test_restore_leaves_a_directory_the_clone_brought_at_scratch_to_the_guest(
@@ -142,17 +156,4 @@ def test_restore_leaves_a_directory_the_clone_brought_at_scratch_to_the_guest(
 
     # The clone ran as the guest, so the directory and what it holds are the guest's already.
     assert (later_guest.workspace / 'scratch' / 'kept.txt').read_text() == 'committed'
-    assert owners == {}
-
-
-def test_teardown_pushes_unpushed_commits(analysis: conftest.Analysis, tmp_path: pathlib.Path) -> None:
-    workspace_sync, guest = _sync(analysis, tmp_path / 'ws')
-    asyncio.run(workspace_sync.restore())
-    (guest.workspace / 'notes.md').write_text('committed, not pushed')
-    assert guest.run(['git', 'add', 'notes.md']).ok
-    assert guest.run(['git', 'commit', '-q', '-m', 'notes']).ok
-    tip = guest.run(['git', 'rev-parse', 'HEAD']).stdout.strip()
-
-    asyncio.run(workspace_sync.teardown(SESSION))
-
-    assert analysis.store.read().refs[MAIN] == tip
+    assert later_guest.workspace / 'scratch' not in owners

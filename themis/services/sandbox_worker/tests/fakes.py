@@ -1,10 +1,9 @@
-"""Test doubles for the worker's Anthropic seam and sandbox.
+"""Test doubles for the worker's sandbox and for what a guest reaches through the hatch.
 
-The narrowest real boundary is ``client.beta.sessions.events`` — the transport ``SessionToolRunner`` reads tool-call
-events from (``list`` / ``stream``) and posts results to (``send``). Faking it drives the *real* runner + tool dispatch
-without a live managed-agents session or credentials. ``FakeSandbox`` stands in for ``postern.Sandbox`` where a real
-bwrap guest is not available (the isolation itself is exercised in ``test_session_integration.py`` on a bwrap host);
-``HostGitSandbox`` runs the worker's own git commands host-side against the real hatches.
+``FakeSandbox`` stands in for ``postern.Sandbox`` where a real bwrap guest is not available (the isolation itself is
+exercised in ``test_session_integration.py`` on a bwrap host), and ``shell_reply`` is what the shell shim prints for a
+command. ``HostGitSandbox`` runs the worker's own git commands host-side against the real hatches.
+``ScriptedReadMarkdown`` is a ``Literature.ReadMarkdown`` upstream that answers as a test scripts it.
 """
 
 from __future__ import annotations
@@ -20,9 +19,7 @@ import subprocess
 import sys
 import tempfile
 import threading
-import types
-from collections.abc import AsyncIterator, Callable, Iterator, Sequence
-from typing import Any
+from collections.abc import Callable, Iterator, Sequence
 
 import grpc
 import postern
@@ -60,73 +57,6 @@ def interpreter_binds() -> list[tuple[str, str]]:
     return [(path, path) for path in sorted({sys.prefix, sys.base_prefix, str(linked)})]
 
 
-def tool_use_event(tool_use_id: str, name: str, tool_input: dict[str, Any]) -> types.SimpleNamespace:
-    """An ``agent.custom_tool_use`` event carrying the tool name and input."""
-    return types.SimpleNamespace(type='agent.custom_tool_use', id=tool_use_id, name=name, input=tool_input)
-
-
-def idle_end_turn_event() -> types.SimpleNamespace:
-    """A ``session.status_idle`` / ``end_turn`` boundary — arms the runner's idle watchdog."""
-    return types.SimpleNamespace(type='session.status_idle', stop_reason=types.SimpleNamespace(type='end_turn'))
-
-
-def terminated_event() -> types.SimpleNamespace:
-    """A ``session.status_terminated`` event — ends the runner's iteration."""
-    return types.SimpleNamespace(type='session.status_terminated')
-
-
-class _StreamCM:
-    def __init__(self, events: Sequence[object]) -> None:
-        self._events = events
-
-    async def __aenter__(self) -> AsyncIterator[object]:
-        async def _iter() -> AsyncIterator[object]:
-            for event in self._events:
-                yield event
-
-        return _iter()
-
-    async def __aexit__(self, *_exc: object) -> bool:
-        return False
-
-
-class FakeEvents:
-    """Fake ``AsyncEvents``: scripted live stream, empty history, recorded sends."""
-
-    def __init__(self, stream_events: Sequence[object]) -> None:
-        self._stream_events = stream_events
-        self.sent: list[Any] = []
-
-    def list(
-        self, _session_id: str, *, limit: int | None = None, extra_headers: object = None
-    ) -> AsyncIterator[object]:
-        del limit, extra_headers
-
-        async def _empty() -> AsyncIterator[object]:
-            return
-            yield  # pragma: no cover — makes this an async generator
-
-        return _empty()
-
-    async def stream(self, _session_id: str, *, extra_headers: object = None) -> _StreamCM:
-        del extra_headers
-        return _StreamCM(self._stream_events)
-
-    async def send(self, _session_id: str, *, events: Sequence[object], extra_headers: object = None) -> None:
-        del extra_headers
-        self.sent.extend(events)
-
-
-class FakeClient:
-    """Fake ``AsyncAnthropic`` exposing only ``beta.sessions.events`` (what SessionToolRunner touches)."""
-
-    def __init__(self, events: FakeEvents) -> None:
-        self.beta = types.SimpleNamespace(sessions=types.SimpleNamespace(events=events))
-
-    def with_options(self, **_kwargs: object) -> FakeClient:
-        return self  # SessionToolRunner layers a telemetry header via with_options; state is not mutated
-
-
 class FakeSandbox:
     """Stands in for ``postern.Sandbox``: ``run`` records the launch's argv and answers it with a callback's result."""
 
@@ -147,7 +77,7 @@ TIMINGS = {'startup_s': 0.25, 'run_s': 1.5}
 
 def shell_reply(output: str, *, status: int = 0) -> postern.ProcResult:
     """The launch of a shell shim whose command ended with ``status`` and whose text for the model is ``output``."""
-    return postern.ProcResult(0, json.dumps({'exit': status, 'output': output, 'timings': TIMINGS}), '')
+    return postern.ProcResult(0, json.dumps({'exit': status, 'output': output, 'timings': TIMINGS}) + '\n', '')
 
 
 class HostGitSandbox:
@@ -156,7 +86,7 @@ class HostGitSandbox:
     Where the real guest reaches a hatch at ``/run/postern/<name>.sock`` through the bound-in connector, this runs
     the same connector against the hatch's host-side socket (`url`), so everything but the isolation is the
     production path: the ``ext::`` transport, the sync-before-serve handler, the hook. Only the two commands the
-    worker itself issues — ``git`` and Python — are runnable.
+    worker itself issues, ``git`` and Python, are runnable.
     """
 
     def __init__(self, workspace: pathlib.Path) -> None:
@@ -179,7 +109,7 @@ class HostGitSandbox:
 
     def _run(self, argv: list[str], *, timeout: float) -> postern.ProcResult:
         env = {'PATH': os.environ['PATH'], 'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_CONFIG_SYSTEM': os.devnull}
-        result = subprocess.run(  # noqa: S603 — a test double for the sandbox; argv is the worker's own
+        result = subprocess.run(  # noqa: S603 - a test double for the sandbox; argv is the worker's own
             argv, cwd=self.workspace, env=env, capture_output=True, text=True, timeout=timeout, check=False
         )
         return postern.ProcResult(result.returncode, result.stdout, result.stderr)
@@ -187,7 +117,7 @@ class HostGitSandbox:
 
 @dataclasses.dataclass(frozen=True)
 class StreamAttempt:
-    """What one `ReadMarkdown` call answers: these messages, then — if `fail` is set — that status."""
+    """What one `ReadMarkdown` call answers: these messages, then that status if `fail` is set."""
 
     responses: tuple[literature_pb2.ReadMarkdownResponse, ...] = ()
     fail: grpc.StatusCode | None = None
@@ -197,7 +127,7 @@ class ScriptedReadMarkdown:
     """A real `Literature.ReadMarkdown` upstream answering each call with the next scripted attempt.
 
     Served through a generic handler, so no other literature rpc needs a stand-in. Records how many calls it saw,
-    and for each, an event set once the call ended without completing — its caller cancelled it or went away.
+    and for each, an event set once the call ended without completing: its caller cancelled it or went away.
     """
 
     def __init__(self, attempts: Sequence[StreamAttempt]) -> None:

@@ -36,7 +36,9 @@ class MalformedClaimError(ValueError):
     """The claim metadata does not decode as a ``CallerClaim`` — a caller-side fault, not a denial."""
 
 
-def metadata_for(calling_as: sandbox_options_pb2.CallingAs, session_token: str) -> Metadata:
+def metadata_for(
+    calling_as: sandbox_options_pb2.CallingAs, session_token: str, *, lease_epoch: int | None = None
+) -> Metadata:
     """The call metadata a caller calling as ``calling_as`` within a session sends.
 
     A session-scoped member must name a session; a caller calling as itself names one where the
@@ -45,6 +47,8 @@ def metadata_for(calling_as: sandbox_options_pb2.CallingAs, session_token: str) 
     Args:
         calling_as: The ``CallingAs`` member; not ``CALLING_AS_UNSPECIFIED``.
         session_token: The session the call is scoped to; non-empty.
+        lease_epoch: The epoch of the writer lease that the caller holds on the session, which the sandbox
+            worker states on a writer-side call to the session store. ``None`` states none.
 
     Raises:
         ValueError: ``calling_as`` is unspecified, or ``session_token`` is empty.
@@ -53,7 +57,7 @@ def metadata_for(calling_as: sandbox_options_pb2.CallingAs, session_token: str) 
         raise ValueError('a claim names what the caller is calling as; CALLING_AS_UNSPECIFIED names nothing')
     if not session_token:
         raise ValueError('a claim carrying a session names it with a non-empty token')
-    claim = auth_pb2.CallerClaim(calling_as=calling_as, session_token=session_token)
+    claim = auth_pb2.CallerClaim(calling_as=calling_as, session_token=session_token, lease_epoch=lease_epoch)
     return (
         (CLAIM_METADATA, claim.SerializeToString()),
         (session_mod.SESSION_TOKEN_METADATA, session_token),  # read by the in-body checks until they go

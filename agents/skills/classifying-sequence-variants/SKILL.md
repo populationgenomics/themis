@@ -193,7 +193,7 @@ yourself, per MDE, or say it cannot be decided.
 1. **Questions for the curator** (below). Commit, push, and end the turn.
 
 **The literature sweep** suits a sub-agent, run alongside the other retrievals. Its brief opens with this skill's path,
-`/workspace/skills/classifying-sequence-variants/SKILL.md`, states what you already hold (the ids from `Normalize`, the
+`/skills/classifying-sequence-variants/SKILL.md`, states what you already hold (the ids from `Normalize`, the
 PMIDs fetched, where your captures are), and lists the questions. Its report is a claim you check against your own
 evidence. The sweep:
 
@@ -275,7 +275,7 @@ Delegate a review to the roster's `self` entry, with fresh context and a brief o
 of your reasoning, so paste the kickoff's clinical context (the evidence behind every supplied `CLN_*`/`LOC_*` cell) and
 name your snippet directory. Base the brief on:
 
-> Read `/workspace/skills/classifying-sequence-variants/SKILL.md` first. The clinical context the kickoff supplied,
+> Read `/skills/classifying-sequence-variants/SKILL.md` first. The clinical context the kickoff supplied,
 > verbatim: `<paste it>`. Then read `<document path>`, the classification record it embeds
 > (`display.show(widgets.read('assets/svcv4.binpb'))`, `from themis.agent import display, widgets`), which holds every
 > code's cell, points, evidence and reasoning, and their cited evidence fresh: the captured papers under

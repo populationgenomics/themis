@@ -55,6 +55,10 @@ class LaunchFaultError(RuntimeError):
     """A launch failed in the worker and gave no result to read. The message reaches the agent as it is."""
 
 
+class NoReplyError(RuntimeError):
+    """A launch ended without its program's reply in a way no other error here tells. The message reaches the agent."""
+
+
 class NotStarted(enum.Enum):
     """What a launch that ended before the tool's program ran shows of why.
 
@@ -145,9 +149,7 @@ def fault(tool_name: str, error: Exception) -> LaunchFaultError:
     `ConnectionError` where it could not hand the port's listener over, as when the file channel's process is gone.
     Both come before the guest runs. Any other error says nothing of how far the launch got.
 
-    The log record made here is the one place that holds `error` with its traceback. The caller raises what is
-    returned with `from None`, so the session runner's own record of the tool's error, which has the traceback of
-    whatever the tool raised and of that error's causes, does not hold it a second time.
+    The log record made here is the one place that holds `error` with its traceback.
 
     Args:
         tool_name: The tool the agent called.

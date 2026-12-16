@@ -48,7 +48,7 @@ from themis.rpc import (
 from themis.services.sandbox_worker import _generated, session_files
 
 # `time_remaining()` reports an absent caller deadline as the remainder of an int64-nanosecond one rather than as
-# an absence, so the bound has to be a cap and not a fallback. Held under `tool.COMMAND_TIMEOUT_S`
+# an absence, so the bound has to be a cap and not a fallback. Held under `tool.DEFAULT_TIMEOUT_S`
 # (sandbox-rpc-exposure.md, "Forwarder model"). The deadline of the worker's own call to the sample metadata
 # service, which is above a cold start plus the registry's request timeout: below that sum the hatch cuts off no
 # call whose own deadline allows it. A call that names no deadline carries the guest's default

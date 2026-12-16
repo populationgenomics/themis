@@ -7,10 +7,11 @@ leads anywhere and no reference cache. The CRAM's header names its reference by 
 gives is the path its writer read the FASTA from, which no guest has. So a read succeeds only where the reader was
 handed the address of the served FASTA.
 
-Each reader runs through the shell shim, in a launch of a sandbox that has the file channel's port forward: postern
-opens the port inside the guest's network namespace from the host and hands its listener to the file channel's
-process, which is the real one, started through its supervisor (`real_channel_process`). Storage is a stand-in for
-its API on the host's loopback, which that process reads.
+Each reader runs in a ``shell`` call, which is made as the harness's calls are (`guest_calls`): through the shell
+shim, in a launch of a sandbox that has the file channel's port forward. postern opens the port inside the guest's
+network namespace from the host and hands its listener to the file channel's process, which is the real one,
+started through its supervisor (`real_channel_process`). Storage is a stand-in for its API on the host's loopback,
+which that process reads.
 
 The guest here has the host's userland rather than the guest rootfs. `pysam` is this test's own virtualenv's,
 bound read-only at its own path, and `samtools`, `bcftools` and `tabix` are the host's: the `pytest-sandbox` CI job
@@ -37,6 +38,7 @@ import pysam
 import pytest
 
 from themis.family_data import guest_paths
+from themis.harness.rpc import harness_host_pb2
 from themis.rpc import sample_metadata_pb2
 from themis.services.sandbox_worker import (
     channel_sandbox,
@@ -44,7 +46,7 @@ from themis.services.sandbox_worker import (
     object_storage,
     reference_data,
     reference_genome,
-    tool,
+    tool_calls,
     worker,
 )
 from themis.services.sandbox_worker.guest import shell as guest_shell
@@ -52,6 +54,7 @@ from themis.services.sandbox_worker.tests import (
     dataset_fakes,
     fake_storage,
     fakes,
+    guest_calls,
     local_launch,
     real_channel_process,
 )
@@ -70,7 +73,6 @@ _CALL_POSITIONS = (150, 450, 650, 950, 1500)
 _START, _END = 300, 1000
 _REGION = f'{_CONTIG}:{_START + 1}-{_END}'
 _GENOME = reference_genome.BROAD_HG38
-_LAUNCH_TIMEOUT_S = 60
 # The address every file's name follows in a guest.
 _BASE = f'http://127.0.0.1:{file_channel.GUEST_PORT}'
 _SHIM = pathlib.Path(guest_shell.__file__)
@@ -97,7 +99,7 @@ class _Family:
     """One sample's files as a guest reads them, and what a read of the region has to find.
 
     Attributes:
-        sandbox: Launches a guest that has the file channel's port, as the launches of the agent's commands do.
+        shell: Runs a ``shell`` call in a guest that has the file channel's port, as the agent's calls are run.
         cram: The address of the aligned reads.
         vcf: The address of the genome VCF.
         fasta: The address of the reference genome's FASTA.
@@ -105,19 +107,19 @@ class _Family:
         calls: The 1-based position of each call in the region.
     """
 
-    sandbox: channel_sandbox.ChannelSandbox
+    shell: tool_calls.ToolCalls
     cram: str
     vcf: str
     fasta: str
     reads: list[tuple[str, str]]
     calls: list[int]
 
-    def run(self, command: str) -> tuple[int, str]:
-        """Run `command` through the shell shim in a fresh guest: its exit status and what it printed."""
-        return tool.run_command(self.sandbox, _SHIM_ARGV, command, timeout=_LAUNCH_TIMEOUT_S)
+    def run(self, command: str) -> harness_host_pb2.ToolResult:
+        """Run `command` as a ``shell`` call in a fresh guest. A command that exits non-zero gives an error result."""
+        return guest_calls.run(self.shell, 'shell', {'command': command, 'intent': 'read a region'}).result
 
-    def run_python(self, code: str) -> tuple[int, str]:
-        """Run `code` on the test's interpreter, through the shell shim in a fresh guest."""
+    def run_python(self, code: str) -> harness_host_pb2.ToolResult:
+        """Run `code` on the test's interpreter, as a ``shell`` call in a fresh guest."""
         return self.run(f'{shlex.quote(sys.executable)} -c {shlex.quote(code)}')
 
 
@@ -228,7 +230,7 @@ def family(tmp_path: pathlib.Path) -> Iterator[_Family]:
             sandbox = channel_sandbox.ChannelSandbox(forwarded)
             try:
                 yield _Family(
-                    sandbox=sandbox,
+                    shell=guest_calls.shell_calls(sandbox, _SHIM_ARGV),
                     cram=_BASE + reads_at.file,
                     vcf=_BASE + calls_at.file,
                     fasta=_BASE + _GENOME.guest_fasta,
@@ -259,10 +261,10 @@ def test_the_library_reads_a_region_of_the_cram_and_of_the_vcf(family: _Family) 
         "print(json.dumps(told | {'checksums': ['M5' in s for s in sequences], 'located': located}))\n"
     )
 
-    status, output = family.run_python(code)
+    result = family.run_python(code)
 
-    assert status == 0, output
-    told = json.loads(output)
+    assert not result.is_error, guest_calls.text(result)
+    told = json.loads(guest_calls.text(result))
     # The header states its reference's checksum, and no location that leads anywhere in the guest.
     assert told['checksums'] == [True]
     assert told['located'] == [False]
@@ -286,18 +288,18 @@ def test_a_reader_without_the_reference_reads_no_cram(family: _Family) -> None:
         f'    print([r.query_sequence for r in reads.fetch({_CONTIG!r}, {_START}, {_END})])\n'
     )
 
-    status, output = family.run_python(code)
+    result = family.run_python(code)
 
-    assert status != 0
-    assert family.reads[0][1] not in output
+    assert result.is_error
+    assert family.reads[0][1] not in guest_calls.text(result)
 
 
 @pytest.mark.usefixtures('command_line_readers')
 def test_samtools_reads_a_region_of_the_cram_given_the_reference(family: _Family) -> None:
-    status, output = family.run(shlex.join(['samtools', 'view', '-T', family.fasta, family.cram, _REGION]))
+    result = family.run(shlex.join(['samtools', 'view', '-T', family.fasta, family.cram, _REGION]))
 
-    assert status == 0, output
-    fields = [line.split('\t') for line in output.splitlines()]
+    assert not result.is_error, guest_calls.text(result)
+    fields = [line.split('\t') for line in guest_calls.text(result).splitlines()]
     assert [(line[0], line[9]) for line in fields] == family.reads
 
 
@@ -308,10 +310,10 @@ def test_samtools_reads_a_region_of_the_cram_given_the_reference(family: _Family
 def test_a_command_line_tool_reads_a_region_of_the_vcf_through_its_index(family: _Family, reader: list[str]) -> None:
     argv = [*reader, family.vcf] if reader[0] == 'bcftools' else [*reader, family.vcf, _REGION]
 
-    status, output = family.run(shlex.join(argv))
+    result = family.run(shlex.join(argv))
 
-    assert status == 0, output
-    positions = [int(line.split('\t')[1]) for line in output.splitlines()]
+    assert not result.is_error, guest_calls.text(result)
+    positions = [int(line.split('\t')[1]) for line in guest_calls.text(result).splitlines()]
     assert positions == family.calls
 
 
@@ -325,7 +327,7 @@ def test_the_files_are_in_no_guests_file_system_and_the_channel_takes_no_write(f
         'print(connection.getresponse().status)\n'
     )
 
-    status, output = family.run_python(code)
+    result = family.run_python(code)
 
-    assert status == 0, output
-    assert output.splitlines() == ['[False, False]', '405']
+    assert not result.is_error, guest_calls.text(result)
+    assert guest_calls.text(result).splitlines() == ['[False, False]', '405']

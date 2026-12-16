@@ -12,7 +12,6 @@ import dataclasses
 from collections.abc import Mapping
 
 import grpc
-import postern
 import pytest
 
 from themis.rpc import auth_pb2
@@ -20,8 +19,8 @@ from themis.services.auth import backend as auth_backend
 from themis.services.auth.tests import harness as auth_harness
 from themis.services.sample_metadata import fixture
 from themis.services.sample_metadata.tests import harness
-from themis.services.sandbox_worker import launch_gate, session_files, session_scope
-from themis.services.sandbox_worker.tests import dataset_fakes, fake_storage
+from themis.services.sandbox_worker import guest_launch, launch_gate, session_files, session_scope
+from themis.services.sandbox_worker.tests import dataset_fakes, fake_storage, launch_fakes
 
 _ANALYSIS_ID = harness.ANALYSIS_ID
 _NO_MASK = auth_pb2.ClinVarMask()
@@ -39,7 +38,8 @@ _MALFORMED = auth_backend.MalformedSessionError(_ANALYSIS_ID, 'the record states
 _PROJECT_NOT_IN_THE_ACL = auth_backend.StoredSession(
     analysis_id=_ANALYSIS_ID, project_id='ds-gone', scope_family_ids=('f-7',), clinvar_mask=_NO_MASK
 )
-_LAUNCH = ['python3', '-I', 'shell.py', '110', 'ls scratch']
+_LAUNCH = ['python3', '-I', 'shell.py', '120', 'ls scratch']
+_LAUNCH_TIMEOUT_S = 130
 
 
 def _start(channel: grpc.Channel, storage: fake_storage.FakeStorage | None = None) -> session_files.SessionFiles:
@@ -68,23 +68,21 @@ def _start(channel: grpc.Channel, storage: fake_storage.FakeStorage | None = Non
         )
 
 
-class _Sandbox:
-    """Stands in for `postern.Sandbox`: counts its launches."""
-
-    def __init__(self) -> None:
-        self.launches = 0
-
-    def run(self, argv: list[str], *, timeout: float = 60, max_output: int | None = None) -> postern.ProcResult:
-        del argv, timeout, max_output
-        self.launches += 1
-        return postern.ProcResult(returncode=0, stdout='', stderr='')
-
-
-def _gated(channel: grpc.Channel) -> tuple[launch_gate.GatedGuest, _Sandbox]:
+def _gated(channel: grpc.Channel) -> tuple[guest_launch.Guest, launch_fakes.FakeStarter]:
     """A guest behind the gate of an execution whose session the auth service behind `channel` resolves."""
     resolver = session_scope.SessionResolver(channel, dataset_fakes.SESSION_TOKEN)
-    sandbox = _Sandbox()
-    return launch_gate.GatedGuest(sandbox, launch_gate.LaunchGate(resolver)), sandbox
+    sandbox = launch_fakes.FakeStarter(launch_fakes.FakeProcess())
+    return guest_launch.Guest(sandbox, launch_gate.LaunchGate(resolver)), sandbox
+
+
+def _launch(guest: guest_launch.Guest) -> guest_launch.Ended:
+    """One launch through `guest`, ended as soon as it has started.
+
+    Raises:
+        launch_gate.NoLaunchError: The gate did not pass.
+    """
+    with guest.launched(_LAUNCH, timeout=_LAUNCH_TIMEOUT_S, cancel=guest_launch.Cancel()) as running:
+        return running.end()
 
 
 def _stored(stored: auth_harness.Stored) -> Mapping[str, auth_harness.Stored]:
@@ -95,11 +93,11 @@ def test_a_stored_family_scope_maps_the_familys_files_and_its_launches_pass_the_
     with dataset_fakes.serving_auth_service(_stored(_FAMILY_SCOPE)) as channel:
         served = _start(channel)
         guest, sandbox = _gated(channel)
-        assert guest.run(_LAUNCH).ok
+        assert _launch(guest).returncode == 0
     # The family's 27 files, and the reference data with them.
     assert len(served.files) == 27 + len(dataset_fakes.REFERENCE_GUEST_PATHS)
     assert served.gate is not None
-    assert sandbox.launches == 1
+    assert sandbox.started == [_LAUNCH]
 
 
 def test_a_stored_empty_scope_is_stated_as_one_and_maps_the_reference_data_alone() -> None:
@@ -143,9 +141,9 @@ def test_a_token_the_auth_service_refuses_is_the_verdict_at_start_and_no_launch_
             _start(channel)
         guest, sandbox = _gated(channel)
         with pytest.raises(launch_gate.SessionNoLongerResolvesError):
-            guest.run(_LAUNCH)
+            _launch(guest)
     assert verdict.value.verdict is session_files.Verdict.SESSION_TOKEN
-    assert sandbox.launches == 0
+    assert sandbox.started == []
 
 
 def test_a_stored_record_the_auth_service_cannot_state_is_its_own_verdict_and_no_launch() -> None:
@@ -154,8 +152,8 @@ def test_a_stored_record_the_auth_service_cannot_state_is_its_own_verdict_and_no
             _start(channel)
         guest, sandbox = _gated(channel)
         with pytest.raises(launch_gate.SessionRecordMalformedError):
-            guest.run(_LAUNCH)
+            _launch(guest)
     assert verdict.value.verdict is session_files.Verdict.SESSION_RECORD
     # The service's details name the Analysis and the fault; the worker's verdict repeats neither.
     assert _ANALYSIS_ID not in str(verdict.value)
-    assert sandbox.launches == 0
+    assert sandbox.started == []

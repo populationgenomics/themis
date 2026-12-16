@@ -99,7 +99,7 @@ def test_the_default_stays_under_the_tool_call_it_runs_inside() -> None:
     A default at or above what the shim allows one command would expire only once the results were
     already lost — so the two constants are asserted against each other, not against a number.
     """
-    assert channel.DEFAULT_TIMEOUT_S < tool.COMMAND_TIMEOUT_S
+    assert channel.DEFAULT_TIMEOUT_S < tool.DEFAULT_TIMEOUT_S
 
 
 def test_metadata_survives_the_interceptor(monkeypatch: pytest.MonkeyPatch) -> None:

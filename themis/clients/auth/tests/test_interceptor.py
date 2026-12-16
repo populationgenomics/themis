@@ -177,6 +177,20 @@ def test_the_worker_s_claim_reaches_the_host_only_rpc_and_not_the_agent_s() -> N
     assert auth is None
 
 
+def test_the_lease_epoch_that_a_claim_states_reaches_the_handler() -> None:
+    worker = (*fixture.SANDBOX_JOB, *fixture.claim(_WORKER_SESSION, 'good', lease_epoch=8))
+    _, auth = _call(f'/{_SHEAF}/ReadRefDoc', worker)
+    assert auth is not None
+    assert auth.lease_epoch == 8
+
+
+def test_a_claim_that_states_no_lease_epoch_reaches_the_handler_without_one() -> None:
+    # Unset, and not the 0 that an unset number would otherwise read as: no lease has the epoch 0.
+    _, auth = _call(f'/{_SHEAF}/ReadRefDoc', fixture.WORKER)
+    assert auth is not None
+    assert auth.lease_epoch is None
+
+
 def test_a_verified_caller_the_contract_does_not_name_is_denied() -> None:
     # web is named on the paper-content reads and nowhere else; a claimed session does not widen that.
     for metadata in (fixture.WEB, (*fixture.WEB, *fixture.claim(_SELF, 'good'))):

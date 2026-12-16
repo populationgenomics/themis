@@ -1,4 +1,4 @@
-"""One read through the whole path of the file channel, made before the work item is acked.
+"""One read through the whole path of the file channel, made before the worker takes the lease.
 
 The restore that follows the start launches without the channel's port, so without this the first tool call
 would be the first to find a path that does not work, in an execution that is no longer retried. `prove` makes one

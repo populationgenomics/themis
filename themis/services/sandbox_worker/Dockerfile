@@ -2,8 +2,8 @@
 
 # The self-hosted sandbox worker image (sandbox-worker.md §"The guest's world is assembled at build
 # time"). Build context is the repo ROOT (`docker build -f themis/services/sandbox_worker/Dockerfile .`).
-# One trusted process: it holds the Anthropic environment key and the session token, runs the
-# EnvironmentWorker loop, and marshals every `shell` command into a bubblewrap sandbox whose exits are
+# One trusted process: it holds the session token and the credential for model requests, hosts the harness
+# that runs the agent loop, and marshals every tool call into a bubblewrap sandbox whose exits are
 # the hello/evidence-forwarding hatch and the two git hatches onto the Analysis repository's mirror.
 #
 # The stages: worker deps (uv), the SQL engine's `httpfs` extension (fetched in a stage per architecture),
@@ -18,7 +18,8 @@ ENV PYTHONUNBUFFERED=1 \
 # its own; each image compiles its /app tree the same way after its last COPY.
 RUN python -m compileall -q /usr/local/lib/python3.13
 
-# --- worker deps: postern[grpc] + anthropic + the internal-service client, from the committed lock. ---
+# --- worker deps: postern[grpc], the SDK's federation credentials and the internal-service client, from the
+#     committed lock. ---
 FROM base AS build
 COPY --from=uv /uv /uvx /bin/
 ENV UV_PYTHON_DOWNLOADS=0 \
@@ -187,12 +188,16 @@ ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONPATH=/app
 COPY themis/rpc ./themis/rpc
 COPY themis/evidence/models ./themis/evidence/models
-COPY themis/clients/id_token.py ./themis/clients/id_token.py
+COPY themis/clients/id_token.py themis/clients/anthropic_wif.py ./themis/clients/
+# The stubs of the worker's own service for the harness, which it serves on the harness's hatch.
+COPY themis/harness ./themis/harness
 # The mark the hatch reads to pass a servicer's own failure details on to the guest.
 COPY themis/common/__init__.py themis/common/authored_status.py themis/common/trailer.py ./themis/common/
-COPY themis/clients/work_queue/__init__.py themis/clients/work_queue/client.py ./themis/clients/work_queue/
-# The trace pipeline the session's spans leave by.
-COPY themis/telemetry/__init__.py themis/telemetry/tracing.py themis/telemetry/telemetry_api.py ./themis/telemetry/
+# The trace pipeline the session's spans leave by, and the meter pipeline with the counter of the tokens that the
+# model exit reads off each model response and the names of the counter of failures that an execution outlives.
+COPY themis/telemetry/__init__.py themis/telemetry/tracing.py themis/telemetry/telemetry_api.py \
+    themis/telemetry/metrics.py themis/telemetry/names.py themis/telemetry/operational_names.py \
+    themis/telemetry/request_tokens.py ./themis/telemetry/
 # The Sheaf service's client, over which the mirror hydrates and the hook publishes; it rides the session client's
 # metadata key and target form.
 COPY themis/clients/auth/__init__.py themis/clients/auth/session.py themis/clients/auth/metadata.py themis/clients/auth/claim.py ./themis/clients/auth/

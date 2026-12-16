@@ -328,8 +328,8 @@ def test_a_request_that_storage_keeps_failing_is_tried_again_and_ends_within_its
     assert clock.now <= object_storage.REQUEST_BUDGET_S
 
 
-def test_a_request_ends_before_the_launch_that_a_read_is_served_to() -> None:
-    assert object_storage.REQUEST_BUDGET_S < tool.SHELL_TIMEOUT_S
+def test_a_request_ends_within_the_default_time_limit_of_a_shell_call() -> None:
+    assert object_storage.REQUEST_BUDGET_S < tool.DEFAULT_TIMEOUT_S
 
 
 @pytest.fixture

@@ -20,6 +20,9 @@ from google.oauth2 import id_token
 # The Claude API audience: the identity token is minted for it, the federation rule matches on it, and
 # the exchanged Anthropic token is bound to it.
 AUDIENCE = 'https://api.anthropic.com'
+# What a stack holds in place of a federation rule or a service account that no admin of the Anthropic organization
+# has registered yet (docs/runbooks/fresh-environment.md). No exchange succeeds under it.
+UNREGISTERED_ID = 'placeholder'
 
 
 def identity_token() -> str:

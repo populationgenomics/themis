@@ -85,6 +85,12 @@ sql_pool = ["sqlalchemy", "opentelemetry-api", { include-group = "cloudsql" }]
 # runs behind, which verifies callers with google-auth; the tracing group carries its spans to
 # Cloud Trace.
 auth = ["grpcio", "grpcio-health-checking", "protobuf", "google-cloud-secret-manager", { include-group = "sql_pool" }, { include-group = "session" }, { include-group = "tracing" }]
+# session store service (themis/services/session_store): the storage of each Analysis's agent loop,
+# its inbound messages and its writer lease. grpc.aio server + generated stubs; protovalidate holds each
+# request to the rules its contract states; sql_pool is the pooled Cloud SQL connections its transactions
+# run on; google-cloud-tasks enqueues a wake-up for the dispatcher; the session group is the auth
+# interceptor the server runs behind; the tracing group carries its spans to Cloud Trace.
+session_store = ["grpcio", "grpcio-health-checking", "protobuf", "protovalidate>=2.1", "google-cloud-tasks", { include-group = "sql_pool" }, { include-group = "session" }, { include-group = "tracing" }]
 # migration runner (themis/migrate): applies the committed SQL migrations at deploy.
 migrate = [{ include-group = "cloudsql" }]
 # curation operator tooling (themis/curation/): rewrites the stored assessments through the
@@ -214,12 +220,13 @@ telemetry = ["opentelemetry-api", "opentelemetry-sdk", "opentelemetry-exporter-o
 # resource detector carry spans to Cloud Trace as well, and opentelemetry-instrumentation-grpc supplies the server
 # interceptor that continues an incoming call's trace. Apache-2.0.
 tracing = ["opentelemetry-instrumentation-grpc", { include-group = "telemetry" }]
-# dispatcher service (themis/services/dispatcher): the webhook receiver that drains the work queue
-# and spawns sandboxes. aiohttp is the HMAC-webhook server + the Cloud Run Admin API client; anthropic
-# is the SDK the work queue is driven through; google-cloud-kms derives the per-session token
-# (google-crc32c verifies its response integrity); google-auth mints the Cloud Run Admin API token for
-# the jobs.run spawn. Also covers the shared themis/clients/work_queue and themis/clients/auth.
-dispatcher = ["aiohttp", "anthropic", "google-cloud-kms", "google-crc32c", "google-auth", "standardwebhooks"]
+# dispatcher service (themis/services/dispatcher): starts executions of the sandbox job, on a wake-up from the
+# session store's queue and on the scheduler's sweep. aiohttp is the HTTP server + the Cloud Run Admin API
+# client; google-cloud-kms derives the per-session token (google-crc32c verifies its response integrity);
+# google-auth mints the Cloud Run Admin API token for the jobs.run spawn; the session group is the channel,
+# stub and ID token of its calls to the session store; the telemetry group carries the sweep's measurement
+# to Cloud Monitoring.
+dispatcher = ["aiohttp", "google-cloud-kms", "google-crc32c", "google-auth", { include-group = "session" }, { include-group = "telemetry" }]
 # sheaf (themis/sheaf): git over object storage — an append-only pack store plus one
 # compare-and-swap ref document. google-cloud-storage is the GCS backend, whose
 # `ifGenerationMatch` on the ref document is the whole concurrency control; protobuf is the ref
@@ -227,18 +234,21 @@ dispatcher = ["aiohttp", "anthropic", "google-cloud-kms", "google-crc32c", "goog
 # opentelemetry-api is the span around each GCS request, a no-op where no tracer provider is installed.
 # Its remaining requirement is not a wheel at all: sheaf shells out to a stock `git` binary.
 sheaf = ["google-cloud-storage", "protobuf", "opentelemetry-api"]
-# sandbox worker (themis/services/sandbox_worker): the trusted EnvironmentWorker loop over postern.
-# postern[grpc] is the bubblewrap sandbox + the gRPC hatch; anthropic is the managed-agents SDK the
-# worker loop runs; anyio off-loads the synchronous Sandbox.run_python. Includes the session client for
-# id_token + the sheaf stubs: the Sheaf service client the Analysis repository's mirror and its hook run
+# sandbox worker (themis/services/sandbox_worker): the trusted process that hosts the agent loop's harness over
+# postern. postern[grpc] is the bubblewrap sandbox + the gRPC hatches; anthropic is the SDK whose federation
+# credentials exchange the job's identity for the access token of a model request (its file tools run in the
+# guest, from the `guest` group); anyio is the cancel scope the serving is ended through. Includes the session
+# client for id_token + the sheaf stubs: the Sheaf service client the Analysis repository's mirror and its hook run
 # over — the sheaf library itself needs only that group's protobuf, since the worker holds no bucket
 # credential and never loads the GCS backend. clinvar_proto and
 # pubmed_proto: the clinvar and literature contracts embed the upstream record schemas, so importing the
 # generated stubs pulls in the wheels' message modules. protovalidate: the hook's content check decodes widget assets.
-# The trace pipeline carries a span for each session and each tool call it makes to Cloud Trace.
-# h11 parses the guest's requests to the file channel and frames the answers; urllib3 is the HTTP
-# client the worker reads a session's files from storage with. httpx2 is the SDK's HTTP client, whose
-# response stream the span of the event stream's connection counts.
+# The trace pipeline carries a span for each session and each tool call it makes to Cloud Trace, and the meter
+# pipeline the tokens of each model response; the OTLP messages that the pipeline's exporter brings are also what
+# the harness's telemetry is decoded as.
+# h11 parses the guest's requests to the file channel and the harness's requests to the model exit, and
+# frames the answers; urllib3 is the HTTP client the worker reads a session's files from storage with.
+# httpx2 is the client the model exit forwards a model request to Anthropic with.
 sandbox_worker = ["postern[grpc]==0.8.0", "anthropic", "anyio", "h11", "httpx2", "urllib3", "clinvar_proto==0.2.0", "pubmed_proto==0.5.0", "protovalidate>=2.1", { include-group = "session" }, { include-group = "tracing" }]
 # sandbox guest rootfs (themis/services/sandbox_worker/guest, bound as /opt/guest-root): the isolated
 # interpreter world untrusted model code runs in. grpcio is the channel the guest dials the hatch over;
@@ -283,7 +293,7 @@ metamist_schema = ["metamist==8.0.0", "graphql-core"]
 # The schema tests compile fixture protos with grpcio-tools' protoc (schema/tests/test_guest_contract.py), so
 # the test group carries the protoc group. The metamist_schema group is the registry schema the sample
 # metadata tests check against.
-test = ["pytest", "pytest-xdist", "pyyaml", "testcontainers[postgres]", { include-group = "metamist_schema" }, { include-group = "infra" }, { include-group = "agents" }, { include-group = "sheaf" }, { include-group = "litcache" }, { include-group = "dataflow" }, { include-group = "auth" }, { include-group = "session" }, { include-group = "hello" }, { include-group = "sheaf_service" }, { include-group = "sample_metadata" }, { include-group = "dispatcher" }, { include-group = "sandbox_worker" }, { include-group = "evidence" }, { include-group = "gene_disease_refresh" }, { include-group = "screenshot" }, { include-group = "convert_worker" }, { include-group = "cost_exporter" }, { include-group = "run_review" }, { include-group = "curation" }, { include-group = "resources" }, { include-group = "protoc" }, { include-group = "guest" }]
+test = ["pytest", "pytest-xdist", "pyyaml", "testcontainers[postgres]", { include-group = "metamist_schema" }, { include-group = "infra" }, { include-group = "agents" }, { include-group = "sheaf" }, { include-group = "litcache" }, { include-group = "dataflow" }, { include-group = "auth" }, { include-group = "session_store" }, { include-group = "session" }, { include-group = "hello" }, { include-group = "sheaf_service" }, { include-group = "sample_metadata" }, { include-group = "dispatcher" }, { include-group = "sandbox_worker" }, { include-group = "evidence" }, { include-group = "gene_disease_refresh" }, { include-group = "screenshot" }, { include-group = "convert_worker" }, { include-group = "cost_exporter" }, { include-group = "run_review" }, { include-group = "curation" }, { include-group = "resources" }, { include-group = "protoc" }, { include-group = "guest" }]
 # laptop git remote over the sheaf service (tools/sheaf_remote.py, tools/session_token.py): the
 # session client is the channel, stub and google-auth the impersonation rides on; the sheaf group is
 # the mirror the server serves; google-cloud-kms derives the session token (google-crc32c checks its
@@ -308,11 +318,11 @@ agents = ["anthropic", "pyyaml"]
 # what runs locally. lxml-stubs: litcache/efetch.py parses efetch XML via lxml (a direct
 # dependency, unstubbed); pyright needs the stubs to resolve `lxml.etree`. The metamist_schema
 # group is what pyright resolves the sample metadata tests' imports of the registry schema against.
-lint = ["pre-commit", "ruff", "pyright", "pytest", "pyyaml", "types-PyYAML", "lxml-stubs", "testcontainers[postgres]", { include-group = "metamist_schema" }, { include-group = "sheaf" }, { include-group = "protoc" }, { include-group = "infra" }, { include-group = "agents" }, { include-group = "litcache" }, { include-group = "dataflow" }, { include-group = "auth" }, { include-group = "migrate" }, { include-group = "session" }, { include-group = "hello" }, { include-group = "sheaf_service" }, { include-group = "sample_metadata" }, { include-group = "dispatcher" }, { include-group = "sandbox_worker" }, { include-group = "evidence" }, { include-group = "gene_disease_refresh" }, { include-group = "screenshot" }, { include-group = "convert_worker" }, { include-group = "cost_exporter" }, { include-group = "run_review" }, { include-group = "curation" }, { include-group = "resources" }, { include-group = "guest" }]
+lint = ["pre-commit", "ruff", "pyright", "pytest", "pyyaml", "types-PyYAML", "lxml-stubs", "testcontainers[postgres]", { include-group = "metamist_schema" }, { include-group = "sheaf" }, { include-group = "protoc" }, { include-group = "infra" }, { include-group = "agents" }, { include-group = "litcache" }, { include-group = "dataflow" }, { include-group = "auth" }, { include-group = "session_store" }, { include-group = "migrate" }, { include-group = "session" }, { include-group = "hello" }, { include-group = "sheaf_service" }, { include-group = "sample_metadata" }, { include-group = "dispatcher" }, { include-group = "sandbox_worker" }, { include-group = "evidence" }, { include-group = "gene_disease_refresh" }, { include-group = "screenshot" }, { include-group = "convert_worker" }, { include-group = "cost_exporter" }, { include-group = "run_review" }, { include-group = "curation" }, { include-group = "resources" }, { include-group = "guest" }]
 
 [tool.pytest.ini_options]
 # schema/tests holds the proto compat-gate tests (buf breaking, baseline helpers).
-testpaths = ["tests", "schema/tests", "infra/tests", "themis/common/tests", "themis/family_data/tests", "themis/reference/tests", "themis/reference_data/tests", "themis/services/auth/tests", "themis/migrate/tests", "themis/clients/auth/tests", "themis/clients/work_queue/tests", "themis/clients/sheaf/tests", "themis/clients/tests", "tools/tests", "tools/litcache/tests", "tools/run_review/tests", "themis/services/hello/tests", "themis/services/sheaf/tests", "themis/services/sample_metadata/tests", "themis/services/spliceai2_model/tests", "themis/services/dispatcher/tests", "themis/services/sandbox_worker/tests", "themis/services/evidence/tests", "themis/services/evidence/literature/tests", "themis/services/convert_worker/tests", "themis/services/cost_exporter/tests", "themis/telemetry/tests", "themis/document_linter/tests", "themis/widgets/tests", "themis/testing/tests", "themis/svcv4/tests", "tools/svcv4-oracle", "themis/services/evidence/upstreams/tests", "themis/services/evidence/variant/tests", "themis/services/evidence/vep/tests", "themis/services/evidence/gnomad/tests", "themis/services/evidence/clinvar/tests", "themis/services/evidence/gene_disease/tests", "themis/services/evidence/transcript/tests", "themis/services/evidence/splice/tests", "themis/services/evidence/mavedb/tests", "themis/services/evidence/cspec/tests", "themis/sheaf/tests", "themis/curation/tests"]
+testpaths = ["tests", "schema/tests", "infra/tests", "themis/common/tests", "themis/family_data/tests", "themis/reference/tests", "themis/reference_data/tests", "themis/services/auth/tests", "themis/services/session_store/tests", "themis/migrate/tests", "themis/clients/auth/tests", "themis/clients/sheaf/tests", "themis/clients/tests", "tools/tests", "tools/litcache/tests", "tools/run_review/tests", "themis/services/hello/tests", "themis/services/sheaf/tests", "themis/services/sample_metadata/tests", "themis/services/spliceai2_model/tests", "themis/services/dispatcher/tests", "themis/services/sandbox_worker/tests", "themis/services/evidence/tests", "themis/services/evidence/literature/tests", "themis/services/convert_worker/tests", "themis/services/cost_exporter/tests", "themis/telemetry/tests", "themis/document_linter/tests", "themis/widgets/tests", "themis/testing/tests", "themis/svcv4/tests", "tools/svcv4-oracle", "themis/services/evidence/upstreams/tests", "themis/services/evidence/variant/tests", "themis/services/evidence/vep/tests", "themis/services/evidence/gnomad/tests", "themis/services/evidence/clinvar/tests", "themis/services/evidence/gene_disease/tests", "themis/services/evidence/transcript/tests", "themis/services/evidence/splice/tests", "themis/services/evidence/mavedb/tests", "themis/services/evidence/cspec/tests", "themis/sheaf/tests", "themis/curation/tests"]
 markers = [
   "sandbox: needs what the pytest-sandbox CI job installs: a real bubblewrap launch (Linux only), or a program of the guest's",
   "sandbox_root: needs a real bubblewrap launch from a root worker (the host uid drop); implies sandbox",
@@ -374,10 +384,11 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-# All three set GRPC_ENABLE_FORK_SUPPORT, which gRPC reads once at import, above their other imports.
+# Each sets GRPC_ENABLE_FORK_SUPPORT, which gRPC reads once at import, above its other imports.
 "conftest.py" = ["E402"]
 "tools/clone_analysis.py" = ["E402"]
 "tools/sheaf_remote.py" = ["E402"]
+"themis/services/session_store/tests/storage_package_rig.py" = ["E402"]
 # Both read the clock above their other imports: the time those imports take is part of what they report.
 "themis/services/sandbox_worker/guest/file_tool.py" = ["E402"]
 "themis/services/sandbox_worker/guest/shell.py" = ["E402"]

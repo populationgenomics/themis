@@ -1,9 +1,10 @@
-"""The self-hosted sandbox worker: the trusted `EnvironmentWorker` loop over postern (sandbox-worker.md).
+"""The sandbox worker: the trusted process of the sandbox job, which hosts the agent loop's harness (sandbox-worker.md).
 
-One trusted process per session. It holds the Anthropic environment key and the session token and calls Anthropic
-directly; every `shell` command is marshaled into a `postern.Sandbox` whose exits are a method-allowlisted gRPC
-hatch and two git hatches onto a bare mirror of the Analysis repository, which the worker keeps through the Sheaf
-service with the session token as its one credential. No untrusted code ever shares this process.
+One trusted process for each execution. It holds the session token and the credential for model requests. The
+harness, which runs the agent loop, is its child in a `postern.Sandbox` whose exits are a method-allowlisted gRPC
+hatch and the model exit. Every tool call that the harness forwards is marshaled into a guest of another
+`postern.Sandbox`, whose exits are a gRPC hatch of its own, two git hatches onto a bare mirror of the Analysis
+repository, and the file channel. No untrusted code ever shares this process.
 """
 
 from __future__ import annotations

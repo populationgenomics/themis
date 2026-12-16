@@ -5,12 +5,21 @@ neither the working directory nor this file's directory is on the import path. I
 ``/bin/bash`` in the guest's working directory, with stdout and stderr merged into one stream in the order written,
 and bounds the command's runtime and how much of its output goes back to the model.
 
-The arguments are the command's bound in seconds and the command. The result is one JSON object on stdout,
+The arguments are the command's bound in seconds and the command. This program's stdout is a sequence of lines,
+each one JSON object. While the command runs, a line is a piece of what the command printed,
+``{"data": <the bytes in base64>, "skipped": {"bytes": ..., "newlines": ..., "ends_with_newline": ...}}``, where
+``skipped`` is there only when output was left out before the piece (`_Relay`). The last line is the result,
 ``{"exit": <status>, "output": <text for the model>, "timings": {"startup_s": ..., "run_s": ...}}``, after which
 this program exits 0 whatever the command's status was. The timings are for the worker's trace and never for the
 model: the seconds from this program's first statement to the start of the command, and the seconds until the
-command's result was ready. The command writes to a pipe this program reads, never to this program's own stdout or
-stderr, so a launch that exits non-zero or prints no such object did not run the command to a result.
+command's result was ready. The result has ``"killed": true`` as well, for the worker's log, only where this
+program killed the command at its bound: the status does not say it, since a command can exit with `KILLED` itself.
+The command writes to a pipe this program reads, never to this program's own stdout or stderr, so a launch that
+exits non-zero or prints no result line did not run the command to a result.
+
+The pieces are for whoever watches the run, and the model reads the result alone. They are passed on at a bounded
+rate: a command can print faster and longer than anyone reads, so output past the rate is left out of the pieces
+and counted, and the next piece says how much was left out before it. The result's text is unaffected by that.
 
 Nor can the command reach those two descriptors by another route. It runs as this program's uid, which on Linux
 could open them through ``/proc/<pid>/fd`` and write a reply of its own. So before it starts the command this
@@ -52,6 +61,7 @@ import time
 # Read above the other imports, whose time it is there to count.
 _ENTERED = time.monotonic()
 
+import base64
 import codecs
 import contextlib
 import ctypes
@@ -69,8 +79,8 @@ import subprocess
 import sys
 import threading
 import uuid
-from collections.abc import Sequence
-from typing import TypedDict
+from collections.abc import Callable, Sequence
+from typing import Literal, NotRequired, TypedDict
 
 # What this program writes to its stderr once it is about to start the command.
 STARTED = '[shell] started\n'
@@ -94,6 +104,18 @@ LEFT_RUNNING = (
     '[shell] processes of the command were still running after it ended and were killed, so the output may be '
     'incomplete; `wait` in the command makes it wait for them'
 )
+# The members of a line that passes a piece of the command's output on.
+DATA = 'data'
+SKIPPED = 'skipped'
+# How much output is passed on at once after a quiet stretch, and how fast the allowance for more grows. A command
+# that prints at the rate for its whole bound of 30 minutes has about 14 MiB passed on.
+RELAY_BURST_BYTES = 64 * 1024
+RELAY_BYTES_PER_S = 8 * 1024
+# Once output was left out, nothing more is passed on until the allowance has grown to this, so a command that
+# prints without pause gets a few larger pieces each second and not one of a few bytes at every read.
+RELAY_RESUME_BYTES = 4 * 1024
+# The least time between two writes of pieces.
+RELAY_INTERVAL_S = 0.2
 _CHUNK_BYTES = 64 * 1024
 # The most a pipe holds: Linux lets a process without privilege grow one to 1 MiB.
 _PIPE_CAPACITY = 1024 * 1024
@@ -102,10 +124,14 @@ _PR_SET_DUMPABLE = 4  # linux/prctl.h
 
 
 class Reply(TypedDict):
-    """The command's status and the text the model is given for it, which this program prints beside its timings."""
+    """The command's status and the text the model is given for it, which this program prints beside its timings.
+
+    ``killed`` is there only for a command that this program killed at its bound.
+    """
 
     exit: int
     output: str
+    killed: NotRequired[Literal[True]]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -268,13 +294,111 @@ class _Capture:
         self.file = None
 
 
+class _Piece:
+    """One piece of output to pass on, and what was left out before it."""
+
+    def __init__(self) -> None:
+        self.skipped_bytes = 0
+        self.skipped_newlines = 0
+        self.skipped_ends_with_newline = False
+        self.data = bytearray()
+
+    def line(self) -> bytes:
+        """The piece as one line of this program's stdout."""
+        members: dict[str, object] = {DATA: base64.b64encode(self.data).decode('ascii')}
+        if self.skipped_bytes:
+            members[SKIPPED] = {
+                'bytes': self.skipped_bytes,
+                'newlines': self.skipped_newlines,
+                'ends_with_newline': self.skipped_ends_with_newline,
+            }
+        return json.dumps(members).encode('ascii') + b'\n'
+
+
+class _Relay:
+    """Passes the command's output on while the command runs, at a bounded rate.
+
+    An allowance of bytes grows at `RELAY_BYTES_PER_S` up to `RELAY_BURST_BYTES`. Output within the allowance is
+    queued as pieces, and `flush` writes what is queued at most every `RELAY_INTERVAL_S`. Output past the allowance
+    is left out and counted, and the piece that follows says how much was left out before it.
+    """
+
+    def __init__(self, write: Callable[[bytes], None], clock: Callable[[], float] = time.monotonic) -> None:
+        """Pass pieces to `write`, which takes whole lines, by the time `clock` gives in seconds."""
+        self._write = write
+        self._clock = clock
+        self._allowance = float(RELAY_BURST_BYTES)
+        self._grown_at = clock()
+        self._written_at = self._grown_at - RELAY_INTERVAL_S
+        self._skipping = False
+        self._pieces: list[_Piece] = []
+
+    def feed(self, chunk: bytes) -> None:
+        """Take the next bytes of the command's output."""
+        now = self._clock()
+        self._allowance = min(RELAY_BURST_BYTES, self._allowance + (now - self._grown_at) * RELAY_BYTES_PER_S)
+        self._grown_at = now
+        if self._skipping and self._allowance >= RELAY_RESUME_BYTES:
+            self._skipping = False
+        taken = 0 if self._skipping else min(len(chunk), int(self._allowance))
+        if taken:
+            self._allowance -= taken
+            self._open_piece().data += chunk[:taken]
+        if taken < len(chunk):
+            self._skip(chunk[taken:])
+
+    def _open_piece(self) -> _Piece:
+        if not self._pieces:
+            self._pieces.append(_Piece())
+        return self._pieces[-1]
+
+    def _skip(self, left_out: bytes) -> None:
+        # What is left out goes before the data of a piece, so data that is queued already ends its piece.
+        if not self._pieces or (not self._skipping and self._pieces[-1].data):
+            self._pieces.append(_Piece())
+        self._skipping = True
+        piece = self._pieces[-1]
+        piece.skipped_bytes += len(left_out)
+        piece.skipped_newlines += left_out.count(b'\n')
+        piece.skipped_ends_with_newline = left_out.endswith(b'\n')
+
+    def due_in(self) -> float | None:
+        """The seconds until queued pieces may be written, or None while nothing is queued."""
+        if not self._pieces:
+            return None
+        return max(0.0, self._written_at + RELAY_INTERVAL_S - self._clock())
+
+    def flush(self, *, final: bool = False) -> None:
+        """Write the queued pieces if the interval since the last write has passed, or at any time when `final`."""
+        if not self._pieces or (not final and self.due_in()):
+            return
+        pieces, self._pieces = self._pieces, []
+        self._written_at = self._clock()
+        self._write(b''.join(piece.line() for piece in pieces))
+
+
+class _Output:
+    """Where the command's output goes as it is read: into the capture for the result, and on through the relay."""
+
+    def __init__(self, capture: _Capture, relay: _Relay) -> None:
+        self._capture = capture
+        self.relay = relay
+
+    def feed(self, chunk: bytes) -> None:
+        """Take the next bytes of output."""
+        self._capture.feed(chunk)
+        self.relay.feed(chunk)
+
+
 def _announce_exit(process: subprocess.Popen[bytes], announce: int) -> None:
     process.wait()
     os.close(announce)
 
 
-def _follow(output: int, exited: int, capture: _Capture, deadline: float, settle: float) -> tuple[bool, bool]:
+def _follow(output: int, exited: int, capture: _Output, deadline: float, settle: float) -> tuple[bool, bool]:
     """Feed ``capture`` from ``output`` until the shell has exited and its output has ended, or time is up.
+
+    The relay's queued pieces are written between the reads, also while the command prints nothing.
 
     The shell does not wait for a process substitution or a background job, and either can hold the pipe open past
     the shell's exit. So the output gets ``settle`` seconds after the exit to end, and is left there if it has not.
@@ -291,7 +415,9 @@ def _follow(output: int, exited: int, capture: _Capture, deadline: float, settle
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 break
-            ready = {key.fd for key, _ in selector.select(remaining)}
+            due = capture.relay.due_in()
+            ready = {key.fd for key, _ in selector.select(remaining if due is None else min(remaining, due))}
+            capture.relay.flush()
             if exited in ready:
                 selector.unregister(exited)
                 running = False
@@ -306,7 +432,7 @@ def _follow(output: int, exited: int, capture: _Capture, deadline: float, settle
     return running, flowing
 
 
-def _read_ready(output: int, capture: _Capture) -> bool:
+def _read_ready(output: int, capture: _Output) -> bool:
     """Feed ``capture`` what ``output`` holds, without waiting for more.
 
     Returns:
@@ -325,7 +451,7 @@ def _read_ready(output: int, capture: _Capture) -> bool:
     return False
 
 
-def _execute(command: str, bound: float, settle: float, capture: _Capture) -> _Ended:
+def _execute(command: str, bound: float, settle: float, capture: _Output) -> _Ended:
     """Run ``command`` for at most ``bound`` seconds, its output into ``capture``."""
     deadline = time.monotonic() + bound
     # The command is the model's own, and running it is what the guest is for. Its pid is its process group.
@@ -422,7 +548,18 @@ def _failed(capture: _Capture, ended: _Ended, bound: float) -> str:
     return f'{body}\n{trailer}' if body else trailer
 
 
-def run(command: str, *, bound: float, settle: float, directory: pathlib.Path) -> Reply:
+def _discard(_line: bytes) -> None:
+    """Take a line of pieces and pass it on to nobody."""
+
+
+def run(
+    command: str,
+    *,
+    bound: float,
+    settle: float,
+    directory: pathlib.Path,
+    relay: Callable[[bytes], None] = _discard,
+) -> Reply:
     """Run ``command`` under bash and give its status and the text the model is given for it.
 
     Args:
@@ -431,17 +568,24 @@ def run(command: str, *, bound: float, settle: float, directory: pathlib.Path) -
         settle: Seconds the output may take to end once the command has exited, before what it left running is
             killed.
         directory: Where an output longer than `INLINE_LIMIT` is kept.
+        relay: Takes the lines that pass the command's output on while it runs (`_Relay`). Every piece has
+            been given to it when this returns.
     """
     capture = _Capture(directory)
+    passing_on = _Relay(relay)
     try:
-        ended = _execute(command, bound, settle, capture)
+        ended = _execute(command, bound, settle, _Output(capture, passing_on))
     except BaseException:
         capture.finish(keep_file=False)
         raise
+    passing_on.flush(final=True)
     capture.finish(keep_file=ended.status == 0)
     if ended.status == 0:
         return {'exit': 0, 'output': _succeeded(capture, ended)}
-    return {'exit': ended.status, 'output': _failed(capture, ended, bound)}
+    reply: Reply = {'exit': ended.status, 'output': _failed(capture, ended, bound)}
+    if ended.killed:
+        reply['killed'] = True
+    return reply
 
 
 def _seal() -> None:
@@ -468,8 +612,14 @@ def _require_shell() -> None:
         raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), SHELL)
 
 
+def _write_out(lines: bytes) -> None:
+    """Write whole lines to this program's stdout at once, so that the worker reads each piece as it is made."""
+    sys.stdout.buffer.write(lines)
+    sys.stdout.buffer.flush()
+
+
 def main(argv: Sequence[str]) -> None:
-    """Run the command ``argv`` names under the bound it names, and print the reply.
+    """Run the command ``argv`` names under the bound it names, and print the pieces of its output and the reply.
 
     Raises:
         SystemExit: If ``argv`` is not a bound and a command.
@@ -486,9 +636,9 @@ def main(argv: Sequence[str]) -> None:
     sys.stderr.write(STARTED)
     sys.stderr.flush()
     started = time.monotonic()
-    reply = run(argv[1], bound=bound, settle=SETTLE_S, directory=pathlib.Path(OUTPUT_DIRECTORY))
+    reply = run(argv[1], bound=bound, settle=SETTLE_S, directory=pathlib.Path(OUTPUT_DIRECTORY), relay=_write_out)
     timings = {'startup_s': started - _ENTERED, 'run_s': time.monotonic() - started}
-    json.dump({**reply, TIMINGS: timings}, sys.stdout)
+    _write_out(json.dumps({**reply, TIMINGS: timings}).encode('ascii') + b'\n')
 
 
 if __name__ == '__main__':

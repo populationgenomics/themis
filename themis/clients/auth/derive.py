@@ -2,11 +2,11 @@
 
 The bearer is ``HMAC(session-token-signing-key, session_id)``, the signing key a use-only Cloud KMS
 MAC key whose material never leaves KMS. The BFF computes the bearer at session create (storing only
-its hash); the dispatcher re-derives it at each spawn and injects it into the proxy. Both derive
-identically, so the token is reproducible with no per-session secret at rest.
+its hash); the dispatcher re-derives it for each wake decision and hands it to the execution it starts.
+Both derive identically, so the token is reproducible with no per-session secret at rest.
 
 ``SessionTokenDeriver`` is the port; ``kms_deriver`` signs through the KMS MAC key — the only real
-authorizer. An in-process HMAC double for offline/test determinism lives in the test scaffolding.
+authorizer.
 """
 
 from __future__ import annotations

@@ -1,14 +1,15 @@
-"""Spawn one sandbox Job execution per work item via the Cloud Run Admin API (self-hosted-sandbox.md §5, §7).
+"""Start one execution of the sandbox job through the Cloud Run Admin API (sandbox-worker.md).
 
 ``gcloud run jobs execute`` cannot set per-container env, so the dispatcher POSTs the REST ``:run``
-endpoint with ``containerOverrides`` (spike-validated). The Job is a single trusted worker container:
-the claimed session's ids, the environment key, and the per-session token are all injected into it — it
-holds the credentials and runs untrusted code only inside the postern sandbox, so there is no
-co-resident untrusted container to keep them from (sandbox-worker.md §"One trusted process, not two
-containers"). The container is targeted by ``name``, which must match the Job manifest's container name.
+endpoint with ``containerOverrides``. The job is a single trusted worker container, and an execution
+is handed the id of its session and that session's token. The container is targeted by ``name``,
+which must match the job manifest's container name.
 
 ``JobRunner`` is the port; ``CloudRunJobRunner`` the adapter (dispatcher-SA access token). The
-spawn-recording double the orchestration tests drive lives in the test scaffolding.
+spawn-recording double the dispatcher's tests drive lives in the test scaffolding.
+
+A spawn that the platform refuses for a moment raises ``SpawnUnavailableError``, which the caller answers
+by asking again. Every other failure raises as it is.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from __future__ import annotations
 import abc
 import asyncio
 import dataclasses
+import http
 from typing import override
 
 import aiohttp
@@ -23,6 +25,7 @@ import google.auth.credentials
 import google.auth.transport.requests
 
 _WORKER_CONTAINER = 'worker'
+_FIRST_SERVER_ERROR = 500
 
 
 @dataclasses.dataclass(frozen=True)
@@ -30,18 +33,31 @@ class SpawnRequest:
     """The per-execution values the dispatcher injects into one sandbox spawn."""
 
     session_id: str
-    work_id: str
-    environment_id: str
-    # environment_key and session_token are secrets — keep them out of repr (logs, tracebacks).
-    environment_key: str = dataclasses.field(repr=False)
+    # A secret: kept out of repr, and so out of logs and tracebacks.
     session_token: str = dataclasses.field(repr=False)
+
+
+class SpawnUnavailableError(Exception):
+    """The platform did not take a spawn, for a reason that the same request can outlast.
+
+    Cloud Run answers so with 429 when a quota of the Admin API is spent and with a 5xx on a fault of
+    its own. A request that is wrong in itself (4xx: the job is gone, the dispatcher's account lost its
+    role) is not this error.
+    """
 
 
 class JobRunner(abc.ABC):
     """Spawn one sandbox Job execution with the per-execution env injected."""
 
     @abc.abstractmethod
-    async def spawn(self, request: SpawnRequest) -> None: ...
+    async def spawn(self, request: SpawnRequest) -> None:
+        """Request one execution.
+
+        Raises:
+            SpawnUnavailableError: The platform refused the request for now. The same request may be
+                taken a moment later.
+            Exception: Any other failure, which a repeat of the request does not cure.
+        """
 
 
 class CloudRunJobRunner(JobRunner):
@@ -66,6 +82,8 @@ class CloudRunJobRunner(JobRunner):
         async with self._session.post(
             self._url, headers={'Authorization': f'Bearer {token}'}, json=_overrides_body(request)
         ) as response:
+            if response.status == http.HTTPStatus.TOO_MANY_REQUESTS or response.status >= _FIRST_SERVER_ERROR:
+                raise SpawnUnavailableError(f'Cloud Run answered the request for an execution with {response.status}')
             response.raise_for_status()
 
     def _access_token(self) -> str:
@@ -84,12 +102,9 @@ class _ContainerOverride:
 
 
 def _container_overrides(request: SpawnRequest) -> list[_ContainerOverride]:
-    """The single worker container's per-execution env: session ids, the environment key, session token."""
+    """The single worker container's per-execution env: the session's id and its token."""
     env = {
-        'ANTHROPIC_SESSION_ID': request.session_id,
-        'ANTHROPIC_WORK_ID': request.work_id,
-        'ANTHROPIC_ENVIRONMENT_ID': request.environment_id,
-        'ANTHROPIC_ENVIRONMENT_KEY': request.environment_key,
+        'THEMIS_SESSION_ID': request.session_id,
         'THEMIS_SESSION_TOKEN': request.session_token,
     }
     return [_ContainerOverride(_WORKER_CONTAINER, env)]

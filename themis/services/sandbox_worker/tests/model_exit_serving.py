@@ -18,6 +18,7 @@ import contextlib
 import dataclasses
 import json
 import socket
+import time
 from collections.abc import AsyncIterator, Callable, Mapping
 from typing import override
 
@@ -26,7 +27,7 @@ from anthropic.lib import credentials as anthropic_credentials
 from opentelemetry.sdk import metrics as sdk_metrics
 from opentelemetry.sdk.metrics import export as metrics_export
 
-from themis.services.sandbox_worker import model_exit, survived_failures
+from themis.services.sandbox_worker import harness_hatch, model_exit, survived_failures
 from themis.services.sandbox_worker.tests import survived_failure_counts
 from themis.telemetry import names, request_tokens
 from themis.testing import in_memory_metrics
@@ -46,13 +47,6 @@ class Clock:
 
     def __call__(self) -> float:
         return self.now
-
-
-class NoOpenRequests:
-    """Notes no request as open, for a test that reads nothing from the side that counts them."""
-
-    def working(self) -> contextlib.AbstractContextManager[None]:
-        return contextlib.nullcontext()
 
 
 class TokenSource:
@@ -195,7 +189,7 @@ async def serving(
         listener,
         token_source=TokenSource(clock) if token_source is None else token_source,
         tokens=request_tokens.RequestTokens(provider.get_meter('test')) if tokens is None else tokens,
-        requests=NoOpenRequests() if requests is None else requests,
+        requests=harness_hatch.HarnessCalls(time.monotonic) if requests is None else requests,
         failures=survived_failures.SurvivedFailures(provider.get_meter('test')),
         clock=clock,
         transport=httpx2.MockTransport(upstream.answer),

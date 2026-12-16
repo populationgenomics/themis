@@ -81,12 +81,12 @@ def test_a_protected_path_is_refused_with_a_reason_the_client_reads(
     analysis: conftest.Analysis, tmp_path: pathlib.Path
 ) -> None:
     guest = _clone(analysis, tmp_path / 'ws')
-    _commit(guest, 'skills/planted/SKILL.md', 'not the platform\n')
+    _commit(guest, 'scratch/planted.txt', 'not for the repository\n')
 
     pushed = guest.run(['git', 'push', 'origin', 'HEAD'])
 
     assert not pushed.ok
-    assert 'protected skills/planted/SKILL.md' in pushed.stderr
+    assert 'protected scratch/planted.txt' in pushed.stderr
     assert MAIN not in analysis.store.read().refs
 
 
@@ -190,15 +190,14 @@ def test_a_service_that_cannot_be_reached_refuses_the_connection_and_says_why(
 def test_a_symlink_committed_at_a_protected_root_is_refused(
     analysis: conftest.Analysis, tmp_path: pathlib.Path
 ) -> None:
-    # The SDK resolves `skills` before it writes there, so a symlink the clone materialised at that name would
-    # redirect a root-owned rmtree and extract; the bare name is protected, not only what lies beneath it.
+    # The bare name is protected, not only what lies beneath it: the next clone makes a symlink committed there.
     guest = _clone(analysis, tmp_path / 'ws')
-    (guest.workspace / 'skills').symlink_to('/etc')
-    assert guest.run(['git', 'add', '-f', 'skills']).ok
+    (guest.workspace / 'scratch').symlink_to('/etc')
+    assert guest.run(['git', 'add', '-f', 'scratch']).ok
     assert guest.run(['git', 'commit', '-q', '-m', 'plant a symlink']).ok
 
     pushed = guest.run(['git', 'push', 'origin', 'HEAD'])
 
     assert not pushed.ok
-    assert 'protected skills' in pushed.stderr
+    assert 'protected scratch' in pushed.stderr
     assert MAIN not in analysis.store.read().refs

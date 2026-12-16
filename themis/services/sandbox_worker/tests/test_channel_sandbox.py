@@ -27,8 +27,8 @@ from themis.services.sandbox_worker import (
     channel_sandbox,
     file_channel,
     file_request_spans,
+    guest_launch,
     launch_serving,
-    launch_tracing,
     tool_tracing,
 )
 from themis.services.sandbox_worker.guest import sql
@@ -77,6 +77,15 @@ def _reads(requests: int) -> Program:
         return postern.ProcResult(returncode=0, stdout='read', stderr='')
 
     return program
+
+
+def _launch(sandbox: channel_sandbox.ChannelSandbox, argv: list[str]) -> guest_launch.Ended:
+    """One launch through `sandbox` as the worker makes one for a tool call, read to its end."""
+    guest = guest_launch.Guest(sandbox, gate=None)
+    with guest.launched(argv, timeout=_WAIT_S, cancel=guest_launch.Cancel()) as running:
+        for _ in running.stdout():
+            pass
+        return running.end()
 
 
 def _named(
@@ -130,13 +139,42 @@ def test_a_launch_with_no_span_in_progress_is_given_the_untraced_token(handler: 
     assert local.tokens == [b'themis-launch-1 untraced']
 
 
+def test_a_started_launch_is_given_the_token_of_the_span_in_progress_where_it_starts(
+    handler: _Handler, recorded_spans: in_memory_span_exporter.InMemorySpanExporter
+) -> None:
+    del recorded_spans  # installs the tracer provider, without which a span has no context to name
+    local = local_launch.LocalSandbox(handler.launches, _reads(0))
+    sandbox = channel_sandbox.ChannelSandbox(local)
+
+    with tool_tracing.step('sandbox.launch') as launch:
+        process = sandbox.start(['a-program', 'its-argument'])
+    status = process.wait()
+    process.close()
+
+    assert status == 0
+    assert local.launches == [['a-program', 'its-argument']]
+    (token,) = local.tokens
+    context = launch.get_span_context()
+    stated = (context.trace_id, context.span_id, context.trace_flags)
+    assert token == b'themis-launch-1 00-%032x-%016x-%02x' % stated
+
+
+def test_a_started_launch_with_no_span_in_progress_is_given_the_untraced_token(handler: _Handler) -> None:
+    local = local_launch.LocalSandbox(handler.launches, _reads(0))
+
+    process = channel_sandbox.ChannelSandbox(local).start(['a-program'])
+    process.wait()
+    process.close()
+
+    assert local.tokens == [b'themis-launch-1 untraced']
+
+
 def test_what_a_launch_was_served_is_a_span_under_the_launchs_own_which_carries_none_of_it(
     handler: _Handler, recorded_spans: in_memory_span_exporter.InMemorySpanExporter
 ) -> None:
     local = local_launch.LocalSandbox(handler.launches, _reads(3))
-    traced = launch_tracing.TracedSandbox(channel_sandbox.ChannelSandbox(local))
 
-    traced.run(['a-program'], timeout=_WAIT_S)
+    _launch(channel_sandbox.ChannelSandbox(local), ['a-program'])
     handler.spans_ended.wait(_WAIT_S)
 
     (launch,) = _named(recorded_spans, 'sandbox.launch')
@@ -157,14 +195,13 @@ def test_what_a_launch_was_served_is_a_span_under_the_launchs_own_which_carries_
     [
         postern.ProcResult(returncode=0, stdout='ok', stderr=''),
         postern.ProcResult(returncode=137, stdout='', stderr='Killed\n'),
-        RuntimeError('the launch was lost'),
     ],
-    ids=['a launch that replied', 'a launch that died', 'a launch that raised'],
+    ids=['a launch that replied', 'a launch that died'],
 )
 def test_each_launchs_span_has_a_child_of_what_that_launch_alone_was_served_however_it_ended(
     handler: _Handler,
     recorded_spans: in_memory_span_exporter.InMemorySpanExporter,
-    outcome: postern.ProcResult | Exception,
+    outcome: postern.ProcResult,
 ) -> None:
     # However the launch ended: a command that died after its reads is the one whose reads are asked about.
     reads = iter((3, 1))
@@ -172,19 +209,12 @@ def test_each_launchs_span_has_a_child_of_what_that_launch_alone_was_served_howe
     def program(argv: list[str], port: int) -> postern.ProcResult:
         del argv
         _read(port, next(reads))
-        if isinstance(outcome, Exception):
-            raise outcome
         return outcome
 
-    local = local_launch.LocalSandbox(handler.launches, program)
-    traced = launch_tracing.TracedSandbox(channel_sandbox.ChannelSandbox(local))
+    sandbox = channel_sandbox.ChannelSandbox(local_launch.LocalSandbox(handler.launches, program))
 
     for _ in range(2):
-        if isinstance(outcome, Exception):
-            with pytest.raises(RuntimeError, match='was lost'):
-                traced.run(['a-program'], timeout=_WAIT_S)
-        else:
-            assert traced.run(['a-program'], timeout=_WAIT_S) is outcome
+        assert _launch(sandbox, ['a-program']).returncode == outcome.returncode
         handler.spans_ended.wait(_WAIT_S)
 
     launches = sorted(_named(recorded_spans, 'sandbox.launch'), key=lambda span: span.start_time or 0)
@@ -197,6 +227,38 @@ def test_each_launchs_span_has_a_child_of_what_that_launch_alone_was_served_howe
     assert [served[span.context.span_id] for span in launches if span.context is not None] == [(3, 30), (1, 10)]
 
 
+def _read_and_fail(running: guest_launch.Running) -> None:
+    """Read a launch to its end as a reader that fails then.
+
+    Raises:
+        RuntimeError: Always, once the launch's stdout has ended.
+    """
+    for _ in running.stdout():
+        pass
+    raise RuntimeError('the reader failed')
+
+
+def test_a_launch_whose_reader_failed_still_has_what_it_was_served_under_its_span(
+    handler: _Handler, recorded_spans: in_memory_span_exporter.InMemorySpanExporter
+) -> None:
+    local = local_launch.LocalSandbox(handler.launches, _reads(3))
+    guest = guest_launch.Guest(channel_sandbox.ChannelSandbox(local), gate=None)
+
+    with (
+        pytest.raises(RuntimeError, match='the reader failed'),
+        guest.launched(['a-program'], timeout=_WAIT_S, cancel=guest_launch.Cancel()) as running,
+    ):
+        _read_and_fail(running)
+    handler.spans_ended.wait(_WAIT_S)
+
+    (launch,) = _named(recorded_spans, 'sandbox.launch')
+    (served,) = _named(recorded_spans, 'sandbox.file_requests')
+    assert launch.context is not None
+    assert served.parent is not None
+    assert served.parent.span_id == launch.context.span_id
+    assert _counted(served) == (3, 30)
+
+
 def test_a_launch_that_handed_nothing_over_leaves_no_span_of_file_requests(
     handler: _Handler, recorded_spans: in_memory_span_exporter.InMemorySpanExporter
 ) -> None:
@@ -207,14 +269,13 @@ def test_a_launch_that_handed_nothing_over_leaves_no_span_of_file_requests(
     # A guest that bubblewrap could not set up: postern hands nothing over, and the launch still runs to its end.
     local = local_launch.LocalSandbox(handler.launches, never_set_up)
     local.hands_over = False
-    traced = launch_tracing.TracedSandbox(channel_sandbox.ChannelSandbox(local))
 
-    result = traced.run(['a-program'], timeout=_WAIT_S)
+    ended = _launch(channel_sandbox.ChannelSandbox(local), ['a-program'])
     # Closed, so every launch that was handed over has ended and its span is recorded: there was none.
     handler.launches.close()
 
-    # The launch's own result is what tells how it ended, as for a launch without the port.
-    assert result.returncode == 1
+    # The launch's own end is what tells how it ended, as for a launch without the port.
+    assert ended.returncode == 1
     (launch,) = _named(recorded_spans, 'sandbox.launch')
     assert launch.status.status_code is trace.StatusCode.ERROR
     assert _file_request_keys(launch) == []

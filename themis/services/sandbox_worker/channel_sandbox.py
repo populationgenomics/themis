@@ -24,7 +24,7 @@ from typing import Protocol
 import postern
 from postern import forward
 
-from themis.services.sandbox_worker import file_channel, launch_token
+from themis.services.sandbox_worker import file_channel, guest_launch, launch_token
 
 
 class Launchable(Protocol):
@@ -36,6 +36,8 @@ class Launchable(Protocol):
     def run(
         self, argv: list[str], *, timeout: float = 60, max_output: int | None = None, launch_token: bytes = b''
     ) -> postern.ProcResult: ...
+
+    def start(self, argv: list[str], *, launch_token: bytes = b'') -> guest_launch.Process: ...
 
     def close(self) -> None: ...
 
@@ -71,6 +73,15 @@ class ChannelSandbox:
         return self._sandbox.run(
             argv, timeout=timeout, max_output=max_output, launch_token=launch_token.of_span_in_progress()
         )
+
+    def start(self, argv: list[str]) -> guest_launch.Process:
+        """Start `argv` in a fresh guest, as `postern.Sandbox.start` does, with the token of the span in progress.
+
+        Raises:
+            postern.IsolationError: The launch could not be started, or its port could not be opened.
+            ConnectionError: The launch's listener could not be handed over at the control socket.
+        """
+        return self._sandbox.start(argv, launch_token=launch_token.of_span_in_progress())
 
     def close(self) -> None:
         """Close the sandbox the launches go through."""

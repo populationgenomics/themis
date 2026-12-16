@@ -923,7 +923,7 @@ def test_a_write_that_breaks_when_its_reader_took_nothing_for_the_bound_is_count
     assert (counts.size, counts.pieces) == (_PIECE + 1000, 1)
     assert counts.send_longest == counts.send_duration == counts.duration == _STALLED_AFTER
     (record,) = caplog.records
-    assert record.levelno == logging.WARNING
+    assert record.levelno == logging.INFO
     assert record.getMessage().startswith(f'{_NAME}: ')
     assert f'none for {_STALLED_AFTER:.1f} s' in record.getMessage()
     assert _bytes_stated(record.getMessage()) == [_PIECE + 1000]

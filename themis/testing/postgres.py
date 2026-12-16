@@ -27,6 +27,16 @@ _TAG = 'themis-test-postgres:16'
 _COMMAND = 'postgres -c shared_preload_libraries=pgaudit'
 
 
+def build_image() -> str:
+    """Build the test Postgres image, for a caller outside a test run; a test takes the `postgres_image` fixture.
+
+    Returns:
+        The image's tag, for `container`.
+    """
+    testcontainers.core.image.DockerImage(path=_CONTEXT, tag=_TAG, clean_up=False).build()
+    return _TAG
+
+
 def build_image_once(
     build: Callable[[], object],
     *,
@@ -62,7 +72,7 @@ def postgres_image(docker_daemon: None, tmp_path_factory: pytest.TempPathFactory
     # the tag on a cold daemon, while scoping the sentinel to `testrun_uid` ensures a later
     # pytest invocation still rebuilds after Dockerfile edits.
     build_image_once(
-        lambda: testcontainers.core.image.DockerImage(path=_CONTEXT, tag=_TAG, clean_up=False).build(),
+        build_image,
         lock_dir=tmp_path_factory.getbasetemp().parent,
         testrun_uid=os.environ.get('PYTEST_XDIST_TESTRUNUID'),
         worker=os.environ.get('PYTEST_XDIST_WORKER'),
