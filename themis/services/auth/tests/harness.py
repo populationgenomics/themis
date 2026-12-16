@@ -2,8 +2,9 @@
 
 The server runs behind the auth interceptor with the shared authorization fixture's callers, and its
 gate resolves a claim's session through the servicer itself, as the entrypoint wires it. The ACL
-is read from a backend whose next read a test sets, and its age is measured on a clock a test advances, so a test
-drives refreshes and staleness without sleeping. Imported by the test modules as a module.
+is read from a backend whose next read a test sets, and its age and the age of its last check are measured on a
+clock a test advances, so a test drives refreshes and staleness without sleeping. Imported by the test modules as a
+module.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from themis.services.auth import servicer as servicer_mod
 from themis.testing import auth as auth_fixture
 from themis.testing import in_process_grpc
 
+REFRESH_AFTER_SECONDS = 60
 STALENESS_LIMIT_SECONDS = 600
 READ_TIMEOUT_SECONDS = 5
 
@@ -127,6 +129,7 @@ async def serving(stored: Stored = PLAIN) -> AsyncIterator[Served]:
     acl = await acl_holder.AclHolder.load(
         backend.read_acl,
         read_timeout_seconds=READ_TIMEOUT_SECONDS,
+        refresh_after_seconds=REFRESH_AFTER_SECONDS,
         staleness_limit_seconds=STALENESS_LIMIT_SECONDS,
         clock=clock,
         outcomes=unrecorded(),

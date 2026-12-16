@@ -1,7 +1,7 @@
 import type { UserIdentity } from "../../identity";
 import type {
-  AccessPort,
   AnalysisPorts,
+  AuthServicePorts,
   LiteraturePort,
   ProjectFamiliesPort,
   ReadsPort,
@@ -10,7 +10,7 @@ import type {
 } from "../../ports";
 import { FIXTURE_PROJECT, FixtureAccess } from "./access";
 import { FixtureDataPlane } from "./data-plane";
-import { DevUserIdentity } from "./identity";
+import { DEV_USER_EMAIL, DevUserIdentity } from "./identity";
 import { FixtureLiterature } from "./literature";
 import {
   FixtureReads,
@@ -40,8 +40,13 @@ export function createAnalysisPorts(): AnalysisPorts {
 }
 
 /** The fixture's seeded access answers. */
-export function createAccess(): AccessPort {
+export function createAccess(): AuthServicePorts {
   return new FixtureAccess();
+}
+
+/** Offline every request is the dev user, so the dev user is the caller the ping's path admits. */
+export function pingAccount(): string {
+  return DEV_USER_EMAIL;
 }
 
 /** The seeded offline literature corpus. */

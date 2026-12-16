@@ -9,9 +9,12 @@ service's account read on (docs/design/access-control.md); the stack creates not
 the site's grant names it. Ingress is internal-only, so every caller (the web tier, and each data-plane service that
 resolves sessions) attaches to the services VPC; each holds `run.invoker` on it, granted in the program entrypoint,
 and the admission interceptor decides which rpcs each may call. The interceptor checks the audience of every
-caller's ID token against the URL `cloud_run.service_url` builds, the one every caller is handed. The service writes
-its spans to Cloud Trace at the stack's sample ratio, and each call's duration and status, and when each outcome of
-loading the ACL last happened, as metrics; the operational alerts read them (`alerts.OperationalAlerts`).
+caller's ID token against the URL `cloud_run.service_url` builds, the one every caller is handed. The service is
+billed by request, because a scheduled ping keeps an instance of it in memory (`ping.py`): it reads the ACL inside
+requests, and its telemetry export, the one thing it does on a timer, runs when a request gives it CPU. The service
+writes its spans to Cloud Trace at the stack's sample ratio, and each call's duration and status, and when each
+outcome of loading the ACL last happened, as metrics; the operational alerts read them
+(`alerts.OperationalAlerts`).
 """
 
 from __future__ import annotations
@@ -26,11 +29,11 @@ from themis_infra import cloud_run, grants, services_network, sql
 _SERVICE_NAME = 'themis-auth'
 # A secret's resource name, its project by id or by number.
 _SECRET_NAME = re.compile(r'projects/([a-z][a-z0-9-]{4,28}[a-z0-9]|[1-9][0-9]*)/secrets/[A-Za-z0-9_-]{1,255}')
-# How often the service re-reads the ACL, and the longest one read may take (themis/services/auth/acl_holder.py
-# and backend.py, which the program cannot import). A staleness limit at or under their sum lets a copy go stale
-# before the next refresh replaces it.
-ACL_REFRESH_INTERVAL_SECONDS = 60
-ACL_READ_TIMEOUT_SECONDS = 30
+# How long ago the service's latest read of the ACL may have started before an access decision reads again, and the
+# longest one read may take (themis/services/auth/acl_holder.py and backend.py, which the program cannot import). A
+# staleness limit at or under their sum lets a copy go stale before the read that is due replaces it.
+ACL_REFRESH_AFTER_SECONDS = 60
+ACL_READ_TIMEOUT_SECONDS = 10
 
 
 def _env(name: str, value: pulumi.Input[str]) -> gcp.cloudrunv2.ServiceTemplateContainerEnvArgs:
@@ -61,12 +64,12 @@ def check_acl_staleness_limit(staleness_limit_seconds: int) -> None:
     """Refuse a staleness limit the service would refuse at start.
 
     Raises:
-        ValueError: If the staleness limit does not exceed the service's refresh interval plus its read timeout.
+        ValueError: If the staleness limit does not exceed the service's refresh limit plus its read timeout.
     """
-    floor = ACL_REFRESH_INTERVAL_SECONDS + ACL_READ_TIMEOUT_SECONDS
+    floor = ACL_REFRESH_AFTER_SECONDS + ACL_READ_TIMEOUT_SECONDS
     if staleness_limit_seconds <= floor:
         raise ValueError(
-            f'the ACL staleness limit must exceed the {ACL_REFRESH_INTERVAL_SECONDS} s refresh interval plus the '
+            f'the ACL staleness limit must exceed the {ACL_REFRESH_AFTER_SECONDS} s refresh limit plus the '
             f'{ACL_READ_TIMEOUT_SECONDS} s read timeout ({floor} s), got {staleness_limit_seconds}'
         )
 
@@ -200,9 +203,9 @@ class AuthService(pulumi.ComponentResource):
                     gcp.cloudrunv2.ServiceTemplateContainerArgs(
                         image=image,
                         resources=gcp.cloudrunv2.ServiceTemplateContainerResourcesArgs(
-                            # CPU stays allocated between requests: the ACL refresh is a background task,
-                            # and with request-billed CPU it starves while the instance is idle.
-                            cpu_idle=False,
+                            # A set `resources` flips cpu_idle's default to false; the ping keeps an instance
+                            # alive, which instance-based billing would charge around the clock.
+                            cpu_idle=True,
                             startup_cpu_boost=True,
                         ),
                         envs=[

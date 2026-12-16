@@ -49,17 +49,19 @@ def test_the_operator_account_holds_both_roles_on_every_project_in_the_acl() -> 
     )
 
 
-def test_a_person_taken_off_their_last_project_is_not_admitted_after_the_next_refresh() -> None:
+def test_a_person_taken_off_their_last_project_is_not_admitted_once_the_last_check_is_overdue() -> None:
     async def run() -> list[bool]:
         async with harness.serving() as served:
             before = bool((await _get_access(served, harness.JOHN)).projects)
             served.backend.acl = harness.acl_version(
                 {**harness.ACL, 'projects': {'asd': {'managers': [], 'curators': [harness.JANE]}}}
             )
-            await served.acl.refresh()
-            return [before, bool((await _get_access(served, harness.JOHN)).projects)]
+            served.clock.advance(harness.REFRESH_AFTER_SECONDS)
+            at_the_limit = bool((await _get_access(served, harness.JOHN)).projects)
+            served.clock.advance(1)
+            return [before, at_the_limit, bool((await _get_access(served, harness.JOHN)).projects)]
 
-    assert asyncio.run(run()) == [True, False]
+    assert asyncio.run(run()) == [True, True, False]
 
 
 def test_a_person_not_admitted_is_an_answer_not_an_error() -> None:
@@ -110,7 +112,7 @@ def test_a_claimed_session_whose_project_left_the_acl_is_permission_denied() -> 
             served.backend.acl = harness.acl_version(
                 {**harness.ACL, 'projects': {'epi': {'managers': [], 'curators': [harness.JANE]}}}
             )
-            await served.acl.refresh()
+            served.clock.advance(harness.REFRESH_AFTER_SECONDS + 1)
             return [before, await _code(served, harness.JANE, auth_fixture.CLU_WITH_SESSION)]
 
     assert asyncio.run(run()) == [grpc.StatusCode.OK, grpc.StatusCode.PERMISSION_DENIED]
@@ -121,7 +123,6 @@ def test_a_claimed_session_is_unavailable_once_the_acl_copy_is_stale() -> None:
         async with harness.serving() as served:
             served.backend.acl = OSError('secret unreachable')
             served.clock.advance(harness.STALENESS_LIMIT_SECONDS + 1)
-            await served.acl.refresh()
             # Empty email: GetAccess itself rejects '' with INVALID_ARGUMENT before reading the ACL,
             # so UNAVAILABLE proves the gate's in-process session resolver ended the call first.
             return await _code(served, '', auth_fixture.CLU_WITH_SESSION)
@@ -135,10 +136,8 @@ def test_every_call_is_unavailable_once_the_copy_is_stale(email: str) -> None:
         async with harness.serving() as served:
             served.backend.acl = b'{"format": 2}'
             served.clock.advance(harness.STALENESS_LIMIT_SECONDS + 1)
-            await served.acl.refresh()
             stale = await _code(served, email, auth_fixture.WEB)
             served.backend.acl = harness.acl_version()
-            await served.acl.refresh()
             return [stale, await _code(served, email, auth_fixture.WEB)]
 
     assert asyncio.run(run()) == [grpc.StatusCode.UNAVAILABLE, grpc.StatusCode.OK]

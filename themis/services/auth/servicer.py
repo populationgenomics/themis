@@ -55,7 +55,7 @@ class Servicer(auth_pb2_grpc.AuthServicer):
             backend.MalformedSessionError: The token store binds the token to a record that states no valid
                 session. Logged here, since the caller is told only the status.
         """
-        snapshot = self._acl.current()
+        snapshot = await self._acl.current()
         try:
             stored = await self._backend.resolve(session_token)
         except auth_backend.MalformedSessionError as e:
@@ -102,7 +102,7 @@ class Servicer(auth_pb2_grpc.AuthServicer):
         if not request.email:
             raise interceptor_mod.StatusError(grpc.StatusCode.INVALID_ARGUMENT, 'GetAccess names no email')
         try:
-            snapshot = self._acl.current()
+            snapshot = await self._acl.current()
         except acl_holder.StaleAclError as e:
             raise interceptor_mod.StatusError(grpc.StatusCode.UNAVAILABLE, str(e)) from e
         return snapshot.access(request.email, operator=self._operator)

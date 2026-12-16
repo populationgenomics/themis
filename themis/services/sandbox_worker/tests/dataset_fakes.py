@@ -294,6 +294,7 @@ def serving_auth_service(bindings: Mapping[str, auth_harness.Stored]) -> Iterato
         acl_holder.AclHolder.load(
             backend.read_acl,
             read_timeout_seconds=auth_harness.READ_TIMEOUT_SECONDS,
+            refresh_after_seconds=auth_harness.REFRESH_AFTER_SECONDS,
             staleness_limit_seconds=auth_harness.STALENESS_LIMIT_SECONDS,
             clock=auth_harness.Clock(),
             outcomes=auth_harness.unrecorded(),

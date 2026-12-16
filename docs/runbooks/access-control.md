@@ -53,7 +53,8 @@ project `<ds>`) for prod. A test namespace can hold a real subset of participant
 namespace, is what keeps dev to open datasets. The pipeline creates each deployment's secret,
 `projects/cpg-themis-<env>/secrets/acl`, adds each new version to it, and grants the deployment's auth service account
 read on it. Giving someone access is therefore a PR there. It takes effect once that pipeline has written a new version
-and the auth service has picked it up, which it checks for about once a minute.
+and the auth service has read it, which takes up to a minute: the service reads the ACL before any answer for which its
+last read is more than a minute old.
 
 The whole path, from CPG's records to what a backend service may read, with made-up names:
 
@@ -146,11 +147,13 @@ gcloud logging read \
 ```
 
 A broken rule is the writer's to fix: correct the records it generates the ACL from, and let it add a new version.
-Nothing in Themis needs changing or restarting, since the service loads the next valid version at its next check. A
-version it cannot read usually means the secret has no enabled version yet, or the service's read grant is missing;
-`gcloud secrets versions list acl --project cpg-themis-dev` shows the first, and the secret's IAM policy
-(`gcloud secrets get-iam-policy acl --project cpg-themis-dev`) should name `pulumi stack output auth_sa_email`. Both are
-the site's to fix.
+Nothing in Themis needs changing or restarting. The service reads the ACL only inside a request that asks it for an
+access decision, and the scheduled ping asks for none, so it loads the new version when somebody next uses Themis. On a
+deployment that nobody is using, open the web app once the new version is there: that request makes the service read,
+and the alert closes about ten minutes later. A version it cannot read usually means the secret has no enabled version
+yet, or the service's read grant is missing; `gcloud secrets versions list acl --project cpg-themis-dev` shows the
+first, and the secret's IAM policy (`gcloud secrets get-iam-policy acl --project cpg-themis-dev`) should name
+`pulumi stack output auth_sa_email`. Both are the site's to fix.
 
 ## When someone cannot get in
 
@@ -161,5 +164,30 @@ the site's to fix.
   they sign in to a Google account through an alias.
 - The app opens but a Project is missing, or a link to it answers "not found": the person is on another Project but on
   neither of that one's lists.
-- A change at the site has not arrived: the pipeline has not added a new version yet, or the auth service has not
-  checked since; it does so about once a minute.
+- A change at the site has not arrived: the pipeline has not added a new version yet, or the auth service has not read
+  it yet, which takes up to a minute.
+
+## When the scheduled ping fails
+
+Cloud Scheduler's job `themis-ping` calls the web app's `/api/ping` every five minutes as the account
+`themis-ping-scheduler`, and the web app sends the auth service a health check, which keeps an instance of each in
+memory
+([`../design/infrastructure.md`](../design/infrastructure.md#a-ping-keeps-the-web-app-and-the-auth-service-in-memory)).
+The job's state shows how the last ping ended:
+
+```sh
+gcloud scheduler jobs describe themis-ping --location australia-southeast1 --project cpg-themis-dev \
+  --format 'yaml(state,lastAttemptTime,status)'
+```
+
+Nothing but the wait for a cold start depends on the ping: access and removals are decided by the auth service's own
+reads of the ACL. A failed ping raises no alert by itself. One that fails inside the web app is a 5xx answer, and one
+every five minutes stays under what the web app's alert for those pages on. After the first deploy that brings the job,
+check that its runs succeed. The HTTP status of a failed ping says where it stopped:
+
+- `401` from IAP before the web app is reached: the token's audience is not the OAuth client that IAP signs people in
+  through. The job takes it from `themis:iapOauthClientId`, as IAP's settings do.
+- `403` from the web app: the web app's `THEMIS_PING_ACCOUNT` is not the account that the job sends the ping as. Both
+  come from the same deploy, so a deploy that stopped halfway is the likely cause.
+- `500`: the web app's `THEMIS_PING_ACCOUNT` is missing or is no lowercase address, or the auth service did not answer
+  the health check. In the second case requests fail as well, and the alerts for failing calls say more.

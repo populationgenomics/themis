@@ -1,6 +1,7 @@
 """The one copy of the ACL: refused at start when invalid, swapped whole, kept on failure, refused once stale.
 
-Also: every attempt to load a version records when it ended and how, for the alert to compare across instances.
+It is read again before an access decision whose last read is overdue, one read at a time. Also: every attempt to load
+a version records when it ended and how, for the alert to compare across instances.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from themis.telemetry import operational_names
 from themis.testing import in_memory_metrics
 
 _LIMIT = harness.STALENESS_LIMIT_SECONDS
+_REFRESH_AFTER = harness.REFRESH_AFTER_SECONDS
 _REJECTED = 'acl rejected: '
 
 
@@ -33,6 +35,7 @@ async def _load(
     return await acl_holder.AclHolder.load(
         backend.read_acl,
         read_timeout_seconds=harness.READ_TIMEOUT_SECONDS,
+        refresh_after_seconds=_REFRESH_AFTER,
         staleness_limit_seconds=_LIMIT,
         clock=clock,
         outcomes=harness.unrecorded() if outcomes is None else outcomes,
@@ -99,11 +102,13 @@ def test_a_later_clean_load_is_newer_than_the_refusal_before_it() -> None:
     outcomes, wall, reader = _recorded()
 
     async def run() -> None:
+        clock = harness.Clock()
         backend = harness.Backend({}, harness.acl_version())
-        holder = await _load(backend, harness.Clock(), outcomes)
+        holder = await _load(backend, clock, outcomes)
         backend.acl = OSError('secret unreachable')
         wall.now += 60
-        await holder.refresh()
+        clock.advance(_REFRESH_AFTER + 1)
+        await holder.current()
         refused = _outcomes(reader)
         assert (
             refused[operational_names.AclLoadOutcome.UNREADABLE.value]
@@ -111,7 +116,8 @@ def test_a_later_clean_load_is_newer_than_the_refusal_before_it() -> None:
         )
         backend.acl = harness.acl_version()
         wall.now += 60
-        await holder.refresh()
+        clock.advance(_REFRESH_AFTER + 1)
+        await holder.current()
 
     asyncio.run(run())
     loaded = _outcomes(reader)
@@ -139,19 +145,20 @@ def test_a_failed_version_keeps_the_last_good_copy_and_is_recorded_and_logged(
     outcomes, wall, reader = _recorded()
 
     async def run() -> acl.Snapshot:
+        clock = harness.Clock()
         backend = harness.Backend({}, harness.acl_version())
-        holder = await _load(backend, harness.Clock(), outcomes)
+        holder = await _load(backend, clock, outcomes)
         backend.acl = content
         wall.now += 60
-        await holder.refresh()
-        return holder.current()
+        clock.advance(_REFRESH_AFTER + 1)
+        return await holder.current()
 
     assert set(asyncio.run(run()).projects) == {'asd', 'epi'}
     assert [r.levelno for r in _rejections(caplog)] == [logging.ERROR]
     assert _outcomes(reader)[reason.value] == wall.now
 
 
-def test_the_last_good_copy_serves_until_the_limit_is_passed_and_again_once_a_version_loads() -> None:
+def test_the_last_good_copy_serves_until_the_limit_is_passed() -> None:
     async def run() -> None:
         clock = harness.Clock()
         backend = harness.Backend({}, harness.acl_version())
@@ -159,54 +166,367 @@ def test_the_last_good_copy_serves_until_the_limit_is_passed_and_again_once_a_ve
         backend.acl = OSError('secret unreachable')
 
         clock.advance(_LIMIT)
-        await holder.refresh()
-        assert holder.current().projects, 'at the limit, the stale copy still answers'
+        assert (await holder.current()).projects, 'at the limit, the stale copy still answers'
 
         clock.advance(1)
         with pytest.raises(acl_holder.StaleAclError):
-            holder.current()
-
-        backend.acl = _without_project('epi')
-        await holder.refresh()
-        assert set(holder.current().projects) == {'asd'}
+            await holder.current()
 
     asyncio.run(run())
 
 
-def test_a_refresh_of_an_unchanged_valid_version_renews_the_copy() -> None:
+def test_a_copy_past_the_limit_is_read_anew_by_the_next_decision_however_recent_the_failed_read() -> None:
+    # A copy can pass the limit on an instance that nothing asked for a long time. One failed read then leaves
+    # nothing to answer from, so the next decision tries again at once, where a good copy would wait out the minute.
+    async def run() -> set[str]:
+        clock = harness.Clock()
+        backend = harness.Backend({}, harness.acl_version())
+        holder = await _load(backend, clock)
+        backend.acl = OSError('secret unreachable')
+        clock.advance(_LIMIT + 1)
+        with pytest.raises(acl_holder.StaleAclError):
+            await holder.current()
+        backend.acl = _without_project('epi')
+        return set((await holder.current()).projects)
+
+    assert asyncio.run(run()) == {'asd'}
+
+
+def test_a_read_of_an_unchanged_valid_version_renews_the_copy() -> None:
     async def run() -> None:
         clock = harness.Clock()
-        holder = await _load(harness.Backend({}, harness.acl_version()), clock)
+        backend = harness.Backend({}, harness.acl_version())
+        holder = await _load(backend, clock)
         clock.advance(_LIMIT)
-        await holder.refresh()
+        await holder.current()
+        backend.acl = OSError('secret unreachable')
         clock.advance(_LIMIT)
-        holder.current()
+        await holder.current()
 
     asyncio.run(run())
 
 
-def test_the_refresher_keeps_refreshing_through_failures() -> None:
-    reads: list[None] = []
+def test_a_decision_reads_the_latest_version_first_once_the_last_check_is_overdue() -> None:
+    async def run() -> list[set[str]]:
+        clock = harness.Clock()
+        backend = harness.Backend({}, harness.acl_version())
+        holder = await _load(backend, clock)
+        backend.acl = _without_project('epi')
+        clock.advance(_REFRESH_AFTER)
+        at_the_limit = set((await holder.current()).projects)
+        clock.advance(1)
+        return [at_the_limit, set((await holder.current()).projects)]
 
-    class _Counting(harness.Backend):
-        @override
-        async def read_acl(self) -> bytes:
-            reads.append(None)
-            if len(reads) == 2:
-                raise OSError('a transient failure')
-            return await super().read_acl()
+    assert asyncio.run(run()) == [{'asd', 'epi'}, {'asd'}]
+
+
+def test_a_failed_read_counts_as_a_check_so_the_next_read_waits_for_the_refresh_limit_again() -> None:
+    async def run() -> list[set[str]]:
+        clock = harness.Clock()
+        backend = harness.Backend({}, harness.acl_version())
+        holder = await _load(backend, clock)
+        backend.acl = OSError('secret unreachable')
+        clock.advance(_REFRESH_AFTER + 1)
+        through_the_failure = set((await holder.current()).projects)
+        backend.acl = _without_project('epi')
+        clock.advance(_REFRESH_AFTER)
+        before_the_next_is_due = set((await holder.current()).projects)
+        clock.advance(1)
+        return [through_the_failure, before_the_next_is_due, set((await holder.current()).projects)]
+
+    assert asyncio.run(run()) == [{'asd', 'epi'}, {'asd', 'epi'}, {'asd'}]
+
+
+class _Held(harness.Backend):
+    """A backend whose reads after the first wait until a test releases them.
+
+    Attributes:
+        reads: How many reads have started, the one at load among them.
+        started: Set once a read is waiting.
+        release: Set by a test to let the waiting reads return.
+    """
+
+    def __init__(self, acl_: bytes) -> None:
+        super().__init__({}, acl_)
+        self.reads = 0
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+
+    @override
+    async def read_acl(self) -> bytes:
+        self.reads += 1
+        if self.reads > 1:
+            self.started.set()
+            await self.release.wait()
+        return await super().read_acl()
+
+
+class _FailsOnceHeld(_Held):
+    """A held backend whose first held read fails once a test releases it; every other read answers."""
+
+    @override
+    async def read_acl(self) -> bytes:
+        raw = await super().read_acl()
+        if self.reads == 2:
+            raise OSError('abandoned on its return')
+        return raw
+
+
+# Bounds a call that waits for a read the test has released: one that hangs fails here.
+_AT_ONCE_SECONDS = 5
+
+
+def test_an_overdue_decision_that_arrives_while_a_read_is_in_flight_waits_for_that_read() -> None:
+    async def run() -> tuple[set[str], set[str], int]:
+        clock = harness.Clock()
+        backend = _Held(harness.acl_version())
+        holder = await _load(backend, clock)
+        backend.acl = _without_project('epi')
+        # Long past the limit: an instance that nothing has reached for a while.
+        clock.advance(10 * _REFRESH_AFTER)
+        first = asyncio.create_task(holder.current())
+        await backend.started.wait()
+        second = asyncio.create_task(holder.current())
+        await asyncio.sleep(0)
+        backend.release.set()
+        return set((await first).projects), set((await second).projects), backend.reads
+
+    # Two reads: the one at load, and the first decision's. The second decision waited for it and started none.
+    assert asyncio.run(run()) == ({'asd'}, {'asd'}, 2)
+
+
+def test_a_caller_cancelled_while_it_waits_leaves_the_read_to_the_next_caller() -> None:
+    async def run() -> tuple[set[str], int]:
+        clock = harness.Clock()
+        backend = _Held(harness.acl_version())
+        holder = await _load(backend, clock)
+        backend.acl = _without_project('epi')
+        clock.advance(_REFRESH_AFTER + 1)
+        cancelled = asyncio.create_task(holder.current())
+        await backend.started.wait()
+        cancelled.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await cancelled
+        next_decision = asyncio.create_task(holder.current())
+        await asyncio.sleep(0)
+        backend.release.set()
+        return set((await next_decision).projects), backend.reads
+
+    # Two reads: the one at load, and the cancelled caller's, which the next decision found in flight.
+    assert asyncio.run(run()) == ({'asd'}, 2)
+
+
+class _HeldFromItsStart(_Held):
+    """A held backend whose reads return the version the source held when they started."""
+
+    @override
+    async def read_acl(self) -> bytes:
+        at_the_start = self.acl
+        await super().read_acl()
+        if isinstance(at_the_start, Exception):
+            raise at_the_start
+        return at_the_start
+
+
+def test_a_decision_that_waited_for_a_read_that_stood_still_answers_from_a_read_started_after_it_arrived() -> None:
+    # An instance has no CPU once its last request has gone, so a read whose caller was cancelled can end minutes
+    # after it started, with the version of that time. Its check is dated from its start and is overdue again.
+    async def run() -> set[str]:
+        clock = harness.Clock()
+        backend = _HeldFromItsStart(harness.acl_version())
+        holder = await _load(backend, clock)
+        clock.advance(_REFRESH_AFTER + 1)
+        cancelled = asyncio.create_task(holder.current())
+        await backend.started.wait()
+        cancelled.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await cancelled
+        clock.advance(5 * _REFRESH_AFTER)
+        backend.acl = _without_project('epi')
+        clock.advance(5 * _REFRESH_AFTER)
+        decision = asyncio.create_task(holder.current())
+        await asyncio.sleep(0)
+        assert backend.reads == 2, 'the decision waits for the read that stood still'
+        backend.release.set()
+        return set((await asyncio.wait_for(decision, _AT_ONCE_SECONDS)).projects)
+
+    assert asyncio.run(run()) == {'asd'}
+
+
+def test_two_decisions_that_waited_for_a_read_that_stood_still_share_the_one_read_after_it() -> None:
+    async def run() -> tuple[set[str], set[str], int]:
+        clock = harness.Clock()
+        backend = _HeldFromItsStart(harness.acl_version())
+        holder = await _load(backend, clock)
+        clock.advance(_REFRESH_AFTER + 1)
+        cancelled = asyncio.create_task(holder.current())
+        await backend.started.wait()
+        cancelled.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await cancelled
+        backend.acl = _without_project('epi')
+        clock.advance(10 * _REFRESH_AFTER)
+        first = asyncio.create_task(holder.current())
+        second = asyncio.create_task(holder.current())
+        await asyncio.sleep(0)
+        backend.release.set()
+        return (
+            set((await asyncio.wait_for(first, _AT_ONCE_SECONDS)).projects),
+            set((await asyncio.wait_for(second, _AT_ONCE_SECONDS)).projects),
+            backend.reads,
+        )
+
+    # Three reads: the one at load, the one that stood still, and one for both decisions.
+    assert asyncio.run(run()) == ({'asd'}, {'asd'}, 3)
+
+
+def test_a_read_that_fails_after_standing_still_is_no_check_and_the_decision_reads_again() -> None:
+    # Shorter than the refresh limit, longer than a read can take: on its return the read is abandoned as too slow,
+    # though the source answers.
+    stood_still = harness.READ_TIMEOUT_SECONDS + 20
+
+    async def run() -> tuple[set[str], int]:
+        clock = harness.Clock()
+        backend = _FailsOnceHeld(harness.acl_version())
+        holder = await _load(backend, clock)
+        backend.acl = _without_project('epi')
+        clock.advance(_REFRESH_AFTER + 1)
+        cancelled = asyncio.create_task(holder.current())
+        await backend.started.wait()
+        cancelled.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await cancelled
+        clock.advance(stood_still)
+        backend.release.set()
+        return set((await asyncio.wait_for(holder.current(), _AT_ONCE_SECONDS)).projects), backend.reads
+
+    assert stood_still < _REFRESH_AFTER
+    # Three reads: the one at load, the one that failed on its return, and one the decision then started.
+    assert asyncio.run(run()) == ({'asd'}, 3)
+
+
+def test_a_read_that_fails_after_standing_still_is_not_reported_as_a_refusal(caplog: pytest.LogCaptureFixture) -> None:
+    # The alert holds while a refusal is newer than every clean load. A ping wakes an instance without a read, so a
+    # refusal reported here would hold the alert until the next access decision.
+    stood_still = harness.READ_TIMEOUT_SECONDS + 20
+    outcomes, wall, reader = _recorded()
 
     async def run() -> None:
-        holder = await _load(_Counting({}, harness.acl_version()), harness.Clock())
-        refresher = asyncio.create_task(holder.refresh_forever(0))
-        while len(reads) < 4:
-            assert not refresher.done(), refresher
-            await asyncio.sleep(0)
-        refresher.cancel()
+        clock = harness.Clock()
+        backend = _FailsOnceHeld(harness.acl_version())
+        holder = await _load(backend, clock, outcomes)
+        clock.advance(_REFRESH_AFTER + 1)
+        cancelled = asyncio.create_task(holder.current())
+        await backend.started.wait()
+        cancelled.cancel()
         with pytest.raises(asyncio.CancelledError):
-            await refresher
+            await cancelled
+        wall.now += stood_still
+        clock.advance(stood_still)
+        backend.release.set()
+        # The decision waits for the read that stood still, and then reads once more itself.
+        await asyncio.wait_for(holder.current(), _AT_ONCE_SECONDS)
 
     asyncio.run(run())
+    assert _rejections(caplog) == []
+    assert _outcomes(reader) == {operational_names.AclLoadOutcome.LOADED.value: wall.now}
+
+
+def test_a_decision_gives_up_reading_after_two_reads_that_fail_late() -> None:
+    clock = harness.Clock()
+
+    class _AlwaysFailsLate(harness.Backend):
+        """A backend whose reads after the first fail later than a read can take, by the clock."""
+
+        def __init__(self) -> None:
+            super().__init__({}, harness.acl_version())
+            self.reads = 0
+
+        @override
+        async def read_acl(self) -> bytes:
+            self.reads += 1
+            if self.reads > 1:
+                clock.advance(harness.READ_TIMEOUT_SECONDS + 2)
+                raise OSError('secret unreachable')
+            return await super().read_acl()
+
+    async def run() -> tuple[set[str], int]:
+        backend = _AlwaysFailsLate()
+        holder = await _load(backend, clock)
+        clock.advance(_REFRESH_AFTER + 1)
+        return set((await holder.current()).projects), backend.reads
+
+    # Three reads: the one at load and two by the decision, which then answers from the last good copy.
+    assert asyncio.run(run()) == ({'asd', 'epi'}, 3)
+
+
+def test_a_copy_read_later_is_dated_from_the_start_of_its_read() -> None:
+    class _UnreadableAfterTheHeldRead(_Held):
+        @override
+        async def read_acl(self) -> bytes:
+            raw = await super().read_acl()
+            if self.reads > 2:
+                raise OSError('secret unreachable')
+            return raw
+
+    async def run() -> None:
+        clock = harness.Clock()
+        backend = _UnreadableAfterTheHeldRead(harness.acl_version())
+        holder = await _load(backend, clock)
+        clock.advance(_REFRESH_AFTER + 1)
+        cancelled = asyncio.create_task(holder.current())
+        await backend.started.wait()
+        cancelled.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await cancelled
+        # The held read returns a valid version long after it started; the read after it fails.
+        clock.advance(_LIMIT + 1)
+        backend.release.set()
+        with pytest.raises(acl_holder.StaleAclError):
+            await asyncio.wait_for(holder.current(), _AT_ONCE_SECONDS)
+
+    asyncio.run(run())
+
+
+def test_a_read_timeout_not_under_the_refresh_limit_is_refused() -> None:
+    async def run() -> None:
+        await acl_holder.AclHolder.load(
+            harness.Backend({}, harness.acl_version()).read_acl,
+            read_timeout_seconds=60,
+            refresh_after_seconds=60,
+            staleness_limit_seconds=_LIMIT,
+            clock=harness.Clock(),
+            outcomes=harness.unrecorded(),
+        )
+
+    with pytest.raises(ValueError, match='refresh limit'):
+        asyncio.run(run())
+
+
+def test_the_first_copy_is_dated_from_the_start_of_its_read() -> None:
+    clock = harness.Clock()
+
+    class _SlowAtStart(harness.Backend):
+        """A backend whose first read takes longer than the refresh limit, by the clock."""
+
+        def __init__(self) -> None:
+            super().__init__({}, harness.acl_version())
+            self._read_before = False
+
+        @override
+        async def read_acl(self) -> bytes:
+            if not self._read_before:
+                self._read_before = True
+                clock.advance(_REFRESH_AFTER + 1)
+            return await super().read_acl()
+
+    async def run() -> set[str]:
+        backend = _SlowAtStart()
+        holder = await _load(backend, clock)
+        backend.acl = _without_project('epi')
+        return set((await holder.current()).projects)
+
+    assert asyncio.run(run()) == {'asd'}
 
 
 def test_a_read_past_the_timeout_is_abandoned_and_keeps_the_last_good_copy(caplog: pytest.LogCaptureFixture) -> None:
@@ -222,17 +542,19 @@ def test_a_read_past_the_timeout_is_abandoned_and_keeps_the_last_good_copy(caplo
 
     async def run() -> acl.Snapshot:
         nonlocal hang
+        clock = harness.Clock()
         holder = await acl_holder.AclHolder.load(
             _Hanging({}, harness.acl_version()).read_acl,
             read_timeout_seconds=0.01,
+            refresh_after_seconds=_REFRESH_AFTER,
             staleness_limit_seconds=_LIMIT,
-            clock=harness.Clock(),
+            clock=clock,
             outcomes=outcomes,
         )
         hang = True
         wall.now += 60
-        await holder.refresh()
-        return holder.current()
+        clock.advance(_REFRESH_AFTER + 1)
+        return await holder.current()
 
     assert set(asyncio.run(run()).projects) == {'asd', 'epi'}
     assert [r.levelno for r in _rejections(caplog)] == [logging.ERROR]

@@ -534,6 +534,8 @@ class OperationalAlerts(pulumi.ComponentResource):
                     'Fix the ACL and publish a new version: '
                     f'[when the auth service rejects the ACL]({repository_url("docs/runbooks/access-control.md")}'
                     '#when-the-auth-service-rejects-the-acl).',
+                    'Open the web app once the new version is published. The auth service reads the ACL only '
+                    'inside a request for an access decision, and the scheduled ping asks for none.',
                 ],
                 closes='About ten minutes after any instance loads a version cleanly.',
             ),

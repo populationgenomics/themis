@@ -18,8 +18,9 @@ from google.protobuf import message, unknown_fields
 from themis.clients.auth import session as session_mod
 from themis.rpc import auth_pb2
 
-# A read of the ACL not finished within this is abandoned, and the last good copy kept.
-ACL_READ_TIMEOUT_SECONDS = 30
+# A read of the ACL not finished within this is abandoned, and the last good copy kept. A read runs inside a
+# request, so this is also the longest a request waits for one.
+ACL_READ_TIMEOUT_SECONDS = 10
 
 
 class UnresolvedError(Exception):

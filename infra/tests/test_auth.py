@@ -11,7 +11,7 @@ from themis.services.auth import acl_holder
 from themis.services.auth import backend as auth_backend
 from themis_infra import auth, capture, deploy_iam
 
-_FLOOR = auth.ACL_REFRESH_INTERVAL_SECONDS + auth.ACL_READ_TIMEOUT_SECONDS
+_FLOOR = auth.ACL_REFRESH_AFTER_SECONDS + auth.ACL_READ_TIMEOUT_SECONDS
 _SECRET_BINDING_PREFIX = 'gcp:secretmanager/'  # noqa: S105 — a type token's prefix
 _PROJECT = 'cpg-themis-dev'
 _PROJECT_NUMBER = '698160839187'
@@ -23,7 +23,7 @@ _PAYLOAD_READING_ROLES = frozenset({'roles/owner', 'roles/secretmanager.admin', 
 
 def test_the_program_knows_the_services_refresh_timing() -> None:
     # The program validates the staleness limit against its own copies: the Pulumi runtime cannot import the service.
-    assert auth.ACL_REFRESH_INTERVAL_SECONDS == acl_holder.REFRESH_INTERVAL_SECONDS
+    assert auth.ACL_REFRESH_AFTER_SECONDS == acl_holder.REFRESH_AFTER_SECONDS
     assert auth.ACL_READ_TIMEOUT_SECONDS == auth_backend.ACL_READ_TIMEOUT_SECONDS
 
 

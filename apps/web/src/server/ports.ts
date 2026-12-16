@@ -136,6 +136,18 @@ export interface AccessPort {
   getAccess(email: string): Promise<GetAccessResponse>;
 }
 
+/** Whether the auth service answers, which the scheduled ping asks so that an instance of it stays
+ *  in memory (docs/design/infrastructure.md, "A ping keeps the web app and the auth service in
+ *  memory"). */
+export interface AuthHealthPort {
+  /** Call the auth service's health check. Resolves when the service says it is serving, and
+   *  rejects when it says anything else or gives no answer. */
+  checkHealth(): Promise<void>;
+}
+
+/** Both of the auth service's ports, as one adapter over one transport serves them. */
+export type AuthServicePorts = AccessPort & AuthHealthPort;
+
 /** One caller's Project membership, for one request: the access boundary `AuthorizedBackend`
  *  checks every Project and Analysis against. */
 export interface ProjectMembership {

@@ -13,6 +13,9 @@ values arrive as constructor arguments.
 The web tier attaches to the services network with Direct VPC egress, because the
 auth, evidence and sheaf services it calls take only internal traffic.
 
+The app serves the scheduled ping (`ping.py`) to one account alone, whose email it is
+told.
+
 The load balancer needs a stable address before DNS can point at it, so the
 environment's global static IP is reserved on its own (`reserve_address`) and
 handed to the component, which exposes it as `ip_address`; the hostname's A
@@ -216,6 +219,7 @@ class WebService(pulumi.ComponentResource):
         min_instances: int,
         max_instances: int,
         iap_service_agent: pulumi.Input[str],
+        ping_account_email: pulumi.Input[str],
         routes: Sequence[Route | GrpcRoute],
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
@@ -349,6 +353,7 @@ class WebService(pulumi.ComponentResource):
                             _env('THEMIS_PROJECT_NUMBER', project_number),
                             _env('THEMIS_REGION', region),
                             _env('THEMIS_WEB_SERVICE_NAME', _SERVICE_NAME),
+                            _env('THEMIS_PING_ACCOUNT', ping_account_email),
                             _env('THEMIS_TRACE_SAMPLE_RATIO', str(trace_sample_ratio)),
                         ],
                         # Probes reach the container directly, not through the LB, so they carry no

@@ -1,7 +1,7 @@
 import { loadSqlConfig } from "../../pg";
 import type {
-  AccessPort,
   AnalysisPorts,
+  AuthServicePorts,
   ProjectFamiliesPort,
   ReadsPort,
   ReferenceGenomePort,
@@ -13,6 +13,7 @@ import {
   loadAnthropicConfig,
   loadAuthServiceConfig,
   loadKmsConfig,
+  loadPingAccount,
   loadReadsConfig,
   loadResourcesBucket,
   loadSampleMetadataConfig,
@@ -65,11 +66,19 @@ export function createAnalysisPorts(): AnalysisPorts {
   };
 }
 
-/** The auth service's access answers (`THEMIS_AUTH_URL`). */
+/** The auth service's access answers and its health check, over one transport
+ *  (`THEMIS_AUTH_URL`). */
 export function createAccess(
   env: Record<string, string | undefined> = process.env,
-): AccessPort {
+): AuthServicePorts {
   return buildAccess(loadAuthServiceConfig(env));
+}
+
+/** The account admitted to the ping's path (`THEMIS_PING_ACCOUNT`). */
+export function pingAccount(
+  env: Record<string, string | undefined> = process.env,
+): string {
+  return loadPingAccount(env);
 }
 
 /** A Project's families, read through the sample metadata service (`THEMIS_SAMPLE_METADATA_URL`). */

@@ -18,6 +18,8 @@ _CHANNEL_TYPE = 'gcp:monitoring/notificationChannel:NotificationChannel'
 _POLICY_TYPE = 'gcp:monitoring/alertPolicy:AlertPolicy'
 _JOB_TYPE = 'gcp:cloudrunv2/job:Job'
 _SCHEDULE_TYPE = 'gcp:cloudscheduler/job:Job'
+# The schedule that runs no Job: it calls the web app (test_ping.py).
+_PING_SCHEDULE = 'themis-ping'
 # A schedule that runs a Cloud Run Job POSTs to the Job's v2 `:run` endpoint.
 _RUN_ENDPOINT = re.compile(r'https://run\.googleapis\.com/v2/projects/[^/]+/locations/[^/]+/jobs/([^/:]+):run')
 # The job-name matcher `promql.among` writes; no Job name carries an RE2 metacharacter.
@@ -119,6 +121,8 @@ def _schedule_targets(program: capture.Capture, *, paused: bool) -> set[str]:
     names = set()
     for schedule in schedules:
         if bool(schedule.get('paused', False)) != paused:
+            continue
+        if schedule['name'] == _PING_SCHEDULE:
             continue
         target = str(_mapping(schedule['httpTarget'])['uri'])
         match = _RUN_ENDPOINT.fullmatch(target)

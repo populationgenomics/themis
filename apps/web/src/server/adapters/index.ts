@@ -1,7 +1,7 @@
 import { type Backend, selectedBackend } from "../backend";
 import type {
-  AccessPort,
   AnalysisPorts,
+  AuthServicePorts,
   LiteraturePort,
   ProjectFamiliesPort,
   ReadsPort,
@@ -26,12 +26,20 @@ export function createAnalysisPorts(env: EnvLike = process.env): AnalysisPorts {
     : fixture.createAnalysisPorts();
 }
 
-/** Build a FRESH access port — what a person may reach, which both the perimeter and the data seam
- *  ask on every request. Memoized by `admission.ts`. */
-export function createAccess(env: EnvLike = process.env): AccessPort {
+/** Build a FRESH adapter of the auth service's two ports: what a person may reach, which both the
+ *  perimeter and the data seam ask on every request, and the health check that the scheduled ping
+ *  sends. Memoized by `admission.ts`. */
+export function createAccess(env: EnvLike = process.env): AuthServicePorts {
   return selectedBackend(env) === "live"
     ? live.createAccess(env)
     : fixture.createAccess();
+}
+
+/** The email of the one caller admitted to the scheduled ping's path. */
+export function pingAccount(env: EnvLike = process.env): string {
+  return selectedBackend(env) === "live"
+    ? live.pingAccount(env)
+    : fixture.pingAccount();
 }
 
 /** Build a FRESH family port: a Project's families as the sample registry holds them. Raw, so

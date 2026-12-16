@@ -219,6 +219,103 @@ describe("the request-auth perimeter", () => {
     ).toBe(401);
   });
 
+  describe("on the scheduled ping's path", () => {
+    const PING_ACCOUNT = "ping@example-project.iam.gserviceaccount.com";
+    let savedAccount: string | undefined;
+
+    beforeEach(() => {
+      savedAccount = process.env.THEMIS_PING_ACCOUNT;
+      process.env.THEMIS_BACKEND = "live";
+      process.env.THEMIS_PING_ACCOUNT = PING_ACCOUNT;
+    });
+
+    afterEach(() => {
+      if (savedAccount === undefined) delete process.env.THEMIS_PING_ACCOUNT;
+      else process.env.THEMIS_PING_ACCOUNT = savedAccount;
+    });
+
+    const as = (email: string): UserIdentity => ({
+      async authenticate() {
+        return { email };
+      },
+    });
+    /** A gate that fails the test if the perimeter asks the ACL who the caller is. */
+    const withoutAccess = (identity: UserIdentity): Gate => ({
+      identity,
+      access: {
+        async getAccess() {
+          throw new Error("access was asked on the ping's path");
+        },
+      },
+    });
+    const pinged = (identity: UserIdentity) =>
+      underPolicy(
+        request("/api/ping", { method: "POST" }),
+        withoutAccess(identity),
+      );
+
+    test("the ping account is served, though the ACL lists no such caller", async () => {
+      const response = await pinged(as(PING_ACCOUNT));
+      expect(response.headers.get("x-middleware-next")).toBe("1");
+    });
+
+    test("a person is refused 403, whatever the ACL grants them", async () => {
+      expect(refusal(await pinged(as(EMAIL))).status).toBe(403);
+    });
+
+    test("a request with no verifiable assertion is refused 401", async () => {
+      expect(refusal(await pinged(REFUSING_IDENTITY)).status).toBe(401);
+    });
+
+    test("a person who loads the path as a page is not told the deployment refuses them", async () => {
+      const response = refusal(
+        await underPolicy(pageLoad("/api/ping"), withoutAccess(as(EMAIL))),
+      );
+      expect(response.status).toBe(403);
+      expect(await response.json()).toEqual({
+        code: "permission_denied",
+        message: "not admitted",
+      });
+    });
+
+    test.each([
+      "/api/rpc/x",
+      "/api/ping/",
+      "/api/ping/x",
+      "/api/pingx",
+      "/api/Ping",
+    ])(
+      "the ping account is not admitted to %s: the path matches exactly",
+      async (path) => {
+        // On every other path the ACL decides, and it grants the account nothing.
+        const response = refusal(
+          await underPolicy(fetched(path), {
+            identity: as(PING_ACCOUNT),
+            access: {
+              async getAccess() {
+                return create(GetAccessResponseSchema, { projects: [] });
+              },
+            },
+          }),
+        );
+        expect(response.status).toBe(403);
+      },
+    );
+
+    test("a deployment that states no ping account fails the ping's path by the setting's name", async () => {
+      delete process.env.THEMIS_PING_ACCOUNT;
+      await expect(pinged(as(PING_ACCOUNT))).rejects.toThrow(
+        "THEMIS_PING_ACCOUNT",
+      );
+    });
+
+    test("a deployment that states no ping account serves every other path", async () => {
+      delete process.env.THEMIS_PING_ACCOUNT;
+      const response = await underPolicy(fetched("/api/rpc/x"), ADMITTING);
+      expect(response.headers.get("x-middleware-next")).toBe("1");
+    });
+  });
+
   test("a refusal minted by another module graph is still the perimeter's 401", async () => {
     // The identity is memoized across Next's module graphs, so its refusal may carry the right name
     // on a foreign class object — the perimeter must not treat it as an outage to rethrow.

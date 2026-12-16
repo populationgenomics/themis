@@ -6,7 +6,7 @@ import {
   ProjectGrantSchema,
   Role,
 } from "@/gen/themis/rpc/auth_pb";
-import type { AccessPort } from "../../ports";
+import type { AccessPort, AuthHealthPort } from "../../ports";
 import { DEV_USER_EMAIL } from "./identity";
 
 // Two, so the offline path exercises a caller who has to choose between Projects
@@ -53,7 +53,7 @@ const GRANTS_BY_EMAIL: ReadonlyMap<string, readonly ProjectGrant[]> = new Map([
 /** Offline access, as the auth service would answer from the fixture's seeded ACL. Anyone the
  *  ACL does not list is granted no Project, so is not admitted: default-deny, not a landing
  *  default. */
-export class FixtureAccess implements AccessPort {
+export class FixtureAccess implements AccessPort, AuthHealthPort {
   constructor(
     private readonly grants: ReadonlyMap<
       string,
@@ -66,4 +66,7 @@ export class FixtureAccess implements AccessPort {
       projects: [...(this.grants.get(email) ?? [])],
     });
   }
+
+  /** Offline there is no auth service to keep in memory. */
+  async checkHealth(): Promise<void> {}
 }

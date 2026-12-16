@@ -291,6 +291,7 @@ const LIVE_ENV = {
   THEMIS_REGION: "australia-southeast1",
   THEMIS_WEB_SERVICE_NAME: "themis-web",
   THEMIS_AUTH_URL: `https://${UNREACHABLE}`,
+  THEMIS_PING_ACCOUNT: "ping@route-coverage.invalid",
   THEMIS_FULLTEXT_BUCKET: "route-coverage-corpus",
 };
 

@@ -6,12 +6,19 @@ import { connectSources } from "@/lib/third-party";
 import { admit, type Gate, getGate } from "@/server/admission";
 import { selectedBackend } from "@/server/backend";
 import { isNotAdmittedError, isUnauthenticatedError } from "@/server/errors";
+import {
+  admitPing,
+  getPingGate,
+  PING_PATH,
+  type PingGate,
+} from "@/server/ping";
 import { spliceLookupEndpoints } from "@/server/splice-lookup";
 
 // Request-auth perimeter (docs/design/access-control.md, docs/design/security.md): every path but the
 // liveness probe and Next's build assets must carry an IAP assertion the identity verifies, from a
 // caller the deployment admits. server/context.ts runs the same admission again at the data seam, on
-// its own.
+// its own. The scheduled ping's path admits one account in place of the callers the ACL admits
+// (server/ping.ts), and its route checks that again.
 //
 // The refusal of a request that is not a page load is a Connect error body — top-level
 // `code`/`message`. The perimeter sits in front of the RPC mount, so a refusal here has to parse as
@@ -39,7 +46,8 @@ function unauthenticated(): NextResponse {
 }
 
 function notAdmitted(request: NextRequest): NextResponse {
-  if (isPageLoad(request)) {
+  // The ping's path refuses a person the deployment admits, so the sentence below would be false there.
+  if (isPageLoad(request) && request.nextUrl.pathname !== PING_PATH) {
     return new NextResponse(
       "Your Google account is not admitted to this Themis deployment.",
       { status: 403, headers: { "content-type": "text/plain; charset=utf-8" } },
@@ -58,10 +66,15 @@ function notAdmitted(request: NextRequest): NextResponse {
 async function decide(
   request: NextRequest,
   gate: Gate,
+  pingGate: () => PingGate,
 ): Promise<NextResponse | null> {
   if (EXEMPT_PATHS.has(request.nextUrl.pathname)) return null;
   try {
-    await admit(request.headers, gate);
+    if (request.nextUrl.pathname === PING_PATH) {
+      await admitPing(request.headers, pingGate());
+    } else {
+      await admit(request.headers, gate);
+    }
   } catch (error) {
     if (isUnauthenticatedError(error)) return unauthenticated();
     if (isNotAdmittedError(error)) return notAdmitted(request);
@@ -76,6 +89,7 @@ async function decide(
 async function enforceRequestPolicy(
   request: NextRequest,
   gate: Gate,
+  pingGate: () => PingGate,
   options: csp.PolicyOptions,
 ): Promise<NextResponse> {
   const policy = csp.policy(csp.mintNonce(), options);
@@ -86,7 +100,7 @@ async function enforceRequestPolicy(
   const appHeaders = new Headers(request.headers);
   appHeaders.set("content-security-policy", policy);
   const response =
-    (await decide(request, gate)) ??
+    (await decide(request, gate, pingGate)) ??
     NextResponse.next({ request: { headers: appHeaders } });
   response.headers.set("content-security-policy", policy);
   return response;
@@ -125,8 +139,9 @@ function extraConnectSources(pathname: string): string[] {
     : [];
 }
 
-// Next's entry point. It calls this with a second argument of its own, so the gate is resolved here
-// rather than taken as a parameter.
+// Next's entry point. It calls this with a second argument of its own, so the gates are resolved here
+// rather than taken as parameters. The ping's gate is built for a request to its path, so its
+// setting fails that path alone.
 export async function proxy(request: NextRequest): Promise<NextResponse> {
   // Compared inline, so the bundler folds it to a literal and no runtime environment read can
   // reach the development concessions.
@@ -134,7 +149,7 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
   if (servesWorkerScripts(request.nextUrl.pathname)) {
     return servingChunk({ development });
   }
-  return enforceRequestPolicy(request, getGate(), {
+  return enforceRequestPolicy(request, getGate(), getPingGate, {
     development,
     extraConnectSources: extraConnectSources(request.nextUrl.pathname),
   });

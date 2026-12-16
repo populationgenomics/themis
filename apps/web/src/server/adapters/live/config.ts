@@ -145,6 +145,19 @@ export function loadIapConfig(env: EnvLike = process.env): IapConfig {
   };
 }
 
+/** The email of the account Cloud Scheduler sends the ping as (`THEMIS_PING_ACCOUNT`), the one
+ *  caller admitted to the ping's path. Only that path reads it. */
+export function loadPingAccount(env: EnvLike = process.env): string {
+  const account = required(env, "THEMIS_PING_ACCOUNT");
+  // The verified email it is compared with is lowercase; an address with capitals would admit nobody.
+  if (account !== account.toLowerCase() || !account.includes("@")) {
+    throw new Error(
+      `THEMIS_PING_ACCOUNT must be a lowercase email address (got ${JSON.stringify(account)})`,
+    );
+  }
+  return account;
+}
+
 /** An `https` URL. */
 function requiredHttpsUrl(env: EnvLike, name: string): string {
   const value = required(env, name);

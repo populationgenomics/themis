@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   DatasetStorageTemplate,
   loadAnthropicConfig,
+  loadPingAccount,
   loadReadsConfig,
   loadResourcesBucket,
 } from "./config";
@@ -122,5 +123,25 @@ describe("what the reads routes are configured with", () => {
     expect(() =>
       loadResourcesBucket({ ...ENV, THEMIS_RESOURCES_BUCKET: bucket }),
     ).toThrow("THEMIS_RESOURCES_BUCKET");
+  });
+});
+
+describe("the account the ping's path admits", () => {
+  test("it is the address the deployment states", () => {
+    expect(
+      loadPingAccount({
+        THEMIS_PING_ACCOUNT: "ping@tst-project.iam.gserviceaccount.com",
+      }),
+    ).toBe("ping@tst-project.iam.gserviceaccount.com");
+  });
+
+  test.each([
+    ["no address", undefined],
+    ["an address with capitals", "Ping@tst-project.iam.gserviceaccount.com"],
+    ["an account id alone", "ping"],
+  ])("a deployment that states %s serves no ping", (_what, account) => {
+    expect(() => loadPingAccount({ THEMIS_PING_ACCOUNT: account })).toThrow(
+      "THEMIS_PING_ACCOUNT",
+    );
   });
 });

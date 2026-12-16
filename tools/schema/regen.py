@@ -26,7 +26,10 @@ Fully local — no BSR remote plugins:
    protoc generates from those cut sources (``tools.schema.guest_contract``).
 5. ``apps/web/buf.gen.yaml`` — protobuf-es (TypeScript) via the app's local
    ``@bufbuild/protoc-gen-es`` plugin, written to ``apps/web/src/gen/``. The web tier has no wheel to
-   read the copied schema's types from, so this pass covers it like any other proto.
+   read the copied schema's types from, so this pass covers it like any other proto. A second run of
+   the same template covers the one contract the web tier calls that is not ours, the standard gRPC
+   health service, read from the gRPC project's module on the Buf Schema Registry at a pinned commit
+   (``docs/design/proto.md``, "A third-party service's client").
 
 ``buf`` drives lint + breaking + the dep export; ``grpcio-tools`` and ``protoc-gen-es`` are the
 (local) generators. Run with ``uv run --group codegen python -m tools.schema.regen``; ``buf``
@@ -63,6 +66,11 @@ _WHEEL_PROTOS = {
     'pubmed_proto/pubmed.proto': pubmed_pb2,
     'grus/models/pedigree.proto': pedigree_pb2,
 }
+
+
+# The gRPC project's own protos, at the commit the web tier's health client is generated from.
+_GRPC_MODULE = 'buf.build/grpc/grpc:d8fd832299d7464a9afbce089ddecd38'
+_HEALTH_PROTO = 'grpc/health/v1/health.proto'
 
 
 def _copy_wheel_protos() -> None:
@@ -161,8 +169,9 @@ def main() -> int:
         guest_contract.generate(image, export, services=services)
 
     print('schema/regen: protobuf-es stubs (apps/web)')
-    es = ['buf', 'generate', '--template', 'apps/web/buf.gen.yaml', '--include-imports']
-    subprocess.run(es, cwd=_REPO_ROOT, check=True)  # noqa: S603
+    es = ['buf', 'generate', '--template', 'apps/web/buf.gen.yaml']
+    subprocess.run([*es, '--include-imports'], cwd=_REPO_ROOT, check=True)  # noqa: S603
+    subprocess.run([*es, _GRPC_MODULE, '--path', _HEALTH_PROTO], cwd=_REPO_ROOT, check=True)  # noqa: S603
     print('schema/regen: done')
     return 0
 

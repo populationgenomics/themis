@@ -190,7 +190,7 @@ def test_resolve_session_marks_both_of_its_denials_as_its_own() -> None:
         async with harness.serving() as served:
             unknown = await denial(served, 'nope')
             served.backend.acl = _acl_with(epi=harness.ACL['projects']['epi'])  # pyright: ignore[reportIndexIssue]
-            await served.acl.refresh()
+            served.clock.advance(harness.REFRESH_AFTER_SECONDS + 1)
             return unknown, await denial(served, harness.TOKEN)
 
     unknown, project_gone = asyncio.run(run())
@@ -206,12 +206,12 @@ def test_resolve_session_marks_both_of_its_denials_as_its_own() -> None:
     assert authored_status.authored(project_gone)
 
 
-def test_a_token_whose_project_left_the_acl_stops_resolving_at_the_next_refresh() -> None:
+def test_a_token_whose_project_left_the_acl_stops_resolving_once_the_last_check_is_overdue() -> None:
     async def run() -> list[grpc.StatusCode]:
         async with harness.serving() as served:
             before = await _code(served, harness.TOKEN)
             served.backend.acl = _acl_with(epi=harness.ACL['projects']['epi'])  # pyright: ignore[reportIndexIssue]
-            await served.acl.refresh()
+            served.clock.advance(harness.REFRESH_AFTER_SECONDS + 1)
             return [before, await _code(served, harness.TOKEN)]
 
     assert asyncio.run(run()) == [grpc.StatusCode.OK, grpc.StatusCode.PERMISSION_DENIED]
@@ -222,10 +222,8 @@ def test_every_call_is_unavailable_once_the_copy_is_stale_and_resolves_again_onc
         async with harness.serving() as served:
             served.backend.acl = OSError('secret unreachable')
             served.clock.advance(harness.STALENESS_LIMIT_SECONDS + 1)
-            await served.acl.refresh()
             stale = [await _code(served, harness.TOKEN), await _code(served, 'nope')]
             served.backend.acl = harness.acl_version()
-            await served.acl.refresh()
             return [*stale, await _code(served, harness.TOKEN)]
 
     assert asyncio.run(run()) == [grpc.StatusCode.UNAVAILABLE, grpc.StatusCode.UNAVAILABLE, grpc.StatusCode.OK]

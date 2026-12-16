@@ -2,7 +2,7 @@ import { createAccess } from "./adapters";
 import { NotAdmittedError } from "./errors";
 import { buildUserIdentity, type Caller, type UserIdentity } from "./identity";
 import { GrantedMembership } from "./membership";
-import type { AccessPort } from "./ports";
+import type { AccessPort, AuthServicePorts } from "./ports";
 
 // The one admission check (docs/design/access-control.md): authenticate the request, then ask what the
 // caller may reach. The perimeter (proxy.ts) and the data seam (context.ts) each run it on their own,
@@ -14,6 +14,12 @@ type EnvLike = Record<string, string | undefined>;
 export interface Gate {
   readonly identity: UserIdentity;
   readonly access: AccessPort;
+}
+
+/** The gate a deployment builds: its access port is the adapter that also carries the auth
+ *  service's health check, which the scheduled ping sends (server/ping.ts). */
+export interface DeploymentGate extends Gate {
+  readonly access: AuthServicePorts;
 }
 
 /** An admitted caller and the Projects, with their roles, one access answer granted them. */
@@ -36,14 +42,16 @@ export async function admit(headers: Headers, gate: Gate): Promise<Admission> {
 }
 
 /** Build a FRESH gate for the selected backend. */
-export function buildGate(env: EnvLike = process.env): Gate {
+export function buildGate(env: EnvLike = process.env): DeploymentGate {
   return { identity: buildUserIdentity(env), access: createAccess(env) };
 }
 
 /** The process-wide gate, memoized on `globalThis` so the auth service's transport survives Next's
  *  dev HMR. */
-export function getGate(env: EnvLike = process.env): Gate {
-  const holder = globalThis as typeof globalThis & { __themisGate?: Gate };
+export function getGate(env: EnvLike = process.env): DeploymentGate {
+  const holder = globalThis as typeof globalThis & {
+    __themisGate?: DeploymentGate;
+  };
   if (!holder.__themisGate) holder.__themisGate = buildGate(env);
   return holder.__themisGate;
 }

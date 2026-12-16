@@ -35,6 +35,7 @@ from themis_infra import (
     model_ids,
     naming_templates,
     operator_ingress,
+    ping,
     reference,
     sample_metadata,
     sandbox,
@@ -773,6 +774,8 @@ anthropic_agent_model_ids_secret = secrets.stack_secret(
     value=anthropic_agent_model_ids,
     opts=pulumi.ResourceOptions(depends_on=[base]),
 )
+# The scheduled ping's account exists before the web service, which is told its email.
+ping_account = ping.scheduler_account(project=project, opts=pulumi.ResourceOptions(depends_on=[base]))
 site = web.WebService(
     project=project,
     region=region,
@@ -804,6 +807,7 @@ site = web.WebService(
     min_instances=web_min_instances,
     max_instances=web_max_instances,
     iap_service_agent=base.iap_service_agent,
+    ping_account_email=ping_account.email,
     vpc_network=services_net.network,
     vpc_subnetwork=services_net.subnetwork,
     # Anthropic's webhook reaches the dispatcher through this load balancer, past the dispatcher's Cloud Armor policy.
@@ -821,6 +825,14 @@ grants.IapAccessor(
     service=site.service_name,
     project=project,
     location=region,
+    opts=pulumi.ResourceOptions(depends_on=[site]),
+)
+ping.Ping(
+    project=project,
+    region=region,
+    web_url=site.url,
+    iap_oauth_client_id=iap_oauth_client_id,
+    account=ping_account,
     opts=pulumi.ResourceOptions(depends_on=[site]),
 )
 # The web BFF: asks the auth service what each caller may reach, derives each session's bearer at session

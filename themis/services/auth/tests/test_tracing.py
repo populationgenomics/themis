@@ -49,6 +49,7 @@ def _resolve_through(backend: auth_backend.AuthBackend) -> None:
         acl = await acl_holder.AclHolder.load(
             backend.read_acl,
             read_timeout_seconds=harness.READ_TIMEOUT_SECONDS,
+            refresh_after_seconds=harness.REFRESH_AFTER_SECONDS,
             staleness_limit_seconds=harness.STALENESS_LIMIT_SECONDS,
             clock=harness.Clock(),
             outcomes=harness.unrecorded(),

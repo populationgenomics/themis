@@ -4,8 +4,9 @@
 backend: the ``session_context`` table via the Cloud SQL connector, and the latest version of the
 Secret Manager secret ``projects/<project>/secrets/<secret>`` that ``THEMIS_ACL_SECRET`` names) or
 ``fixture`` (offline runs, seeded from ``THEMIS_FIXTURE_BINDINGS`` and ``THEMIS_FIXTURE_ACL``; see
-``fixture.py``). ``THEMIS_ACL_STALENESS_LIMIT_SECONDS``, an integer above the refresh interval plus the
+``fixture.py``). ``THEMIS_ACL_STALENESS_LIMIT_SECONDS``, an integer above the refresh limit plus the
 read timeout, is how long the last good copy of the ACL is answered from once new versions stop loading.
+The service reads the ACL inside requests only (``acl_holder.py``).
 The ``cloudsql`` backend is traced, at the ratio ``THEMIS_TRACE_SAMPLE_RATIO`` names
 (``themis/telemetry/tracing.py``), and records each call's duration and status and each refused ACL
 version as metrics; the fixture backend never reads the ratio, records nothing and reaches no cloud. On
@@ -63,19 +64,18 @@ def build_backend() -> auth_backend.AuthBackend:
 def staleness_limit_seconds() -> int:
     """``THEMIS_ACL_STALENESS_LIMIT_SECONDS``, or ``SystemExit``.
 
-    It has to exceed the refresh interval plus the longest a read may take: below that, a copy could go
-    stale before the next refresh replaced it, and the service would refuse everyone for part of every
-    interval.
+    It has to exceed the refresh limit plus the longest a read may take: below that, a copy could go
+    stale before the read that is due replaced it.
     """
     raw = _require(STALENESS_LIMIT_VAR)
     try:
         limit = int(raw)
     except ValueError as e:
         raise SystemExit(f'{STALENESS_LIMIT_VAR} must be an integer number of seconds, got {raw!r}') from e
-    floor = acl_holder.REFRESH_INTERVAL_SECONDS + auth_backend.ACL_READ_TIMEOUT_SECONDS
+    floor = acl_holder.REFRESH_AFTER_SECONDS + auth_backend.ACL_READ_TIMEOUT_SECONDS
     if limit <= floor:
         raise SystemExit(
-            f'{STALENESS_LIMIT_VAR} must exceed the {acl_holder.REFRESH_INTERVAL_SECONDS} s refresh interval plus '
+            f'{STALENESS_LIMIT_VAR} must exceed the {acl_holder.REFRESH_AFTER_SECONDS} s refresh limit plus '
             f'the {auth_backend.ACL_READ_TIMEOUT_SECONDS} s read timeout ({floor} s), got {limit}'
         )
     return limit
@@ -132,7 +132,7 @@ async def _running(
     clock: startup.StartupClock,
     *,
     monotonic: abc.Callable[[], float] = time.monotonic,
-) -> abc.AsyncIterator[tuple[grpc.aio.Server, int, acl_holder.AclHolder]]:
+) -> abc.AsyncIterator[tuple[grpc.aio.Server, int]]:
     backend = build_backend()
     clock.step('backend built')
     limit = staleness_limit_seconds()
@@ -146,6 +146,7 @@ async def _running(
         acl = await acl_holder.AclHolder.load(
             backend.read_acl,
             read_timeout_seconds=auth_backend.ACL_READ_TIMEOUT_SECONDS,
+            refresh_after_seconds=acl_holder.REFRESH_AFTER_SECONDS,
             staleness_limit_seconds=limit,
             clock=monotonic,
             outcomes=acl_holder.LoadOutcomes(meter),
@@ -164,7 +165,7 @@ async def _running(
         await server.start()
         clock.step('server started')
         try:
-            yield server, port, acl
+            yield server, port
         finally:
             await server.stop(None)
     finally:
@@ -174,10 +175,8 @@ async def _running(
 
 
 async def _serve(clock: startup.StartupClock) -> None:
-    async with _running(clock) as (server, _port, acl):
-        # The refresher only ends by raising: exit rather than serve a copy nothing refreshes.
-        refresher = asyncio.create_task(acl.refresh_forever(acl_holder.REFRESH_INTERVAL_SECONDS))
-        await serving.serve_until_stopped(server, watch=[refresher])
+    async with _running(clock) as (server, _port):
+        await serving.serve_until_stopped(server)
 
 
 def main() -> None:

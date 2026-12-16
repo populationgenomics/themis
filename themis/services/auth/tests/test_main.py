@@ -83,7 +83,7 @@ def _live_env(monkeypatch: pytest.MonkeyPatch, **overrides: str) -> None:
 @contextlib.asynccontextmanager
 async def _serving(*, monotonic: abc.Callable[[], float] = time.monotonic) -> abc.AsyncIterator[grpc.aio.Channel]:
     async with (
-        main_mod._running(startup.StartupClock(), monotonic=monotonic) as (_server, port, _acl),
+        main_mod._running(startup.StartupClock(), monotonic=monotonic) as (_server, port),
         grpc.aio.insecure_channel(f'127.0.0.1:{port}') as channel,
     ):
         yield channel
@@ -241,8 +241,11 @@ def test_the_server_denies_a_call_claiming_an_unknown_session(monkeypatch: pytes
 def test_the_configured_staleness_limit_governs_when_the_acl_copy_expires(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _fixture_env(monkeypatch, {'tok-abc': _BINDING})
+    _fixture_env(monkeypatch)
     monkeypatch.setenv(main_mod.STALENESS_LIMIT_VAR, '1800')
+    # A source a test can make unreadable: a readable one renews the copy at the first call past the refresh limit.
+    backend = harness.Backend({'tok-abc': harness.PLAIN}, harness.acl_version())
+    monkeypatch.setattr(main_mod, 'build_backend', lambda: backend)
     clock = harness.Clock()
 
     async def code(stub: auth_pb2_grpc.AuthAsyncStub) -> grpc.StatusCode:
@@ -255,6 +258,7 @@ def test_the_configured_staleness_limit_governs_when_the_acl_copy_expires(
     async def run() -> list[grpc.StatusCode]:
         async with _serving(monotonic=clock) as channel:
             stub = auth_pb2_grpc.AuthStub(channel)
+            backend.acl = OSError('secret unreachable')
             clock.advance(1799)
             before_limit = await code(stub)
             clock.advance(2)
@@ -390,9 +394,9 @@ def test_the_staleness_limit_is_required(monkeypatch: pytest.MonkeyPatch) -> Non
 
 @pytest.mark.parametrize(
     'raw',
-    ['', 'ten', str(acl_holder.REFRESH_INTERVAL_SECONDS + auth_backend.ACL_READ_TIMEOUT_SECONDS)],
+    ['', 'ten', str(acl_holder.REFRESH_AFTER_SECONDS + auth_backend.ACL_READ_TIMEOUT_SECONDS)],
 )
-def test_a_staleness_limit_not_above_the_refresh_interval_plus_the_read_timeout_is_refused(
+def test_a_staleness_limit_not_above_the_refresh_limit_plus_the_read_timeout_is_refused(
     monkeypatch: pytest.MonkeyPatch, raw: str
 ) -> None:
     _fixture_env(monkeypatch)
