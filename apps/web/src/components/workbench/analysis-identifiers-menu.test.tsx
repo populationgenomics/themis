@@ -13,7 +13,7 @@ import type { ReactElement } from "react";
 import { click, findAll, install, MiniElement } from "../minidom.test-support";
 
 const ANALYSIS_ID = "an_test_analysis";
-const SESSION_ID = "sesn_test_session";
+const SESSION_ID = "ths_00000000000000000000000000000001";
 const REASON = "Write permission denied.";
 
 let dom: ReturnType<typeof install>;
@@ -124,7 +124,7 @@ describe("AnalysisIdentifiersMenu", () => {
     ]);
   });
 
-  test("offers the Analysis ID alone for a run with no platform session", async () => {
+  test("offers the Analysis ID alone for an Analysis without session storage", async () => {
     const container = await mountMenu(null);
     const [trigger] = withAttribute(container, "aria-haspopup", "menu");
     await React.act(async () => click(container, trigger));

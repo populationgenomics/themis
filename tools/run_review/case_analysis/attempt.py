@@ -9,7 +9,7 @@ and the reading of the collected run into the attempt's directory:
     attempt.json          the attempt's inputs: what its caller stated, with null for a kickoff body left to the
                           default and for a model or an effort level left to the deployment, and the family's
                           external id that it sends
-    run/                  the run half's record, event logs and clone
+    run/                  the run half's record, the run's conversations and the clone
     rendered/record.yaml  the run's final record as text, unless the file at the record's path is another asset
                           or none, or the record cannot be rendered whole
     submission.json       the evaluation's submission document, where the run submitted one
@@ -17,10 +17,9 @@ and the reading of the collected run into the attempt's directory:
 
 `result.json` states facts and no verdict on the attempt: whether the run submitted, why not
 where it did not, what is at fault in a submitted record beside the part that decided its submission
-(`submission.deciding`), why the record was not rendered where it could not be, how the session ended as the
-platform reported it, whether the round interrupted it at its deadline, and what the create reply said the
-deployment applied. The platform compacts a thread's context and reports no ending for a context that ran out, so
-a context limit is not among the endings this can state.
+(`submission.deciding`), why the record was not rendered where it could not be, how the run ended as its stored
+state says it, whether the round interrupted it at its deadline, and what the create reply said the deployment
+applied.
 
 The ranking alone decides which runs submit, here as in the converter (`python -m tools.run_review.case_analysis`).
 A record that holds, beside its ranking, a field or an enum number that this build's schema does not name is
@@ -42,7 +41,7 @@ recorded with one.
 
 An attempt may state a model, by an id that the deployment offers, and an effort level, one of `EFFORT_LEVELS`.
 The request carries what the attempt states. An attempt that states neither leaves both to the deployment, which
-runs its default model at the level its agent declares. `attempt.json` records both, and `prepare` refuses to
+runs its default model at its default level. `attempt.json` records both, and `prepare` refuses to
 resume the attempt with another model or level, and with one where the record holds none. A deployment built
 before a request could state them drops both without an error. So where the attempt states either, the create
 reply has to state a model, and it has to state the model and the level the attempt stated. A run whose reply
@@ -54,9 +53,11 @@ or another level, the attempt fails on every pass and the Analysis is left runni
 its inputs, so it may be another round's run.
 
 The result holds the model and the level of the reply, whether the attempt stated them or not, and neither for
-a reply that was not seen. The session's agent snapshot under `run/` holds the model the session ran on. A
-collected run is not read where that model is another than the one the attempt stated, or than the reply's for
-an attempt that stated none.
+a reply that was not seen. The model a run asked for is not always the model that answered: the provider can
+answer a request with a fallback model, and the response's entry in the run's conversations under `run/` then
+states the model that answered beside the one that was asked for. A collected run is not read where a fallback
+model answered any model response of any of its conversations. It is not read either where a response was asked
+of another model than the one the attempt stated, or than the reply's for an attempt that stated none.
 
 An attempt may state a kickoff body: the text the run's kickoff has after its first line, in place of the
 scenario's default body. It is an input of the Analysis, so `run/run.json` holds it among the run's inputs. An
@@ -76,7 +77,8 @@ The run half compares the inputs of the Analysis the Project lists with the requ
 the app stored the body as stated. They do not show that the session's kickoff has it: the web tier writes the
 kickoff from the inputs as its own build of the schema reads them, and the list does not carry the kickoff. A
 web tier built without the field keeps the body among the fields it does not know, stores and lists it
-unchanged, and writes the default body. The kickoff a session was sent is read in its event log under `run/`.
+unchanged, and writes the default body. The kickoff the agent was sent is the first entry of the coordinator's
+conversation under `run/`.
 """
 
 from __future__ import annotations
@@ -93,7 +95,7 @@ import protovalidate
 from themis.workbench.models import workbench_pb2
 from tools.run_review import rendering, rounds, widget_record
 from tools.run_review.case_analysis import clinvar_mask_file, render, submission
-from tools.run_review.run import runner
+from tools.run_review.run import conversations, runner, state
 
 ATTEMPT = 'attempt.json'
 RESULT = 'result.json'
@@ -119,9 +121,9 @@ _LEVEL_OF: Mapping[int, str] = {number: level for level, number in EFFORT_LEVELS
 class AttemptError(Exception):
     """An attempt cannot be made from the inputs given, or its directory holds another attempt's.
 
-    It is also raised for a collected run that cannot be read as the attempt's: one whose session ran on another
-    model than the attempt stated or its create reply states, or whose reply states an effort level this build
-    of the contract lacks.
+    It is also raised for a collected run that cannot be read as the attempt's: one with a model response that a
+    fallback model answered, or that was asked of another model than the attempt stated or its create reply
+    states, or one whose reply states an effort level this build of the contract lacks.
     """
 
 
@@ -239,7 +241,7 @@ class Result:
     such fault and for a run that submitted nothing. `submission` and `rendering` name files beside the
     result, or are None where there is none. `rendering_error` says why a record that the run left was not
     rendered, as `rendering.RenderError` says it; it is None where there is a rendering, and where the file at
-    the record's path is another asset or none. `session` says how the session ended, and `applied` what the
+    the record's path is another asset or none. `session` says how the run ended, and `applied` what the
     create reply said the deployment applied to the run.
     """
 
@@ -465,17 +467,18 @@ def read(attempt: Attempt, attempt_dir: pathlib.Path, record: runner.RunRecord, 
     is read all the same: the result says why there is no rendering, and what the record submits is written.
 
     Raises:
-        AttemptError: If the run was not collected, its session ran on another model than the attempt stated,
-            or than its create reply states for an attempt that stated none, or the reply states an effort
-            level this build of the contract lacks.
+        AttemptError: If the run was not collected, a fallback model answered a model response of it, a
+            response was asked of another model than the attempt stated, or than its create reply states for an
+            attempt that stated none, or the reply states an effort level this build of the contract lacks.
         widget_record.RepositoryError: If the clone cannot be read.
         submission.UnmappedError: If what decides of the record holds what the submission has no form for.
-        rounds.RoundError: If the session is held to a model and the run's record holds no model of the session.
+        rounds.RoundError: If the run's directory holds no conversations as collected.
+        conversations.StoredFormError: If a collected entry is not in the form read here.
     """
     if record.collected_at is None or record.created is None or record.ending is None:
         raise AttemptError(f'{attempt_dir}: the run was not collected, so there is nothing to read')
     reply = record.created.reply()
-    _require_model_ran(attempt, attempt_dir, record, reply)
+    _require_model_answered(attempt, attempt_dir, record.ending, reply)
     applied = _applied(attempt_dir, reply)
     repository = attempt_dir / rounds.RUN_DIR / runner.REPOSITORY
     why_not: str | None = None
@@ -540,49 +543,82 @@ def _rendered(repository: pathlib.Path) -> tuple[str | None, str | None]:
 def _session(
     record: runner.RunRecord, created: runner.Created, ending: runner.Ending, timing: runner.Timing
 ) -> rounds.Json:
-    """How the session ended, as the platform's event log and the round's own interrupts say it."""
+    """How the run ended, as its stored state and the round's own interrupts say it.
+
+    `errors` counts the model requests that failed, which the agent loop retries. `workspace_not_saved` is the
+    reason the last worker recorded where its last push failed, so that the clone lacks the commits the agent
+    had not pushed by then.
+    """
     return {
         'ending': ending.kind,
-        'decided_by': ending.event,
+        'reason': ending.reason,
+        'detail': ending.detail,
         'interrupted_at_deadline': len(record.interrupts) > 0,
         'interrupts': list(record.interrupts),
         'deadline_seconds': int(timing.deadline.total_seconds()),
         'errors': len(record.errors),
+        'workspace_not_saved': ending.workspace_not_saved,
         'started': created.created_at,
         'finished': ending.observed_at,
-        'trace': f'{rounds.RUN_DIR}/{runner.EVENTS}',
+        'trace': f'{rounds.RUN_DIR}/{runner.CONVERSATIONS}',
     }
 
 
-def _require_model_ran(
+def _require_model_answered(
     attempt: Attempt,
     attempt_dir: pathlib.Path,
-    record: runner.RunRecord,
+    ending: runner.Ending,
     reply: workbench_pb2.CreateAnalysisResponse | None,
 ) -> None:
-    """Hold the model the session ran on, as its agent snapshot states it, to the model the run was to have.
+    """Hold every model response of the run to the model the run asked for, in every conversation.
 
-    That is the model the attempt stated, whether or not its create reply was seen. For an attempt that stated
-    none it is the model of the reply, which the result gives as the run's. An attempt that stated none, with a
-    reply that states none or was never seen, holds the session to nothing.
+    A response states the model its request named and, where the provider answered with a fallback model, the
+    model that answered. A run with one response of a fallback model did not ride the model it asked for, whether
+    or not the attempt knows which model that was.
+
+    The model a request names has to be the one the run was to have, where that is known. It is the model the
+    attempt stated, whether or not its create reply was seen. For an attempt that stated none it is the model of
+    the reply, which the result gives as the run's. An attempt that stated none, with a reply that states none or
+    was never seen, holds the requests to no model.
 
     Raises:
-        AttemptError: If the snapshot states another model.
-        rounds.RoundError: If the run's record holds no provenance with the id of a model.
+        AttemptError: If a response states no model, was answered by another model than it was asked of, or
+            was asked of another model than the run was to have. Also if the run ended with an answer and its
+            coordinator's conversation holds no model response, so that nothing was checked.
+        rounds.RoundError: If the run's directory holds no conversations as collected.
+        conversations.StoredFormError: If a collected entry is not in the form read here.
     """
     if attempt.model_id is not None:
         expected, stated_by = attempt.model_id, 'the attempt stated'
     elif reply is not None and reply.HasField('model_id'):
         expected, stated_by = reply.model_id, 'the create reply states'
     else:
-        return
-    where = f'{attempt_dir / rounds.RUN_DIR / runner.RUN_RECORD}: `provenance`'
-    model = rounds.Fields(record.provenance, where).mapping('model')
-    ran_on = rounds.Fields(model, f'{where}: `model`').text('id')
-    if ran_on != expected:
+        expected, stated_by = None, ''
+    collected = runner.collected_entries(attempt_dir / rounds.RUN_DIR)
+    for name, entries in collected.items():
+        for entry_id, response in conversations.model_responses(name, entries):
+            where = f'{attempt_dir}: the model response in entry {entry_id} of the conversation {name!r}'
+            asked = response.get('model')
+            answered = response.get('responseModel', asked)
+            if not isinstance(asked, str):
+                raise AttemptError(f'{where} states no model; the run is collected and was not read')
+            if answered != asked:
+                raise AttemptError(
+                    f'{where} was asked of {asked!r} and answered by {answered!r}, a fallback model, so the run did '
+                    'not ride the model it asked for throughout; the run is collected and was not read'
+                )
+            if expected is not None and asked != expected:
+                raise AttemptError(
+                    f'{where} was asked of {asked!r}, and {stated_by} the model {expected!r}; the run is collected '
+                    'and was not read'
+                )
+    answered_run = ending.kind == state.Kind.ENDED.value
+    if answered_run and not any(
+        conversations.model_responses(conversations.COORDINATOR, collected.get(conversations.COORDINATOR, ()))
+    ):
         raise AttemptError(
-            f"{attempt_dir}: {stated_by} the model {expected!r}, and the agent snapshot of the run's session "
-            f'states {ran_on!r}, so the session did not run on that model; the run is collected and was not read'
+            f"{attempt_dir}: the run ended with an answer, and its coordinator's conversation holds no model "
+            'response, so no response was held to a model; the run is collected and was not read'
         )
 
 

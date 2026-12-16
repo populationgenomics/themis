@@ -13,6 +13,7 @@ import type {
   AnalysisInputs,
   PollResponse,
   Project,
+  StoredConversation,
   ThreadResponse,
   WorkspaceTip,
 } from "@/models/workbench";
@@ -129,17 +130,18 @@ export class AuthorizedBackend {
     return this.authorizedAnalysis(analysisId);
   }
 
-  /** One liveness tick: the run's stream, and where the workspace repository's collaborative branch
-   *  stands. A damaged ref document is reported as damaged, and one the tick cannot read within
-   *  `pollTipBudgetMs` as unavailable; either way the events still arrive (the
-   *  `PollResponse.workspace_tip` proto comment). */
+  /** One liveness tick: the conversation after `cursor`, and where the workspace repository's
+   *  collaborative branch stands. A damaged ref document is reported as damaged, and one the tick
+   *  cannot read within `pollTipBudgetMs` as unavailable; either way the conversation still
+   *  arrives (the `PollResponse.workspace_tip` proto comment). */
   async pollEvents(
     analysisId: string,
+    cursor: bigint | undefined,
     signal: AbortSignal,
   ): Promise<PollResponse> {
     const analysis = await this.authorizedAnalysis(analysisId);
     const [response, workspaceTip] = await Promise.all([
-      this.data.pollEvents(analysis),
+      this.data.pollEvents(analysis, cursor, signal),
       this.workspaceTip(analysis, signal),
     ]);
     response.workspaceTip = workspaceTip;
@@ -182,31 +184,56 @@ export class AuthorizedBackend {
     }
   }
 
-  /** One spawned thread's own stream. A point access like the poll's; the thread is
-   *  looked up in the resolved row's session (the `ThreadRequest` proto comment). */
+  /** One sub-agent's own stream after `cursor`. A point access like the poll's; the thread is
+   *  looked up in the session storage of the resolved row (the `ThreadRequest` proto comment). */
   async getThread(
     analysisId: string,
     threadId: string,
+    cursor: bigint | undefined,
   ): Promise<ThreadResponse> {
     return this.data.getThread(
       await this.authorizedAnalysis(analysisId),
       threadId,
+      cursor,
     );
   }
 
-  /** Append a curator turn to a running Analysis. Authorized exactly as a point read
-   *  is: a non-member is answered not-found, and the turn never reaches the run. */
-  async steerAnalysis(analysisId: string, text: string): Promise<void> {
+  /** Store a curator turn for an Analysis's agent. Authorized exactly as a point read is: a
+   *  non-member is answered not-found, and the turn is never stored. */
+  async steerAnalysis(
+    analysisId: string,
+    text: string,
+    turnId: string,
+  ): Promise<void> {
     return this.data.steerAnalysis(
       await this.authorizedAnalysis(analysisId),
       text,
+      turnId,
     );
   }
 
-  /** Halt a running Analysis's current step, authorized as a point read is. */
-  async interruptAnalysis(analysisId: string): Promise<void> {
+  /** One conversation's stored records, authorized as a point read is. */
+  async readStoredConversation(
+    analysisId: string,
+    threadId: string | undefined,
+    cursor: bigint | undefined,
+  ): Promise<StoredConversation> {
+    return this.data.readStoredConversation(
+      await this.authorizedAnalysis(analysisId),
+      threadId,
+      cursor,
+    );
+  }
+
+  /** Halt a running Analysis's current step, authorized as a point read is. Returns whether the
+   *  call stored an interrupt, or a call before it under the same `interruptId` did. */
+  async interruptAnalysis(
+    analysisId: string,
+    interruptId?: string,
+  ): Promise<boolean> {
     return this.data.interruptAnalysis(
       await this.authorizedAnalysis(analysisId),
+      interruptId,
     );
   }
 

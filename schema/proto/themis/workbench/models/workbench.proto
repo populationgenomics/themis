@@ -59,21 +59,22 @@ message DiffLine {
 // shell tool's model-stated intent, else a prebuilt tool's well-known target field, else the name —
 // and is never empty. The body a row reveals on expand is EITHER `command`, the body text in
 // `language`, OR `diff`, a replacement line by line: never both, and neither where the body is
-// empty text. (agent-output-rendering.md, "The projection decides how a tool call looks".)
+// empty text. The call's result is a later entry of the transcript, so it arrives apart from the
+// row, as a `ToolCallResult`. (agent-output-rendering.md, "The projection decides how a tool call
+// looks".)
 message ToolCall {
   string name = 1;
   string intent = 2;
   string command = 3;
-  // Never set: a call's result is a later entry of the transcript, so it arrives apart from the
-  // row, in `tool_results` of the reply that covers that entry. A later change of this contract
-  // deletes the field.
-  ToolResult result = 4 [deprecated = true];
   ToolLanguage language = 5;
   repeated DiffLine diff = 6;
   // The id the model gave the call, unique in its conversation. A caller joins three things to the
   // row by it: the call's result (`ToolCallResult`), its output while it runs (`RunningTool`), and
   // the sub-agent it started (`SubAgent.call_id`).
   string call_id = 7;
+
+  reserved 4;
+  reserved "result";
 }
 
 // The result of one tool call, apart from the call's row: the entry that holds it is stored after
@@ -115,9 +116,8 @@ enum SubAgentStatus {
   SUB_AGENT_STATUS_FAILED = 5;
 }
 
-// The type of `ConversationEvent.refusal`, which is never set: a refused response is an
-// `AttemptEnd` line with REASON_REFUSED. The message stays while that member does, and after it
-// only because this file's messages are not deleted.
+// No message has a field of this type: a refused response is an `AttemptEnd` line with
+// REASON_REFUSED. The message stays because this file's messages are not deleted.
 message Refusal {
   optional string category = 1;
   optional string explanation = 2;
@@ -125,8 +125,9 @@ message Refusal {
 
 // A sub-agent the coordinator started, as the card that a caller draws on the row of the tool call
 // that started it. A reply states every sub-agent of the conversation each time, with its status as
-// the reply's snapshot has it. The sub-agent's own narration and tool calls are not here;
-// `GetThread` reads them. (conversation-view.md, "A sub-agent is one card".)
+// the reply's snapshot has it. The sub-agent's answer is an entry of the coordinator's
+// conversation, so it arrives as a `SubAgentReport`. Its own narration and tool calls are not
+// here; `GetThread` reads them. (conversation-view.md, "A sub-agent is one card".)
 message SubAgent {
   // The sub-agent's conversation, as `ThreadRequest.thread_id` takes it and
   // `SubAgentReport.thread_id` states it.
@@ -135,13 +136,12 @@ message SubAgent {
   // The brief that the coordinator started the sub-agent with, in full. Always set in a
   // `PollResponse.sub_agents` entry.
   optional string prompt = 3;
-  // Never set: a sub-agent's answer is an entry of the coordinator's conversation, so it arrives
-  // as a `SubAgentReport` in the reply that covers that entry. A later change of this contract
-  // deletes the field.
-  optional string summary = 4 [deprecated = true];
   // The `ToolCall.call_id` of the call that started the sub-agent. A start call that failed has no
   // sub-agent and stays a tool row.
   string call_id = 5;
+
+  reserved 4;
+  reserved "summary";
 }
 
 // A sub-agent's answer as it reached the coordinator's conversation. It draws no line: a caller
@@ -245,18 +245,15 @@ message ConversationEvent {
     // A message a person sent, in the coordinator's conversation: the kickoff, or a steer. In a
     // sub-agent's conversation, a message the coordinator sent it.
     Narration user = 3;
-    // A tool call the model asked for.
+    // A tool call the model asked for. A sub-agent is no line of its own: a caller draws its card
+    // on the row of the call that started it, from `PollResponse.sub_agents`.
     ToolCall tool = 4;
-    // Never set: a sub-agent is no line of its own. A caller draws the card on the row of the
-    // tool call that started it, from `PollResponse.sub_agents`. A later change of this contract
-    // deletes the member.
-    SubAgent sub_agent = 6 [deprecated = true];
-    // Never set: a refused response is an `attempt_end` line. A later change of this contract
-    // deletes the member.
-    Refusal refusal = 7 [deprecated = true];
     AttemptEnd attempt_end = 8;
     Marker marker = 9;
   }
+
+  reserved 6, 7;
+  reserved "sub_agent", "refusal";
 }
 
 // What is still in motion in one conversation, as a reply's snapshot has it. A caller replaces

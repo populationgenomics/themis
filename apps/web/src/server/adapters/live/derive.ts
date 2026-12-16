@@ -9,7 +9,7 @@ import type { KmsConfig } from "./config";
 // spawn and auth resolves it, so the two implementations MUST agree):
 // `bearer = base64url_unpadded(HMAC_SHA256(key, session_id))` via a Cloud KMS MAC
 // key whose material never leaves KMS. We store only `sha256(bearer)`; the
-// plaintext bearer is handed to Anthropic and never persisted.
+// plaintext bearer travels in the claim of a call to a data-plane service and is never persisted.
 
 /** Base64url-encode a MAC without padding — the shared encoding both the KMS and
  *  the Python fixture derivers apply (`_encode` in derive.py: urlsafe b64 with

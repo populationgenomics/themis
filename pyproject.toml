@@ -300,13 +300,13 @@ test = ["pytest", "pytest-xdist", "pyyaml", "testcontainers[postgres]", { includ
 # response) and the cloudsql group reads the Analysis's session id; pyyaml reads the environment's domain,
 # the load balancer the calls go through, from the Pulumi stack file (tools/operator_path.py).
 tools_sheaf = ["google-cloud-kms", "google-crc32c", "pyyaml", { include-group = "session" }, { include-group = "sheaf" }, { include-group = "cloudsql" }]
-# run-review loop harness (tools/run_review): anthropic reads a run's session and event log and the agent's records;
-# google-auth signs the IAP JWT the web app's rpcs are called with (tools/web_app.py) and requests carries them;
+# run-review loop harness (tools/run_review): google-auth signs the IAP JWT the web app's rpcs are called with
+# (tools/web_app.py) and requests carries them;
 # pyyaml reads the app's domain from the Pulumi stack file; protobuf and protovalidate decode the stored rows and check
 # a kickoff against the create request's rules. pubmed_proto: the workbench contract imports the literature contract,
 # which embeds the PubMed record schema, so importing the generated stubs pulls in that wheel's message modules.
 # tools_sheaf clones a run's repository, and brings the Cloud SQL client the reference is read through.
-run_review = ["anthropic", "google-auth", "requests", "pyyaml", "protobuf", "protovalidate>=2.1", "pubmed_proto==0.5.0", { include-group = "tools_sheaf" }]
+run_review = ["google-auth", "requests", "pyyaml", "protobuf", "protovalidate>=2.1", "pubmed_proto==0.5.0", { include-group = "tools_sheaf" }]
 # Pulumi program deps (infra/). Also the venv Pulumi runs the program in
 # (infra/Pulumi.yaml -> virtualenv ../.venv): `uv sync --group infra`.
 infra = ["pulumi", "pulumi-gcp", "pyyaml"]

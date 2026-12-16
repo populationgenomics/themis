@@ -4,9 +4,15 @@ For the coordinating session, working through a collected and rendered round wit
 
 ## Before reading
 
-1. Run `status`. If it reports mixed agent versions, run the rerun it names (`run --rerun <variant>` for each
-   straggler), then `render`, and start again from here. Don't compare runs across two agent versions; trying a fix,
-   below, is the one exception.
+1. Run `status`. A round states neither a model nor an effort level, so every run asks for the deployment's defaults,
+   and a worker runs the image that is deployed when it starts. Each collected run records the model and the effort
+   level it asked for and the builds of the image that worked on it: the commit the image was built from, the version of
+   the agent loop's library, and a digest of each skill. `status` reports a round whose runs differ in any of these, and
+   a run with more than one build. Either way a deploy landed while the round ran. Rerun the runs that are not on the
+   current deploy (`run --rerun <variant>` for each), then `render`, and start again from here. Don't compare runs
+   across two deploys; trying a fix, below, is the one exception. A run records no build of the evidence services it
+   called, so `status` cannot show a deploy that changed those alone: ask the operator whether one landed while the
+   round ran.
 1. A variant whose run was not collected or did not render cannot be read. Tell the operator which, with the cause
    `status` gives. A collected run that failed or was interrupted is read like any other.
 

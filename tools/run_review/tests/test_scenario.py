@@ -9,8 +9,17 @@ from themis.curation import rows
 from themis.evidence.models import evidence_pb2
 from themis.svcv4.models import svcv4_pb2
 from tools.run_review import rounds
+from tools.run_review.run import provenance
 from tools.run_review.tests import curation_rows
 from tools.run_review.variant_classification import reference, scenario
+
+_READER_BRIEF = pathlib.Path(scenario.__file__).parent / 'prompts' / 'read-run.md'
+
+
+def test_the_reader_s_brief_says_where_a_run_s_builds_are_recorded_and_names_every_field_of_a_build() -> None:
+    brief = _READER_BRIEF.read_text('utf-8')
+    assert '`provenance.builds`' in brief
+    assert [field.name for field in dataclasses.fields(provenance.Build) if f'`{field.name}`' not in brief] == []
 
 
 def test_prepare_writes_a_kickoff_or_the_reason_a_variant_cannot_run(tmp_path: pathlib.Path) -> None:

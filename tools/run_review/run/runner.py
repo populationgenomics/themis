@@ -2,18 +2,20 @@
 
 The run is created with the BFF's `CreateAnalysis`, and the Analysis the Project then lists has to hold
 the inputs the request stated. A request the app would store as another text than it states, one with a
-string input that starts with a byte-order mark, is refused before it is sent. The session's event log
-is read from Anthropic until the session says the run ended (`state`). A run still going at its deadline
-is interrupted through the BFF's `Interrupt`, and the record says the round sent it, since nothing in
-the log marks the idle that follows as an interrupt. After the end the harness waits out the settle
-period, so the worker's teardown push has landed, then writes the raw event logs, the session and its
-provenance, and clones the repository. It renders nothing.
+string input that starts with a byte-order mark, is refused before it is sent. The Analysis's stored state
+is read through the BFF's `ReadStoredConversation` until it says that the agent's turn has ended and the
+worker has released the Analysis (`state`). A run still going at its deadline is interrupted through the BFF's
+`Interrupt`, and the record says that the round sent it, since the turn's state shows that an interrupt
+stopped the agent and not who asked. The worker pushes the workspace before it releases the Analysis, so the
+harness clones the repository as soon as it reads the end. It then reads every conversation whole and writes
+the entries as they are stored, with each conversation's settings, live state and submissions, and what the
+run was made of (`provenance`). It renders nothing.
 
 Every step is recorded in `run.json` as it happens. The intent to create comes first, with the ids of
 the Analyses the Project already lists with the same inputs, so a harness that stopped between sending
 `CreateAnalysis` and recording its answer finds the one Analysis new since then rather than creating a
-second. A run the harness stopped on, an event it does not model or an interrupt the session never
-answered, is left uncollected and read again on the next pass. A run that raised is recorded with the
+second. A run the harness stopped on, a state it does not model or an interrupt that did not end the run,
+is left uncollected and read again on the next pass. A run that raised is recorded with the
 cause and resumed on the next pass.
 """
 
@@ -21,40 +23,42 @@ from __future__ import annotations
 
 import dataclasses
 import datetime
-import json
 import pathlib
 import shutil
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Protocol
 
 from google.protobuf import json_format
 
 from themis.workbench.models import workbench_pb2
+from themis.workbench.rpc import workbench_pb2 as workbench_rpc_pb2
 from tools.run_review import protos, rounds
-from tools.run_review.run import provenance, sessions, state
+from tools.run_review.run import conversations, provenance, state
 
 RUN_RECORD = 'run.json'
-SESSION = 'session.json'
-EVENTS = 'events.jsonl'
-THREADS_DIR = 'threads'
+# What the run's directory holds of its conversations: an index with each conversation's settings, live state
+# and submissions, and under the directory one file of entries for each conversation.
+CONVERSATIONS = 'conversations.json'
+CONVERSATIONS_DIR = 'conversations'
 REPOSITORY = 'repository'
 
-# The worker pushes about a minute after the end turn (docs/design/sandbox-worker.md); a settle
-# period below this leaves the push too little margin to land before the clone.
-SETTLE_FLOOR = datetime.timedelta(minutes=2)
-# How long a session may take to idle after an interrupt before the round sends it again.
+# How long a run may take to end after an interrupt before the round sends it again.
 _INTERRUPT_GRACE = datetime.timedelta(minutes=10)
-# Interrupts sent in all before a run that never idles counts as stuck; past the deadline by this many
+# Interrupts sent in all before a run that never ends counts as stuck; past the deadline by this many
 # grace periods, it counts as stuck however many were sent.
 _INTERRUPTS = 3
-# Transient failures in a row of one operation, reading the log or interrupting, before the watch gives up.
+# Transient failures in a row of one operation, reading the state or interrupting, before the watch gives up.
 _TRANSIENT_LIMIT = 10
 INTERRUPT_UNANSWERED = 'interrupt_unanswered'
 # The endings the harness stops on rather than collects.
 _STOPPING = frozenset({state.Kind.UNMODELLED.value, INTERRUPT_UNANSWERED})
+# How often one pass collects a run that it finds to have gone on each time, before the pass gives up.
+_COLLECTIONS = 5
+# The reason of an ending on a stored document that the harness could not read.
+_UNREADABLE = 'stored_state_unreadable'
+# The states a run is collected in.
+_ENDS = frozenset({state.Kind.ENDED, state.Kind.INTERRUPTED, state.Kind.FAILED})
 _SUPERSEDED = 'superseded-{at:%Y%m%dT%H%M%SZ}'
-# Sorts an event with no `processed_at` after every processed one.
-_EPOCH = datetime.datetime(1970, 1, 1, tzinfo=datetime.UTC)
 # The web tier decodes each string of a request with a `TextDecoder`, which drops this character from the
 # start of a string, so the app stores and lists a string that starts with it as another text.
 BYTE_ORDER_MARK = '\N{BYTE ORDER MARK}'
@@ -63,7 +67,7 @@ _SCENARIOS = frozenset(workbench_pb2.AnalysisInputs.DESCRIPTOR.fields_by_name)
 
 
 class RunError(Exception):
-    """A run cannot proceed on its request, on what the BFF or the session answered, or on the round's record of it."""
+    """A run cannot proceed on its request, on what the BFF answered, or on the round's record of it."""
 
 
 class RefusedReplyError(RunError):
@@ -81,7 +85,10 @@ class CloneError(Exception):
 class Workbench(Protocol):
     def list_analyses(self, project_id: str) -> workbench_pb2.ListAnalysesResponse: ...
     def create_analysis(self, request: workbench_pb2.CreateAnalysisRequest) -> workbench_pb2.CreateAnalysisResponse: ...
-    def interrupt(self, analysis_id: str) -> None: ...
+    def interrupt(self, analysis_id: str, request_id: str) -> bool: ...
+    def read_stored_conversation(
+        self, analysis_id: str, thread_id: str | None, cursor: int | None
+    ) -> workbench_rpc_pb2.StoredConversation: ...
 
 
 @dataclasses.dataclass(frozen=True)
@@ -93,7 +100,7 @@ class RunRequest:
     input of the Analysis: the run's record holds the inputs and never the mask, and the text of an instance
     leaves it out, so that nothing written or logged from a request holds an entry. `model_id` is the model the
     request states, by the provider's id, and `effort` the effort level; with None and `EFFORT_UNSPECIFIED` it
-    states neither, and the Analysis runs on the deployment's default model at the level its agent declares.
+    states neither, and the Analysis runs on the deployment's default model at its default level.
     Neither is an input of the Analysis: the run's record holds what the create reply states of them, and not
     what the request stated. `refuses` is how a scenario holds the deployment to what it asked for: given the
     create reply, it returns why the run must not go on, or None for a reply it accepts. A request without it
@@ -123,20 +130,16 @@ class RunRequest:
 
 @dataclasses.dataclass(frozen=True)
 class Timing:
-    """The round's bounds on a run: when it is interrupted, how long the worker gets to push, how often to look.
+    """The round's bounds on a run: when it is interrupted, and how often the harness looks.
 
     Raises:
-        ValueError: If the settle period is below `SETTLE_FLOOR`, or the deadline or the poll interval is not
-            positive.
+        ValueError: If the deadline or the poll interval is not positive.
     """
 
     deadline: datetime.timedelta
-    settle: datetime.timedelta
     poll_every: datetime.timedelta
 
     def __post_init__(self) -> None:
-        if self.settle < SETTLE_FLOOR:
-            raise ValueError(f'a settle period of {self.settle} is below the floor of {SETTLE_FLOOR}')
         if self.deadline <= datetime.timedelta(0) or self.poll_every <= datetime.timedelta(0):
             raise ValueError('the deadline and the poll interval are positive')
 
@@ -144,15 +147,14 @@ class Timing:
 @dataclasses.dataclass(frozen=True)
 class Deps:
     workbench: Workbench
-    sessions: sessions.Sessions
     # Clones the Analysis's repository into a directory that does not exist; raises CloneError.
     clone: Callable[[str, pathlib.Path], None]
     now: Callable[[], datetime.datetime]
     sleep: Callable[[float], None]
     log: Callable[[str], None]
-    # The skill directories this repository publishes (`provenance.declared_directories`).
-    our_skills: frozenset[str]
-    # What a read of the log or an interrupt may raise that is worth trying again at the next poll.
+    # A new UUID, as the id of an interrupt that the round is about to send.
+    request_id: Callable[[], str]
+    # What a read of the stored state or an interrupt may raise that is worth trying again at the next poll.
     transient: tuple[type[Exception], ...]
     # What `create_analysis` raises when the app never received the request or refused it outright, so
     # nothing was created.
@@ -161,20 +163,55 @@ class Deps:
 
 @dataclasses.dataclass(frozen=True)
 class Ending:
-    """How a run ended: a `state.Kind` value or `interrupt_unanswered`, the event that decided it, and when."""
+    """How a run ended: a `state.Kind` value or `interrupt_unanswered`, why, and when the harness read it.
+
+    `reason`, `detail`, `workspace_not_saved` and `agent_turn` are the ones of `state.State`, so `agent_turn`
+    is the state of the agent's turn that the web app stated when the end was read. `cursors` holds how far each
+    conversation had been read when the end was read, by the conversation's name: the collection is of this end
+    only if it finds every conversation to stop there. It is empty for an ending that no read of the run's
+    state gave.
+    """
 
     kind: str
-    event: rounds.Json | None
+    reason: str | None
+    detail: str | None
     observed_at: str
+    workspace_not_saved: str | None = None
+    agent_turn: rounds.Json | None = None
+    cursors: rounds.Json = dataclasses.field(default_factory=dict)
 
     @classmethod
     def from_json(cls, raw: object, where: str) -> Ending:
+        """Read back an ending that `_save` wrote.
+
+        Raises:
+            rounds.RoundError: If a field is missing, of another type, or not one an ending records. An ending
+                without `agent_turn` is one: it was written before a run's record held the state of the agent's
+                turn, and this version reads no such record.
+        """
         fields = rounds.Fields(raw, where)
+        if not fields.has('agent_turn'):
+            raise rounds.RoundError(
+                f"{where} has no `agent_turn`: the record was written before a run's ending held the state of "
+                "the agent's turn, and this version of the harness cannot read it"
+            )
         ending = cls(
-            kind=fields.text('kind'), event=fields.optional_mapping('event'), observed_at=fields.text('observed_at')
+            kind=fields.text('kind'),
+            reason=fields.optional_text('reason'),
+            detail=fields.optional_text('detail'),
+            observed_at=fields.text('observed_at'),
+            workspace_not_saved=fields.optional_text('workspace_not_saved'),
+            agent_turn=fields.optional_mapping('agent_turn'),
+            cursors=fields.mapping('cursors'),
         )
         fields.finish()
         return ending
+
+    def state(self) -> state.State | None:
+        """The state the ending was read from; None for an ending that is no state, an interrupt left unanswered."""
+        if self.kind == INTERRUPT_UNANSWERED:
+            return None
+        return state.State(state.Kind(self.kind), self.reason, self.detail, self.workspace_not_saved, self.agent_turn)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -183,7 +220,7 @@ class Created:
 
     `applied` is what the create reply says the deployment applied to the Analysis, as the reply's JSON without
     the id: its data scope, the size of its ClinVar mask and, where the reply states them, the model and the
-    effort level of its session. A reply holds the mask's size and none of its entries. It is None for a run
+    effort level of its conversations. A reply holds the mask's size and none of its entries. It is None for a run
     whose reply the harness never saw: one found in the Project's list after its answer was lost. The list
     states neither a data scope nor a mask's size, so nothing of it is recorded here. It does state the model
     and the effort level of the Analysis, which a request's `refuses_listed` reads there on every pass.
@@ -229,30 +266,54 @@ class Intent:
 
 
 @dataclasses.dataclass
+class SentInterrupt:
+    """An `Interrupt` about to be sent, or sent without an answer so far: its request id and when it was first sent."""
+
+    request_id: str
+    sent_at: str
+
+    @classmethod
+    def from_json(cls, raw: object, where: str) -> SentInterrupt:
+        fields = rounds.Fields(raw, where)
+        sent = cls(request_id=fields.text('request_id'), sent_at=fields.text('sent_at'))
+        fields.finish()
+        return sent
+
+
+@dataclasses.dataclass
 class RunRecord:
     """`run.json`: what the round did to one run and what it saw, written as each step happens.
 
     `intent` is written before `CreateAnalysis` is sent, and `created` once its answer is; an intent with
     no `created` is a create whose answer was lost. `session_id` is None until the Project's list names
-    the session. `interrupts` holds the time of each interrupt the round sent. `failure` holds the cause
-    of the last pass that raised.
+    the session. `unanswered_interrupt` is written before an `Interrupt` is sent and cleared once its answer
+    is read, so an interrupt whose answer was lost is sent again under the same request id. `interrupts` holds
+    the time at which each interrupt of the round that the web tier stored was first sent; a call that found
+    nothing to stop stored none and is not in it. `failure` holds the cause of the last pass that raised.
+
+    The rest is written at collection. `errors` holds the model requests that failed, in any conversation
+    (`conversations.failed_requests`). `provenance` holds the builds of the job's image that wrote the session
+    and what each conversation's stored settings ask for. `model_disagreement` says how a conversation's stored
+    model differs from the model the create reply stated; None where it does not.
     """
 
     inputs: rounds.Json
     intent: Intent | None = None
     created: Created | None = None
     session_id: str | None = None
+    unanswered_interrupt: SentInterrupt | None = None
     interrupts: list[str] = dataclasses.field(default_factory=list)
     ending: Ending | None = None
     errors: list[rounds.Json] = dataclasses.field(default_factory=list)
     collected_at: str | None = None
     collection_error: str | None = None
-    provenance: rounds.Json | None = None
+    provenance: provenance.Provenance | None = None
+    model_disagreement: str | None = None
     failure: str | None = None
 
     @property
     def stopped(self) -> bool:
-        """Whether the harness stopped on the run: an event it does not model, or an interrupt never answered."""
+        """Whether the harness stopped on the run: a state it does not model, or an interrupt that did not end it."""
         return self.ending is not None and self.ending.kind in _STOPPING
 
     @classmethod
@@ -262,7 +323,9 @@ class RunRecord:
         Raises:
             rounds.OtherScenarioError: If the inputs are those of a scenario the contract, as these stubs have it,
                 does not name.
-            rounds.RoundError: If a field is missing, of another type, or not one a run records.
+            rounds.RoundError: If a field is missing, of another type, or not one a run records. A record that
+                an earlier harness collected is one: its provenance has no builds. So is a record whose ending
+                was written before it held the state of the agent's turn (`Ending.from_json`).
         """
         fields = rounds.Fields(raw, where)
         inputs = fields.mapping('inputs')
@@ -271,17 +334,23 @@ class RunRecord:
         intent = fields.optional_mapping('intent')
         created = fields.optional_mapping('created')
         ending = fields.optional_mapping('ending')
+        made_of = fields.optional_mapping('provenance')
+        unanswered = fields.optional_mapping('unanswered_interrupt')
         record = cls(
             inputs=inputs,
             intent=None if intent is None else Intent.from_json(intent, f'{where}: `intent`'),
             created=None if created is None else Created.from_json(created, f'{where}: `created`'),
             session_id=fields.optional_text('session_id'),
+            unanswered_interrupt=(
+                None if unanswered is None else SentInterrupt.from_json(unanswered, f'{where}: `unanswered_interrupt`')
+            ),
             interrupts=fields.texts('interrupts'),
             ending=None if ending is None else Ending.from_json(ending, f'{where}: `ending`'),
             errors=fields.mappings('errors'),
             collected_at=fields.optional_text('collected_at'),
             collection_error=fields.optional_text('collection_error'),
-            provenance=fields.optional_mapping('provenance'),
+            provenance=None if made_of is None else provenance.Provenance.from_json(made_of, f'{where}: `provenance`'),
+            model_disagreement=fields.optional_text('model_disagreement'),
             failure=fields.optional_text('failure'),
         )
         fields.finish()
@@ -293,7 +362,9 @@ def load(run_dir: pathlib.Path) -> RunRecord | None:
 
     Raises:
         rounds.OtherScenarioError: If the record is of a run of a scenario this harness does not have.
-        rounds.RoundError: If the record exists and is not one.
+        rounds.RoundError: If the record exists and is not one. A record that an earlier version of the harness
+            wrote is not one where its ending predates the state of the agent's turn, or its provenance has no
+            builds.
     """
     raw = rounds.read_json(run_dir / RUN_RECORD)
     return None if raw is None else RunRecord.from_json(raw, str(run_dir / RUN_RECORD))
@@ -306,7 +377,7 @@ def _save(run_dir: pathlib.Path, record: RunRecord) -> None:
 def supersede(run_dir: pathlib.Path, at: datetime.datetime, derived: Sequence[pathlib.Path]) -> pathlib.Path:
     """Move the run in `run_dir`, and what was derived from it, aside so the next `execute` creates a new one.
 
-    Both go into one directory beside `run_dir`, stamped with `at`. The old run's session is left as it
+    Both go into one directory beside `run_dir`, stamped with `at`. The old run's Analysis is left as it
     is; nothing is interrupted.
 
     Args:
@@ -350,10 +421,13 @@ def execute(request: RunRequest, run_dir: pathlib.Path, *, timing: Timing, deps:
         RunError: If a string input of a request not yet sent starts with a byte-order mark, the BFF names no
             analysis id, an interrupted create cannot be matched to exactly one Analysis, the Project does not
             list the Analysis with a session or lists it with other inputs than the request's, the record of a
-            run not yet collected holds inputs the contract does not read, or the watch met more transient
-            failures in a row than it allows.
-        provenance.ProvenanceError: If the session's agent snapshot or the agent's records cannot be read.
-        web_app.AccessRefusedError, web_app.RpcError, anthropic.APIError: From the calls, as raised.
+            run not yet collected holds inputs the contract does not read, the watch met more transient
+            failures in a row than it allows, the web app's reply states a value that this build cannot read as
+            the run's state (`state.UnknownStateError`), or the run was found to have gone on at every collection
+            of the pass.
+        provenance.ProvenanceError: If a conversation's stored settings or the session's builds cannot be read.
+        conversations.StoredFormError: If a stored record or document is not in the form the harness reads.
+        web_app.AccessRefusedError, web_app.RpcError: From the calls, as raised.
         Each but the first is recorded in `failure` before it propagates.
     """
     record = load(run_dir)
@@ -394,15 +468,26 @@ def _advance(record: RunRecord, request: RunRequest, run_dir: pathlib.Path, *, t
         _require_stored(record, record.created, listed, request, run_dir, deps)
         record.session_id = listed.session_id
         _save(run_dir, record)
-    if record.ending is None or record.stopped:
-        record.ending = _watch(record, record.created, record.session_id, run_dir, timing=timing, deps=deps)
+    for _ in range(_COLLECTIONS):
+        if record.ending is None or record.stopped:
+            record.ending = _watch(record, record.created, run_dir, timing=timing, deps=deps)
+            _save(run_dir, record)
+        if record.stopped:
+            why = ' '.join(part for part in (record.ending.reason, record.ending.detail) if part)
+            deps.log(f'stopped, not collected: {record.ending.kind} {why}')
+            return
+        still_ended = _collect(record, record.created, record.ending, run_dir, deps)
+        if not still_ended:
+            record.ending = None
         _save(run_dir, record)
-    if record.stopped:
-        deps.log(f'stopped, not collected: {record.ending.kind} {record.ending.event or ""}')
-        return
-    _settle(record.ending, timing.settle, deps)
-    _collect(record, record.created.analysis_id, record.session_id, run_dir, deps)
-    _save(run_dir, record)
+        if still_ended:
+            return
+        deps.log('the run has gone on since its end was read; it is watched to its next end')
+        deps.sleep(timing.poll_every.total_seconds())
+    raise RunError(
+        f'{record.created.analysis_id} read as ended and was found to have gone on by the time it was collected, '
+        f'{_COLLECTIONS} times in one pass; the next pass watches it again'
+    )
 
 
 def _create(record: RunRecord, request: RunRequest, run_dir: pathlib.Path, *, timing: Timing, deps: Deps) -> Created:
@@ -552,20 +637,49 @@ def _interrupt_unwatched(
 ) -> str:
     """Interrupt, once, a run the pass refuses to go on with, and say what became of its session.
 
-    An interrupt that fails transiently is not recorded, so the next pass sends it.
+    An interrupt that fails transiently stays in the record as unanswered, so the next pass sends it again under
+    the same request id. One that the web tier stored nothing for is not recorded, because nothing of the session
+    was running.
     """
     if record.interrupts:
         return f'Its session {session_id} was interrupted at {record.interrupts[-1]}'
     try:
-        deps.workbench.interrupt(created.analysis_id)
+        stored = _send_interrupt(record, created, run_dir, deps.now(), deps)
     except deps.transient as e:
         return (
             f'The interrupt of its session {session_id} failed and is sent again on the next pass '
             f'({type(e).__name__}: {e})'
         )
-    record.interrupts.append(deps.now().isoformat())
-    _save(run_dir, record)
+    if not stored:
+        return f'Its session {session_id} had nothing running to interrupt'
     return f'Its session {session_id} was interrupted'
+
+
+def _send_interrupt(
+    record: RunRecord, created: Created, run_dir: pathlib.Path, at: datetime.datetime, deps: Deps
+) -> bool:
+    """Send the interrupt that has no answer yet, or a new one, and record it where the web tier stored one.
+
+    The interrupt is written to the record with a new request id before it is sent. A call that raises leaves
+    it there, and the next call sends it again under that id, which the web tier takes as the same interrupt.
+    An interrupt that was stored is recorded with the time at which it was first sent.
+
+    Returns:
+        Whether the web tier stored the interrupt.
+
+    Raises:
+        Exception: What the call raised. The interrupt stays in the record as unanswered.
+    """
+    if record.unanswered_interrupt is None:
+        record.unanswered_interrupt = SentInterrupt(request_id=deps.request_id(), sent_at=at.isoformat())
+        _save(run_dir, record)
+    sent = record.unanswered_interrupt
+    stored = deps.workbench.interrupt(created.analysis_id, sent.request_id)
+    record.unanswered_interrupt = None
+    if stored:
+        record.interrupts.append(sent.sent_at)
+    _save(run_dir, record)
+    return stored
 
 
 def _same_inputs(request: RunRequest, deps: Deps) -> list[str]:
@@ -622,33 +736,6 @@ def _listed(analysis_id: str, project_id: str, deps: Deps) -> workbench_pb2.Anal
     return listed[0]
 
 
-class _EventLog:
-    """The session's events read so far, by id, each replaced by its latest listing.
-
-    Every event is kept, whatever its type, so one the harness does not model is still in front of the
-    read. The cursor is the latest `processed_at` seen; the next read asks for events at or after it, so
-    an event sharing that instant is not skipped, and listing it again replaces it.
-    """
-
-    def __init__(self) -> None:
-        self._by_key: dict[str, rounds.Json] = {}
-
-    def add(self, events: Iterable[rounds.Json]) -> None:
-        for event in events:
-            event_id = event.get('id')
-            key = event_id if isinstance(event_id, str) and event_id else json.dumps(event, sort_keys=True)
-            self._by_key[key] = event
-
-    @property
-    def events(self) -> list[rounds.Json]:
-        return list(self._by_key.values())
-
-    @property
-    def cursor(self) -> datetime.datetime | None:
-        times = [at for event in self._by_key.values() if (at := state.processed_at(event)) is not None]
-        return max(times, default=None)
-
-
 @dataclasses.dataclass
 class _Transient:
     """One operation's transient failures in a row; each is logged, and one past the limit gives the run up."""
@@ -667,57 +754,122 @@ class _Transient:
         self.in_a_row = 0
 
 
-def _watch(
-    record: RunRecord, created: Created, session_id: str, run_dir: pathlib.Path, *, timing: Timing, deps: Deps
-) -> Ending:
-    """Read the session's events until the run ends; interrupt it at the deadline and record that it did.
+def _read_state(analysis_id: str, cursors: dict[str, int | None], deps: Deps) -> state.State:
+    """Read the run's state now, from the coordinator's conversation, and where a run that ended stops.
 
-    An event the harness does not model stops the deciding: the watch holds on to it, interrupts the run
-    at the deadline all the same, and returns it as the ending once the interrupt is sent. A run still
-    going `_INTERRUPTS` grace periods past its deadline ends as `interrupt_unanswered`, however many
-    interrupts went out.
+    The reply for the coordinator's conversation states the run's state whole. `cursors` holds how far each
+    conversation was read, by the conversation's name, and is moved on: the coordinator's with every read, and
+    each sub-agent's once the run has ended, since the collection is held to where every conversation stopped
+    then. The entries are neither kept nor parsed: the state is in what a reply holds beside them, and a reply
+    from a cursor is small.
 
     Raises:
-        RunError: If reading the log, or sending the interrupt, fails transiently more often in a row than
-            `_TRANSIENT_LIMIT`.
+        conversations.StoredFormError: If a settings document, a live state document or a submission record
+            is not a JSON object, or a conversation's pages do not advance.
+        RunError: If the reply states a value that this build cannot read as the run's state.
+    """
+    coordinator = _read_on(analysis_id, None, cursors, deps)
+    current = _state_of(analysis_id, coordinator)
+    if current.kind in _ENDS:
+        for thread_id in coordinator.thread_ids:
+            _read_on(analysis_id, thread_id, cursors, deps)
+    return current
+
+
+def _state_of(analysis_id: str, coordinator: conversations.Conversation) -> state.State:
+    """The state of the run `analysis_id` that the reply for its coordinator's conversation states.
+
+    Raises:
+        RunError: If the reply states a value that this build cannot read as the run's state, and that waiting
+            does not change. The run is left as it is: it is neither interrupted nor recorded as ended.
+    """
+    try:
+        return state.read(coordinator)
+    except state.UnknownStateError as e:
+        raise RunError(f'{analysis_id} cannot be watched by this build: {e}') from e
+
+
+def _read_on(
+    analysis_id: str, thread_id: str | None, cursors: dict[str, int | None], deps: Deps
+) -> conversations.Conversation:
+    name = conversations.COORDINATOR if thread_id is None else thread_id
+    conversation = conversations.read(deps.workbench, analysis_id, thread_id, cursors.get(name), keep_entries=False)
+    cursors[name] = conversation.cursor
+    return conversation
+
+
+def _watch(record: RunRecord, created: Created, run_dir: pathlib.Path, *, timing: Timing, deps: Deps) -> Ending:
+    """Read the run's stored state until the run ends; interrupt it at the deadline and record that it did.
+
+    A state the harness does not model stops the deciding: the watch interrupts the run at the deadline all
+    the same, and returns the state as the ending once the interrupt is sent, unless the state has passed by
+    then. A stored document that the harness cannot read is such a state. A run still going `_INTERRUPTS` grace
+    periods past its deadline ends as `interrupt_unanswered`, however many interrupts went out or were stored.
+
+    Raises:
+        RunError: If reading the state, or sending the interrupt, fails transiently more often in a row than
+            `_TRANSIENT_LIMIT`, or a reply states a value that this build cannot read as the run's state.
     """
     deadline = datetime.datetime.fromisoformat(created.deadline_at)
     give_up_at = deadline + _INTERRUPT_GRACE * _INTERRUPTS
-    log = _EventLog()
-    reads = _Transient(deps, 'reading the event log')
+    cursors: dict[str, int | None] = {}
+    reads = _Transient(deps, 'reading the stored state')
     interrupts = _Transient(deps, 'the interrupt')
     unmodelled: Ending | None = None
     while True:
         at = deps.now()
         try:
-            log.add(deps.sessions.events(session_id, since=log.cursor))
+            current = _read_state(created.analysis_id, cursors, deps)
         except deps.transient as e:
             reads.failed(e)
+        except conversations.StoredFormError as e:
+            reads.succeeded()
+            if unmodelled is None:
+                deps.log(f'the stored state cannot be read; the harness stops deciding and waits for the deadline: {e}')
+            unmodelled = _ending(state.State(state.Kind.UNMODELLED, _UNREADABLE, str(e)), at, {})
         else:
             reads.succeeded()
-            current = state.read(log.events)
-            record.errors = [dict(event) for event in current.errors]
-            decided_by = None if current.decided_by is None else dict(current.decided_by)
-            if current.kind in (state.Kind.ENDED, state.Kind.FAILED):
-                return Ending(kind=current.kind.value, event=decided_by, observed_at=at.isoformat())
-            if current.kind is state.Kind.UNMODELLED and unmodelled is None:
-                unmodelled = Ending(kind=current.kind.value, event=decided_by, observed_at=at.isoformat())
+            if current.kind in _ENDS:
+                if record.unanswered_interrupt is not None and not _interrupt(
+                    record, created, run_dir, at, interrupts, deps
+                ):
+                    # The run has ended, and the record does not yet say whether the round interrupted it.
+                    deps.sleep(timing.poll_every.total_seconds())
+                    continue
+                return _ending(current, at, cursors)
+            if current.kind is not state.Kind.UNMODELLED:
+                unmodelled = None
+            elif unmodelled is None:
+                unmodelled = _ending(current, at, cursors)
                 deps.log(
-                    f'an event the harness does not model; it stops deciding and waits for the deadline: {decided_by}'
+                    'a state the harness does not model; it stops deciding and waits for the deadline: '
+                    f'{current.reason} {current.detail}'
                 )
         if record.interrupts:
             if unmodelled is not None:
                 return unmodelled
             if at - datetime.datetime.fromisoformat(record.interrupts[-1]) >= _INTERRUPT_GRACE:
                 if len(record.interrupts) >= _INTERRUPTS:
-                    return Ending(kind=INTERRUPT_UNANSWERED, event=None, observed_at=at.isoformat())
+                    return Ending(kind=INTERRUPT_UNANSWERED, reason=None, detail=None, observed_at=at.isoformat())
                 _interrupt(record, created, run_dir, at, interrupts, deps)
         elif at >= deadline and _interrupt(record, created, run_dir, at, interrupts, deps) and unmodelled is not None:
             return unmodelled
         if at >= give_up_at:
-            event = None if unmodelled is None else unmodelled.event
-            return Ending(kind=INTERRUPT_UNANSWERED, event=event, observed_at=at.isoformat())
+            reason, detail = (None, None) if unmodelled is None else (unmodelled.reason, unmodelled.detail)
+            return Ending(kind=INTERRUPT_UNANSWERED, reason=reason, detail=detail, observed_at=at.isoformat())
         deps.sleep(timing.poll_every.total_seconds())
+
+
+def _ending(current: state.State, at: datetime.datetime, cursors: Mapping[str, int | None]) -> Ending:
+    return Ending(
+        kind=current.kind.value,
+        reason=current.reason,
+        detail=current.detail,
+        observed_at=at.isoformat(),
+        workspace_not_saved=current.workspace_not_saved,
+        agent_turn=current.agent_turn,
+        cursors=dict(cursors),
+    )
 
 
 def _interrupt(
@@ -728,33 +880,47 @@ def _interrupt(
     transient: _Transient,
     deps: Deps,
 ) -> bool:
-    """Send an interrupt and record it; False where it failed transiently, to be sent at the next poll."""
+    """Send an interrupt, and record it where the web tier stored one.
+
+    The web tier stores none where it finds nothing to stop, as for a run that ended a moment before. Such a
+    call is logged and not recorded, and the next poll reads how the run stands.
+
+    Returns:
+        False where the call failed transiently, to be sent again at the next poll under the same request id.
+    """
     try:
-        deps.workbench.interrupt(created.analysis_id)
+        stored = _send_interrupt(record, created, run_dir, at, deps)
     except deps.transient as e:
         transient.failed(e)
         return False
     transient.succeeded()
-    record.interrupts.append(at.isoformat())
-    _save(run_dir, record)
+    if not stored:
+        deps.log('past its deadline, and the web tier found nothing to stop: no interrupt was stored')
+        return True
     deps.log(f'past its deadline, interrupt {len(record.interrupts)} of at most {_INTERRUPTS} sent')
     return True
 
 
-def _settle(ending: Ending, settle: datetime.timedelta, deps: Deps) -> None:
-    """Wait until the settle period after the end has passed, so the worker's teardown push has landed."""
-    remaining = datetime.datetime.fromisoformat(ending.observed_at) + settle - deps.now()
-    if remaining > datetime.timedelta(0):
-        deps.sleep(remaining.total_seconds())
+def _collect(record: RunRecord, created: Created, ending: Ending, run_dir: pathlib.Path, deps: Deps) -> bool:
+    """Clone the repository, then read every conversation whole and write it with what the run was made of.
 
+    The clone is of the end in `ending` only if nothing was stored between the read of that end and the read
+    of the conversations here, which comes after the clone. So each conversation has to stop where it stopped
+    when the end was read, and the state has to be the one read then. A run that a new message set going in
+    the meantime differs in one of the two, also where it has ended again since: its clone could lack what the
+    later run pushed. Such a run's clone is removed and nothing else is written.
 
-def _collect(record: RunRecord, analysis_id: str, session_id: str, run_dir: pathlib.Path, deps: Deps) -> None:
-    """Clone the repository, then write the session, its raw event logs and its provenance.
+    Returns:
+        False where the run was found to have gone on since its end was read, and True otherwise: for a run that
+        is collected, and for one whose clone failed, which `collection_error` records.
 
     Raises:
-        RunError: If the session lists a thread without an id that can name a file.
-        provenance.ProvenanceError: If the session carries no agent snapshot, or its provenance cannot be read.
+        RunError: If the coordinator lists a thread whose id cannot name a file, or its reply states a value that
+            this build cannot read as the run's state.
+        provenance.ProvenanceError: If a conversation's stored settings or the session's builds cannot be read.
+        conversations.StoredFormError: If a stored record or document is not in the form the harness reads.
     """
+    analysis_id = created.analysis_id
     repository = run_dir / REPOSITORY
     # A clone left by a pass that stopped before recording it is not known to be whole.
     shutil.rmtree(repository, ignore_errors=True)
@@ -763,25 +929,72 @@ def _collect(record: RunRecord, analysis_id: str, session_id: str, run_dir: path
     except CloneError as e:
         record.collection_error = str(e)
         deps.log(f'not collected: {e}')
-        return
-    session = deps.sessions.session(session_id)
-    rounds.write_json(run_dir / SESSION, session)
-    _write_events(run_dir / EVENTS, deps.sessions.events(session_id, since=None))
-    for thread in deps.sessions.threads(session_id):
-        thread_id = thread.get('id')
-        if not isinstance(thread_id, str) or not thread_id or pathlib.PurePath(thread_id).name != thread_id:
-            raise RunError(f'session {session_id} lists a thread whose id cannot name a file: {thread}')
-        _write_events(run_dir / THREADS_DIR / f'{thread_id}.jsonl', deps.sessions.thread_events(session_id, thread_id))
-    snapshot = session.get('agent')
-    if not isinstance(snapshot, Mapping):
-        raise provenance.ProvenanceError(f'session {session_id} carries no agent snapshot')
-    record.provenance = provenance.as_json(provenance.read(snapshot, deps.sessions.agent_metadata, deps.our_skills))
+        return True
     record.collection_error = None
+    coordinator = conversations.read(deps.workbench, analysis_id, None, None)
+    for thread_id in coordinator.thread_ids:
+        if not thread_id or pathlib.PurePath(thread_id).name != thread_id or thread_id == conversations.COORDINATOR:
+            raise RunError(f'{analysis_id} lists a thread whose id cannot name a file: {thread_id!r}')
+    sub_agents = [
+        conversations.read(deps.workbench, analysis_id, thread_id, None) for thread_id in coordinator.thread_ids
+    ]
+    every = [coordinator, *sub_agents]
+    stops_at = {conversation.name: conversation.cursor for conversation in every}
+    if stops_at != ending.cursors or _state_of(analysis_id, coordinator) != ending.state():
+        shutil.rmtree(repository, ignore_errors=True)
+        return False
+    read = provenance.read(coordinator, sub_agents)
+    errors = conversations.failed_requests(every)
+    shutil.rmtree(run_dir / CONVERSATIONS_DIR, ignore_errors=True)
+    for conversation in every:
+        rounds.publish(run_dir / _entries_file(conversation), conversations.as_lines(conversation.records))
+    rounds.write_json(
+        run_dir / CONVERSATIONS,
+        {
+            'conversations': [
+                {
+                    'conversation': conversation.name,
+                    'entries': _entries_file(conversation),
+                    'settings': conversation.settings,
+                    'live_state': conversation.live_state,
+                    'submissions': list(conversation.submissions),
+                }
+                for conversation in every
+            ],
+            'session': json_format.MessageToDict(every[-1].session, preserving_proto_field_name=True),
+        },
+    )
+    record.errors = errors
+    record.provenance = read
+    record.model_disagreement = provenance.disagreement(read, created.reply())
+    if ending.workspace_not_saved is not None:
+        deps.log(f"the worker's last push failed, so the clone lacks what was not pushed: {ending.workspace_not_saved}")
+    if record.model_disagreement is not None:
+        deps.log(record.model_disagreement)
     record.collected_at = deps.now().isoformat()
     deps.log('collected')
+    return True
 
 
-def _write_events(path: pathlib.Path, events: Sequence[rounds.Json]) -> None:
-    """Write `events` one per line, oldest first by `processed_at`, any still queued last in listed order."""
-    ordered = sorted(events, key=lambda event: (state.processed_at(event) is None, state.processed_at(event) or _EPOCH))
-    rounds.publish(path, ''.join(json.dumps(event, sort_keys=True) + '\n' for event in ordered).encode('utf-8'))
+def collected_entries(run_dir: pathlib.Path) -> dict[str, list[rounds.Json]]:
+    """The entries of each conversation of the collected run in `run_dir`, by the conversation's name, in order.
+
+    Raises:
+        rounds.RoundError: If the directory holds no index of conversations, or one that is not as written here.
+        conversations.StoredFormError: If a file of entries holds a line that is no entry.
+    """
+    where = str(run_dir / CONVERSATIONS)
+    index = rounds.read_json(run_dir / CONVERSATIONS)
+    if index is None:
+        raise rounds.RoundError(f'{where} is missing, so the run holds no conversations to read')
+    entries: dict[str, list[rounds.Json]] = {}
+    for listed in rounds.Fields(index, where).mappings('conversations'):
+        fields = rounds.Fields(listed, f'{where}: a conversation')
+        file = run_dir / fields.text('entries')
+        entries[fields.text('conversation')] = conversations.from_lines(file.read_bytes(), str(file))
+    return entries
+
+
+def _entries_file(conversation: conversations.Conversation) -> str:
+    """Where a conversation's entries are written, from the run's directory."""
+    return f'{CONVERSATIONS_DIR}/{conversation.name}.jsonl'

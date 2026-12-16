@@ -25,6 +25,8 @@ import {
   Effort,
   type PollResponse,
   PollResponseSchema,
+  type StoredConversation,
+  StoredConversationSchema,
   type ThreadResponse,
   ThreadResponseSchema,
 } from "@/models/workbench";
@@ -63,11 +65,24 @@ function membershipOf(projectIds: readonly string[]): GrantedMembership {
 /** The events every poll of the fake data plane answers with. */
 const EVENT_IDS = ["ev_1", "ev_2"];
 
+/** A turn's id, where a test does not turn on it. */
+const TURN = "2a6f0d0e-93b1-4c58-8f0a-6f1f0c2d7e11";
+
 class FakeDataPlane implements AnalysisDataPlane {
   readonly creates: CreateAnalysisInput[] = [];
-  readonly steers: { analysisId: string; text: string }[] = [];
+  readonly steers: { analysisId: string; text: string; turnId: string }[] = [];
   readonly interrupts: string[] = [];
-  readonly threads: { analysisId: string; threadId: string }[] = [];
+  readonly threads: {
+    analysisId: string;
+    threadId: string;
+    cursor: bigint | undefined;
+  }[] = [];
+  readonly polls: { analysisId: string; cursor: bigint | undefined }[] = [];
+  readonly storedReads: {
+    analysisId: string;
+    threadId: string | undefined;
+    cursor: bigint | undefined;
+  }[] = [];
   /** How many times the authorizing row was read — the chokepoint hands it on rather
    *  than making each access re-read it. */
   rowReads = 0;
@@ -91,7 +106,11 @@ class FakeDataPlane implements AnalysisDataPlane {
       .filter(([, projectId]) => projectIds.includes(projectId))
       .map(([id, projectId]) => create(AnalysisSchema, { id, projectId }));
   }
-  async pollEvents(): Promise<PollResponse> {
+  async pollEvents(
+    analysis: Analysis,
+    cursor: bigint | undefined,
+  ): Promise<PollResponse> {
+    this.polls.push({ analysisId: analysis.id, cursor });
     return create(PollResponseSchema, {
       events: EVENT_IDS.map((id) => ({
         id,
@@ -105,15 +124,29 @@ class FakeDataPlane implements AnalysisDataPlane {
   async getThread(
     analysis: Analysis,
     threadId: string,
+    cursor: bigint | undefined,
   ): Promise<ThreadResponse> {
-    this.threads.push({ analysisId: analysis.id, threadId });
+    this.threads.push({ analysisId: analysis.id, threadId, cursor });
     return create(ThreadResponseSchema, {});
   }
-  async steerAnalysis(analysis: Analysis, text: string): Promise<void> {
-    this.steers.push({ analysisId: analysis.id, text });
+  async steerAnalysis(
+    analysis: Analysis,
+    text: string,
+    turnId: string,
+  ): Promise<void> {
+    this.steers.push({ analysisId: analysis.id, text, turnId });
   }
-  async interruptAnalysis(analysis: Analysis): Promise<void> {
+  async readStoredConversation(
+    analysis: Analysis,
+    threadId: string | undefined,
+    cursor: bigint | undefined,
+  ): Promise<StoredConversation> {
+    this.storedReads.push({ analysisId: analysis.id, threadId, cursor });
+    return create(StoredConversationSchema, {});
+  }
+  async interruptAnalysis(analysis: Analysis): Promise<boolean> {
     this.interrupts.push(analysis.id);
+    return true;
   }
   offeredModels(): readonly string[] {
     return ["model-a", "model-b"];
@@ -253,10 +286,10 @@ describe("AuthorizedBackend point access", () => {
     // existence oracle for any id a caller cares to guess.
     const { authz } = backend({ an_corrupt_theirs: "proj_b" });
     const unknown = await authz
-      .getThread("an_absent", "sthr_1")
+      .getThread("an_absent", "sthr_1", undefined)
       .catch((e: unknown) => e);
     const corrupt = await authz
-      .getThread("an_corrupt_theirs", "sthr_1")
+      .getThread("an_corrupt_theirs", "sthr_1", undefined)
       .catch((e: unknown) => e);
     expect(corrupt).toBeInstanceOf(ResourceNotFoundError);
     expect((corrupt as Error).constructor).toBe((unknown as Error).constructor);
@@ -266,7 +299,7 @@ describe("AuthorizedBackend point access", () => {
   test("a member sees an unreadable row as the fault it is", async () => {
     const { authz } = backend({ an_corrupt_mine: "proj_a" });
     await expect(
-      authz.getThread("an_corrupt_mine", "sthr_1"),
+      authz.getThread("an_corrupt_mine", "sthr_1", undefined),
     ).rejects.toBeInstanceOf(UndecodableAnalysisError);
   });
 
@@ -292,9 +325,14 @@ describe("AuthorizedBackend steer", () => {
     await authz.steerAnalysis(
       "an_mine",
       "Treat the exon as clinically relevant.",
+      TURN,
     );
     expect(data.steers).toEqual([
-      { analysisId: "an_mine", text: "Treat the exon as clinically relevant." },
+      {
+        analysisId: "an_mine",
+        text: "Treat the exon as clinically relevant.",
+        turnId: TURN,
+      },
     ]);
   });
 
@@ -304,12 +342,12 @@ describe("AuthorizedBackend steer", () => {
     // there at all.
     const { authz, data } = backend();
     const error = await authz
-      .steerAnalysis("an_theirs", "Most")
+      .steerAnalysis("an_theirs", "Most", TURN)
       .catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ResourceNotFoundError);
     expect((error as Error).message).not.toContain("proj_b");
     await expect(
-      authz.steerAnalysis("an_absent", "Most"),
+      authz.steerAnalysis("an_absent", "Most", TURN),
     ).rejects.toBeInstanceOf(ResourceNotFoundError);
     expect(data.steers).toEqual([]);
   });
@@ -333,14 +371,37 @@ describe("AuthorizedBackend steer", () => {
   });
 });
 
+describe("AuthorizedBackend stored-conversation read", () => {
+  test("a member reads a stored conversation of their own Analysis, against the row this resolved", async () => {
+    const { authz, data } = backend();
+    await authz.readStoredConversation("an_mine", "57", BigInt(12));
+    expect(data.storedReads).toEqual([
+      { analysisId: "an_mine", threadId: "57", cursor: BigInt(12) },
+    ]);
+  });
+
+  test("a non-member's read of a stored conversation is not-found and never reaches the data plane", async () => {
+    const { authz, data } = backend();
+    const error = await authz
+      .readStoredConversation("an_theirs", undefined, undefined)
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ResourceNotFoundError);
+    expect((error as Error).message).not.toContain("proj_b");
+    await expect(
+      authz.readStoredConversation("an_absent", undefined, undefined),
+    ).rejects.toBeInstanceOf(ResourceNotFoundError);
+    expect(data.storedReads).toEqual([]);
+  });
+});
+
 describe("AuthorizedBackend thread read", () => {
   test("a member reads a thread of their own run, against the row this resolved", async () => {
     // The session the thread is looked up in comes from the row, so the data plane is
     // handed the row and never an id the caller could have named a session with.
     const { authz, data } = backend();
-    await authz.getThread("an_mine", "sthr_1");
+    await authz.getThread("an_mine", "sthr_1", BigInt(41));
     expect(data.threads).toEqual([
-      { analysisId: "an_mine", threadId: "sthr_1" },
+      { analysisId: "an_mine", threadId: "sthr_1", cursor: BigInt(41) },
     ]);
     // One read of the row per access: the chokepoint hands it on rather than making
     // the data plane fetch it again.
@@ -350,13 +411,13 @@ describe("AuthorizedBackend thread read", () => {
   test("a non-member's thread read is not-found and never reaches the data plane", async () => {
     const { authz, data } = backend();
     const error = await authz
-      .getThread("an_theirs", "sthr_1")
+      .getThread("an_theirs", "sthr_1", undefined)
       .catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ResourceNotFoundError);
     expect((error as Error).message).not.toContain("proj_b");
-    await expect(authz.getThread("an_absent", "sthr_1")).rejects.toBeInstanceOf(
-      ResourceNotFoundError,
-    );
+    await expect(
+      authz.getThread("an_absent", "sthr_1", undefined),
+    ).rejects.toBeInstanceOf(ResourceNotFoundError);
     expect(data.threads).toEqual([]);
   });
 });
@@ -698,18 +759,27 @@ function refDocNaming(target: RefTarget["target"]): RefDocSnapshot {
 }
 
 describe("AuthorizedBackend poll", () => {
-  test("a non-member's poll is not-found and never reaches the workspace", async () => {
-    const { authz, workspace } = backend();
-    await expect(authz.pollEvents("an_theirs", NEVER)).rejects.toBeInstanceOf(
-      ResourceNotFoundError,
-    );
+  test("a member's poll reads the conversation from the caller's cursor", async () => {
+    const { authz, data } = backend();
+    await authz.pollEvents("an_mine", BigInt(105), NEVER);
+    expect(data.polls).toEqual([
+      { analysisId: "an_mine", cursor: BigInt(105) },
+    ]);
+  });
+
+  test("a non-member's poll is not-found and reaches neither the data plane nor the workspace", async () => {
+    const { authz, data, workspace } = backend();
+    await expect(
+      authz.pollEvents("an_theirs", undefined, NEVER),
+    ).rejects.toBeInstanceOf(ResourceNotFoundError);
     expect(workspace.reached).toEqual([]);
+    expect(data.polls).toEqual([]);
   });
 
   test("carries the collaborative branch's tip commit from the ref document", async () => {
     const { authz, workspace } = backend();
     workspace.snapshot = refDocNaming({ case: "oid", value: TIP });
-    const response = await authz.pollEvents("an_mine", NEVER);
+    const response = await authz.pollEvents("an_mine", undefined, NEVER);
     expect(response.workspaceTip?.state).toEqual({
       case: "commit",
       value: TIP,
@@ -718,7 +788,7 @@ describe("AuthorizedBackend poll", () => {
 
   test("a repository that does not exist yet has no commit", async () => {
     const { authz } = backend();
-    const response = await authz.pollEvents("an_mine", NEVER);
+    const response = await authz.pollEvents("an_mine", undefined, NEVER);
     expect(response.workspaceTip?.state.case).toBe("noCommit");
   });
 
@@ -731,7 +801,7 @@ describe("AuthorizedBackend poll", () => {
       },
       generation: BigInt(1),
     });
-    const response = await authz.pollEvents("an_mine", NEVER);
+    const response = await authz.pollEvents("an_mine", undefined, NEVER);
     expect(response.workspaceTip?.state.case).toBe("noCommit");
   });
 
@@ -766,7 +836,7 @@ describe("AuthorizedBackend poll", () => {
       const { authz, workspace } = backend();
       arrange(workspace);
       const logged = await loggedErrors(async () => {
-        const response = await authz.pollEvents("an_mine", NEVER);
+        const response = await authz.pollEvents("an_mine", undefined, NEVER);
         expect(response.workspaceTip?.state.case).toBe(state);
         expect(response.events.map((event) => event.id)).toEqual(EVENT_IDS);
       });
@@ -780,7 +850,7 @@ describe("AuthorizedBackend poll", () => {
     workspace.stalls = true;
     const started = performance.now();
     const logged = await loggedErrors(async () => {
-      const response = await authz.pollEvents("an_mine", NEVER);
+      const response = await authz.pollEvents("an_mine", undefined, NEVER);
       expect(response.workspaceTip?.state.case).toBe("unavailable");
       expect(response.events.map((event) => event.id)).toEqual(EVENT_IDS);
     });
@@ -796,9 +866,9 @@ describe("AuthorizedBackend poll", () => {
     browser.abort();
     workspace.readFailure = new Error("the request was cancelled");
     const logged = await loggedErrors(async () => {
-      await expect(authz.pollEvents("an_mine", browser.signal)).rejects.toThrow(
-        "the request was cancelled",
-      );
+      await expect(
+        authz.pollEvents("an_mine", undefined, browser.signal),
+      ).rejects.toThrow("the request was cancelled");
     });
     expect(logged).toEqual([]);
   });

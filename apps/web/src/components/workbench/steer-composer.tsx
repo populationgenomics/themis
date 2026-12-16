@@ -3,16 +3,18 @@
 import { ArrowUp, CircleStop } from "lucide-react";
 import { useLayoutEffect, useRef } from "react";
 import { errorMessage } from "@/lib/rpc";
-import { isBusyRefusal, type Steering } from "./use-steering";
+import type { Steering } from "./use-steering";
 
-// The curator's turn, pinned under the conversation stream. Enter sends and clears the
-// field; Shift+Enter inserts a newline; ⌘↵ sends too, so the create composer's gesture
-// holds here as well. The draft lives in `useSteering`, not here, so a layout change
-// that remounts this component does not discard it.
+// The curator's turn, pinned under the conversation stream. Enter sends; Shift+Enter inserts a
+// newline; ⌘↵ sends too, so the create composer's gesture holds here as well. While a turn is
+// being sent the field keeps its text and takes no change, and it clears when the send
+// returns. A send that fails leaves the text where it was. The draft lives in `useSteering`,
+// not here, so a layout change that remounts this component does not discard it.
 
 export function SteerComposer({ steering }: { steering: Steering }) {
   const field = useRef<HTMLTextAreaElement>(null);
-  const canSend = steering.ready && steering.draft.trim().length > 0;
+  const canSend =
+    steering.ready && !steering.sending && steering.draft.trim().length > 0;
 
   // Driven off the value, not the input event: prose handed back after a failed send
   // arrives without one, and would otherwise sit in a one-row box. `max-height` clamps
@@ -38,6 +40,8 @@ export function SteerComposer({ steering }: { steering: Steering }) {
           ref={field}
           rows={1}
           value={steering.draft}
+          readOnly={steering.sending}
+          aria-busy={steering.sending}
           onChange={(e) => steering.setDraft(e.target.value)}
           onKeyDown={(e) => {
             if (e.key !== "Enter" || e.shiftKey) return;
@@ -47,7 +51,9 @@ export function SteerComposer({ steering }: { steering: Steering }) {
             e.preventDefault();
             send();
           }}
-          placeholder={steering.ready ? "Write a message…" : "Loading the run…"}
+          placeholder={
+            steering.ready ? "Write a message…" : "Loading the conversation…"
+          }
           aria-label="Steer this analysis"
           // 6.5px vertical padding makes a single 21px line 34px tall — centered against
           // the send button, which sets the row height; further lines grow from the top.
@@ -57,7 +63,7 @@ export function SteerComposer({ steering }: { steering: Steering }) {
           type="button"
           onClick={steering.stop}
           disabled={!steering.ready}
-          aria-label="Stop the agent's current step"
+          aria-label="Stop what the agent is doing"
           className="flex size-[34px] shrink-0 items-center justify-center rounded-full text-ink-faint hover:text-ink-body disabled:opacity-50"
         >
           <CircleStop className="size-[19px]" strokeWidth={2} aria-hidden />
@@ -73,15 +79,13 @@ export function SteerComposer({ steering }: { steering: Steering }) {
         </button>
       </div>
       <p className="mt-[7px] text-[11.5px] text-ink-faintest">
-        ↵ to send · ⇧↵ for a new line
+        {steering.sending ? "Sending…" : "↵ to send · ⇧↵ for a new line"}
       </p>
       {steering.error !== null && (
         <p role="alert" className="mt-[4px] text-[12.5px] text-error-text">
-          {isBusyRefusal(steering.error)
-            ? "The agent is still working on its current step — wait for it to finish, or stop it first."
-            : steering.error.act === "send"
-              ? `Could not send that turn: ${errorMessage(steering.error.cause)}`
-              : `Could not stop the agent: ${errorMessage(steering.error.cause)}`}
+          {steering.error.act === "send"
+            ? `The send was not confirmed (${errorMessage(steering.error.cause)}). If the turn appears above as waiting, it was stored; sending it again unchanged does not send it twice.`
+            : `Could not stop the agent: ${errorMessage(steering.error.cause)}`}
         </p>
       )}
     </div>

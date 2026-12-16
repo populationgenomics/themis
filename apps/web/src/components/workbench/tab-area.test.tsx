@@ -75,7 +75,6 @@ function renderArea(win: Win): string {
     <QueryClientProvider client={new QueryClient()}>
       <WorkspaceDataProvider
         value={{
-          events: [],
           workingDocument: { kind: "absent" },
           documentSignal: null,
           documentVersions: null,

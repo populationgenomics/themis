@@ -22,7 +22,7 @@ export function AnalysisIdentifiersMenu({
   sessionId,
 }: {
   analysisId: string;
-  /** The platform session the agent runs in; null for a run the platform holds no session of. */
+  /** The id of the session the agent works in; null for an Analysis without session storage. */
   sessionId: string | null;
 }): React.ReactElement {
   const [outcome, setOutcome] = useState<CopyOutcome | null>(null);

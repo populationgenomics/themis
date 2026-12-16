@@ -7,7 +7,7 @@ import datetime
 import json
 import pathlib
 import shutil
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from typing import override
 
 import pytest
@@ -16,6 +16,7 @@ from google.protobuf import json_format
 from themis.widgets import asset
 from themis.widgets.models import candidate_diagnoses_pb2
 from themis.workbench.models import workbench_pb2
+from themis.workbench.rpc import workbench_pb2 as workbench_rpc_pb2
 from tools.run_review import rounds, widget_record
 from tools.run_review.case_analysis import attempt, candidates_record, clinvar_mask_file, submission
 from tools.run_review.run import runner
@@ -28,7 +29,7 @@ Variant = Record.Variant
 FAMILY = 'f-7'
 INSTANCE = 'instance-a'
 ATTEMPT = attempt.Attempt(project_id='p', family_id=FAMILY, instance=INSTANCE)
-ENDS = (scripted.KICKOFF, scripted.WORKING, (10, scripted.idle('end_turn')))
+ENDS = (scripted.KICKOFF, scripted.WORKING, (10, scripted.ANSWERED))
 
 
 def _candidates() -> Record:
@@ -96,7 +97,7 @@ def _applied(
     return applied
 
 
-def _harness(*script: tuple[int, Mapping[str, object]], record: bytes | None) -> scripted.Harness:
+def _harness(*script: tuple[int, scripted.Stored], record: bytes | None) -> scripted.Harness:
     """A session that follows `script`, an app that applies the family's scope, and a clone holding `record`."""
     h = scripted.harness(*script)
     h.app.applied = _applied(FAMILY)
@@ -190,7 +191,8 @@ def test_a_run_that_left_a_record_submits_it_and_the_result_says_how_the_session
         False,
         0,
     )
-    assert session.mapping('decided_by')['stop_reason'] == {'type': 'end_turn'}
+    assert (session.optional_text('reason'), session.optional_text('detail')) == (None, None)
+    assert session.optional_text('workspace_not_saved') is None
     assert session.integer('deadline_seconds') == scripted.TIMING.deadline.total_seconds()
     started = datetime.datetime.fromisoformat(session.text('started'))
     assert datetime.datetime.fromisoformat(session.text('finished')) - started >= datetime.timedelta(minutes=10)
@@ -475,19 +477,48 @@ def test_the_result_of_a_run_whose_record_is_rendered_states_no_error_of_the_ren
 def test_a_run_interrupted_at_its_deadline_is_read_and_the_result_says_it_was_interrupted(
     tmp_path: pathlib.Path,
 ) -> None:
-    h = _harness(scripted.KICKOFF, scripted.WORKING, scripted.SHELL_CALL, record=asset.encode(_candidates()))
+    h = _harness(scripted.KICKOFF, scripted.WORKING, record=asset.encode(_candidates()))
     result = _execute(h, tmp_path)
     assert result is not None
     assert result.submitted
-    assert (result.session['ending'], result.session['interrupted_at_deadline']) == ('ended', True)
+    assert (result.session['ending'], result.session['interrupted_at_deadline']) == ('interrupted', True)
     assert len(rounds.Fields(result.session, 'session').texts('interrupts')) == 1
 
 
-def test_a_session_that_failed_is_read_and_the_result_says_it_failed(tmp_path: pathlib.Path) -> None:
-    h = _harness(scripted.KICKOFF, scripted.WORKING, (10, scripted.idle('retries_exhausted')), record=None)
+def test_a_run_whose_interrupt_at_the_deadline_was_not_stored_is_not_said_to_be_interrupted_at_its_deadline(
+    tmp_path: pathlib.Path,
+) -> None:
+    # The run ends a minute after the deadline by itself, and the web tier finds nothing to stop at the deadline.
+    h = _harness(scripted.KICKOFF, scripted.WORKING, (61, scripted.ANSWERED), record=asset.encode(_candidates()))
+    h.app.unstored_interrupts = 1
+    result = _execute(h, tmp_path)
+    assert result is not None
+    assert len(h.app.interrupted) == 1
+    assert (result.session['ending'], result.session['interrupted_at_deadline']) == ('ended', False)
+    assert result.session['interrupts'] == []
+
+
+def test_a_run_that_failed_is_read_and_the_result_says_why_it_failed(tmp_path: pathlib.Path) -> None:
+    failed = scripted.failed('model_error', '529 overloaded')
+    h = _harness(scripted.KICKOFF, scripted.WORKING, (10, failed), record=None)
     result = _execute(h, tmp_path)
     assert result is not None
     assert (result.submitted, result.session['ending']) == (False, 'failed')
+    assert (result.session['reason'], result.session['detail']) == ('model_error', '529 overloaded')
+
+
+def test_the_result_says_that_the_last_push_of_the_run_failed(tmp_path: pathlib.Path) -> None:
+    unsaved = dataclasses.replace(
+        scripted.ANSWERED,
+        last_outcome=(
+            workbench_rpc_pb2.StoredSessionState.WorkerOutcome.KIND_WORKSPACE_NOT_SAVED,
+            'the push was refused',
+        ),
+    )
+    h = _harness(scripted.KICKOFF, scripted.WORKING, (10, unsaved), record=asset.encode(_candidates()))
+    result = _execute(h, tmp_path)
+    assert result is not None
+    assert result.session['workspace_not_saved'] == 'the push was refused'
 
 
 def test_a_run_that_was_not_collected_has_no_result_until_a_later_pass_collects_it(tmp_path: pathlib.Path) -> None:
@@ -566,7 +597,7 @@ def test_nothing_an_attempt_with_a_mask_file_writes_or_logs_holds_an_entry(tmp_p
         'small_variant_entries',
         'structural_variant_entries',
     ]
-    # The record, the run's directory with its stored reply and event logs, the rendering, the submission and the
+    # The record, the run's directory with its stored reply and conversations, the rendering, the submission and the
     # result are all under the attempt's directory.
     assert (attempt_dir / attempt.RESULT).is_file()
     said = [*mask_files.texts_under(attempt_dir), *h.logged, repr(made), repr(result), repr(made.run_request(stated))]
@@ -765,17 +796,82 @@ def test_a_reply_with_an_effort_level_the_tooling_is_behind_fails_the_reading_an
     assert h.app.created == 1
 
 
-def test_a_collected_run_whose_session_ran_on_another_model_than_its_create_reply_states_is_not_read(
+def test_a_collected_run_whose_responses_were_asked_of_another_model_than_its_create_reply_states_is_not_read(
     tmp_path: pathlib.Path,
 ) -> None:
     h = _harness(*ENDS, record=asset.encode(_candidates()))
     h.app.applied = _applied(FAMILY, model_id='model-a')
     h.session.model_id = 'model-b'
-    with pytest.raises(attempt.AttemptError, match=r"the create reply states the model 'model-a', and .* 'model-b'"):
+    with pytest.raises(
+        attempt.AttemptError, match=r"was asked of 'model-b', and the create reply states the model 'model-a'"
+    ):
         _execute(h, tmp_path)
     assert not (tmp_path / attempt.RESULT).exists()
     assert not (tmp_path / attempt.SUBMISSION).exists()
     assert h.app.created == 1
+
+
+def _answered_with_a_fallback_in_the_reviewer_s_conversation() -> scripted.Stored:
+    """A run in which `model-b` answered one request of the reviewer, whatever model the session asks for."""
+    reviewer = scripted.SubAgent(
+        scripted.REVIEWER,
+        (
+            scripted.user(3, 'Read the draft against the evidence.', conversation=7),
+            scripted.response(4, 'The draft holds.', conversation=7, answered_by='model-b'),
+        ),
+        scripted.NO_RUN,
+    )
+    return dataclasses.replace(scripted.ANSWERED, sub_agents=(reviewer,))
+
+
+def test_a_collected_run_with_one_response_that_a_fallback_model_answered_is_not_read(tmp_path: pathlib.Path) -> None:
+    """Every request asked for `model-a`, as the attempt stated, and the provider had `model-b` answer one."""
+    stored = _answered_with_a_fallback_in_the_reviewer_s_conversation()
+    h = _harness(scripted.KICKOFF, scripted.WORKING, (10, stored), record=asset.encode(_candidates()))
+    h.app.applied = _applied(FAMILY, model_id='model-a')
+    h.session.model_id = 'model-a'
+    made = dataclasses.replace(ATTEMPT, model_id='model-a')
+    with pytest.raises(
+        attempt.AttemptError,
+        match=r"entry 4 of the conversation '7' was asked of 'model-a' and answered by 'model-b'",
+    ):
+        attempt.execute(made, tmp_path, timing=scripted.TIMING, deps=h.deps())
+    assert not (tmp_path / attempt.RESULT).exists()
+    assert not (tmp_path / attempt.SUBMISSION).exists()
+
+
+def test_a_collected_run_whose_every_response_came_from_the_model_the_attempt_stated_is_read(
+    tmp_path: pathlib.Path,
+) -> None:
+    h = _harness(*ENDS, record=asset.encode(_candidates()))
+    h.app.applied = _applied(FAMILY, model_id='model-a')
+    h.session.model_id = 'model-a'
+    made = dataclasses.replace(ATTEMPT, model_id='model-a')
+    result = attempt.execute(made, tmp_path, timing=scripted.TIMING, deps=h.deps())
+    assert result is not None
+    assert result.submitted
+
+
+def test_a_collected_run_with_a_fallback_answer_is_not_read_where_nothing_states_the_model_it_was_to_ride(
+    tmp_path: pathlib.Path,
+) -> None:
+    """The attempt stated no model and the create reply states none. The response's own entry shows the fallback."""
+    stored = _answered_with_a_fallback_in_the_reviewer_s_conversation()
+    h = _harness(scripted.KICKOFF, scripted.WORKING, (10, stored), record=asset.encode(_candidates()))
+    with pytest.raises(attempt.AttemptError, match=r"answered by 'model-b', a fallback model"):
+        _execute(h, tmp_path)
+    assert not (tmp_path / attempt.RESULT).exists()
+
+
+def test_a_run_that_answered_without_a_model_response_in_its_coordinator_s_conversation_is_not_read(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A transcript in which the check finds no response to hold to a model has not been checked."""
+    answered = scripted.answered(scripted.user(1, 'Analyse the case.'))
+    h = _harness(scripted.KICKOFF, scripted.WORKING, (10, answered), record=asset.encode(_candidates()))
+    with pytest.raises(attempt.AttemptError, match="its coordinator's conversation holds no model response"):
+        _execute(h, tmp_path)
+    assert not (tmp_path / attempt.RESULT).exists()
 
 
 def test_a_reply_with_an_effort_level_the_tooling_is_behind_is_logged_when_it_arrives(tmp_path: pathlib.Path) -> None:
@@ -852,7 +948,7 @@ def test_a_run_found_after_its_answer_was_lost_goes_on_where_the_list_states_the
     assert (h.app.created, h.app.interrupted) == (1, [])
 
 
-def test_a_collected_run_whose_session_ran_on_another_model_than_the_attempt_stated_is_not_read(
+def test_a_collected_run_whose_responses_were_asked_of_another_model_than_the_attempt_stated_is_not_read(
     tmp_path: pathlib.Path,
 ) -> None:
     """The create reply was not seen, and the Analysis is listed with the model the attempt stated."""
@@ -864,7 +960,9 @@ def test_a_collected_run_whose_session_ran_on_another_model_than_the_attempt_sta
     with pytest.raises(scripted.UnreachableError):
         attempt.execute(made, tmp_path, timing=scripted.TIMING, deps=h.deps())
     h.app.create_fails_after_creating = False
-    with pytest.raises(attempt.AttemptError, match=r"the attempt stated the model 'model-b', and .* 'model-a'"):
+    with pytest.raises(
+        attempt.AttemptError, match=r"was asked of 'model-a', and the attempt stated the model 'model-b'"
+    ):
         attempt.execute(made, tmp_path, timing=scripted.TIMING, deps=h.deps())
     assert not (tmp_path / attempt.RESULT).exists()
     assert h.app.created == 1

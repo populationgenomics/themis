@@ -4,8 +4,9 @@ For the coordinating session, when an instruction change might be fitted to the 
 before the change is written, in a fresh-context subagent that has read none of the round's variants. Replace
 `{FINDING}` with the finding as it would read without naming a variant, a gene or disease entity, a curator or anything
 a curator wrote, `{FIX}` with the change as it would be written, and `{SKILLS_RUN}` with each of our skills the round's
-runs read, as `agents/skills/<directory>` at `<commit>`, from any collected run's `provenance.skills`. Hand over
-everything below the rule.
+runs read, as `agents/skills/<directory>` at `<commit>`. Both are in a build of any collected run's `provenance.builds`:
+the commit is its `image_commit`, and the directory of a skill is the `name` in its `skills`. Hand over everything below
+the rule.
 
 ______________________________________________________________________
 

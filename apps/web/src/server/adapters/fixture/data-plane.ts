@@ -1,6 +1,7 @@
 import { create } from "@bufbuild/protobuf";
 import { timestampDate, timestampFromDate } from "@bufbuild/protobuf/wkt";
-import { isManagedSession, UNMANAGED_SESSION_PREFIX } from "@/lib/harness";
+import { DEFAULT_EFFORT } from "@/lib/effort";
+import { UNMANAGED_SESSION_PREFIX } from "@/lib/harness";
 import {
   type Analysis,
   type AnalysisInputs,
@@ -9,16 +10,22 @@ import {
   Effort,
   type PollResponse,
   PollResponseSchema,
+  type StoredConversation,
+  StoredConversationSchema,
   type ThreadResponse,
   ThreadResponseSchema,
 } from "@/models/workbench";
 import { clinvarMaskFor } from "../../clinvar-mask";
-import { dataScopeFor } from "../../data-scope";
+import { storedAgentTurn } from "../../conversation/agent-turn";
+import { pollReply, threadReply } from "../../conversation/projection";
+import { storedLeaseState } from "../../conversation/stored";
 import {
-  ResourceNotFoundError,
-  SessionBusyError,
-  UnmanagedSessionError,
-} from "../../errors";
+  NO_CONVERSATION,
+  requireSessionStorage,
+  threadConversation,
+} from "../../conversation/threads";
+import { dataScopeFor } from "../../data-scope";
+import { ResourceNotFoundError } from "../../errors";
 import type {
   AnalysisDataPlane,
   CreateAnalysisInput,
@@ -29,22 +36,23 @@ import type {
 import { COLLABORATIVE_BRANCH } from "../../workspace";
 import { FIXTURE_PROJECT, SECOND_FIXTURE_PROJECT } from "./access";
 import { DEV_USER_EMAIL } from "./identity";
+import { ROOT } from "./session";
 import {
-  afterPoll,
-  awaitingToolResult,
+  advance,
   documentFiles,
-  FANOUT_PARTIAL_REVEAL,
-  FANOUT_SPAWNED_REVEAL,
   FINAL_DOC_VERSION,
+  finish,
   finishedHistory,
-  initialRunState,
-  interrupted,
-  type RunState,
-  refusedRunState,
-  SCRIPTED_STAGES,
-  steered,
-  threadTimeline,
-  timelineAt,
+  HELD_AFTER,
+  holdAfter,
+  interrupt,
+  newRun,
+  refusedRun,
+  type ScriptedRun,
+  showcaseRun,
+  startFailedRun,
+  steer,
+  undeliveredKickoffRun,
 } from "./timeline";
 import type { FixtureWorkspace } from "./workspace";
 import { AGENT, type SeedFiles } from "./workspace-seed";
@@ -53,20 +61,29 @@ interface Entry {
   analysis: Analysis;
   // What the live adapter writes to the session's row; `sessionOf` reads it.
   session: SessionAttributes;
-  // The reveal is server-side state: each poll releases one more timeline stage, and
-  // a curator turn splices two more into the script at the frontier it arrived at.
-  run: RunState;
-  // Monotonic: the highest working-document version the poll reveal has released.
-  // 0 before the run's first write.
+  // The scripted run and the session storage it writes. Each poll plays one more step of it. Null
+  // for an Analysis that has no session storage.
+  run: ScriptedRun | null;
+  // Monotonic: the highest working-document version the run has committed. 0 before the run's
+  // first write.
   revealedDocVersion: number;
   // The highest version the scripted agent has pushed to the workspace repository, which the
   // browser's copy reads the document from: the poll pushes each version as the reveal releases it.
   publishedDocVersion: number;
 }
 
-/** Where a seeded run's reveal starts, and whether a poll advances it. A number holds
- *  the run at that many released stages (docs/design/conversation-view.md). */
-type SeedReveal = "start" | "finished" | "refused" | { heldAt: number };
+/** Where a seeded run stands. `start` has its kickoff stored and no worker yet. A run held after
+ *  a step of the script plays nothing further until a curator sends a turn or stops it. The others
+ *  are the states of ./timeline.ts by name (docs/design/conversation-view.md). */
+type SeedReveal =
+  | "start"
+  | "finished"
+  | "refused"
+  | "showcase"
+  | "startFailed"
+  | "startGivenUp"
+  | "undeliveredKickoff"
+  | { heldAfter: string };
 
 /** The other accounts whose Analyses the offline navigator shows beside the dev user's: a second
  *  member of the Project, and the account a tool creates Analyses as. */
@@ -83,8 +100,8 @@ const SEEDS: ReadonlyArray<{
   createdBy: string;
   reveal: SeedReveal;
   inputs: AnalysisInputs;
-  /** Seeded with a session the platform does not hold, so the offline navigator can see what a run
-   *  driven by another harness looks like: a working document, and no conversation. */
+  /** Seeded without session storage, so the offline navigator can see what such an Analysis
+   *  looks like: a working document, and no conversation. */
   unmanaged?: boolean;
 }> = [
   {
@@ -133,7 +150,7 @@ const SEEDS: ReadonlyArray<{
     projectId: FIXTURE_PROJECT,
     agedHours: 0.4,
     createdBy: DEV_USER_EMAIL,
-    reveal: { heldAt: FANOUT_SPAWNED_REVEAL },
+    reveal: { heldAfter: HELD_AFTER.fanOutStarted },
     inputs: variantClassification(
       "NM_004006.3",
       "c.1704G>A",
@@ -144,7 +161,7 @@ const SEEDS: ReadonlyArray<{
     projectId: FIXTURE_PROJECT,
     agedHours: 0.7,
     createdBy: DEV_USER_EMAIL,
-    reveal: { heldAt: FANOUT_PARTIAL_REVEAL },
+    reveal: { heldAfter: HELD_AFTER.oneAnswered },
     inputs: variantClassification(
       "NM_000257.4",
       "c.1988G>A",
@@ -235,6 +252,53 @@ const SEEDS: ReadonlyArray<{
     reveal: "start",
     inputs: caseAnalysis("f-8", "fam-20"),
   },
+  // The states of the conversation region that a run passes through too fast to look at, or
+  // reaches only when something fails.
+  {
+    projectId: FIXTURE_PROJECT,
+    agedHours: 0.2,
+    createdBy: DEV_USER_EMAIL,
+    reveal: "showcase",
+    inputs: freeForm("Classify NM_000138.5:c.4082G>A."),
+  },
+  {
+    projectId: FIXTURE_PROJECT,
+    agedHours: 0.1,
+    createdBy: DEV_USER_EMAIL,
+    reveal: "startFailed",
+    inputs: freeForm(
+      "List the ClinVar submissions for the cohort's recurrent TTN truncating variants.",
+    ),
+  },
+  {
+    projectId: FIXTURE_PROJECT,
+    agedHours: 4,
+    createdBy: DEV_USER_EMAIL,
+    reveal: "startGivenUp",
+    inputs: freeForm(
+      "Summarise the segregation evidence recorded for the cohort's KCNQ1 variants.",
+    ),
+  },
+  {
+    projectId: FIXTURE_PROJECT,
+    agedHours: 5,
+    createdBy: COLLEAGUE_EMAIL,
+    reveal: "undeliveredKickoff",
+    inputs: freeForm(
+      "Compare the gnomAD v4 frequencies of the cohort's LDLR variants with their ClinVar classes.",
+    ),
+  },
+  {
+    projectId: FIXTURE_PROJECT,
+    agedHours: 8,
+    createdBy: DEV_USER_EMAIL,
+    reveal: { heldAfter: HELD_AFTER.editInFlight },
+    inputs: variantClassification(
+      "NM_000249.4",
+      "c.350C>T",
+      "Diagnostic referral without clinical details.",
+    ),
+  },
 ];
 
 function variantClassification(
@@ -285,10 +349,6 @@ export const FIXTURE_MODELS: readonly string[] = [
   "fixture-model-b",
 ];
 
-/** The level a fixture run records where its create states none, as the level a deployment's agent
- *  declares. */
-export const FIXTURE_DEFAULT_EFFORT = Effort.HIGH;
-
 /** A create that states neither a model nor a level. */
 const NOTHING_STATED: RunSettings = {
   modelId: undefined,
@@ -298,16 +358,12 @@ const NOTHING_STATED: RunSettings = {
 const HOUR_MS = 60 * 60 * 1000;
 
 /** In-memory, deterministic data plane — the offline/demo path. Holds the created
- *  analyses and advances each run's reveal one stage per poll. Authorization is
+ *  analyses and plays one step of each run's script per poll. Authorization is
  *  `AuthorizedBackend`'s job; this layer trusts the ids it is handed. */
-function refuseUnmanaged(analysis: Analysis, message: string): void {
-  if (!isManagedSession(analysis.sessionId))
-    throw new UnmanagedSessionError(message);
-}
-
 export class FixtureDataPlane implements AnalysisDataPlane {
   private readonly entries = new Map<string, Entry>();
   private counter = 0;
+  private interrupts = 0;
 
   /** Seeds the prior analyses. A finished run is seeded with the workspace repository its agent
    *  would have left, one publish per document version; every other run has published nothing, so
@@ -325,7 +381,7 @@ export class FixtureDataPlane implements AnalysisDataPlane {
         seed.unmanaged ? null : NOTHING_STATED,
       );
       if (seed.reveal === "finished") {
-        entry.run = { ...entry.run, revealed: SCRIPTED_STAGES };
+        if (entry.run !== null) finish(entry.run);
         entry.revealedDocVersion = FINAL_DOC_VERSION;
         entry.publishedDocVersion = FINAL_DOC_VERSION;
         workspace.seedCommits(
@@ -333,19 +389,50 @@ export class FixtureDataPlane implements AnalysisDataPlane {
           finishedHistory(entry.analysis),
           createdAt,
         );
-      } else if (seed.reveal === "refused") {
-        entry.run = refusedRunState();
       } else if (seed.reveal !== "start") {
-        entry.run = { ...entry.run, revealed: seed.reveal.heldAt, held: true };
+        this.seedState(entry, seed.reveal);
       }
     }
+  }
+
+  /** Put a seeded run into the state `reveal` names, and publish what it has committed by then. */
+  private seedState(
+    entry: Entry,
+    reveal: Exclude<SeedReveal, "start" | "finished">,
+  ): void {
+    const { analysis } = entry;
+    switch (reveal) {
+      case "refused":
+        entry.run = refusedRun(analysis);
+        entry.revealedDocVersion = 1;
+        break;
+      case "showcase":
+        entry.run = showcaseRun(analysis);
+        break;
+      case "startFailed":
+        entry.run = startFailedRun(analysis, false);
+        break;
+      case "startGivenUp":
+        entry.run = startFailedRun(analysis, true);
+        break;
+      case "undeliveredKickoff":
+        entry.run = undeliveredKickoffRun(analysis);
+        break;
+      default: {
+        if (entry.run === null) {
+          throw new Error(`analysis ${analysis.id} has no run to hold`);
+        }
+        entry.revealedDocVersion = holdAfter(entry.run, reveal.heldAfter);
+      }
+    }
+    this.publishRevealed(entry);
   }
 
   /** Mint an analysis, hold it, and return its entry — the one place an id and a
    *  session are assigned, so seeded and created runs cannot drift apart. `run` is what the create
    *  states about its run, and the Analysis records the stated model or the default and the stated
-   *  level or the fixture's. A null `run` is a run the platform does not hold, which records
-   *  neither. */
+   *  level or the default one. Its kickoff is stored, and no worker has started. A null `run` is an
+   *  Analysis without session storage, which records neither and has no run here. */
   private mint(
     projectId: string,
     inputs: AnalysisInputs,
@@ -360,7 +447,7 @@ export class FixtureDataPlane implements AnalysisDataPlane {
       sessionId:
         run === null
           ? `${UNMANAGED_SESSION_PREFIX}${this.counter}`
-          : `sess_${this.counter}`,
+          : `ths_${this.counter.toString(16).padStart(32, "0")}`,
       projectId,
       inputs,
       createdBy,
@@ -369,14 +456,14 @@ export class FixtureDataPlane implements AnalysisDataPlane {
         modelId: run.modelId ?? FIXTURE_MODELS[0],
         effort:
           run.effort === Effort.UNSPECIFIED
-            ? FIXTURE_DEFAULT_EFFORT
+            ? DEFAULT_EFFORT.effort
             : run.effort,
       }),
     });
     const entry: Entry = {
       analysis,
       session,
-      run: initialRunState(),
+      run: run === null ? null : newRun(analysis),
       revealedDocVersion: 0,
       publishedDocVersion: 0,
     };
@@ -463,24 +550,34 @@ export class FixtureDataPlane implements AnalysisDataPlane {
     return this.require(analysisId).analysis;
   }
 
-  async pollEvents(analysis: Analysis): Promise<PollResponse> {
+  async pollEvents(
+    analysis: Analysis,
+    cursor: bigint | undefined,
+  ): Promise<PollResponse> {
     const entry = this.require(analysis.id);
-    if (!isManagedSession(analysis.sessionId)) {
-      // No session here to read, and the document keeps advancing — the live adapter's answer.
+    if (entry.run === null) {
+      // No conversation here to read, and the document keeps advancing: a deployment's answer.
       entry.revealedDocVersion = FINAL_DOC_VERSION;
       this.publishRevealed(entry);
-      return create(PollResponseSchema, { events: [] });
+      return create(PollResponseSchema, { live: {} });
     }
-    entry.run = afterPoll(entry.run);
-    const tick = timelineAt(entry.analysis, entry.run);
-    if (tick.documentVersion > entry.revealedDocVersion) {
-      entry.revealedDocVersion = tick.documentVersion;
+    // Each poll plays the next step of the run and answers with the run as that step left it.
+    const committed = advance(entry.run) ?? 0;
+    if (committed > entry.revealedDocVersion) {
+      entry.revealedDocVersion = committed;
     }
     this.publishRevealed(entry);
-    return create(PollResponseSchema, { events: tick.events });
+    const snapshot = entry.run.play.session.snapshot(ROOT, cursor);
+    if (snapshot === undefined) {
+      throw new Error(`analysis ${analysis.id} has no root conversation`);
+    }
+    return create(
+      PollResponseSchema,
+      pollReply(snapshot, cursor, entry.run.play.session.agentTurn()),
+    );
   }
 
-  /** Push each document version the reveal has released and the agent has not pushed yet, one
+  /** Push each document version the run has committed and the agent has not pushed yet, one
    *  publish per version, dated a minute apart from the run's creation as a seeded history is. */
   private publishRevealed(entry: Entry): void {
     const created = createdMs(entry.analysis);
@@ -496,48 +593,99 @@ export class FixtureDataPlane implements AnalysisDataPlane {
     }
   }
 
-  /** A spawned thread's body at the run's current reveal. A read: it advances nothing,
-   *  so expanding a card never moves the run it belongs to. */
+  /** A sub-agent's own conversation as the run has it now. A read: it plays nothing, so expanding
+   *  a card never moves the run it belongs to. */
   async getThread(
     analysis: Analysis,
     threadId: string,
+    cursor: bigint | undefined,
   ): Promise<ThreadResponse> {
-    const entry = this.require(analysis.id);
-    refuseUnmanaged(
-      analysis,
-      "this run is driven outside the workbench and has no threads here",
+    const run = this.runOf(analysis, NO_CONVERSATION.thread);
+    const snapshot = run.play.session.snapshot(
+      threadConversation(threadId),
+      cursor,
     );
-    const events = threadTimeline(entry.analysis, entry.run, threadId);
-    if (events === null) {
+    if (snapshot === undefined) {
       throw new ResourceNotFoundError(`thread not found: ${threadId}`);
     }
-    return create(ThreadResponseSchema, { events });
+    return create(ThreadResponseSchema, threadReply(snapshot, cursor));
   }
 
-  async steerAnalysis(analysis: Analysis, text: string): Promise<void> {
-    const entry = this.require(analysis.id);
-    refuseUnmanaged(
-      analysis,
-      "this run is driven outside the workbench and takes no turns from here",
-    );
+  async steerAnalysis(
+    analysis: Analysis,
+    text: string,
+    turnId: string,
+  ): Promise<void> {
+    const run = this.runOf(analysis, NO_CONVERSATION.steer);
     if (text.trim() === "") {
       throw new Error("refusing a blank curator turn");
     }
-    if (awaitingToolResult(entry.analysis, entry.run)) {
-      throw new SessionBusyError(`analysis ${analysis.id} is mid-step`);
-    }
-    entry.run = steered(entry.run, text);
+    steer(run, `steer:${turnId}`, text);
   }
 
-  async interruptAnalysis(analysis: Analysis): Promise<void> {
-    const entry = this.require(analysis.id);
-    refuseUnmanaged(
-      analysis,
-      "this run is driven outside the workbench and cannot be interrupted from here",
-    );
-    // A settled run no-ops inside `interrupted`, as the live API treats an idle
-    // session; racing a completing step is safe on either backend.
-    entry.run = interrupted(entry.run);
+  async interruptAnalysis(
+    analysis: Analysis,
+    interruptId?: string,
+  ): Promise<boolean> {
+    const run = this.runOf(analysis, NO_CONVERSATION.interrupt);
+    const { session } = run.play;
+    // A repeat of the call that stored an interrupt under the id, as on a deployment.
+    if (
+      interruptId !== undefined &&
+      session.holdsInbound(`interrupt:${interruptId}`)
+    ) {
+      return true;
+    }
+    // Nothing to stop, as on a deployment: racing a completing step is safe on either backend.
+    if (!session.interruptDue()) return false;
+    this.interrupts += 1;
+    interrupt(run, `interrupt:${interruptId ?? this.interrupts}`);
+    return true;
+  }
+
+  async readStoredConversation(
+    analysis: Analysis,
+    threadId: string | undefined,
+    cursor: bigint | undefined,
+  ): Promise<StoredConversation> {
+    const { session } = this.runOf(analysis, NO_CONVERSATION.stored).play;
+    const conversationId =
+      threadId === undefined ? ROOT : threadConversation(threadId);
+    const snapshot = session.snapshot(conversationId, cursor);
+    if (snapshot === undefined) {
+      throw new ResourceNotFoundError(`thread not found: ${threadId}`);
+    }
+    const last = snapshot.entries.at(-1)?.id;
+    // A scripted run writes no provenance document and no submission record, so the reply states
+    // no build and no submission.
+    return create(StoredConversationSchema, {
+      entries: snapshot.entries.map((entry) => JSON.stringify(entry)),
+      cursor: last === undefined ? cursor : BigInt(last),
+      liveState:
+        snapshot.live === undefined ? undefined : JSON.stringify(snapshot.live),
+      threadIds: snapshot.subagents.map(({ subagent }) =>
+        String(subagent.conversationId),
+      ),
+      session: {
+        leaseState: storedLeaseState(snapshot.session.leaseState),
+        startLimitReached: snapshot.session.startLimitReached,
+      },
+      agentTurn:
+        threadId === undefined
+          ? storedAgentTurn(session.agentTurn())
+          : undefined,
+    });
+  }
+
+  /** The run of an Analysis that has session storage. Raises `NoSessionStorageError` with
+   *  `message` for one that has none. */
+  private runOf(analysis: Analysis, message: string): ScriptedRun {
+    requireSessionStorage(analysis, message);
+    const { run } = this.require(analysis.id);
+    if (run === null) {
+      throw new Error(`analysis ${analysis.id} has a session id and no run`);
+    }
+    return run;
   }
 }
 

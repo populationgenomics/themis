@@ -77,6 +77,7 @@ function installSeam(
         createAnalysis: () => unused("createAnalysis"),
         getAnalysis: () => unused("getAnalysis"),
         pollEvents: () => unused("pollEvents"),
+        readStoredConversation: () => unused("readStoredConversation"),
         steerAnalysis: () => unused("steerAnalysis"),
         interruptAnalysis: () => unused("interruptAnalysis"),
         getThread: () => unused("getThread"),

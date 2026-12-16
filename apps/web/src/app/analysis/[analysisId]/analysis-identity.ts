@@ -33,8 +33,8 @@ export interface AnalysisIdentity {
    *  widgets of its working document read the family's record for. Null for an Analysis that is no
    *  case analysis. */
   familyId: string | null;
-  /** The session the run's agent runs in; whether the platform holds it, and so whether the run has
-   *  a conversation here, is read off it (lib/harness.ts). */
+  /** The id of the session the Analysis's agent works in. Whether the Analysis has a conversation
+   *  here is read off its form (lib/harness.ts). */
   sessionId: string;
 }
 

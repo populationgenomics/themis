@@ -8,15 +8,15 @@ import type {
   SplicePort,
 } from "../../ports";
 import { createAccess as buildAccess } from "./access";
-import { AnthropicClient } from "./client";
 import {
-  loadAnthropicConfig,
   loadAuthServiceConfig,
   loadKmsConfig,
+  loadOfferedModels,
   loadPingAccount,
   loadReadsConfig,
   loadResourcesBucket,
   loadSampleMetadataConfig,
+  loadSessionStoreConfig,
   loadSheafConfig,
   loadSpliceConfig,
 } from "./config";
@@ -27,16 +27,16 @@ import {
   createProjectFamilies as buildProjectFamilies,
   sampleMetadataClient,
 } from "./sample-metadata";
+import { createSessionStore } from "./session-store";
 import { createSplice as buildSplice } from "./splice";
 import { Sql } from "./sql";
 import { createObjectStorage } from "./stored-file";
 import { createWorkspace } from "./workspace";
 
-// The `THEMIS_BACKEND=live` composition: the raw `AnalysisDataPlane` over the
-// self-hosted data plane — Anthropic session control, KMS-derived bearer, Cloud SQL
-// persistence — and the workspace repository over the sheaf
-// service, which names each Analysis by a bearer the same deriver derives. Authorization is the AuthorizedBackend
-// decorator's job; this layer trusts the (user, project) its caller resolved.
+// The `THEMIS_BACKEND=live` composition: the raw `AnalysisDataPlane` over Cloud SQL and the
+// session store, and the workspace repository over the sheaf service. Both services are named each
+// Analysis by a session token that one deriver derives through KMS. Authorization is the
+// AuthorizedBackend decorator's job; this layer trusts the (user, project) its caller resolved.
 
 // One SQL pool + Cloud SQL connector. Memoized on `globalThis` so Next's dev HMR does not leak
 // a fresh pool per reload.
@@ -53,13 +53,12 @@ export function createAnalysisPorts(): AnalysisPorts {
   const deriver = new MemoizedBearerDeriver(
     new KmsSessionTokenDeriver(loadKmsConfig()),
   );
-  const anthropic = loadAnthropicConfig();
   return {
     dataPlane: new DataPlane(
-      new AnthropicClient(anthropic),
+      createSessionStore(loadSessionStoreConfig(), deriver),
       deriver,
       sharedSql(),
-      anthropic.modelIds,
+      loadOfferedModels(),
     ),
     workspace: createWorkspace(loadSheafConfig(), deriver),
     documents: null,

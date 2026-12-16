@@ -1,25 +1,47 @@
 import { describe, expect, test } from "bun:test";
 import { create, fromJson, type MessageInitShape } from "@bufbuild/protobuf";
 import { renderToStaticMarkup } from "react-dom/server";
+import { appended } from "@/lib/conversation";
 import {
+  AttemptEnd_Reason,
   ConversationEventSchema,
+  LiveStateSchema,
+  SubAgentReportSchema,
   SubAgentSchema,
   SubAgentStatus,
   SubAgentStatusSchema,
+  ToolCallResultSchema,
 } from "@/models/workbench";
 import { SubAgentBody, SubAgentHeader } from "./sub-agent-card";
 
-// What a card states before its body is fetched, and what the body refuses to draw.
-// Expanding is DOM-bound and covered by the captures; both components here are pure, so
+// What a card states before its body is fetched, and what the body draws of a sub-agent's own
+// stream. Expanding is DOM-bound and covered by the captures; both components here are pure, so
 // neither needs a query client.
+
+const ANSWER = "Two papers report an assay; transactivation is reduced.";
 
 function header(
   init: MessageInitShape<typeof SubAgentSchema>,
-  expanded = false,
+  {
+    answer,
+    answerCutOff = false,
+    expanded = false,
+  }: { answer?: string; answerCutOff?: boolean; expanded?: boolean } = {
+    answer: ANSWER,
+  },
 ): string {
   return renderToStaticMarkup(
     <SubAgentHeader
       card={create(SubAgentSchema, init)}
+      report={
+        answer === undefined
+          ? undefined
+          : create(SubAgentReportSchema, {
+              threadId: init.threadId,
+              answer,
+              answerCutOff,
+            })
+      }
       expanded={expanded}
       onToggle={() => {}}
     />,
@@ -27,14 +49,14 @@ function header(
 }
 
 const RETURNED = {
-  threadId: "sthr_literature",
+  threadId: "57",
+  callId: "call-literature",
   status: SubAgentStatus.IDLE,
   prompt: "Search the corpus for functional evidence on this variant.",
-  summary: "Two papers report an assay; transactivation is reduced.",
 };
 
 describe("a collapsed sub-agent card", () => {
-  test("identifies the thread by what it was asked, and states what came back", () => {
+  test("identifies the sub-agent by what it was asked, and states what it answered", () => {
     const markup = header(RETURNED);
     expect(markup).toContain("sub-agent");
     expect(markup).toContain("Search the corpus for functional evidence");
@@ -42,47 +64,53 @@ describe("a collapsed sub-agent card", () => {
     expect(markup).toContain(">idle<");
   });
 
-  test("represents a prompt that has not arrived rather than drawing a blank line", () => {
-    // A thread is created before the coordinator's instruction lands, so the gap is a
-    // state of the card, not a missing value to render as nothing.
-    const markup = header({
-      ...RETURNED,
-      prompt: undefined,
-      summary: undefined,
-    });
-    expect(markup).toContain("no instruction yet");
-    expect(markup).not.toContain('title=""');
+  test("says so where a card states no brief, rather than drawing a blank line", () => {
+    const markup = header({ ...RETURNED, prompt: undefined });
+    expect(markup).toContain("no brief stated");
   });
 
-  test("distinguishes an instruction that folded empty from one not yet arrived", () => {
-    // `prompt` is `optional string` exactly so these differ: undefined means the
-    // coordinator has not instructed the thread; "" means an instruction landed whose
-    // message carried no text block. An empty summary draws no line at all.
-    const markup = header({ ...RETURNED, prompt: "", summary: "" });
-    expect(markup).toContain("instruction carried no text");
-    expect(markup).not.toContain("no instruction yet");
+  test("draws no answer for a sub-agent that has not answered yet", () => {
+    const markup = header(RETURNED, { answer: undefined });
     expect(markup).not.toMatch(/<p[\s>]/);
   });
 
-  test("keeps the summary up when expanded", () => {
-    // The body carries the reply only when the thread narrated it as an
-    // `agent.message` — observed, not promised — so a summary hidden on expand could
-    // be shown nowhere.
-    expect(header(RETURNED, true)).toContain("Two papers report an assay");
+  test("says under the answer that it was cut off at the model's output limit", () => {
+    const markup = header(RETURNED, {
+      answer: "Two papers report an ass",
+      answerCutOff: true,
+    });
+    expect(markup).toContain(">cut off<");
+    expect(markup).toContain(
+      "The answer reached the model&#x27;s output limit.",
+    );
   });
 
-  test("renders the summary as markdown", () => {
-    const markup = header({
-      ...RETURNED,
-      summary: "the assay shows **reduced** activity",
+  test("says nothing of a cut-off under an answer that is complete", () => {
+    const markup = header(RETURNED, { answer: ANSWER, answerCutOff: false });
+    expect(markup).not.toContain("cut off");
+  });
+
+  test("keeps the answer up when expanded", () => {
+    // Once the sub-agent has been sent a further message, newer lines follow its answer in
+    // the body, and the header is where the newest answer stays in one place.
+    expect(header(RETURNED, { answer: ANSWER, expanded: true })).toContain(
+      "Two papers report an assay",
+    );
+  });
+
+  test("renders the answer as markdown", () => {
+    const markup = header(RETURNED, {
+      answer: "the assay shows **reduced** activity",
     });
     expect(markup).toContain("<strong");
     expect(markup).not.toContain("**");
   });
 
-  test("clamps the summary to a preview only while collapsed", () => {
+  test("clamps the answer to a preview only while collapsed", () => {
     expect(header(RETURNED)).toContain("line-clamp-3");
-    expect(header(RETURNED, true)).not.toContain("line-clamp-3");
+    expect(header(RETURNED, { answer: ANSWER, expanded: true })).not.toContain(
+      "line-clamp-3",
+    );
   });
 
   test("draws every status this build knows as a named pill", () => {
@@ -114,7 +142,7 @@ describe("a collapsed sub-agent card", () => {
     // projection never emits zero is pinned in the live client's tests.
     const card = fromJson(
       SubAgentSchema,
-      { threadId: "sthr_ahead", status: "SUB_AGENT_STATUS_PAUSED" },
+      { threadId: "57", status: "SUB_AGENT_STATUS_PAUSED" },
       { ignoreUnknownFields: true },
     );
     expect(card.status).toBe(SubAgentStatus.UNSPECIFIED);
@@ -122,23 +150,34 @@ describe("a collapsed sub-agent card", () => {
   });
 });
 
-describe("a sub-agent thread's body", () => {
-  test("renders the thread's own stream, opening on the instruction", () => {
+/** A sub-agent's stream as a tab holds it after one read. */
+function read(reply: Omit<Parameters<typeof appended>[1], "moreEntries">) {
+  return appended(undefined, { ...reply, moreEntries: false });
+}
+
+const line = (id: string, kind: "user" | "assistant", text: string) =>
+  create(ConversationEventSchema, {
+    id,
+    kind: { case: kind, value: { text } },
+  });
+
+const call = (id: string, callId: string, intent: string) =>
+  create(ConversationEventSchema, {
+    id,
+    kind: { case: "tool", value: { name: "grep", intent, callId } },
+  });
+
+describe("a sub-agent's body", () => {
+  test("renders the sub-agent's own stream, opening on the brief", () => {
     const markup = renderToStaticMarkup(
       <SubAgentBody
-        events={[
-          create(ConversationEventSchema, {
-            id: "m_in",
-            kind: { case: "user", value: { text: "gather the evidence" } },
-          }),
-          create(ConversationEventSchema, {
-            id: "t1",
-            kind: {
-              case: "tool",
-              value: { name: "grep", intent: "the corpus" },
-            },
-          }),
-        ]}
+        conversation={read({
+          events: [
+            line("24.0", "user", "gather the evidence"),
+            call("28.0", "call-grep", "the corpus"),
+          ],
+          toolResults: [],
+        })}
       />,
     );
     expect(markup.indexOf("gather the evidence")).toBeLessThan(
@@ -146,26 +185,80 @@ describe("a sub-agent thread's body", () => {
     );
   });
 
-  test("stands in for a thread that has not started", () => {
-    expect(renderToStaticMarkup(<SubAgentBody events={[]} />)).toContain(
-      "the thread has not started",
+  test("stands in for a sub-agent that has not started", () => {
+    expect(
+      renderToStaticMarkup(
+        <SubAgentBody conversation={read({ events: [], toolResults: [] })} />,
+      ),
+    ).toContain("the sub-agent has not started");
+  });
+
+  test("draws a call that the thread's live state lists as running so", () => {
+    const markup = renderToStaticMarkup(
+      <SubAgentBody
+        conversation={read({
+          events: [call("28.0", "call-grep", "the corpus")],
+          toolResults: [],
+          live: create(LiveStateSchema, {
+            runningTools: [{ callId: "call-grep", output: "" }],
+          }),
+        })}
+      />,
+    );
+    expect(markup).toContain('aria-busy="true"');
+  });
+
+  test("draws a call whose result has arrived as returned", () => {
+    const markup = renderToStaticMarkup(
+      <SubAgentBody
+        conversation={read({
+          events: [call("28.0", "call-grep", "the corpus")],
+          toolResults: [
+            create(ToolCallResultSchema, {
+              callId: "call-grep",
+              result: { output: "2 files" },
+            }),
+          ],
+        })}
+      />,
+    );
+    expect(markup).toContain('aria-busy="false"');
+  });
+
+  test("draws the answer being streamed under the lines", () => {
+    const markup = renderToStaticMarkup(
+      <SubAgentBody
+        conversation={read({
+          events: [line("24.0", "user", "gather the evidence")],
+          toolResults: [],
+          live: create(LiveStateSchema, {
+            streamedAnswer: "Two papers so far",
+          }),
+        })}
+      />,
+    );
+    expect(markup.indexOf("Two papers so far")).toBeGreaterThan(
+      markup.indexOf("gather the evidence"),
     );
   });
 
-  test("refuses a card nested inside it", () => {
-    // A body that drew a card would open a fetch inside a fetch instead of failing
-    // loudly.
-    expect(() =>
-      renderToStaticMarkup(
-        <SubAgentBody
-          events={[
-            create(ConversationEventSchema, {
-              id: "sthr_nested",
-              kind: { case: "subAgent", value: RETURNED },
-            }),
-          ]}
-        />,
-      ),
-    ).toThrow();
+  test("draws a run that was given up at the restart limit under the lines", () => {
+    const markup = renderToStaticMarkup(
+      <SubAgentBody
+        conversation={read({
+          events: [line("24.0", "user", "gather the evidence")],
+          toolResults: [],
+          live: create(LiveStateSchema, {
+            runEnd: {
+              reason: AttemptEnd_Reason.RESTART_LIMIT,
+              detail: "The generation was interrupted 5 times in a row",
+            },
+          }),
+        })}
+      />,
+    );
+    expect(
+      markup.indexOf("The generation was interrupted 5 times in a row"),
+    ).toBeGreaterThan(markup.indexOf("gather the evidence"));
   });
 });

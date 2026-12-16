@@ -1,17 +1,14 @@
 "use client";
 
 import { createContext, type ReactNode, useContext } from "react";
-import type { ConversationEvent } from "@/models/workbench";
 import type { DocumentVersion, WorkingDocumentState } from "./working-document";
 import type { WorkingDocumentSignal } from "./workspace-sync";
 
-// The per-window data a self-fetching content kind needs to render (the conversation event stream and
-// the working document). The main window fills it from its live queries, a mirror from the broadcast
+// The per-window data a self-fetching content kind needs to render (the working document). The main window fills it from its live queries, a mirror from the broadcast
 // snapshot plus its own read of the browser's copy of the repository. `Pane` reads it and, per active tab, assembles the full
 // RenderContext.
 
 export interface WorkspaceData {
-  events: ConversationEvent[];
   /** The working document at the commit the window renders: the tip, or the pinned version. */
   workingDocument: WorkingDocumentState;
   /** The workspace branch's tip — never the pinned commit; null while the branch has no commit. */

@@ -663,7 +663,7 @@ describe("a case analysis created from the composer", () => {
     expect(list.replace(/<[^>]*>/g, "")).toStartWith("registry id f-12");
   });
 
-  test("with an edited body is sent with that body, and the conversation opens with the family's first line and then the body", async () => {
+  test("with an edited body is sent with that body, and its kickoff is the family's first line and then the body", async () => {
     const sent = servedByFixture();
     const kickoffBody = "Search the mitochondrial genome only.";
     const pickedFamily = await listedByFixture("f-12");
@@ -691,12 +691,13 @@ describe("a case analysis created from the composer", () => {
         },
       },
     ]);
-    const { events } = await workbench.poll({ analysisId: reply.id });
-    const [kickoff] = events;
-    if (kickoff?.kind.case !== "user") {
-      throw new Error("the conversation does not open with the kickoff");
+    // The kickoff is stored when the create returns, and waits for a worker.
+    const { queuedTurns } = await workbench.poll({ analysisId: reply.id });
+    const [kickoff] = queuedTurns;
+    if (kickoff === undefined) {
+      throw new Error("the create stored no kickoff");
     }
-    const [opening, ...rest] = kickoff.kind.value.text.split("\n\n");
+    const [opening, ...rest] = kickoff.text.split("\n\n");
     expect(opening).toContain("f-12");
     expect(opening).not.toContain("fam-24");
     expect(rest).toEqual([kickoffBody]);

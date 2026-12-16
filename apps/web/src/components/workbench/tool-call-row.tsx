@@ -3,6 +3,7 @@
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { IdentifierTag } from "@/components/identifier-tag";
+import type { CallState } from "@/lib/conversation";
 import { stripScheme } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { type ToolCall, ToolLanguage } from "@/models/workbench";
@@ -11,11 +12,22 @@ import { ToolText } from "./tool-text";
 
 // A tool-call row: an amber-tan left rail, a teal tool tag, and a one-line intent label.
 // Expands to the untruncated input — highlighted text, or an edit's replacement as a
-// diff — and the paired result. `result` is absent until the call's result event arrives.
-export function ToolCallRow({ call }: { call: ToolCall }) {
+// diff — and what the call gave back. The stream that holds the row joins the call's state to
+// it by the call's id: its result once it has returned, what it has printed while the last poll
+// lists it as running, and neither for a call that the agent loop ended without a result. A call
+// whose result the tab may not have read yet is drawn as one that runs
+// (docs/design/conversation-view.md, "Each entry maps to lines of the stream").
+export function ToolCallRow({
+  call,
+  state,
+}: {
+  call: ToolCall;
+  state: CallState;
+}) {
   const [expanded, setExpanded] = useState(false);
   const Chevron = expanded ? ChevronDown : ChevronRight;
-  const running = call.result === undefined;
+  const running = state.kind === "running" || state.kind === "unread";
+  const failed = state.kind === "returned" && state.result.isError;
   return (
     <div className="border-l-2 border-subagent-border pl-[13px]">
       {/* A div, not a button, so the intent text stays drag-selectable; a plain click
@@ -57,20 +69,32 @@ export function ToolCallRow({ call }: { call: ToolCall }) {
             <span className="sr-only">awaiting result</span>
           </span>
         )}
-        {call.result?.isError && (
+        {failed && (
           <span className="ml-auto shrink-0 rounded-badge bg-error-bg px-[6px] py-[1px] font-mono text-[9.5px] uppercase tracking-[0.06em] text-error-text">
             error
           </span>
         )}
+        {state.kind === "noResult" && (
+          <span className="ml-auto shrink-0 rounded-badge border border-line-soft px-[6px] py-[1px] font-mono text-[9.5px] uppercase tracking-[0.06em] text-ink-faint">
+            no result
+          </span>
+        )}
       </div>
 
-      {expanded && <ToolCallBody call={call} />}
+      {expanded && <ToolCallBody call={call} state={state} />}
     </div>
   );
 }
 
-/** What expanding a row reveals: the call's one body, and the result it is paired with. */
-export function ToolCallBody({ call }: { call: ToolCall }) {
+/** What expanding a row reveals: the call's one body, and its result, what it has printed so far
+ *  while it runs, or that it ended without a result. */
+export function ToolCallBody({
+  call,
+  state,
+}: {
+  call: ToolCall;
+  state: CallState;
+}) {
   return (
     <div className="mt-[8px] flex flex-col gap-[8px] pb-[2px]">
       <Labelled label="input">
@@ -80,23 +104,50 @@ export function ToolCallBody({ call }: { call: ToolCall }) {
           <ToolBlock text={call.command} language={call.language} />
         )}
       </Labelled>
-      {call.result === undefined ? (
-        <span className="font-mono text-[11px] text-ink-faintest">
-          awaiting result…
-        </span>
-      ) : (
+      <CallOutcome state={state} />
+    </div>
+  );
+}
+
+function CallOutcome({ state }: { state: CallState }) {
+  switch (state.kind) {
+    case "returned":
+      return (
         <Labelled
-          label={call.result.isError ? "result (error)" : "result"}
-          isError={call.result.isError}
+          label={state.result.isError ? "result (error)" : "result"}
+          isError={state.result.isError}
         >
           <ToolBlock
-            text={call.result.output}
+            text={state.result.output}
             language={ToolLanguage.UNSPECIFIED}
-            isError={call.result.isError}
+            isError={state.result.isError}
           />
         </Labelled>
-      )}
-    </div>
+      );
+    case "running":
+      return state.output === "" ? (
+        <AwaitingResult />
+      ) : (
+        <Labelled label="output so far">
+          <ToolBlock text={state.output} language={ToolLanguage.UNSPECIFIED} />
+        </Labelled>
+      );
+    case "unread":
+      return <AwaitingResult />;
+    case "noResult":
+      return (
+        <span className="font-mono text-[11px] text-ink-faintest">
+          ended without a result
+        </span>
+      );
+  }
+}
+
+function AwaitingResult() {
+  return (
+    <span className="font-mono text-[11px] text-ink-faintest">
+      awaiting result…
+    </span>
   );
 }
 

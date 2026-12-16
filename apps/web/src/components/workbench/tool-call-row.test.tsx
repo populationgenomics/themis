@@ -1,12 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { create, fromJson, type MessageInitShape } from "@bufbuild/protobuf";
 import { renderToStaticMarkup } from "react-dom/server";
+import type { CallState } from "@/lib/conversation";
 import {
   DiffLineKind,
   DiffLineKindSchema,
   DiffLineSchema,
   ToolCallSchema,
   ToolLanguage,
+  ToolResultSchema,
 } from "@/models/workbench";
 import { DiffBlock } from "./diff-block";
 import { ToolCallBody, ToolCallRow } from "./tool-call-row";
@@ -15,24 +17,44 @@ import { ToolCallBody, ToolCallRow } from "./tool-call-row";
 // replacement's two sides are drawn. Toggling between the two is DOM-bound and covered by
 // the captures.
 
-function row(init: MessageInitShape<typeof ToolCallSchema>): string {
+const RUNNING_SILENT: CallState = { kind: "running", output: "" };
+
+const returned = (
+  result: MessageInitShape<typeof ToolResultSchema>,
+): CallState => ({
+  kind: "returned",
+  result: create(ToolResultSchema, result),
+});
+
+function row(
+  init: MessageInitShape<typeof ToolCallSchema>,
+  state: CallState = RUNNING_SILENT,
+): string {
   return renderToStaticMarkup(
-    <ToolCallRow call={create(ToolCallSchema, init)} />,
+    <ToolCallRow call={create(ToolCallSchema, init)} state={state} />,
   );
 }
 
-function body(init: MessageInitShape<typeof ToolCallSchema>): string {
+function body(
+  init: MessageInitShape<typeof ToolCallSchema>,
+  state: CallState,
+): string {
   return renderToStaticMarkup(
-    <ToolCallBody call={create(ToolCallSchema, init)} />,
+    <ToolCallBody call={create(ToolCallSchema, init)} state={state} />,
   );
 }
 
-/** What a row says about a call's state, read off the two independent signals it draws:
- *  `aria-busy` on the row itself, and the badge at its right edge. */
-function stateSignals(markup: string): { running: boolean; failed: boolean } {
+/** What a row says about a call's state, read off the signals it draws: `aria-busy` on the row
+ *  itself, and the badge at its right edge. */
+function stateSignals(markup: string): {
+  running: boolean;
+  failed: boolean;
+  noResult: boolean;
+} {
   return {
     running: markup.includes('aria-busy="true"'),
     failed: markup.includes(">error<"),
+    noResult: markup.includes(">no result<"),
   };
 }
 
@@ -64,60 +86,96 @@ describe("a collapsed tool-call row", () => {
     expect(markup).not.toContain("/workspace");
   });
 
-  test("says exactly one thing about the call's state", () => {
-    const states = [
-      { result: undefined, running: true, failed: false },
-      { result: { output: "3 lines" }, running: false, failed: false },
-      {
-        result: { output: "no such file", isError: true },
-        running: false,
-        failed: true,
-      },
-    ];
-    expect(
-      states.map(({ result }) =>
-        stateSignals(row({ name: "read", intent: "/a.md", result })),
-      ),
-    ).toEqual(states.map(({ running, failed }) => ({ running, failed })));
+  test.each<[string, CallState, ReturnType<typeof stateSignals>]>([
+    [
+      "that the last poll lists as running",
+      { kind: "running", output: "" },
+      { running: true, failed: false, noResult: false },
+    ],
+    [
+      "that returned",
+      returned({ output: "3 lines" }),
+      { running: false, failed: false, noResult: false },
+    ],
+    [
+      "that returned an error",
+      returned({ output: "no such file", isError: true }),
+      { running: false, failed: true, noResult: false },
+    ],
+    [
+      "whose result the tab may not have read yet",
+      { kind: "unread" },
+      { running: true, failed: false, noResult: false },
+    ],
+    [
+      "that has no result and is not running",
+      { kind: "noResult" },
+      { running: false, failed: false, noResult: true },
+    ],
+  ])("says of a call %s exactly that", (_what, state, signals) => {
+    expect(stateSignals(row({ name: "read", intent: "/a.md" }, state))).toEqual(
+      signals,
+    );
   });
 });
 
 describe("an expanded tool-call row", () => {
   test("draws a replacement as a diff and any other body as text", () => {
-    const replacement = body({
-      name: "edit",
-      intent: "/a.md",
-      diff: [{ kind: DiffLineKind.ADDED, text: "the corrected line" }],
-      result: { output: "applied 1 edit" },
-    });
+    const replacement = body(
+      {
+        name: "edit",
+        intent: "/a.md",
+        diff: [{ kind: DiffLineKind.ADDED, text: "the corrected line" }],
+      },
+      returned({ output: "applied 1 edit" }),
+    );
     expect(replacement).toContain("bg-diff-added-bg");
 
-    const text = body({
-      name: "shell",
-      intent: "look",
-      command: "echo hello",
-      language: ToolLanguage.SHELL,
-      result: { output: "hello" },
-    });
+    const text = body(
+      {
+        name: "shell",
+        intent: "look",
+        command: "echo hello",
+        language: ToolLanguage.SHELL,
+      },
+      returned({ output: "hello" }),
+    );
     expect(text).not.toContain("bg-diff-added-bg");
     expect(text).toContain("<span");
   });
 
   test("never highlights a result, however much it reads like a program", () => {
-    const markup = body({
-      name: "shell",
-      intent: "look",
-      result: { output: "echo 'not a program' # but it lexes as one" },
-    });
+    const markup = body(
+      { name: "shell", intent: "look" },
+      returned({ output: "echo 'not a program' # but it lexes as one" }),
+    );
     expect(markup).toContain("not a program");
     // The only spans this component draws are a lexer's.
     expect(markup).not.toContain("<span");
   });
 
-  test("stands in for a result the call has not returned yet", () => {
-    expect(body({ name: "read", intent: "/a.md" })).toContain(
-      "awaiting result",
+  test("stands in for the result of a running call that has printed nothing", () => {
+    expect(
+      body({ name: "read", intent: "/a.md" }, { kind: "running", output: "" }),
+    ).toContain("awaiting result");
+  });
+
+  test("shows what a running call has printed so far", () => {
+    const markup = body(
+      { name: "shell", intent: "count the carriers" },
+      { kind: "running", output: "family 1 of 3: 2 carriers" },
     );
+    expect(markup).toContain("output so far");
+    expect(markup).toContain("family 1 of 3: 2 carriers");
+  });
+
+  test("says of a call without a result that is not running that it ended without one, and awaits nothing", () => {
+    const markup = body(
+      { name: "shell", intent: "count the carriers" },
+      { kind: "noResult" },
+    );
+    expect(markup).toContain("ended without a result");
+    expect(markup).not.toContain("awaiting result");
   });
 });
 

@@ -2,19 +2,18 @@
 
     uv run --group run_review python -m tools.run_review prepare --round 2026-10-05-0930 --workbench-project <id> \
         --project cpg-themis-dev
-    uv run --group run_review python -m tools.run_review run --round 2026-10-05-0930 --anthropic-profile cpg-themis-dev
+    uv run --group run_review python -m tools.run_review run --round 2026-10-05-0930
     uv run --group run_review python -m tools.run_review render --round 2026-10-05-0930
     uv run --group run_review python -m tools.run_review status --round 2026-10-05-0930
 
 `prepare` reads the reference from the curation schema and records the round's settings; every later
-command reads them from the round. Everything in GCP is reached as `themis-clu`, impersonated from the
-operator's application-default login; the Anthropic event log is read with the operator's profile for
-the dev deployment's workspace.
+command reads them from the round. Everything is reached as `themis-clu`, impersonated from the operator's
+application-default login: the database for the reference, and the web app for creating a run, reading its
+stored state and its conversations, and interrupting it.
 
     uv run --group run_review python -m tools.run_review case-analysis --round 2026-11-13-1000 \
         --project <gcp project> --workbench-project <id> --family <family id> --instance <instance id> \
-        --anthropic-profile <profile> [--kickoff-body-file <path>] [--clinvar-mask-file <path>] \
-        [--model <id>] [--effort <level>]
+        [--kickoff-body-file <path>] [--clinvar-mask-file <path>] [--model <id>] [--effort <level>]
 
 `case-analysis` makes one attempt at one instance of an evaluation: it creates a case analysis run of
 the family, waits for it, collects it, and reads it into the attempt's directory, where `result.json`
@@ -49,14 +48,16 @@ state the size of the mask the request stated, or the attempt fails.
 
 `--model` names the model the Analysis runs on, by a model id that the deployment offers, and `--effort`
 the effort level it runs at. Without them the Analysis runs on the deployment's default model, at the
-level the deployment's agent declares. `attempt.json` records both, and a resumed attempt needs the same
+deployment's default level. `attempt.json` records both, and a resumed attempt needs the same
 model and level again. Where either is given, the create reply has to state a model, and the model and
 the level it states have to be the ones given, or the attempt fails and its run is interrupted. A run
 whose create answer was lost is held to the model and the level the Project lists for its Analysis. Where
 those are not the ones given, the command fails each time and interrupts nothing, since an Analysis found
 in the list may be another round's run. `result.json` holds the model and the level of the create reply.
-A collected run is not read, and the command fails, where its session ran on another model than the one
-given, or than its create reply states where none was given.
+The provider can answer a request with a fallback model, and the response's entry in the run's conversations
+then states the model that answered. A collected run is not read, and the command fails, where a fallback model
+answered one of its model responses, or a response was asked of another model than the one given, or than its
+create reply states where none was given.
 """
 
 from __future__ import annotations
@@ -73,6 +74,7 @@ import signal
 import sys
 import threading
 import time
+import uuid
 from collections.abc import Callable, Iterator, Sequence
 
 # isort: off
@@ -80,19 +82,16 @@ from collections.abc import Callable, Iterator, Sequence
 from tools import clone_analysis
 
 # isort: on
-import anthropic
 from google.auth import exceptions as google_auth_exceptions
 
 from tools import clu, clu_database, operator_path, session_token, stack, web_app
 from tools.run_review import rendering, rounds, widget_record
 from tools.run_review.case_analysis import attempt, clinvar_mask_file, submission
-from tools.run_review.run import provenance, runner, sessions
+from tools.run_review.run import conversations, provenance, runner
 from tools.run_review.variant_classification import reference, scenario
 
 _POLL_EVERY = datetime.timedelta(seconds=60)
 _DEADLINE_MINUTES = 240
-_SETTLE_SECONDS = 180
-_WORKSPACE_HEADER = 'anthropic-workspace-id'
 _LOCK = '.run.lock'
 # The directory in a round of attempts that holds one lock file per attempt, named as the attempt's directory is.
 _ATTEMPT_LOCKS = '.locks'
@@ -122,6 +121,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         rounds.RoundError,
         runner.RunError,
         provenance.ProvenanceError,
+        conversations.StoredFormError,
         attempt.AttemptError,
         clinvar_mask_file.MaskFileError,
         submission.InstanceIdError,
@@ -153,29 +153,17 @@ def _parser() -> argparse.ArgumentParser:
         default=_DEADLINE_MINUTES,
         help='when a run still going is interrupted (default: %(default)s)',
     )
-    prepare.add_argument(
-        '--settle-seconds',
-        type=int,
-        default=_SETTLE_SECONDS,
-        help=(
-            "how long after a run's end to wait for the worker's teardown push, which lands about a minute after "
-            f'the end; at least {int(runner.SETTLE_FLOOR.total_seconds())} (default: %(default)s)'
-        ),
-    )
     prepare.set_defaults(handler=_prepare)
 
     run = commands.add_parser('run', help='create, watch and collect every runnable variant of a round')
     run.add_argument('--round', required=True)
-    run.add_argument(
-        '--anthropic-profile', required=True, help="the operator's Anthropic profile for the dev workspace"
-    )
     run.add_argument('--variant', action='append', default=[], help='run only this variant; repeatable')
     run.add_argument(
         '--rerun',
         action='append',
         default=[],
         metavar='VARIANT',
-        help="move this variant's run aside and create a new one, as for a straggler on another agent version; "
+        help="move this variant's run aside and create a new one, as for a straggler that a deploy overtook; "
         'repeatable, and run with the --variant ones (without --variant, only these run)',
     )
     run.add_argument('--concurrency', type=int, default=4, help='runs in flight at once (default: %(default)s)')
@@ -211,9 +199,6 @@ def _parser() -> argparse.ArgumentParser:
     )
     case_analysis.add_argument('--instance', required=True, help="the evaluation's id for the instance that family is")
     case_analysis.add_argument(
-        '--anthropic-profile', required=True, help="the operator's Anthropic profile for the dev workspace"
-    )
-    case_analysis.add_argument(
         '--kickoff-body-file',
         type=pathlib.Path,
         help="a UTF-8 text file whose text the kickoff has after its first line, in place of the scenario's default "
@@ -237,18 +222,13 @@ def _parser() -> argparse.ArgumentParser:
     case_analysis.add_argument(
         '--effort',
         choices=list(attempt.EFFORT_LEVELS),
-        help="the effort level the Analysis runs at, in place of the level the deployment's agent declares; "
+        help="the effort level the Analysis runs at, in place of the deployment's default level; "
         'recorded with the attempt, which is resumed with the same level only',
     )
     case_analysis.add_argument(
         '--deadline-minutes',
         type=int,
         help=f'when a run still going is interrupted; for a new round (default: {_DEADLINE_MINUTES})',
-    )
-    case_analysis.add_argument(
-        '--settle-seconds',
-        type=int,
-        help=f"how long after a run's end to wait for the worker's push; for a new round (default: {_SETTLE_SECONDS})",
     )
     case_analysis.set_defaults(handler=_case_analysis)
     return parser
@@ -268,21 +248,17 @@ def _require_dev(project: str) -> None:
         raise CommandError(f'the loop runs against dev only, and the stack in {project} sets {_DEV_OPT_IN}={opted_in}')
 
 
-def _require_timing(deadline_minutes: int, settle_seconds: int) -> None:
-    """Refuse a deadline or a settle period a round cannot run under.
+def _require_deadline(deadline_minutes: int) -> None:
+    """Refuse a deadline a round cannot run under.
 
     Raises:
-        CommandError: If the deadline is under a minute, or the settle period below the run half's floor.
+        CommandError: If the deadline is under a minute.
     """
     if deadline_minutes < 1:
         raise CommandError('--deadline-minutes is at least 1')
-    if datetime.timedelta(seconds=settle_seconds) < runner.SETTLE_FLOOR:
-        raise CommandError(f'--settle-seconds is at least {int(runner.SETTLE_FLOOR.total_seconds())}')
 
 
-def _settings(
-    scenario_name: str, project: str, workbench_project: str, deadline_minutes: int, settle_seconds: int
-) -> rounds.Settings:
+def _settings(scenario_name: str, project: str, workbench_project: str, deadline_minutes: int) -> rounds.Settings:
     """The settings of a new round against the deployment in `project`, once its ACL is seen to hold the Project.
 
     Raises:
@@ -303,7 +279,6 @@ def _settings(
         web_origin=web_origin,
         workbench_project=workbench_project,
         deadline_seconds=deadline_minutes * 60,
-        settle_seconds=settle_seconds,
         prepared_at=datetime.datetime.now(datetime.UTC).isoformat(),
         scenario=scenario_name,
     )
@@ -326,18 +301,12 @@ def _round_settings(directory: pathlib.Path, scenario_name: str, command: str) -
 
 
 def _prepare(args: argparse.Namespace) -> int:
-    _require_timing(args.deadline_minutes, args.settle_seconds)
+    _require_deadline(args.deadline_minutes)
     _require_dev(args.project)
     directory = rounds.round_dir(args.round)
     if directory.exists():
         raise CommandError(f'{directory} exists; name a new round')
-    settings = _settings(
-        rounds.VARIANT_CLASSIFICATION,
-        args.project,
-        args.workbench_project,
-        args.deadline_minutes,
-        args.settle_seconds,
-    )
+    settings = _settings(rounds.VARIANT_CLASSIFICATION, args.project, args.workbench_project, args.deadline_minutes)
     with clu_database.connect(args.project, settings.service_account) as conn:
         reading = reference.read(conn)
     # Staged and renamed into place, so a prepare that fails partway leaves no round, half-written or not.
@@ -364,44 +333,37 @@ class _Reached:
     """A round's deployment once the read-only checks have passed: what a run of the round is created through."""
 
     settings: rounds.Settings
-    client: anthropic.Anthropic
     web: web_app.Workbench
-    our_skills: frozenset[str]
     timing: runner.Timing
 
     def deps(self, log: Callable[[str], None], sleep: Callable[[float], None]) -> runner.Deps:
         return runner.Deps(
             workbench=self.web,
-            sessions=sessions.AnthropicSessions(self.client),
             clone=_clone(self.settings.gcp_project, self.settings.service_account),
             now=lambda: datetime.datetime.now(datetime.UTC),
             sleep=sleep,
             log=log,
-            our_skills=self.our_skills,
-            transient=(*sessions.TRANSIENT_ANTHROPIC_ERRORS, *web_app.TRANSIENT_ERRORS),
+            request_id=lambda: str(uuid.uuid4()),
+            transient=web_app.TRANSIENT_ERRORS,
             rejected=web_app.NOT_ACTED_ON,
         )
 
 
-def _reach(settings: rounds.Settings, anthropic_profile: str) -> _Reached:
+def _reach(settings: rounds.Settings) -> _Reached:
     """Check, reading only, that the round's deployment can be reached as it has to be before any run exists.
 
-    A created run cannot be taken back, so the Anthropic workspace, the web app and the Project are each read
-    once first.
+    A created run cannot be taken back, so the web app and the Project are read once first.
 
     Raises:
-        CommandError: If the profile reaches another workspace, or the round's timing is one the run half refuses.
+        CommandError: If the round's timing is one the run half refuses.
     """
-    client = anthropic.Anthropic(profile=anthropic_profile)
-    _check_workspace(client, settings.gcp_project, anthropic_profile)
     web = web_app.Workbench(settings.web_origin, settings.service_account)
     web.list_analyses(settings.workbench_project)
-    our_skills = provenance.declared_directories()
     try:
-        timing = runner.Timing(deadline=settings.deadline, settle=settings.settle, poll_every=_POLL_EVERY)
+        timing = runner.Timing(deadline=settings.deadline, poll_every=_POLL_EVERY)
     except ValueError as e:
         raise CommandError(f'the round was prepared with timing this harness refuses: {e}') from e
-    return _Reached(settings=settings, client=client, web=web, our_skills=our_skills, timing=timing)
+    return _Reached(settings=settings, web=web, timing=timing)
 
 
 def _run(args: argparse.Namespace) -> int:
@@ -411,7 +373,7 @@ def _run(args: argparse.Namespace) -> int:
     settings = _round_settings(directory, rounds.VARIANT_CLASSIFICATION, 'run')
     _require_dev(settings.gcp_project)
     selected = _requests(directory, settings, only=[*args.variant, *args.rerun])
-    reached = _reach(settings, args.anthropic_profile)
+    reached = _reach(settings)
     print_lock = threading.Lock()
     stop = threading.Event()
 
@@ -439,7 +401,7 @@ def _run(args: argparse.Namespace) -> int:
                 datetime.datetime.now(datetime.UTC),
                 derived=[variant_dir / name for name in _DERIVED],
             )
-            log_for(variant_id)(f'moved the old run aside to {moved.name}; its session is left as it is')
+            log_for(variant_id)(f'moved the old run aside to {moved.name}; its Analysis is left as it is')
         pool = concurrent.futures.ThreadPoolExecutor(max_workers=args.concurrency)
         try:
             futures = {pool.submit(one, variant_id, request): variant_id for variant_id, request in selected}
@@ -456,8 +418,8 @@ def _run(args: argparse.Namespace) -> int:
         except KeyboardInterrupt:
             stop.set()
             print(
-                'stopping: no new run starts, and each run in flight stops being watched at its next wait. Their '
-                'sessions are left running: nothing is interrupted.',
+                'stopping: no new run starts, and each run in flight stops being watched at its next wait. The '
+                'runs are left going: nothing is interrupted.',
                 file=sys.stderr,
             )
             pool.shutdown(wait=True, cancel_futures=True)
@@ -495,7 +457,7 @@ def _case_analysis(args: argparse.Namespace) -> int:
 
     try:
         settings = _attempt_settings(directory, args)
-        reached = _reach(settings, args.anthropic_profile)
+        reached = _reach(settings)
         with _attempt_lock(attempt_dir):
             made = attempt.prepare(
                 attempt_dir,
@@ -508,14 +470,13 @@ def _case_analysis(args: argparse.Namespace) -> int:
             )
     except KeyboardInterrupt:
         print(
-            'stopped; the session is left running, and `case-analysis` again picks the attempt up where its record '
-            'leaves it',
+            'stopped; the run is left going, and `case-analysis` again picks the attempt up where its record leaves it',
             file=sys.stderr,
         )
         return 130
-    except (OSError, anthropic.APIError) as e:
-        # What a call or a file fails with while an attempt is in flight: no answer from the app or the platform,
-        # the create's lost answer among them, or a file the attempt's directory cannot take.
+    except OSError as e:
+        # What a call or a file fails with while an attempt is in flight: no answer from the app, the create's
+        # lost answer among them, or a file the attempt's directory cannot take.
         raise CommandError(
             f'{type(e).__name__}: {e}; once a run is created, `case-analysis` again picks the attempt up where '
             f'{run_record} leaves it'
@@ -632,7 +593,6 @@ def _joined_round(directory: pathlib.Path, args: argparse.Namespace) -> rounds.S
         '--project': (args.project, settings.gcp_project),
         '--workbench-project': (args.workbench_project, settings.workbench_project),
         '--deadline-minutes': (args.deadline_minutes, settings.deadline_seconds // 60),
-        '--settle-seconds': (args.settle_seconds, settings.settle_seconds),
     }
     differing = [
         f'{flag} {given!r}, not {held!r}' for flag, (given, held) in stated.items() if given not in (None, held)
@@ -650,28 +610,12 @@ def _started_round(directory: pathlib.Path, args: argparse.Namespace) -> rounds.
         rounds.RoundExistsError: If the directory exists by the time the round is put in place.
     """
     deadline_minutes = _DEADLINE_MINUTES if args.deadline_minutes is None else args.deadline_minutes
-    settle_seconds = _SETTLE_SECONDS if args.settle_seconds is None else args.settle_seconds
-    _require_timing(deadline_minutes, settle_seconds)
+    _require_deadline(deadline_minutes)
     _require_dev(args.project)
-    settings = _settings(rounds.CASE_ANALYSIS, args.project, args.workbench_project, deadline_minutes, settle_seconds)
+    settings = _settings(rounds.CASE_ANALYSIS, args.project, args.workbench_project, deadline_minutes)
     with rounds.staged(directory) as stage:
         rounds.create(stage, settings)
     return settings
-
-
-def _check_workspace(client: anthropic.Anthropic, project: str, profile: str) -> None:
-    """Refuse a profile whose workspace is not the one the stack in `project` runs its sessions in.
-
-    Raises:
-        CommandError: If the workspace the API answers from is another.
-    """
-    expected = stack.value(project, 'themis:anthropicWorkspaceId')
-    answered = client.beta.sessions.with_raw_response.list(limit=1).headers.get(_WORKSPACE_HEADER)
-    if answered != expected:
-        raise CommandError(
-            f'the Anthropic profile {profile!r} reaches workspace {answered!r}; the stack in {project} runs '
-            f'its sessions in {expected!r}'
-        )
 
 
 def _round_lock(directory: pathlib.Path) -> contextlib.AbstractContextManager[None]:
@@ -802,36 +746,60 @@ def _render(args: argparse.Namespace) -> int:
 def _status(args: argparse.Namespace) -> int:
     directory = rounds.round_dir(args.round)
     settings = _round_settings(directory, rounds.VARIANT_CLASSIFICATION, 'status')
-    print(
-        f'round {directory.name}: Project {settings.workbench_project}, deadline {settings.deadline}, '
-        f'settle {settings.settle}'
-    )
-    on_version: dict[tuple[str, int], list[str]] = {}
+    print(f'round {directory.name}: Project {settings.workbench_project}, deadline {settings.deadline}')
+    asked_for: dict[tuple[str, str], list[str]] = {}
+    made_by: dict[tuple[provenance.Image, ...], list[str]] = {}
     for variant_dir in rounds.variant_dirs(directory):
-        line, version = _variant_status(variant_dir)
+        line, made_of = _variant_status(variant_dir)
         print(f'{variant_dir.name}: {line}')
-        if version is not None:
-            on_version.setdefault(version, []).append(variant_dir.name)
-    if len(on_version) > 1:
-        newest = max(on_version, key=lambda version: version[1])
-        stragglers = sorted(name for version, names in on_version.items() if version != newest for name in names)
-        reruns = ' '.join(f'--rerun {name}' for name in stragglers)
-        print(
-            f'MIXED AGENT VERSIONS {sorted(on_version)}: not one round. Rerun the stragglers on another version '
-            f'than {newest[0]} v{newest[1]}: `run {reruns}`'
+        if made_of is None:
+            continue
+        asked = provenance.asked_for(made_of)
+        if asked is not None:
+            asked_for.setdefault(asked, []).append(variant_dir.name)
+        if made_of.builds:
+            made_by.setdefault(provenance.images(made_of), []).append(variant_dir.name)
+    if len(asked_for) > 1:
+        groups = '; '.join(
+            f'{model_id} at {effort}: {", ".join(sorted(names))}'
+            for (model_id, effort), names in sorted(asked_for.items())
         )
-        return 1
-    return 0
+        print(
+            f'MIXED MODELS OR EFFORT LEVELS: not one round. {groups}. A round states neither, so its runs differ '
+            "where the deployment's default changed between them; `run --rerun <variant>` creates a run anew"
+        )
+    if len(made_by) > 1:
+        labels = provenance.image_labels(made_by)
+        groups = '; '.join(
+            f'{label}: {", ".join(sorted(names))}'
+            for label, names in sorted((labels[of_run], names) for of_run, names in made_by.items())
+        )
+        print(
+            f'MIXED BUILDS: not one round. {groups}. A worker runs the image that is deployed when it starts, so '
+            'the runs differ where a deploy landed between them; `run --rerun <variant>` creates a run anew'
+        )
+    changed = sorted(name for of_run, names in made_by.items() if len(of_run) > 1 for name in names)
+    if changed:
+        print(
+            f'BUILD CHANGED DURING A RUN: {", ".join(changed)}. A deploy landed while the run was going, so one '
+            'part of it ran on another image than the rest; `run --rerun <variant>` creates a run anew'
+        )
+    return 1 if len(asked_for) > 1 or len(made_by) > 1 or changed else 0
 
 
-def _variant_status(variant_dir: pathlib.Path) -> tuple[str, tuple[str, int] | None]:
+def _variant_status(variant_dir: pathlib.Path) -> tuple[str, provenance.Provenance | None]:
+    """Where one variant stands, and what its run was made of where the run was collected."""
     if (variant_dir / scenario.UNUSABLE).is_file():
         return f'unusable reference: {(variant_dir / scenario.UNUSABLE).read_text("utf-8").strip()}', None
     record = runner.load(variant_dir / rounds.RUN_DIR)
     if record is None:
         return 'not run', None
     parts = ['creating' if record.created is None else f'analysis {record.created.analysis_id}']
-    parts.append('ending pending' if record.ending is None else f'ended {record.ending.kind}')
+    if record.ending is None:
+        parts.append('ending pending')
+    else:
+        why = '' if record.ending.reason is None else f' ({record.ending.reason})'
+        parts.append(f'ended {record.ending.kind}{why}')
     if record.interrupts:
         parts.append(f'interrupted by the round ({len(record.interrupts)} sent)')
     if record.failure is not None:
@@ -840,18 +808,24 @@ def _variant_status(variant_dir: pathlib.Path) -> tuple[str, tuple[str, int] | N
         parts.append(f'NOT COLLECTED: {record.collection_error}')
     elif record.collected_at is not None:
         parts.append('collected')
-    version = None
+    if record.ending is not None and record.ending.workspace_not_saved is not None:
+        parts.append(f'LAST PUSH FAILED: {record.ending.workspace_not_saved}')
+    if record.model_disagreement is not None:
+        parts.append(f'MODEL DISAGREES: {record.model_disagreement}')
     if record.provenance is not None:
-        fields = rounds.Fields(record.provenance, f'{variant_dir.name}: provenance')
-        version = (fields.text('agent_id'), fields.integer('agent_version'))
-        parts.append(f'agent {version[0]} v{version[1]}')
+        asked = provenance.asked_for(record.provenance)
+        if asked is not None:
+            parts.append(f'{asked[0]} at {asked[1]}')
+        if record.provenance.builds:
+            of_run = provenance.images(record.provenance)
+            parts.append(provenance.image_labels([of_run])[of_run])
     if (variant_dir / _RENDER_ERROR).is_file():
         parts.append(f'RENDER FAILED: {(variant_dir / _RENDER_ERROR).read_text("utf-8").strip()}')
     review = variant_dir / _REVIEW
     if review.is_file():
         first = next(iter(review.read_text('utf-8').splitlines()), '')
         parts.append(f'review: {first}')
-    return '; '.join(parts), version
+    return '; '.join(parts), record.provenance
 
 
 if __name__ == '__main__':

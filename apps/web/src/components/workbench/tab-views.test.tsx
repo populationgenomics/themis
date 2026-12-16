@@ -254,7 +254,6 @@ async function mountWorkingDocPane(workingDocument: WorkingDocumentState) {
     <QueryClientProvider client={new QueryClient()}>
       <WorkspaceDataProvider
         value={{
-          events: [],
           workingDocument,
           documentSignal: signal,
           documentVersions: null,

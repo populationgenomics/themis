@@ -88,6 +88,10 @@ class Fields:
         self._taken.add(key)
         return self._raw[key]
 
+    def has(self, key: str) -> bool:
+        """Whether the object has a field `key`, whatever its value."""
+        return key in self._raw
+
     def _wrong(self, key: str, value: object, expected: str) -> RoundError:
         return RoundError(f'{self._where}: `{key}` is {expected}, not {type(value).__name__} {value!r}')
 
@@ -171,8 +175,8 @@ class Fields:
 class Settings:
     """What a round runs against and under, fixed when it is prepared and recorded with it.
 
-    `deadline` and `settle` are per-round values (docs/design/run-review-loop.md), so they are stated
-    here once and every run of the round reads them from the record. `scenario` is the one kind of run the
+    `deadline` is a per-round value (docs/design/run-review-loop.md), so it is stated
+    here once and every run of the round reads it from the record. `scenario` is the one kind of run the
     round holds, one of `SCENARIOS`: the directories of a round all belong to that scenario's half.
     """
 
@@ -181,7 +185,6 @@ class Settings:
     web_origin: str
     workbench_project: str
     deadline_seconds: int
-    settle_seconds: int
     prepared_at: str
     scenario: str
 
@@ -192,10 +195,6 @@ class Settings:
     @property
     def deadline(self) -> datetime.timedelta:
         return datetime.timedelta(seconds=self.deadline_seconds)
-
-    @property
-    def settle(self) -> datetime.timedelta:
-        return datetime.timedelta(seconds=self.settle_seconds)
 
     @classmethod
     def from_json(cls, raw: object, where: str) -> Settings:
@@ -216,7 +215,6 @@ class Settings:
             web_origin=fields.text('web_origin'),
             workbench_project=fields.text('workbench_project'),
             deadline_seconds=fields.integer('deadline_seconds'),
-            settle_seconds=fields.integer('settle_seconds'),
             prepared_at=fields.text('prepared_at'),
             scenario=VARIANT_CLASSIFICATION if scenario is None else scenario,
         )

@@ -75,7 +75,7 @@ describe("the instruction a session opens with", () => {
   });
 
   test("a case analysis opens with the request the agent's declaration routes to the family skill, naming the family by the id its inputs hold", () => {
-    // The routing sentence in agents/analysis.agent.yaml names this request by its verb phrase.
+    // The routing sentence in agents/system/scenarios.md names this request by its verb phrase.
     const [opening] = kickoffText(caseAnalysis("f-7")).split("\n");
     expect(opening).toBe("Analyse the case of family f-7.");
   });

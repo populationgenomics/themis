@@ -123,9 +123,36 @@ class Workbench:
     def create_analysis(self, request: workbench_pb2.CreateAnalysisRequest) -> workbench_pb2.CreateAnalysisResponse:
         return self._call('CreateAnalysis', request, workbench_pb2.CreateAnalysisResponse())
 
-    def interrupt(self, analysis_id: str) -> None:
-        self._call(
-            'Interrupt', workbench_pb2.InterruptRequest(analysis_id=analysis_id), workbench_pb2.InterruptResponse()
+    def interrupt(self, analysis_id: str, request_id: str) -> bool:
+        """Ask for the Analysis's run to be stopped, and return whether an interrupt is stored for the request.
+
+        Args:
+            analysis_id: The Analysis whose run is to stop.
+            request_id: A UUID of the caller's. A repeat of a call whose answer was lost states the same one.
+        """
+        return self._call(
+            'Interrupt',
+            workbench_pb2.InterruptRequest(analysis_id=analysis_id, request_id=request_id),
+            workbench_pb2.InterruptResponse(),
+        ).stored
+
+    def read_stored_conversation(
+        self, analysis_id: str, thread_id: str | None, cursor: int | None
+    ) -> workbench_rpc_pb2.StoredConversation:
+        """One conversation of the Analysis as its session storage holds it, after the entry `cursor` names.
+
+        Args:
+            analysis_id: The Analysis.
+            thread_id: A sub-agent's conversation, by a `thread_ids` entry of the coordinator's reply; None for
+                the coordinator's conversation.
+            cursor: The `cursor` of the last reply read for this conversation; None to read from its first entry.
+        """
+        return self._call(
+            'ReadStoredConversation',
+            workbench_rpc_pb2.ReadStoredConversationRequest(
+                analysis_id=analysis_id, thread_id=thread_id, cursor=cursor
+            ),
+            workbench_rpc_pb2.StoredConversation(),
         )
 
     def list_project_families(self, project_id: str) -> sample_metadata_pb2.ListProjectFamiliesResponse:

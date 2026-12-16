@@ -88,7 +88,6 @@ export function Pane({
   const activeTab = pane.tabs.find((t) => t.id === pane.activeTabId) ?? null;
   const ctx: RenderContext | null = activeTab
     ? {
-        events: data.events,
         workingDocument: data.workingDocument,
         documentSignal: data.documentSignal,
         documentVersions: data.documentVersions,

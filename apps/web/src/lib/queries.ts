@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  keepPreviousData,
   type QueryClient,
   type UseQueryResult,
   useMutation,
@@ -9,6 +8,13 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
+import {
+  type Conversation,
+  type PolledAnalysis,
+  polled,
+  threadRead,
+} from "@/lib/conversation";
 import { workbench } from "@/lib/rpc";
 import type {
   DescribeProjectFamilyResponse,
@@ -18,9 +24,7 @@ import {
   type AnalysisInputs,
   type DataScope,
   type Effort,
-  type PollResponse,
   SubAgentStatus,
-  type ThreadResponse,
 } from "@/models/workbench";
 import { workspaceCopy } from "@/workspace-copy/client";
 import type { FileAtCommit, RecordedTip } from "@/workspace-copy/copy";
@@ -33,9 +37,10 @@ import type { FileAtCommit, RecordedTip } from "@/workspace-copy/copy";
 // are the exception among page-lifetime reads: they come from the sample registry, which no page's
 // first paint waits for, so the browser asks for them (docs/design/project-families.md).
 //
-// The poll drives the workbench: one ~2.5s tick returns the FULL projected event list each time
-// (replace-by-id, never append), plus the workspace branch's tip. The copy is brought up to date,
-// and the document read again, only when that tip moves.
+// The poll drives the workbench: one ~2.5s tick carries the tab's cursor and returns the lines of
+// the transcript entries after it, which are appended to what the tab holds, with what is in motion
+// beside them and the workspace branch's tip (docs/design/conversation-view.md, "Poll"). The copy
+// is brought up to date, and the document read again, only when that tip moves.
 
 const POLL_INTERVAL_MS = 2500;
 
@@ -106,58 +111,132 @@ export function useFamilyRecords(
 /** The liveness tick. Disabled until an analysis exists, and otherwise runs for as
  *  long as one is open: an Analysis is Project-scoped and resumable, so a finished
  *  turn is a pause another curator can steer out of, not a state to stop on. A
- *  hidden tab pauses and catches up on focus rather than polling unseen. */
-export function usePoll(id: string | null): UseQueryResult<PollResponse> {
-  return useQuery({
+ *  hidden tab pauses and catches up from its cursor on focus rather than polling unseen.
+ *
+ *  The query's data is everything the tab holds of the conversation, and a tick reads on from the
+ *  cursor in it. A reply covers one page of entries. While a reply says that entries follow, the
+ *  next tick runs at once and not at the interval, so a long conversation arrives over several
+ *  ticks without a wait between them. One tick of a query runs at a time, and a tick that is superseded writes nothing,
+ *  so no reply is appended twice. A failed tick leaves the data and its cursor as they were. */
+export function usePoll(id: string | null): UseQueryResult<PolledAnalysis> {
+  const queryClient = useQueryClient();
+  const query = useQuery({
     queryKey: ["poll", id],
-    queryFn: async () => {
+    queryFn: async ({ queryKey }) => {
       if (id === null) {
         throw new Error("usePoll query ran with a null analysis id");
       }
-      return workbench.poll({ analysisId: id });
+      const held = queryClient.getQueryData<PolledAnalysis>(queryKey);
+      const reply = await workbench.poll({
+        analysisId: id,
+        cursor: held?.conversation.cursor,
+      });
+      return polled(held, reply);
     },
     enabled: id !== null,
     refetchInterval: POLL_INTERVAL_MS,
+    // The lines a tick appends to are the ones the last tick returned, by identity.
+    structuralSharing: false,
   });
+  // `dataUpdatedAt` changes with every tick that succeeded, so each page that says more follow
+  // starts the next tick, and a tick that failed is left to the interval.
+  const { refetch, dataUpdatedAt } = query;
+  const moreEntries = query.data?.conversation.moreEntries === true;
+  useEffect(() => {
+    if (moreEntries && dataUpdatedAt > 0)
+      void refetch({ cancelRefetch: false });
+  }, [moreEntries, dataUpdatedAt, refetch]);
+  return query;
 }
 
-/** One spawned thread's own stream — fetched only while its card is expanded, and
- *  re-read on the poll's interval while the thread is running. `status` sits in the
- *  query key because a `refetchInterval` flipping to false fires no final fetch
- *  (docs/design/conversation-view.md). */
+/** How often an expanded card's stream is read again without a change of the card: on the poll's
+ *  interval while the sub-agent is running, and while the held conversation says that entries
+ *  follow, which is the state a failed read of the next page leaves. Otherwise never. */
+export function threadReadInterval(
+  status: SubAgentStatus,
+  moreEntries: boolean | undefined,
+): number | false {
+  return status === SubAgentStatus.RUNNING || moreEntries === true
+    ? POLL_INTERVAL_MS
+    : false;
+}
+
+/** One sub-agent's own stream, read only while its card is expanded and appended to from its own
+ *  cursor, as the poll's is. A reply covers one page of entries, and while a reply says that
+ *  entries follow, the next read runs at once. It is read again on the poll's interval while the
+ *  sub-agent is running, and while entries follow that a failed read did not bring. When a poll changes the card's status or its newest answer, the stream is read once
+ *  more, which brings the body up to date after a run, also one that began and ended between two
+ *  polls. A read that was under way when the change arrived can lack the end of the run, so it is
+ *  followed by one that begins after the change
+ *  (docs/design/conversation-view.md, "GetThread"). */
 export function useThread(
   analysisId: string,
   threadId: string,
   status: SubAgentStatus,
+  answer: string | undefined,
   expanded: boolean,
-): UseQueryResult<ThreadResponse> {
-  return useQuery({
-    queryKey: ["thread", analysisId, threadId, status],
-    queryFn: () => workbench.getThread({ analysisId, threadId }),
+): UseQueryResult<Conversation> {
+  const queryClient = useQueryClient();
+  // When the newest read that succeeded began.
+  const readFrom = useRef(0);
+  const query = useQuery({
+    queryKey: ["thread", analysisId, threadId],
+    queryFn: async ({ queryKey }) => {
+      const began = performance.now();
+      const held = queryClient.getQueryData<Conversation>(queryKey);
+      const reply = await workbench.getThread({
+        analysisId,
+        threadId,
+        cursor: held?.cursor,
+      });
+      readFrom.current = began;
+      return threadRead(held, reply);
+    },
     enabled: expanded,
-    refetchInterval:
-      status === SubAgentStatus.RUNNING ? POLL_INTERVAL_MS : false,
-    placeholderData: keepPreviousData,
+    refetchInterval: ({ state }) =>
+      threadReadInterval(status, state.data?.moreEntries),
+    structuralSharing: false,
   });
+  const { refetch } = query;
+  const last = useRef({ status, answer });
+  useEffect(() => {
+    if (last.current.status === status && last.current.answer === answer) {
+      return;
+    }
+    last.current = { status, answer };
+    if (!expanded) return;
+    const changed = performance.now();
+    // A read that is under way is joined, not restarted, while the query has no data yet.
+    void refetch().then((read) => {
+      if (read.isSuccess && readFrom.current <= changed) void refetch();
+    });
+  }, [status, answer, expanded, refetch]);
+  // As in `usePoll`: each page that says more follow starts the next read, and a read that failed
+  // is left to the interval.
+  const { dataUpdatedAt } = query;
+  const moreEntries = query.data?.moreEntries === true;
+  useEffect(() => {
+    if (expanded && moreEntries && dataUpdatedAt > 0)
+      void refetch({ cancelRefetch: false });
+  }, [expanded, moreEntries, dataUpdatedAt, refetch]);
+  return query;
 }
 
-/** The curator's turn. The RPC accepts it; the poll is what surfaces it and whatever the
- *  agent does with it, so a success invalidates the tick rather than writing to the cache —
- *  the poll stays the single authority on the conversation, and the invalidation only
- *  shortens the window the locally-echoed turn is shown for. */
+/** The curator's turn, under the request id its send is idempotent on. The RPC stores it, and the
+ *  poll is what shows it, first as queued and then as a line, so a success invalidates the tick
+ *  and writes nothing to the cache: the poll stays the single authority on the conversation. */
 export function useSteer(analysisId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (text: string) =>
-      workbench.steer({ analysisId, text, requestId: crypto.randomUUID() }),
+    mutationFn: (turn: { text: string; requestId: string }) =>
+      workbench.steer({ analysisId, ...turn }),
     onSuccess: () =>
       queryClient.invalidateQueries({ queryKey: ["poll", analysisId] }),
   });
 }
 
-/** The curator halting the run's current step. A success invalidates the tick for
- *  `useSteer`'s reason: the poll surfaces the halted step (the in-flight call closed
- *  with an error result), and the invalidation shortens the window it shows stale. */
+/** The curator stopping what the agent is doing. A success invalidates the tick for `useSteer`'s
+ *  reason: the poll shows what the stop left, once the agent loop has taken it. */
 export function useInterrupt(analysisId: string) {
   const queryClient = useQueryClient();
   return useMutation({

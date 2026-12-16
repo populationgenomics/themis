@@ -1,15 +1,17 @@
 r"""Create an Analysis whose run is driven outside the workbench, and derive its session token.
 
-The workbench mints an Anthropic session per Analysis and the platform drives the run. A harness
-evaluation drives its own, so there is no platform session to mint — but everything downstream of the
-session id still works, because the id is only ever a string: the bearer is a KMS MAC over it, and
-`session_context` resolves the hash of that bearer to the Analysis whose repository the Sheaf service
-then serves. So this writes the same two rows the BFF writes, with a session id the platform has
-never heard of and never will.
+The workbench mints a session id for each Analysis, and the platform's agent loop keeps the Analysis's
+conversation in session storage under that id. A harness evaluation drives a loop of its own outside the
+platform, so the Analysis it works in has no session storage. Everything else that hangs on the session id
+still works, because the id is only ever a string: the bearer is a KMS MAC over it, and `session_context`
+resolves the hash of that bearer to the Analysis whose repository the Sheaf service then serves. So this
+writes the same two rows the BFF writes, with a session id of a form the web tier does not mint, and it
+stores no kickoff, so no worker is started for the Analysis.
 
-The prefix is the contract: the workbench reads it to know the run has no conversation to show
-(`apps/web/src/lib/harness.ts`), and treats any other shape as the platform's. Nothing enforces the
-agreement across the two languages, so this tool is the only thing that should be minting them.
+The prefix is the contract: the workbench reads it to know that the Analysis has no session storage
+(`apps/web/src/lib/harness.ts`), shows its working document without a conversation, and refuses a steer or
+an interrupt for it. Nothing enforces the agreement across the two languages, so this tool is the only
+thing that should be minting such ids.
 
 Run:
 
@@ -37,7 +39,7 @@ from themis.services.auth import backend as auth_backend
 from themis.workbench.models import workbench_pb2
 from tools import clu, clu_database, session_token
 
-# What the workbench reads to know a run has no conversation of its own; keep in step with
+# What the workbench reads to know that an Analysis has no session storage; keep in step with
 # `UNMANAGED_SESSION_PREFIX` in apps/web/src/lib/harness.ts.
 UNMANAGED_SESSION_PREFIX = 'pi_'
 

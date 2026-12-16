@@ -9,9 +9,8 @@ import io
 import pathlib
 import shutil
 import signal
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 
-import anthropic
 import pytest
 import requests
 import requests.adapters
@@ -21,11 +20,12 @@ from buf.validate import validate_pb2
 from themis.rpc import sample_metadata_pb2
 from themis.widgets import asset
 from themis.workbench.models import workbench_pb2
+from themis.workbench.rpc import workbench_pb2 as workbench_rpc_pb2
 from tools import clu, web_app
 from tools.run_review import __main__ as cli
 from tools.run_review import rounds
 from tools.run_review.case_analysis import attempt, candidates_record
-from tools.run_review.run import runner
+from tools.run_review.run import provenance, runner
 from tools.run_review.tests import candidate_records, clones, curation_rows, mask_files, scripted
 from tools.run_review.variant_classification import reference, render, scenario
 
@@ -36,7 +36,6 @@ SETTINGS = rounds.Settings(
     web_origin='https://app.example.org',
     workbench_project='prj_1',
     deadline_seconds=7200,
-    settle_seconds=180,
     prepared_at='2026-10-05T09:30:00+00:00',
     scenario=rounds.VARIANT_CLASSIFICATION,
 )
@@ -83,10 +82,28 @@ def _record(**changes: object) -> runner.RunRecord:
     return dataclasses.replace(record, **changes)
 
 
-def _collected(agent_version: int) -> runner.RunRecord:
+def _build(
+    image_commit: str,
+    *,
+    since: str = '2026-10-05T09:31:00+00:00',
+    library_version: str = '1.8.0',
+    skills: Sequence[tuple[str, str]] = (('svcv4', 'digest-a'),),
+) -> provenance.Build:
+    return provenance.Build(
+        since=since,
+        image_commit=image_commit,
+        library_version=library_version,
+        skills=tuple(provenance.Skill(name, digest) for name, digest in skills),
+    )
+
+
+def _collected(
+    model_id: str, effort: str = 'high', *, builds: Sequence[provenance.Build] = (_build('commit-a'),)
+) -> runner.RunRecord:
+    asking = provenance.Settings(conversation='coordinator', provider='anthropic', model_id=model_id, effort=effort)
     return _record(
         collected_at='2026-10-05T10:30:00+00:00',
-        provenance={'agent_id': 'agent_1', 'agent_version': agent_version, 'skills': []},
+        provenance=provenance.Provenance(conversations=(asking,), builds=tuple(builds)),
     )
 
 
@@ -104,17 +121,154 @@ def test_status_names_a_runs_failure_and_why_it_was_not_collected(
     assert 'v2: analysis an_1; ending pending; NOT COLLECTED: git clone failed' in out
 
 
-def test_status_names_the_rerun_for_runs_on_an_older_agent_version(
+def test_status_reports_a_round_whose_runs_asked_for_different_models(
     rounds_root: pathlib.Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     directory = _round(rounds_root)
-    _variant(directory, 'v1', _collected(7))
-    _variant(directory, 'v2', _collected(8))
-    _variant(directory, 'v3', _collected(8))
+    _variant(directory, 'v1', _collected('model-a'))
+    _variant(directory, 'v2', _collected('model-b'))
+    _variant(directory, 'v3', _collected('model-b'))
 
     assert cli.main(['status', '--round', ROUND]) == 1
 
-    assert '`run --rerun v1`' in capsys.readouterr().out
+    assert 'MIXED MODELS OR EFFORT LEVELS: not one round. model-a at high: v1; model-b at high: v2, v3' in (
+        capsys.readouterr().out
+    )
+
+
+def test_status_reports_a_round_whose_runs_asked_for_different_effort_levels(
+    rounds_root: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    directory = _round(rounds_root)
+    _variant(directory, 'v1', _collected('model-a', 'high'))
+    _variant(directory, 'v2', _collected('model-a', 'max'))
+
+    assert cli.main(['status', '--round', ROUND]) == 1
+
+    assert 'model-a at high: v1; model-a at max: v2' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ('other', 'groups'),
+    [
+        (
+            _build('commit-b'),
+            'image commit-a: v1; image commit-b: v2',
+        ),
+        (
+            _build('commit-a', skills=[('literature', 'digest-l'), ('svcv4', 'digest-b')]),
+            'image commit-a, skill literature absent, skill svcv4 digest-a: v1; '
+            'image commit-a, skill literature digest-l, skill svcv4 digest-b: v2',
+        ),
+        (
+            _build('commit-a', library_version='1.9.0'),
+            'image commit-a, library 1.8.0: v1; image commit-a, library 1.9.0: v2',
+        ),
+    ],
+    ids=['another image commit', 'another digest of a skill, and a skill the other image lacks', 'another library'],
+)
+def test_status_reports_a_round_whose_runs_were_made_by_different_builds(
+    rounds_root: pathlib.Path, capsys: pytest.CaptureFixture[str], other: provenance.Build, groups: str
+) -> None:
+    directory = _round(rounds_root)
+    _variant(directory, 'v1', _collected('model-a', builds=[_build('commit-a', skills=[('svcv4', 'digest-a')])]))
+    _variant(directory, 'v2', _collected('model-a', builds=[other]))
+
+    assert cli.main(['status', '--round', ROUND]) == 1
+
+    out = capsys.readouterr().out
+    assert f'MIXED BUILDS: not one round. {groups}.' in out
+    assert 'MIXED MODELS' not in out
+
+
+def test_status_reports_a_run_that_a_deploy_landed_in(
+    rounds_root: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    directory = _round(rounds_root)
+    builds = [_build('commit-a'), _build('commit-b', since='2026-10-05T09:50:00+00:00')]
+    _variant(directory, 'v1', _collected('model-a', builds=builds))
+
+    assert cli.main(['status', '--round', ROUND]) == 1
+
+    out = capsys.readouterr().out
+    assert 'v1: analysis an_1; ending pending; collected; model-a at high; image commit-a then image commit-b' in out
+    assert 'BUILD CHANGED DURING A RUN: v1.' in out
+
+
+def test_status_passes_a_round_whose_runs_all_asked_for_one_model_at_one_level_on_one_build(
+    rounds_root: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """One build opened the two sessions at different times, and no agent loop opened the session of the third run."""
+    directory = _round(rounds_root)
+    _variant(directory, 'v1', _collected('model-a', builds=[_build('commit-a', since='2026-10-05T09:31:00+00:00')]))
+    _variant(directory, 'v2', _collected('model-a', builds=[_build('commit-a', since='2026-10-05T09:42:00+00:00')]))
+    _variant(
+        directory,
+        'v3',
+        _record(collected_at='2026-10-05T10:30:00+00:00', provenance=provenance.Provenance((), ())),
+    )
+
+    assert cli.main(['status', '--round', ROUND]) == 0
+
+    out = capsys.readouterr().out
+    assert 'MIXED' not in out
+    assert 'BUILD CHANGED' not in out
+
+
+def test_status_compares_the_build_of_a_run_that_failed_before_it_had_a_conversation(
+    rounds_root: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The agent loop of another build opened the session of the second run and did not accept its kickoff."""
+    directory = _round(rounds_root)
+    _variant(directory, 'v1', _collected('model-a', builds=[_build('commit-a')]))
+    _variant(
+        directory,
+        'v2',
+        _record(collected_at='2026-10-05T10:30:00+00:00', provenance=provenance.Provenance((), (_build('commit-b'),))),
+    )
+
+    assert cli.main(['status', '--round', ROUND]) == 1
+
+    out = capsys.readouterr().out
+    assert 'MIXED BUILDS: not one round. image commit-a: v1; image commit-b: v2.' in out
+    assert 'v2: analysis an_1; ending pending; collected; image commit-b' in out
+
+
+def test_status_refuses_a_run_that_was_collected_before_a_run_s_builds_were_recorded(
+    rounds_root: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    directory = _round(rounds_root)
+    variant_dir = _variant(directory, 'v1', None)
+    asking = {'conversation': 'coordinator', 'provider': 'anthropic', 'model_id': 'model-a', 'effort': 'high'}
+    record = {
+        **dataclasses.asdict(_record(collected_at='2026-10-05T10:30:00+00:00')),
+        'provenance': {'conversations': [asking]},
+    }
+    rounds.write_json(variant_dir / rounds.RUN_DIR / runner.RUN_RECORD, record)
+
+    assert cli.main(['status', '--round', ROUND]) == 1
+
+    assert 'run.json: `provenance` has no `builds`' in capsys.readouterr().err
+
+
+def test_status_says_how_a_run_ended_and_what_the_harness_found_at_its_collection(
+    rounds_root: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    directory = _round(rounds_root)
+    ending = runner.Ending(
+        kind='failed',
+        reason='model_error',
+        detail='529 overloaded',
+        observed_at='2026-10-05T10:00:00+00:00',
+        workspace_not_saved='the push was refused',
+    )
+    _variant(directory, 'v1', _record(ending=ending))
+
+    assert cli.main(['status', '--round', ROUND]) == 0
+
+    assert 'v1: analysis an_1; ended failed (model_error); LAST PUSH FAILED: the push was refused' in (
+        capsys.readouterr().out
+    )
 
 
 def test_status_lists_no_directory_that_the_loop_keeps_beside_the_variants(
@@ -131,24 +285,10 @@ def test_status_lists_no_directory_that_the_loop_keeps_beside_the_variants(
     assert '.locks' not in out
 
 
-def test_prepare_refuses_a_settle_period_below_the_floor(capsys: pytest.CaptureFixture[str]) -> None:
-    assert (
-        cli.main(
-            [
-                'prepare',
-                '--round',
-                ROUND,
-                '--workbench-project',
-                'p',
-                '--project',
-                'cpg-themis-dev',
-                '--settle-seconds',
-                '60',
-            ]
-        )
-        == 1
-    )
-    assert '--settle-seconds is at least' in capsys.readouterr().err
+def test_prepare_refuses_a_deadline_under_a_minute(capsys: pytest.CaptureFixture[str]) -> None:
+    arguments = ['prepare', '--round', ROUND, '--workbench-project', 'p', '--project', 'cpg-themis-dev']
+    assert cli.main([*arguments, '--deadline-minutes', '0']) == 1
+    assert '--deadline-minutes is at least 1' in capsys.readouterr().err
 
 
 def test_prepare_refuses_a_project_whose_stack_is_not_dev(
@@ -225,8 +365,8 @@ def test_render_records_a_variant_that_fails_and_renders_the_rest(
     rounds_root: pathlib.Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     directory = _round(rounds_root)
-    rendered = _variant(directory, 'v1', _collected(7))
-    broken = _variant(directory, 'v2', _collected(7))
+    rendered = _variant(directory, 'v1', _collected('model-a'))
+    broken = _variant(directory, 'v2', _collected('model-a'))
     for variant_dir in (rendered, broken):
         clones.init(variant_dir / rounds.RUN_DIR / runner.REPOSITORY)
     rounds.write_json(broken / scenario.REFERENCE, {'registration': {}, 'submissions': []})
@@ -254,9 +394,9 @@ def test_render_records_a_record_that_is_none_and_a_clone_that_cannot_be_read_an
     rounds_root: pathlib.Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     directory = _round(rounds_root)
-    no_record = _variant(directory, 'v1', _collected(7))
-    garbage = _variant(directory, 'v2', _collected(7))
-    no_clone = _variant(directory, 'v3', _collected(7))
+    no_record = _variant(directory, 'v1', _collected('model-a'))
+    garbage = _variant(directory, 'v2', _collected('model-a'))
+    no_clone = _variant(directory, 'v3', _collected('model-a'))
     for variant_dir in (no_record, garbage):
         clones.init(variant_dir / rounds.RUN_DIR / runner.REPOSITORY)
     clones.commit(garbage / rounds.RUN_DIR / runner.REPOSITORY, render.RECORD_PATH, b'\xff\xff\xff')
@@ -280,7 +420,6 @@ def _case_analysis(**changes: str) -> list[str]:
         'workbench-project': SETTINGS.workbench_project,
         'family': 'f-7',
         'instance': 'instance-a',
-        'anthropic-profile': 'a-profile',
     } | changes
     return ['case-analysis', *(part for name, value in arguments.items() for part in (f'--{name}', value))]
 
@@ -376,7 +515,7 @@ def reached(monkeypatch: pytest.MonkeyPatch) -> scripted.Harness:
 
     The Project lists family `f-7` as `fam-19`, after another family.
     """
-    h = scripted.harness(scripted.KICKOFF, scripted.WORKING, (10, scripted.idle('end_turn')))
+    h = scripted.harness(scripted.KICKOFF, scripted.WORKING, (10, scripted.ANSWERED))
     h.app.applied = workbench_pb2.CreateAnalysisResponse(data_scope=workbench_pb2.DataScope(family_ids=['f-7']))
     h.app.applied.clinvar_mask_size.SetInParent()
     h.app.families = _listing(('f-8', 'fam-20'), ('f-7', 'fam-19'))
@@ -392,7 +531,6 @@ def reached(monkeypatch: pytest.MonkeyPatch) -> scripted.Harness:
         ('project', 'another-project'),
         ('workbench-project', 'prj_2'),
         ('deadline-minutes', '5'),
-        ('settle-seconds', '600'),
     ],
 )
 def test_case_analysis_refuses_a_round_prepared_with_other_settings_than_it_is_given(
@@ -1219,16 +1357,9 @@ def test_run_refuses_a_round_that_another_run_is_working_on_and_creates_nothing(
     _variant(directory, 'v1', None)
     with (directory / '.run.lock').open('w') as held:
         fcntl.flock(held, fcntl.LOCK_EX)
-        assert cli.main(['run', '--round', ROUND, '--anthropic-profile', 'a-profile']) == 1
+        assert cli.main(['run', '--round', ROUND]) == 1
     assert f'another `run` is working on {directory}' in capsys.readouterr().err
     assert reached.app.created == 0
-
-
-class _NoAnswerError(anthropic.APIError):
-    """A platform error, made without the request the SDK builds one from."""
-
-    def __init__(self) -> None:
-        Exception.__init__(self, 'the platform answered an error')
 
 
 def test_case_analysis_reports_an_answer_that_never_came_and_the_next_pass_finds_the_run(
@@ -1253,17 +1384,18 @@ def test_case_analysis_reports_an_answer_that_never_came_and_the_next_pass_finds
     assert stated.mapping('applied')['reply_seen'] is False
 
 
-def test_case_analysis_reports_a_platform_error(
+def test_case_analysis_reports_a_read_of_the_stored_state_that_the_app_answers_with_an_error(
     rounds_root: pathlib.Path, capsys: pytest.CaptureFixture[str], reached: scripted.Harness
 ) -> None:
+    """The web tier masks a session storage that a newer agent loop wrote as an internal error, at every read."""
     _round(rounds_root, CASE_ANALYSIS_SETTINGS)
 
-    def no_events(*_: object, **__: object) -> list[dict[str, object]]:
-        raise _NoAnswerError
+    def masked(*_: object, **__: object) -> workbench_rpc_pb2.StoredConversation:
+        raise web_app.RpcError('ReadStoredConversation', 'internal', 'internal error')
 
-    reached.session.events = no_events  # pyright: ignore[reportAttributeAccessIssue]
+    reached.app.read_stored_conversation = masked  # pyright: ignore[reportAttributeAccessIssue]
     assert cli.main(_case_analysis()) == 1
-    assert 'error: _NoAnswerError: the platform answered an error' in capsys.readouterr().err
+    assert 'error: ReadStoredConversation: internal: internal error' in capsys.readouterr().err
 
 
 def test_case_analysis_does_not_adopt_a_directory_that_holds_no_attempt(
@@ -1291,7 +1423,7 @@ def test_case_analysis_refuses_a_round_of_variant_classification_and_leaves_its_
     rounds_root: pathlib.Path, capsys: pytest.CaptureFixture[str], reached: scripted.Harness
 ) -> None:
     directory = _round(rounds_root)
-    variant = _variant(directory, 'v1', _collected(7))
+    variant = _variant(directory, 'v1', _collected('model-a'))
     before = sorted(path.name for path in variant.iterdir())
     assert cli.main(_case_analysis(instance='v1')) == 1
     assert 'is a round of variant_classification runs, and `case-analysis` works on' in capsys.readouterr().err
@@ -1302,7 +1434,7 @@ def test_case_analysis_refuses_a_round_of_variant_classification_and_leaves_its_
 @pytest.mark.parametrize(
     'argv',
     [
-        ['run', '--round', ROUND, '--anthropic-profile', 'a-profile'],
+        ['run', '--round', ROUND],
         ['render', '--round', ROUND],
         ['status', '--round', ROUND],
     ],
@@ -1326,7 +1458,7 @@ def test_a_command_of_the_classification_loop_refuses_a_round_of_attempts_and_wr
     'argv',
     [
         _case_analysis(),
-        ['run', '--round', ROUND, '--anthropic-profile', 'a-profile'],
+        ['run', '--round', ROUND],
         ['render', '--round', ROUND],
         ['status', '--round', ROUND],
     ],

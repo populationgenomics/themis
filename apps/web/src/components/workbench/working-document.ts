@@ -6,7 +6,7 @@ import {
   useWorkspaceDocument,
   useWorkspaceHistory,
 } from "@/lib/queries";
-import type { PollResponse, WorkspaceTip } from "@/models/workbench";
+import type { WorkspaceTip } from "@/models/workbench";
 import type { RecordedTip } from "@/workspace-copy/copy";
 import { WORKSPACE_DAMAGED } from "@/workspace-copy/protocol";
 import type {
@@ -121,7 +121,7 @@ export function nextFollowed(
 export function useWorkingDocumentSignal(
   analysisId: string,
   poll: {
-    data: PollResponse | undefined;
+    data: { readonly workspaceTip: WorkspaceTip | undefined } | undefined;
     isLoadingError: boolean;
     isRefetchError: boolean;
   },

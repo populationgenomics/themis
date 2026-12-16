@@ -21,6 +21,7 @@ import type {
   Effort,
   PollResponse,
   Project,
+  StoredConversation,
   ThreadResponse,
 } from "@/models/workbench";
 import type { SessionClinVarMask } from "./clinvar-mask";
@@ -58,7 +59,7 @@ export interface CreateAnalysisInput {
 export interface RunSettings {
   /** One of the ids the deployment offers; undefined for the deployment's default model. */
   readonly modelId: string | undefined;
-  /** `Effort.UNSPECIFIED` for the level the deployment's agent declares. */
+  /** `Effort.UNSPECIFIED` for the deployment's default level. */
   readonly effort: Effort;
 }
 
@@ -77,17 +78,18 @@ export interface CreatedAnalysis {
 
 /** Raw analysis persistence + retrieval, with NO authorization. Only the
  *  composition root and `AuthorizedBackend` hold one; a handler never does. The live
- *  adapter composes SQL / Anthropic / KMS / GCS behind these methods.
+ *  adapter composes SQL, KMS and the session store behind these methods.
  *
- *  A run whose session the platform does not hold (`lib/harness.ts`) is served differently by the
- *  four session-touching methods, and an implementation owes the same shape: `pollEvents` answers
- *  with no events and whatever document version the store has, since the version signal rides on
- *  that response and the pane has no other source; `getThread`, `steerAnalysis` and
- *  `interruptAnalysis` raise `UnmanagedSessionError`. Everything else is the same for either. */
+ *  An Analysis that has no session storage (`lib/harness.ts`) is served differently by the five
+ *  methods that touch a conversation, and an implementation owes the same shape: `pollEvents`
+ *  answers with an empty conversation, since the workspace tip rides on that response and the pane
+ *  has no other source for it; `getThread`, `steerAnalysis`, `interruptAnalysis` and
+ *  `readStoredConversation` raise `NoSessionStorageError`. Everything else is the same for
+ *  either. */
 export interface AnalysisDataPlane {
-  /** Create the analysis and kick off its agent session: mint the id + session, store the
-   *  session's attributes, seed the run, and return the new row with the attributes it stored. The
-   *  row states the model and the effort level the session runs on, also where `input.run` states
+  /** Create the analysis and store its kickoff for the agent loop: mint the id and the session
+   *  id, store the session's attributes, and return the new row with the attributes it stored. The
+   *  row states the model and the effort level the Analysis runs at, also where `input.run` states
    *  neither. Trusts `input.run.modelId` to be one of `offeredModels`. */
   createAnalysis(input: CreateAnalysisInput): Promise<CreatedAnalysis>;
 
@@ -99,29 +101,52 @@ export interface AnalysisDataPlane {
    *  An empty Project set yields no rows. */
   listAnalysesIn(projectIds: readonly string[]): Promise<Analysis[]>;
 
-  /** One liveness tick: the FULL projected event list and the working-document
-   *  version signal. `workspace_tip` is left unset: `AuthorizedBackend` reads it off
-   *  the workspace repository. Takes the analysis row rather than its id — the caller
-   *  has already read it to authorize the access, and the run's session lives on it. */
-  pollEvents(analysis: Analysis): Promise<PollResponse>;
+  /** One liveness tick: the coordinator's conversation after the entry `cursor` names, with what
+   *  is in motion beside it. `workspace_tip` is left unset: `AuthorizedBackend` reads it off the
+   *  workspace repository. Takes the analysis row rather than its id: the caller has already read
+   *  it to authorize the access, and the session id is on it. `signal` is the caller's request:
+   *  the read stops when it goes. */
+  pollEvents(
+    analysis: Analysis,
+    cursor: bigint | undefined,
+    signal?: AbortSignal,
+  ): Promise<PollResponse>;
 
-  /** One spawned thread's own projected stream — the body an expanded sub-agent card
-   *  reveals. Takes the analysis row as `pollEvents` does; the thread is looked up in
-   *  the row's session (the `ThreadRequest` proto comment has the why). Raises
-   *  `ResourceNotFoundError` for a thread that session does not hold. */
-  getThread(analysis: Analysis, threadId: string): Promise<ThreadResponse>;
+  /** One sub-agent's own conversation after the entry `cursor` names: the body an expanded
+   *  sub-agent card reveals. Takes the analysis row as `pollEvents` does; the thread is looked up
+   *  in the row's session storage (the `ThreadRequest` proto comment has the why). Raises
+   *  `ResourceNotFoundError` for a thread that it does not hold. */
+  getThread(
+    analysis: Analysis,
+    threadId: string,
+    cursor: bigint | undefined,
+  ): Promise<ThreadResponse>;
 
-  /** Append a curator turn to the run's session — the same `user.message` send that
-   *  seeded it. Takes the analysis row for the reason `pollEvents` does, and because
-   *  the row having been resolved is the precondition behind the send's failure
-   *  handling (see the live adapter). */
-  steerAnalysis(analysis: Analysis, text: string): Promise<void>;
+  /** Store a curator turn for the Analysis's agent loop, whatever the agent is doing. `turnId` is
+   *  the browser's UUID for the turn, on which the call is idempotent. Takes the analysis row for
+   *  the reason `pollEvents` does, and so that the authorization and the send cannot be
+   *  separated. */
+  steerAnalysis(
+    analysis: Analysis,
+    text: string,
+    turnId: string,
+  ): Promise<void>;
 
-  /** Halt the run's current step — the session goes idle, any in-flight tool call
-   *  closed with an error result. A no-op against a run that is already idle, so a
-   *  caller may race a step completing. Takes the analysis row for the reason
-   *  `steerAnalysis` does. */
-  interruptAnalysis(analysis: Analysis): Promise<void>;
+  /** Stop what the Analysis's agent is doing, and return whether the call stored an interrupt. It
+   *  stores none where no work of the agent's turn is left, so a caller may race the turn's end.
+   *  A caller that states an `interruptId` may repeat the call under it: once an interrupt is
+   *  stored under that id, a repeat stores nothing and returns true, whether a worker has taken
+   *  the interrupt or not. Takes the analysis row for the reason `steerAnalysis` does. */
+  interruptAnalysis(analysis: Analysis, interruptId?: string): Promise<boolean>;
+
+  /** One conversation's stored records after the entry `cursor` names, with the session's state:
+   *  the coordinator's for an undefined `threadId`, else that sub-agent's. Raises
+   *  `ResourceNotFoundError` for a thread that the session storage does not hold. */
+  readStoredConversation(
+    analysis: Analysis,
+    threadId: string | undefined,
+    cursor: bigint | undefined,
+  ): Promise<StoredConversation>;
 
   /** One analysis by id — the row every point access authorizes against, since it
    *  carries the owning Project. Raises `ResourceNotFoundError` when the analysis is

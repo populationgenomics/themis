@@ -6,7 +6,6 @@ import type { MenuItem } from "@/components/ui/dropdown-menu";
 import { useWidgetsSaving } from "@/components/widgets/widget-state";
 import { api, paperContent } from "@/lib/api";
 import { Representation } from "@/models/literature";
-import type { ConversationEvent } from "@/models/workbench";
 import type { CopyClearing } from "./clear-copy";
 import type { Citation } from "./markdown";
 import {
@@ -39,7 +38,6 @@ import type { WorkingDocumentSignal } from "./workspace-sync";
 /** What a rendered tab needs from its window. Filled from live queries in the main window and from the
  *  broadcast snapshot in a popped window, so the self-fetching kinds render identically in either. */
 export interface RenderContext {
-  events: ConversationEvent[];
   /** The working document at the commit the window renders. */
   workingDocument: WorkingDocumentState;
   /** The workspace branch's tip — never the pinned commit; null until the Poll answers. */

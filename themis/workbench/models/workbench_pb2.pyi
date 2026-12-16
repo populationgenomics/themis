@@ -91,22 +91,20 @@ class DiffLine(_message.Message):
     def __init__(self, kind: _Optional[_Union[DiffLineKind, str]] = ..., text: _Optional[str] = ...) -> None: ...
 
 class ToolCall(_message.Message):
-    __slots__ = ("name", "intent", "command", "result", "language", "diff", "call_id")
+    __slots__ = ("name", "intent", "command", "language", "diff", "call_id")
     NAME_FIELD_NUMBER: _ClassVar[int]
     INTENT_FIELD_NUMBER: _ClassVar[int]
     COMMAND_FIELD_NUMBER: _ClassVar[int]
-    RESULT_FIELD_NUMBER: _ClassVar[int]
     LANGUAGE_FIELD_NUMBER: _ClassVar[int]
     DIFF_FIELD_NUMBER: _ClassVar[int]
     CALL_ID_FIELD_NUMBER: _ClassVar[int]
     name: str
     intent: str
     command: str
-    result: ToolResult
     language: ToolLanguage
     diff: _containers.RepeatedCompositeFieldContainer[DiffLine]
     call_id: str
-    def __init__(self, name: _Optional[str] = ..., intent: _Optional[str] = ..., command: _Optional[str] = ..., result: _Optional[_Union[ToolResult, _Mapping]] = ..., language: _Optional[_Union[ToolLanguage, str]] = ..., diff: _Optional[_Iterable[_Union[DiffLine, _Mapping]]] = ..., call_id: _Optional[str] = ...) -> None: ...
+    def __init__(self, name: _Optional[str] = ..., intent: _Optional[str] = ..., command: _Optional[str] = ..., language: _Optional[_Union[ToolLanguage, str]] = ..., diff: _Optional[_Iterable[_Union[DiffLine, _Mapping]]] = ..., call_id: _Optional[str] = ...) -> None: ...
 
 class ToolCallResult(_message.Message):
     __slots__ = ("call_id", "result")
@@ -125,18 +123,16 @@ class Refusal(_message.Message):
     def __init__(self, category: _Optional[str] = ..., explanation: _Optional[str] = ...) -> None: ...
 
 class SubAgent(_message.Message):
-    __slots__ = ("thread_id", "status", "prompt", "summary", "call_id")
+    __slots__ = ("thread_id", "status", "prompt", "call_id")
     THREAD_ID_FIELD_NUMBER: _ClassVar[int]
     STATUS_FIELD_NUMBER: _ClassVar[int]
     PROMPT_FIELD_NUMBER: _ClassVar[int]
-    SUMMARY_FIELD_NUMBER: _ClassVar[int]
     CALL_ID_FIELD_NUMBER: _ClassVar[int]
     thread_id: str
     status: SubAgentStatus
     prompt: str
-    summary: str
     call_id: str
-    def __init__(self, thread_id: _Optional[str] = ..., status: _Optional[_Union[SubAgentStatus, str]] = ..., prompt: _Optional[str] = ..., summary: _Optional[str] = ..., call_id: _Optional[str] = ...) -> None: ...
+    def __init__(self, thread_id: _Optional[str] = ..., status: _Optional[_Union[SubAgentStatus, str]] = ..., prompt: _Optional[str] = ..., call_id: _Optional[str] = ...) -> None: ...
 
 class SubAgentReport(_message.Message):
     __slots__ = ("thread_id", "answer", "answer_cut_off")
@@ -199,14 +195,12 @@ class Marker(_message.Message):
     def __init__(self, kind: _Optional[_Union[Marker.Kind, str]] = ..., detail: _Optional[str] = ...) -> None: ...
 
 class ConversationEvent(_message.Message):
-    __slots__ = ("id", "occurred_at", "assistant", "user", "tool", "sub_agent", "refusal", "attempt_end", "marker")
+    __slots__ = ("id", "occurred_at", "assistant", "user", "tool", "attempt_end", "marker")
     ID_FIELD_NUMBER: _ClassVar[int]
     OCCURRED_AT_FIELD_NUMBER: _ClassVar[int]
     ASSISTANT_FIELD_NUMBER: _ClassVar[int]
     USER_FIELD_NUMBER: _ClassVar[int]
     TOOL_FIELD_NUMBER: _ClassVar[int]
-    SUB_AGENT_FIELD_NUMBER: _ClassVar[int]
-    REFUSAL_FIELD_NUMBER: _ClassVar[int]
     ATTEMPT_END_FIELD_NUMBER: _ClassVar[int]
     MARKER_FIELD_NUMBER: _ClassVar[int]
     id: str
@@ -214,11 +208,9 @@ class ConversationEvent(_message.Message):
     assistant: Narration
     user: Narration
     tool: ToolCall
-    sub_agent: SubAgent
-    refusal: Refusal
     attempt_end: AttemptEnd
     marker: Marker
-    def __init__(self, id: _Optional[str] = ..., occurred_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., assistant: _Optional[_Union[Narration, _Mapping]] = ..., user: _Optional[_Union[Narration, _Mapping]] = ..., tool: _Optional[_Union[ToolCall, _Mapping]] = ..., sub_agent: _Optional[_Union[SubAgent, _Mapping]] = ..., refusal: _Optional[_Union[Refusal, _Mapping]] = ..., attempt_end: _Optional[_Union[AttemptEnd, _Mapping]] = ..., marker: _Optional[_Union[Marker, _Mapping]] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., occurred_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., assistant: _Optional[_Union[Narration, _Mapping]] = ..., user: _Optional[_Union[Narration, _Mapping]] = ..., tool: _Optional[_Union[ToolCall, _Mapping]] = ..., attempt_end: _Optional[_Union[AttemptEnd, _Mapping]] = ..., marker: _Optional[_Union[Marker, _Mapping]] = ...) -> None: ...
 
 class LiveState(_message.Message):
     __slots__ = ("streamed_answer", "running_tools", "run_end")

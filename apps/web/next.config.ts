@@ -12,6 +12,9 @@ const nextConfig: NextConfig = {
   // Self-contained server bundle (server.js + a traced minimal node_modules) so the
   // Cloud Run image stays small. Built and served on Bun; see ./Dockerfile.
   output: "standalone",
+  // The session store's TypeScript ships as source, with no build step of its own
+  // (packages/session-storage/README.md).
+  transpilePackages: ["@themis/session-storage"],
   // Off: `next dev` would otherwise write an AGENTS.md block for a detected coding agent; the same
   // instruction lives in .claude/rules/nextjs.md.
   agentRules: false,
@@ -31,7 +34,6 @@ const nextConfig: NextConfig = {
   // an external one a process loads once. Lists the cloud SDKs and the protobuf and Connect runtime
   // the server imports directly; their own dependencies load with them.
   serverExternalPackages: [
-    "@anthropic-ai/sdk",
     "@bufbuild/protobuf",
     "@bufbuild/protovalidate",
     "@connectrpc/connect",

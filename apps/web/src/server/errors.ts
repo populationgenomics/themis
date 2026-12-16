@@ -37,24 +37,13 @@ export class NotAdmittedError extends Error {
   }
 }
 
-/** Thrown when the run's session refuses a curator turn because the agent is mid-step —
- *  a tool call in flight, so the session accepts only tool-result-shaped events. A
- *  recurring runtime state the curator resolves (wait, or interrupt), not a broken
- *  invariant: maps to Connect `FailedPrecondition`, never a masked internal error. */
-export class SessionBusyError extends Error {
+/** Thrown when a call needs the conversation of an Analysis that has no session storage
+ *  (docs/design/conversation-view.md, "An Analysis without session storage"). Maps to Connect
+ *  `FailedPrecondition`; the message reaches the curator, so it holds no internal state. */
+export class NoSessionStorageError extends Error {
   constructor(message: string) {
     super(message);
-    this.name = "SessionBusyError";
-  }
-}
-
-/** Thrown when a call needs a platform session for a run the platform does not hold — one driven by
- *  another harness. Maps to Connect `FailedPrecondition`; the message reaches the curator, so it
- *  names the runtime rather than any internal state. */
-export class UnmanagedSessionError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "UnmanagedSessionError";
+    this.name = "NoSessionStorageError";
   }
 }
 
@@ -155,6 +144,17 @@ export class RegistryUnavailableError extends Error {
   constructor(message: string, options?: { cause?: unknown }) {
     super(message, options);
     this.name = "RegistryUnavailableError";
+  }
+}
+
+/** Thrown when the session store gave a call no answer: it could not be reached, its database
+ *  failed, or it did not answer in time. Thrown too for an append that the session store answered
+ *  as stored without a wake-up, which a repeat under the same request id enqueues. Asking again
+ *  later may succeed. Maps to Connect `Unavailable`; the message stays server-side. */
+export class SessionStoreUnavailableError extends Error {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = "SessionStoreUnavailableError";
   }
 }
 
@@ -263,18 +263,14 @@ export function isNotAdmittedError(error: unknown): error is NotAdmittedError {
   return named(error, "NotAdmittedError");
 }
 
-export function isSessionBusyError(error: unknown): error is SessionBusyError {
-  return named(error, "SessionBusyError");
-}
-
 export function isClientInputError(error: unknown): error is ClientInputError {
   return named(error, "ClientInputError");
 }
 
-export function isUnmanagedSessionError(
+export function isNoSessionStorageError(
   error: unknown,
-): error is UnmanagedSessionError {
-  return named(error, "UnmanagedSessionError");
+): error is NoSessionStorageError {
+  return named(error, "NoSessionStorageError");
 }
 
 export function isUndecodableAnalysisError(
@@ -305,6 +301,12 @@ export function isRegistryFaultError(
   error: unknown,
 ): error is RegistryFaultError {
   return named(error, "RegistryFaultError");
+}
+
+export function isSessionStoreUnavailableError(
+  error: unknown,
+): error is SessionStoreUnavailableError {
+  return named(error, "SessionStoreUnavailableError");
 }
 
 export function isRegistryUnavailableError(

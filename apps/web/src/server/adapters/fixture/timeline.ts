@@ -1,19 +1,15 @@
-import { create, type MessageInitShape } from "@bufbuild/protobuf";
-import { timestampFromDate } from "@bufbuild/protobuf/wkt";
+import { create } from "@bufbuild/protobuf";
+import { timestampDate } from "@bufbuild/protobuf/wkt";
+import type { ConversationId } from "@themis/session-storage/transcript";
 import { requireInputs } from "@/lib/scenario";
 import { ChecklistSchema, Svcv4ClassificationSchema } from "@/models/widgets";
-import {
-  type Analysis,
-  type ConversationEvent,
-  ConversationEventSchema,
-  SubAgentStatus,
-} from "@/models/workbench";
+import type { Analysis } from "@/models/workbench";
 import { writePayload } from "@/widgets/asset";
 import { fbn1Classification } from "@/widgets/svcv4-classification-fixture";
 import { kickoffText } from "../../kickoff";
-import { projectToolCall } from "../../tool-projection";
 import { DEV_USER_EMAIL } from "./identity";
 import { DOC_OCR, DOC_XML, XML_QUOTE } from "./literature";
+import { type Call, FixtureSession, ROOT } from "./session";
 import {
   AGENT,
   type SeedCommit,
@@ -21,152 +17,11 @@ import {
   WORKING_DOCUMENT_PATH,
 } from "./workspace-seed";
 
-// The scripted run the fixture reveals one stage per poll. Deterministic: a pure
-// function of (analysis, run state), so the poll→update loop is reproducible. Event
-// ids are stable across ticks so the client reconciles the full event list by id
-// (replace-by-id) each poll.
-//
-// The script is not closed: a curator turn splices two stages into it at the frontier
-// where the turn was made. The state that grows is the caller's; this module stays a
-// pure function of it.
-
-// A fixed epoch so each event's occurred_at is deterministic (the run is a pure
-// function of its inputs); events are stamped one second apart in emission order.
-const TIMELINE_EPOCH_MS = Date.UTC(2024, 0, 1);
-
-function eventTime(order: number) {
-  return timestampFromDate(new Date(TIMELINE_EPOCH_MS + order * 1000));
-}
-
-/** A curator turn the run has taken: the prose, and the reveal frontier it arrived
- *  at — so the turn stays where it was made rather than sliding past the ending as
- *  the script catches up. */
-export interface Interjection {
-  text: string;
-  at: number;
-}
-
-/** The whole of a run's state. The run is a pure function of it, so a poll sequence
- *  is reproducible and every event id is stable across ticks. */
-export interface RunState {
-  revealed: number;
-  interjections: readonly Interjection[];
-  /** Pinned at the revealed stage: a poll releases nothing further; a curator turn
-   *  releases it (docs/design/conversation-view.md). */
-  held: boolean;
-  /** How many script stages the curator's halt left standing, `null` while the run
-   *  was never halted. The stages past it never play; a call the halt caught in
-   *  flight closes with an error result. */
-  scriptKept: number | null;
-  /** The script ends in a refusal once both threads are working: the literature
-   *  thread's turn is refused, the frequency thread returns, and then the coordinator's
-   *  own turn is refused. */
-  refused: boolean;
-}
-
-/** A run that has revealed nothing. */
-export function initialRunState(): RunState {
-  return {
-    revealed: 0,
-    interjections: [],
-    held: false,
-    scriptKept: null,
-    refused: false,
-  };
-}
-
-/** A run whose script ended in a refusal, every stage of it revealed. */
-export function refusedRunState(): RunState {
-  const state = { ...initialRunState(), refused: true };
-  return { ...state, revealed: stageCount(state) };
-}
-
-/** The state after one poll tick: one more stage released. Clamped, so a finished run
- *  does not accumulate a frontier past its end that a later turn would then splice
- *  behind. */
-export function afterPoll(state: RunState): RunState {
-  if (state.held) return state;
-  return {
-    ...state,
-    revealed: Math.min(state.revealed + 1, stageCount(state)),
-  };
-}
-
-/** Take a curator turn. It is released at once — the turn did happen, so there is
- *  nothing to reveal progressively — and the agent taking it up is the next stage a
- *  poll reveals.
- *
- *  The turn lands at the frontier, but never before the kickoff stage (a curator
- *  cannot answer a run that has not started) and never inside an earlier turn's block,
- *  which would put the agent's replies in the reverse of the order the turns were made
- *  in. A second turn made inside the first's block therefore also releases the first's
- *  reply, which is what a run that has been spoken to twice looks like. */
-export function steered(state: RunState, text: string): RunState {
-  const previous = state.interjections[state.interjections.length - 1];
-  const earliest = previous ? previous.at + INTERJECTION_STAGES : KICKOFF_STAGE;
-  const at = Math.max(Math.min(state.revealed, stageCount(state)), earliest);
-  return {
-    ...state,
-    revealed: at + 1,
-    interjections: [...state.interjections, { text, at }],
-    held: false,
-  };
-}
-
-/** Halt the run where it is, as the live `user.interrupt` does to a running session:
- *  the script past the reveal frontier never plays, and a call the halt caught in
- *  flight closes with the error result the live API synthesizes — shown at once. A
- *  pending turn's uptake is NOT released: live processes a queued message only after
- *  the interrupt idles the session, so it stays for later polls. Against a settled
- *  run, or one whose kickoff has not revealed, it is a no-op, matching live's
- *  treatment of an idle session. A held run halts like a running one, and the halt
- *  releases the hold: there is nothing left for a turn to release.
- */
-export function interrupted(state: RunState): RunState {
-  const total = stageCount(state);
-  const frontier = Math.min(state.revealed, total);
-  if (frontier < KICKOFF_STAGE || frontier >= total) return state;
-  // Capped at a prior halt's script: the closing error stage is not a script index,
-  // so a recount against a halted arrangement would resurrect cancelled script.
-  const kept = Math.min(
-    scriptStagesBelow(frontier, state),
-    state.scriptKept ?? scriptLength(state),
-  );
-  // A closure this halt creates sits just past the frontier; revealing it is the
-  // halt's one immediate consequence.
-  const closureCreated =
-    state.scriptKept === null && haltClosesCall(kept, state);
-  return {
-    ...state,
-    held: false,
-    scriptKept: kept,
-    revealed: frontier + (closureCreated ? 1 : 0),
-  };
-}
-
-/** How many of the frontier's revealed stages came from the script — the rest are
- *  interjection stages, each turn occupying its two slots from `at`. */
-function scriptStagesBelow(frontier: number, state: RunState): number {
-  const interjectionSlots = state.interjections.reduce(
-    (slots, interjection) =>
-      slots +
-      Math.min(Math.max(frontier - interjection.at, 0), INTERJECTION_STAGES),
-    0,
-  );
-  return frontier - interjectionSlots;
-}
-
-/** True while the revealed frontier holds a tool call awaiting its result — the
- *  state in which the live session refuses a curator turn. */
-export function awaitingToolResult(
-  analysis: Analysis,
-  state: RunState,
-): boolean {
-  return timelineAt(analysis, state).events.some(
-    (event) =>
-      event.kind.case === "tool" && event.kind.value.result === undefined,
-  );
-}
+// The scripted run of a fixture Analysis. The script is a list of steps, and each step writes into
+// the Analysis's session storage (./session.ts) what the agent loop would have stored by then. A
+// poll plays one step, so a run advances at the pace it is watched at. A curator's turn is stored
+// as a deployment stores it, and the run takes it up where it has got to
+// (docs/design/conversation-view.md, "Offline, the same projection drives the surface").
 
 /** The Sources paragraph as the agent first drafts it: the papers named, with neither
  *  the quotes nor the malformed reference the run later corrects it to carry. */
@@ -323,520 +178,631 @@ print("analysis:", reply.analysis_id)
 print("project:", reply.project_id)
 EOF`;
 
-// An event before it is stamped. `occurred_at` is assigned by position in the merged
-// stream, not written per event: an interjection splices stages in, so a hand-written
-// order would have to be kept in sync with every insertion.
-// The id is required rather than optional: it is the fold key, and an event without one
-// would silently overwrite another.
-type EventInit = Omit<
-  // The init shape is a union of "a built message" and "a plain object"; only the
-  // latter can be spread with a stamp.
-  Extract<
-    MessageInitShape<typeof ConversationEventSchema>,
-    { $typeName?: undefined }
-  >,
-  "occurredAt" | "id"
-> & { id: string };
-
-function narration(
-  kind: "assistant" | "user",
-  id: string,
-  text: string,
-): EventInit {
-  return { id, kind: { case: kind, value: { text } } };
-}
-
-/** A tool call, projected from a real tool input by the same function the live adapter
- *  uses. An absent `result` is a call still in flight. */
-function toolEvent(args: {
-  id: string;
-  name: string;
-  input: Record<string, unknown>;
-  result?: { output: string; isError?: boolean };
-}): EventInit {
-  return {
-    id: args.id,
-    kind: {
-      case: "tool",
-      value: { ...projectToolCall(args.name, args.input), result: args.result },
-    },
-  };
-}
-
-/** How far a spawned thread has got. `spawned` is the window between the thread being
- *  created and the coordinator's instruction landing — the card has no prompt to show
- *  yet. */
-type ThreadPhase = "spawned" | "working" | "returned" | "refused";
-
-/** One sub-agent the scripted run delegates to. The card and the body it expands to are
- *  both derived from this, so what the fan-out says and what the thread did cannot
- *  disagree. */
-interface ThreadScript {
-  threadId: string;
-  prompt: string;
-  summary: string;
-  /** Where the thread settles once it has returned — a thread that yielded is idle and
-   *  can be followed up; a terminated one is done. */
-  finalStatus: SubAgentStatus;
-  /** The thread's own events while it works, then what returning added. The second may
-   *  re-emit an id from the first, which is how a call in flight is later resolved. */
-  working: EventInit[];
-  returned: EventInit[];
-}
-
 const FREQUENCY_COMMAND = `python3 - <<'EOF'
 from themis.agent import services
 
 print(services.gnomad().joint_frequency(transcript, hgvs_c))
 EOF`;
 
-// A thread's reply appears twice — the card's summary, and the closing narration that
-// repeats it — so each is one constant.
+const LITERATURE_BRIEF =
+  "Search the corpus for **functional evidence** on this variant — literature sweep only; I own the judgement and the codes.\n\nReturn every paper that reports an assay, and for each:\n\n- the assay type (transactivation, minigene, RNA from patient cells)\n- what it showed, quoting the exact sentence with the measurement\n- whether controls were run";
+
 const LITERATURE_REPLY =
   "## Functional evidence — two corpus papers\n\n1. **Transactivation assay**: activity reduced to **21% of wild type** in a luciferase reporter; benign and pathogenic controls behaved as expected.\n2. **Minigene splicing assay**: no effect on splicing — the transcript is spliced normally, so the loss of function is not splice-mediated.\n\nNo patient-RNA study exists in the corpus; the abstract-only literature reports none either.";
+
+const FREQUENCY_BRIEF =
+  "Pull the gnomAD v4 joint frequency for this variant and say whether it clears the gene's BA1 threshold.";
 
 const FREQUENCY_REPLY =
   "gnomAD v4 joint: 3 alleles in 1,613,730, allele frequency 1.9e-06. That is two orders of magnitude under the 0.001 BA1 threshold, so BA1 does not apply.";
 
-const SUB_AGENTS: readonly ThreadScript[] = [
-  {
-    threadId: "sthr_literature",
-    prompt:
-      "Search the corpus for **functional evidence** on this variant — literature sweep only; I own the judgement and the codes.\n\nReturn every paper that reports an assay, and for each:\n\n- the assay type (transactivation, minigene, RNA from patient cells)\n- what it showed, quoting the exact sentence with the measurement\n- whether controls were run",
-    summary: LITERATURE_REPLY,
-    finalStatus: SubAgentStatus.IDLE,
-    working: [
-      narration(
-        "assistant",
-        "sthr_literature-open",
-        "Searching the corpus for assay reports, then reading each hit.",
-      ),
-      toolEvent({
-        id: "sthr_literature-grep",
+const SPLICE_BRIEF =
+  "Read the SpliceAI2 scores for this variant and say whether a splice effect is predicted.";
+
+const VALIDITY_BRIEF =
+  "Read ClinGen's gene–disease validity classification for this gene.";
+
+/** The provider's explanation of a response refused under the cyber policy. */
+const CYBER_REFUSAL =
+  "This request triggered restrictions on violative cyber content and was blocked under Anthropic's Usage Policy. To learn more, see https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback.";
+
+const OVERLOADED = "529 overloaded_error: Overloaded";
+
+/** The request id a fixture kickoff is stored under. */
+const KICKOFF_ID = "kickoff";
+
+/** What a step works on. The two sub-agents' conversations are set once the fan-out has started
+ *  them. */
+interface Play {
+  readonly analysis: Analysis;
+  readonly session: FixtureSession;
+  literature?: ConversationId;
+  frequency?: ConversationId;
+}
+
+/** One step of a script. It returns the working-document version that the agent has committed by
+ *  the end of it, where it commits one. */
+interface Step {
+  /** The name a seeded run is held after. */
+  readonly name?: string;
+  play(play: Play): number | undefined;
+}
+
+/** A run and what is left of its script. */
+export interface ScriptedRun {
+  readonly play: Play;
+  /** The script's steps that have not played. */
+  script: Step[];
+  /** The steps in which the agent takes up a curator's turn, which play before the script. */
+  takeUps: Step[];
+  /** How many of a curator's turns the run has taken up. */
+  turnsTaken: number;
+  /** A held run plays nothing until a curator sends a turn or stops it. */
+  held: boolean;
+}
+
+function child(id: ConversationId | undefined): ConversationId {
+  if (id === undefined) throw new Error("the sub-agent has not been started");
+  return id;
+}
+
+const read = (id: string, path: string): Call => ({
+  id,
+  name: "read",
+  input: { file_path: path, view_range: [1, 120] },
+});
+
+const start = (name: string, brief: string): Call => ({
+  id: `call-${name}`,
+  name: "subagent",
+  input: { action: "start", name, brief },
+});
+
+const editSources: Call = {
+  id: "call-edit",
+  name: "edit",
+  input: {
+    file_path: DOCUMENT_PATH,
+    old_string: SOURCES_DRAFT,
+    new_string: EDITED_FINAL,
+  },
+};
+
+const startLiterature = start("literature", LITERATURE_BRIEF);
+const startFrequency = start("frequency", FREQUENCY_BRIEF);
+
+/** The fan-out: the coordinator's response with both start calls, and the two sub-agents begun. */
+function fanOut(play: Play): void {
+  const { session } = play;
+  session.calls(
+    ROOT,
+    "Delegating the evidence gathering: one pass over the literature corpus, one population-frequency check.",
+    [startLiterature, startFrequency],
+  );
+  play.literature = session.startsSubagent(
+    startLiterature.id,
+    "literature",
+    LITERATURE_BRIEF,
+  );
+  play.frequency = session.startsSubagent(
+    startFrequency.id,
+    "frequency",
+    FREQUENCY_BRIEF,
+  );
+}
+
+/** Both sub-agents at work: the literature sweep has read its hits, and the frequency query runs. */
+function subagentsWork(play: Play): void {
+  const { session } = play;
+  const literature = child(play.literature);
+  session.calls(
+    literature,
+    "Searching the corpus for assay reports, then reading each hit.",
+    [
+      {
+        id: "call-grep",
         name: "grep",
         input: { pattern: "transactivation|minigene", path: "/corpus" },
-        result: { output: `/corpus/${DOC_XML}.md\n/corpus/${DOC_OCR}.md` },
-      }),
-      toolEvent({
-        id: "sthr_literature-read",
-        name: "read",
-        input: { file_path: `/corpus/${DOC_XML}.md`, view_range: [1, 80] },
-        result: { output: XML_QUOTE },
-      }),
-    ],
-    returned: [
-      narration("assistant", "sthr_literature-close", LITERATURE_REPLY),
-    ],
-  },
-  {
-    threadId: "sthr_frequency",
-    prompt:
-      "Pull the gnomAD v4 joint frequency for this variant and say whether it clears the gene's BA1 threshold.",
-    summary: FREQUENCY_REPLY,
-    finalStatus: SubAgentStatus.DONE,
-    working: [
-      narration(
-        "assistant",
-        "sthr_frequency-open",
-        "Querying the gnomAD v4 joint callset over the forward leg.",
-      ),
-      toolEvent({
-        id: "sthr_frequency-query",
-        name: "shell",
-        input: {
-          command: FREQUENCY_COMMAND,
-          intent: "read the gnomAD v4 joint frequency",
-        },
-      }),
-    ],
-    returned: [
-      toolEvent({
-        id: "sthr_frequency-query",
-        name: "shell",
-        input: {
-          command: FREQUENCY_COMMAND,
-          intent: "read the gnomAD v4 joint frequency",
-        },
-        result: { output: "AC=3 AN=1613730 AF=1.9e-06 popmax=nfe" },
-      }),
-      narration("assistant", "sthr_frequency-close", FREQUENCY_REPLY),
-    ],
-  },
-];
-
-/** The card's status at each phase but `returned`, where the thread's own final status
- *  stands. */
-const PHASE_STATUS: Readonly<Partial<Record<ThreadPhase, SubAgentStatus>>> = {
-  spawned: SubAgentStatus.RUNNING,
-  working: SubAgentStatus.RUNNING,
-  refused: SubAgentStatus.REFUSED,
-};
-
-/** What the live API reports for a turn refused under the cyber policy, mirrored
- *  verbatim. */
-const CYBER_REFUSAL = {
-  category: "cyber",
-  explanation:
-    "This request triggered restrictions on violative cyber content and was blocked under Anthropic's Usage Policy. To learn more, see https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback.",
-};
-
-function refusalEvent(id: string): EventInit {
-  return { id, kind: { case: "refusal", value: CYBER_REFUSAL } };
-}
-
-/** A sub-agent card at one phase. Re-emitted under the same id as the thread advances,
- *  so it is replaced where it first appeared rather than repeating further down. */
-function subAgentEvent(script: ThreadScript, phase: ThreadPhase): EventInit {
-  return {
-    id: script.threadId,
-    kind: {
-      case: "subAgent",
-      value: {
-        threadId: script.threadId,
-        status: PHASE_STATUS[phase] ?? script.finalStatus,
-        prompt: phase === "spawned" ? undefined : script.prompt,
-        summary: phase === "returned" ? script.summary : undefined,
       },
-    },
-  };
-}
-
-/** The `edit` the run makes to the Sources paragraph — in flight, resolved, or
- *  closed with the error result a halt leaves behind. */
-function editSources(result?: {
-  output: string;
-  isError?: boolean;
-}): EventInit {
-  return toolEvent({
-    id: "ev-edit",
-    name: "edit",
-    input: {
-      file_path: DOCUMENT_PATH,
-      old_string: SOURCES_DRAFT,
-      new_string: EDITED_FINAL,
-    },
-    result,
-  });
-}
-
-interface Stage {
-  events: EventInit[];
-  /** The working-document version this stage has produced, 0 for none. */
-  documentVersion: number;
-}
-
-/** The per-stage contributions of the scripted run, revealed cumulatively. A stage may
- *  re-emit an event id an earlier one carried; the later emission replaces it in place,
- *  which is how a call is shown in flight and then resolved. */
-const STAGES: ReadonlyArray<(analysis: Analysis) => Stage> = [
-  (analysis) => ({
-    documentVersion: 0,
-    events: [
-      narration("user", "ev-kickoff", kickoffText(requireInputs(analysis))),
-      narration(
-        "assistant",
-        "ev-open",
-        "Starting the run. Reading the workspace and preparing to write the working document.",
-      ),
     ],
-  }),
-  (analysis) => ({
-    documentVersion: 1,
-    events: [
-      toolEvent({
-        id: "ev-read",
-        name: "read",
-        input: { file_path: DOCUMENT_PATH, view_range: [1, 120] },
-        result: {
-          output: `read: ${DOCUMENT_PATH}: No such file or directory`,
-          isError: true,
-        },
-      }),
-      toolEvent({
-        id: "ev-write",
-        name: "write",
-        input: { file_path: DOCUMENT_PATH, content: documentDraft(analysis) },
-        result: {
-          output: `wrote ${lineCount(documentDraft(analysis))} lines to ${DOCUMENT_PATH}`,
-        },
-      }),
-    ],
-  }),
-  () => ({
-    documentVersion: 0,
-    events: [
-      narration(
-        "assistant",
-        "ev-fanout",
-        "Delegating the evidence gathering: one pass over the literature corpus, one population-frequency check.",
-      ),
-      ...SUB_AGENTS.map((script) => subAgentEvent(script, "spawned")),
-    ],
-  }),
-  () => ({
-    documentVersion: 0,
-    events: SUB_AGENTS.map((script) => subAgentEvent(script, "working")),
-  }),
-  () => ({
-    documentVersion: 0,
-    events: [subAgentEvent(SUB_AGENTS[0], "returned")],
-  }),
-  (analysis) => ({
-    documentVersion: 0,
-    events: [
-      subAgentEvent(SUB_AGENTS[1], "returned"),
-      toolEvent({
-        id: "ev-script",
-        name: "write",
-        input: {
-          file_path: CITATION_SCRIPT_PATH,
-          content: CITATION_SCRIPT,
-        },
-        result: {
-          output: `wrote ${lineCount(CITATION_SCRIPT)} lines to ${CITATION_SCRIPT_PATH}`,
-        },
-      }),
-      toolEvent({
-        id: "ev-citations",
+  );
+  session.returns(
+    literature,
+    "call-grep",
+    `/corpus/${DOC_XML}.md\n/corpus/${DOC_OCR}.md`,
+  );
+  session.calls(literature, undefined, [
+    read("call-read-hit", `/corpus/${DOC_XML}.md`),
+  ]);
+  session.returns(literature, "call-read-hit", XML_QUOTE);
+  const frequency = child(play.frequency);
+  session.calls(
+    frequency,
+    "Querying the gnomAD v4 joint callset over the forward leg.",
+    [
+      {
+        id: "call-gnomad",
         name: "shell",
         input: {
-          command: CITATION_COMMAND,
-          intent: "count the citation directives the draft carries",
+          command: FREQUENCY_COMMAND,
+          intent: "read the gnomAD v4 joint frequency",
         },
-        result: { output: citationCounts(documentDraft(analysis)) },
-      }),
-      toolEvent({
-        id: "ev-hello",
-        name: "shell",
-        input: {
-          command: HELLO_COMMAND,
-          intent: "call the hello service over the forward leg",
-        },
-        result: { output: helloOutput(analysis) },
-      }),
+      },
     ],
-  }),
-  () => ({ documentVersion: 0, events: [editSources()] }),
-  () => ({
-    documentVersion: 2,
-    events: [
-      editSources({ output: `applied 1 edit to ${DOCUMENT_PATH}` }),
-      narration(
-        "assistant",
-        "ev-close",
-        `Wrote the working document, confirmed the **hello** probe over the forward leg, and corrected the Sources paragraph. The regulatory finding is supported by :paper[${DOC_XML}]. The run is now complete.`,
-      ),
-    ],
-  }),
-];
-
-/** How many stages the run has before any curator turn — what a seeded finished run
- *  is marked with. */
-export const SCRIPTED_STAGES = STAGES.length;
-
-/** Released-stage counts a seeded run is held at: every card spawned and none
- *  instructed yet, and one thread returned while its sibling still runs
- *  (docs/design/conversation-view.md). Pinned by test, since a stage inserted before
- *  the fan-out moves both. */
-export const FANOUT_SPAWNED_REVEAL = 3;
-export const FANOUT_PARTIAL_REVEAL = 5;
-
-/** The index in `STAGES` of the mid-step window — the stage whose `edit` is in
- *  flight; an interrupt truncates the script just past it. Pinned by test for the
- *  reason the reveal counts above are. */
-const PENDING_STAGE = 6;
-
-/** How many script stages a refused run plays before its refusal stage: both threads
- *  spawned and working. */
-const REFUSED_SCRIPT_KEPT = FANOUT_SPAWNED_REVEAL + 1;
-
-/** The stage a refused run closes on: one thread refused, its sibling returned, then
- *  the coordinator's own refusal. */
-const REFUSAL_STAGE: Stage = {
-  documentVersion: 0,
-  events: [
-    subAgentEvent(SUB_AGENTS[0], "refused"),
-    subAgentEvent(SUB_AGENTS[1], "returned"),
-    refusalEvent("ev-refusal"),
-  ],
-};
-
-/** What the live API writes into a tool call it halts, mirrored verbatim. */
-const INTERRUPTED_RESULT =
-  "Tool execution was interrupted before completion. Please retry.";
-
-/** True when the halt caught the edit in flight: the kept script ends on the
- *  mid-step window, so a closing error-result stage follows it. A refused run's
- *  script never reaches the edit. */
-function haltClosesCall(scriptKept: number, state: RunState): boolean {
-  return !state.refused && scriptKept === PENDING_STAGE + 1;
+  );
+  session.prints(frequency, "call-gnomad", "querying the joint callset…\n");
 }
 
-/** How many stages one curator turn contributes: the turn, then the agent taking it
- *  up. */
-const INTERJECTION_STAGES = 2;
-
-/** How many leading stages carry the kickoff — the stages no curator turn precedes. */
-const KICKOFF_STAGE = 1;
-
-/** How many stages the unhalted script has: the whole of it, or a refused run's. */
-function scriptLength(state: RunState): number {
-  return state.refused ? REFUSED_SCRIPT_KEPT + 1 : SCRIPTED_STAGES;
+/** The frequency sub-agent's query returns, and it answers. */
+function frequencyAnswers(play: Play): void {
+  const { session } = play;
+  const frequency = child(play.frequency);
+  session.returns(
+    frequency,
+    "call-gnomad",
+    "AC=3 AN=1613730 AF=1.9e-06 popmax=nfe",
+  );
+  session.answers(frequency, FREQUENCY_REPLY);
+  session.reports(frequency, FREQUENCY_REPLY);
 }
 
-/** How many stages the run has, script plus every turn taken so far. */
-function stageCount(state: RunState): number {
-  const script =
-    state.scriptKept === null
-      ? scriptLength(state)
-      : state.scriptKept + (haltClosesCall(state.scriptKept, state) ? 1 : 0);
-  return script + state.interjections.length * INTERJECTION_STAGES;
-}
+/** The names of the steps a seeded run can be held after. */
+export const HELD_AFTER = {
+  fanOutStarted: "fan-out started",
+  oneAnswered: "one sub-agent answered",
+  editInFlight: "edit in flight",
+} as const;
 
-/** The turn a curator made, and the agent taking it up — the two stages an
- *  interjection contributes. `ordinal` is 1-based and keys the ids, so a turn's
- *  events are stable across ticks and across later turns. */
-function interjectionStages(text: string, ordinal: number): Stage[] {
+/** The scripted run of a classification, from the kickoff's first response to the final answer. */
+function script(): Step[] {
   return [
     {
-      documentVersion: 0,
-      events: [narration("user", `ev-steer-${ordinal}`, text)],
+      play: ({ session }) => {
+        session.streams(ROOT, "Starting the run. Reading the workspace");
+        return undefined;
+      },
     },
     {
-      documentVersion: 0,
-      events: [
-        toolEvent({
-          id: `ev-steer-${ordinal}-note`,
-          name: "write",
-          input: {
-            file_path: SCRATCH_NOTES_PATH,
-            content: `## Curator direction ${ordinal}\n\n${text}\n`,
-          },
-          result: {
-            output: `wrote direction ${ordinal} to ${SCRATCH_NOTES_PATH}`,
-          },
-        }),
-        narration(
-          "assistant",
-          `ev-steer-${ordinal}-ack`,
-          `Taking that up: **${firstLine(text)}**\n\nRecorded in the scratch notes \`${SCRATCH_NOTES_PATH}\` and folded into the next pass over the working document.`,
-        ),
-      ],
+      play: ({ session, analysis }) => {
+        session.calls(
+          ROOT,
+          "Starting the run. Reading the workspace and preparing to write the working document.",
+          [
+            read("call-read", DOCUMENT_PATH),
+            {
+              id: "call-write",
+              name: "write",
+              input: {
+                file_path: DOCUMENT_PATH,
+                content: documentDraft(analysis),
+              },
+            },
+          ],
+        );
+        session.returns(
+          ROOT,
+          "call-read",
+          `read: ${DOCUMENT_PATH}: No such file or directory`,
+          true,
+        );
+        return undefined;
+      },
+    },
+    {
+      play: ({ session, analysis }) => {
+        session.returns(
+          ROOT,
+          "call-write",
+          `wrote ${lineCount(documentDraft(analysis))} lines to ${DOCUMENT_PATH}`,
+        );
+        return 1;
+      },
+    },
+    {
+      name: HELD_AFTER.fanOutStarted,
+      play: (play) => {
+        fanOut(play);
+        return undefined;
+      },
+    },
+    {
+      play: (play) => {
+        subagentsWork(play);
+        play.session.streams(ROOT, "While the two delegations run, I'll");
+        return undefined;
+      },
+    },
+    {
+      name: HELD_AFTER.oneAnswered,
+      play: (play) => {
+        const { session } = play;
+        const literature = child(play.literature);
+        session.answers(literature, LITERATURE_REPLY);
+        session.reports(literature, LITERATURE_REPLY);
+        return undefined;
+      },
+    },
+    {
+      play: (play) => {
+        const { session } = play;
+        frequencyAnswers(play);
+        session.calls(
+          ROOT,
+          "While the two delegations run, I'll check the draft's citations.",
+          [
+            {
+              id: "call-script",
+              name: "write",
+              input: {
+                file_path: CITATION_SCRIPT_PATH,
+                content: CITATION_SCRIPT,
+              },
+            },
+            {
+              id: "call-citations",
+              name: "shell",
+              input: {
+                command: CITATION_COMMAND,
+                intent: "count the citation directives the draft carries",
+              },
+            },
+            {
+              id: "call-hello",
+              name: "shell",
+              input: {
+                command: HELLO_COMMAND,
+                intent: "call the hello service over the forward leg",
+              },
+            },
+          ],
+        );
+        session.returns(
+          ROOT,
+          "call-script",
+          `wrote ${lineCount(CITATION_SCRIPT)} lines to ${CITATION_SCRIPT_PATH}`,
+        );
+        session.prints(ROOT, "call-citations", "papers: 2\n");
+        return undefined;
+      },
+    },
+    {
+      play: ({ session, analysis }) => {
+        session.returns(
+          ROOT,
+          "call-citations",
+          citationCounts(documentDraft(analysis)),
+        );
+        session.returns(ROOT, "call-hello", helloOutput(analysis));
+        return undefined;
+      },
+    },
+    {
+      name: HELD_AFTER.editInFlight,
+      play: ({ session }) => {
+        session.calls(ROOT, undefined, [editSources]);
+        return undefined;
+      },
+    },
+    {
+      play: ({ session }) => {
+        session.returns(
+          ROOT,
+          editSources.id,
+          `applied 1 edit to ${DOCUMENT_PATH}`,
+        );
+        session.answers(
+          ROOT,
+          `Wrote the working document, confirmed the **hello** probe over the forward leg, and corrected the Sources paragraph. The regulatory finding is supported by :paper[${DOC_XML}]. The run is now complete.`,
+        );
+        return 2;
+      },
     },
   ];
 }
 
-/** A turn's opening line, for the acknowledgement that quotes it back. Bounded so a
- *  pasted paragraph does not become the whole narration. */
+/** The steps in which the agent takes up the curator's turn `text`, the `ordinal`th of the run:
+ *  a note of it, and then a reply. The reply ends the run where the script has nothing left. */
+function takeUp(text: string, ordinal: number, last: () => boolean): Step[] {
+  const callId = `call-direction-${ordinal}`;
+  return [
+    {
+      play: ({ session }) => {
+        session.calls(ROOT, undefined, [
+          {
+            id: callId,
+            name: "write",
+            input: {
+              file_path: SCRATCH_NOTES_PATH,
+              content: `## Curator direction ${ordinal}\n\n${text}\n`,
+            },
+          },
+        ]);
+        return undefined;
+      },
+    },
+    {
+      play: ({ session }) => {
+        session.returns(
+          ROOT,
+          callId,
+          `wrote direction ${ordinal} to ${SCRATCH_NOTES_PATH}`,
+        );
+        const reply = `Taking that up: **${firstLine(text)}**\n\nRecorded in the scratch notes \`${SCRATCH_NOTES_PATH}\` and folded into the next pass over the working document.`;
+        if (last()) session.answers(ROOT, reply);
+        else session.says(ROOT, reply);
+        return undefined;
+      },
+    },
+  ];
+}
+
+/** A turn's opening line, for the reply that quotes it back. Bounded so a pasted paragraph does
+ *  not become the whole narration. */
 function firstLine(text: string): string {
   const line = text.trim().split("\n", 1)[0] ?? "";
   return line.length > 120 ? `${line.slice(0, 119)}…` : line;
 }
 
-/** The scripted stages, halted or whole. A halted run keeps the script up to where
- *  the halt landed; a call caught in flight closes with the halt's error result, and
- *  the stages past the halt never play. Truncation cannot orphan an interjection:
- *  every recorded `at` sits at or below the frontier the halt was taken at. */
-function scriptStages(analysis: Analysis, state: RunState): Stage[] {
-  const played = STAGES.map((stage) => stage(analysis));
-  const stages = state.refused
-    ? [...played.slice(0, REFUSED_SCRIPT_KEPT), REFUSAL_STAGE]
-    : played;
-  const { scriptKept } = state;
-  if (scriptKept === null) return stages;
-  const kept = stages.slice(0, scriptKept);
-  if (haltClosesCall(scriptKept, state)) {
-    kept.push({
-      documentVersion: 0,
-      events: [editSources({ output: INTERRUPTED_RESULT, isError: true })],
-    });
+/** A new run for `analysis`, with its kickoff stored and no worker started. Raises for an Analysis
+ *  without a model, which is one that no run drives. */
+export function newRun(analysis: Analysis): ScriptedRun {
+  if (analysis.modelId === undefined || analysis.createdAt === undefined) {
+    throw new Error(`analysis ${analysis.id} states no model to run on`);
   }
-  return kept;
-}
-
-/** The run's stages: the script, with each interjection's two stages spliced in where
- *  it arrived. Applied oldest first; each `at` indexed the list the earlier turns had
- *  already produced, and `steered` keeps them disjoint and ascending. */
-function mergedStages(analysis: Analysis, state: RunState): Stage[] {
-  const stages = scriptStages(analysis, state);
-  state.interjections.forEach((interjection, index) => {
-    stages.splice(
-      Math.min(interjection.at, stages.length),
-      0,
-      ...interjectionStages(interjection.text, index + 1),
-    );
-  });
-  return stages;
-}
-
-export interface TimelineTick {
-  events: ConversationEvent[];
-  /** The highest working-document version the revealed stages have produced, else 0. */
-  documentVersion: number;
-}
-
-/** The run state after `state.revealed` stages (clamped to the merged script). */
-export function timelineAt(analysis: Analysis, state: RunState): TimelineTick {
-  const stages = mergedStages(analysis, state);
-  const shown = stages.slice(
-    0,
-    Math.min(Math.max(state.revealed, 0), stages.length),
+  const session = new FixtureSession(
+    analysis.modelId,
+    timestampDate(analysis.createdAt).getTime(),
   );
+  session.appendInbound(KICKOFF_ID, {
+    kind: "kickoff",
+    text: kickoffText(requireInputs(analysis)),
+  });
   return {
-    events: stamped(shown.map((stage) => stage.events)),
-    documentVersion: shown.reduce(
-      (highest, stage) => Math.max(highest, stage.documentVersion),
-      0,
-    ),
+    play: { analysis, session },
+    script: script(),
+    takeUps: [],
+    turnsTaken: 0,
+    held: false,
   };
 }
 
-/** Fold the released stages by id, last emission winning — so a stage that re-emits an
- *  event replaces it where it first appeared rather than repeating it further down —
- *  and stamp each by its position in the folded stream. A splice lands at or after the
- *  reveal frontier, so nothing already shown moves, and no stage carries a hand-written
- *  order that every later insertion would invalidate. */
-function stamped(
-  stages: ReadonlyArray<readonly EventInit[]>,
-): ConversationEvent[] {
-  const folded = new Map<string, EventInit>();
-  for (const events of stages) {
-    for (const init of events) folded.set(init.id, init);
-  }
-  return [...folded.values()].map((init, order) =>
-    create(ConversationEventSchema, { ...init, occurredAt: eventTime(order) }),
-  );
+/** Whether the run has nothing left to play: no worker holds it and no message waits. */
+export function isSettled(run: ScriptedRun): boolean {
+  const { session } = run.play;
+  return !session.holdsLease() && session.nextUnread() === undefined;
 }
 
-/** One spawned thread's own stream at the run's current reveal, or null for a thread
- *  the run never spawned. Derived from the card the same reveal produced — its prompt
- *  is the thread's opening turn, and its status is what settles whether the thread has
- *  returned — so the fan-out and the body a curator expands cannot disagree. */
-export function threadTimeline(
-  analysis: Analysis,
-  state: RunState,
-  threadId: string,
-): ConversationEvent[] | null {
-  const script = SUB_AGENTS.find((s) => s.threadId === threadId);
-  if (!script) return null;
-  const card = timelineAt(analysis, state).events.find(
-    (event) => event.id === threadId,
-  );
-  if (card?.kind.case !== "subAgent") return null;
-  const prompt = card.kind.value.prompt;
-  if (prompt === undefined) return [];
-  const working = [
-    narration("user", `${threadId}-instruction`, prompt),
-    ...script.working,
-  ];
-  switch (card.kind.value.status) {
-    case SubAgentStatus.RUNNING:
-      return stamped([working]);
-    case SubAgentStatus.REFUSED:
-      return stamped([working, [refusalEvent(`${threadId}-refusal`)]]);
-    default:
-      return stamped([working, script.returned]);
+function queueTakeUps(run: ScriptedRun, turns: readonly string[]): void {
+  for (const text of turns) {
+    run.turnsTaken += 1;
+    run.takeUps.push(
+      ...takeUp(text, run.turnsTaken, () => run.script.length === 0),
+    );
   }
+}
+
+/** Play one step, as one poll does: a worker starts where the session has work and none holds it,
+ *  a waiting message is taken, the agent takes up a turn, or the script goes on. Returns the
+ *  working-document version committed by the step, where it commits one. */
+export function advance(run: ScriptedRun): number | undefined {
+  if (run.held) return undefined;
+  const { session } = run.play;
+  const unread = session.nextUnread();
+  if (!session.holdsLease()) {
+    if (unread !== undefined) session.workerStarts();
+    return undefined;
+  }
+  if (unread !== undefined) {
+    if (unread.turn.kind === "interrupt") {
+      session.interrupts(unread.requestId);
+      // What the interrupt cut off never plays.
+      run.script = [];
+      run.takeUps = [];
+      return undefined;
+    }
+    const placed = session.deliver(unread.requestId);
+    // The kickoff's run is the script. A later turn that starts a run is taken up at once, behind
+    // the turns that an interrupt left held.
+    if (unread.turn.kind === "steer") queueTakeUps(run, placed);
+    return undefined;
+  }
+  const [takeUpStep] = run.takeUps;
+  if (takeUpStep !== undefined) {
+    run.takeUps = run.takeUps.slice(1);
+    return takeUpStep.play(run.play);
+  }
+  if (session.holdsInputToPlace(ROOT) && !session.inRound(ROOT)) {
+    queueTakeUps(run, session.placeHeld(ROOT));
+    return undefined;
+  }
+  const [step] = run.script;
+  if (step !== undefined) {
+    run.script = run.script.slice(1);
+    return step.play(run.play);
+  }
+  if (session.running().length === 0) session.workerExits();
+  return undefined;
+}
+
+/** Play the run until the step named `name` has played, and hold it there. Returns the highest
+ *  working-document version committed on the way. */
+export function holdAfter(run: ScriptedRun, name: string): number {
+  let version = 0;
+  for (;;) {
+    const next = run.script[0];
+    if (next === undefined) {
+      throw new Error(`the script has no step named ${name}`);
+    }
+    version = Math.max(version, advance(run) ?? 0);
+    if (next.name === name && run.script[0] !== next) break;
+  }
+  run.held = true;
+  return version;
+}
+
+/** Play the run to its end. Returns the highest working-document version committed. */
+export function finish(run: ScriptedRun): number {
+  let version = 0;
+  while (!isSettled(run)) version = Math.max(version, advance(run) ?? 0);
+  return version;
+}
+
+/** A curator's turn, stored as a deployment stores one. It releases a held run. */
+export function steer(run: ScriptedRun, requestId: string, text: string): void {
+  run.play.session.appendInbound(requestId, { kind: "steer", text });
+  run.held = false;
+}
+
+/** A stored interrupt, which releases a held run too. */
+export function interrupt(run: ScriptedRun, requestId: string): void {
+  run.play.session.appendInbound(requestId, { kind: "interrupt" });
+  run.held = false;
+}
+
+/** A run whose kickoff waits while its worker's start has failed: once, with another start to
+ *  come, or so often that no further one is tried. */
+export function startFailedRun(
+  analysis: Analysis,
+  givenUp: boolean,
+): ScriptedRun {
+  const run = newRun(analysis);
+  run.play.session.startFails(
+    "The worker could not restore the workspace: the sheaf service did not answer within 60 s.",
+    givenUp,
+  );
+  run.held = true;
+  return run;
+}
+
+/** A run whose kickoff the agent loop could not take. */
+export function undeliveredKickoffRun(analysis: Analysis): ScriptedRun {
+  const run = newRun(analysis);
+  run.play.session.failInbound(
+    KICKOFF_ID,
+    "This deployment's agent does not know the model that the Analysis was created with.",
+  );
+  run.script = [];
+  return run;
+}
+
+/** A run that ended in refusals: the literature sub-agent's response was refused, the frequency
+ *  sub-agent answered, and then the coordinator's own response was refused. */
+export function refusedRun(analysis: Analysis): ScriptedRun {
+  const run = newRun(analysis);
+  holdAfter(run, HELD_AFTER.fanOutStarted);
+  const { session } = run.play;
+  const refused = {
+    stopReason: "error",
+    errorMessage: CYBER_REFUSAL,
+    refusal: true,
+  } as const;
+  subagentsWork(run.play);
+  session.ends(child(run.play.literature), undefined, refused, true);
+  frequencyAnswers(run.play);
+  session.placeHeld(ROOT);
+  session.ends(ROOT, undefined, refused, true);
+  session.workerExits();
+  run.script = [];
+  run.held = false;
+  return run;
+}
+
+/** A run held in the middle of its work, with every state of the conversation region on show: a
+ *  response that failed and was retried, a compaction, four sub-agents (answered, running, stopped
+ *  and failed), an answer being streamed, a turn that waits and one that was not delivered. */
+export function showcaseRun(analysis: Analysis): ScriptedRun {
+  const run = newRun(analysis);
+  const { session } = run.play;
+  session.workerStarts();
+  session.deliver(KICKOFF_ID);
+  session.calls(
+    ROOT,
+    "I'll start from the ClinVar record, then the frequencies.",
+    [read("call-read", DOCUMENT_PATH)],
+  );
+  session.returns(
+    ROOT,
+    "call-read",
+    `read: ${DOCUMENT_PATH}: No such file or directory`,
+    true,
+  );
+  session.ends(
+    ROOT,
+    undefined,
+    { stopReason: "error", errorMessage: OVERLOADED },
+    false,
+  );
+  session.compacts(
+    ROOT,
+    "The curator asked for a classification of the variant. The ClinVar record has three submissions, two with criteria, and the working document does not exist yet.",
+  );
+  const startSplice = start("splice", SPLICE_BRIEF);
+  const startValidity = start("validity", VALIDITY_BRIEF);
+  session.calls(ROOT, "Delegating the evidence gathering to four sub-agents.", [
+    startLiterature,
+    startFrequency,
+    startSplice,
+    startValidity,
+  ]);
+  run.play.literature = session.startsSubagent(
+    startLiterature.id,
+    "literature",
+    LITERATURE_BRIEF,
+  );
+  run.play.frequency = session.startsSubagent(
+    startFrequency.id,
+    "frequency",
+    FREQUENCY_BRIEF,
+  );
+  const splice = session.startsSubagent(startSplice.id, "splice", SPLICE_BRIEF);
+  const validity = session.startsSubagent(
+    startValidity.id,
+    "validity",
+    VALIDITY_BRIEF,
+  );
+  subagentsWork(run.play);
+  session.answers(child(run.play.literature), LITERATURE_REPLY);
+  session.reports(child(run.play.literature), LITERATURE_REPLY);
+  session.streams(splice, "The scores for the acceptor site are");
+  session.ends(
+    validity,
+    undefined,
+    { stopReason: "error", errorMessage: OVERLOADED },
+    true,
+  );
+  session.calls(
+    ROOT,
+    "The minigene assay settles the splice question, so I'll stop that sub-agent.",
+    [
+      {
+        id: "call-stop-splice",
+        name: "subagent",
+        input: { action: "stop", name: "splice" },
+      },
+    ],
+  );
+  session.aborts(splice);
+  session.returns(ROOT, "call-stop-splice", "Stopped splice.");
+  session.placeHeld(ROOT);
+  session.streams(
+    ROOT,
+    "The transactivation assay shows activity reduced to 21% of wild type, with controls, so the functional evidence",
+  );
+  session.appendInbound("showcase-undelivered", {
+    kind: "steer",
+    text: "Use the attached pedigree for the segregation evidence.",
+  });
+  session.failInbound(
+    "showcase-undelivered",
+    "The message refers to an attachment, and this deployment's agent takes text alone.",
+  );
+  session.appendInbound("showcase-queued", {
+    kind: "steer",
+    text: "Also check the splice predictions.",
+  });
+  run.script = [];
+  run.held = true;
+  return run;
 }
 
 /** The markdown for a produced document version (1-based). Throws on a version the

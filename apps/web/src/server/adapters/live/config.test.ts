@@ -1,33 +1,26 @@
 import { describe, expect, test } from "bun:test";
 import {
   DatasetStorageTemplate,
-  loadAnthropicConfig,
+  loadOfferedModels,
   loadPingAccount,
   loadReadsConfig,
   loadResourcesBucket,
+  loadSessionStoreConfig,
 } from "./config";
 
-/** An environment that states every Managed Agents input, with the list of model ids as given. */
+/** An environment with the list of model ids as given. */
 function envWith(
   modelIds: string | undefined,
 ): Record<string, string | undefined> {
-  return {
-    ANTHROPIC_FEDERATION_RULE_ID: "rule_test",
-    ANTHROPIC_ORGANIZATION_ID: "org_test",
-    ANTHROPIC_SERVICE_ACCOUNT_ID: "sa_test",
-    ANTHROPIC_WORKSPACE_ID: "ws_test",
-    THEMIS_ANTHROPIC_AGENT_ID: "agent_test",
-    ANTHROPIC_ENVIRONMENT_ID: "env_test",
-    THEMIS_ANTHROPIC_AGENT_MODEL_IDS: modelIds,
-  };
+  return { THEMIS_ANTHROPIC_AGENT_MODEL_IDS: modelIds };
 }
 
 // The ids here start with `zq`, which no message of the loader's own holds, so a message that
 // repeats any part of an id is told apart from one that does not.
 describe("the deployment's list of model ids", () => {
   test("is read in its order, the default first", () => {
-    const config = loadAnthropicConfig(envWith('["zq-alpha", "zq-beta"]'));
-    expect(config.modelIds).toEqual(["zq-alpha", "zq-beta"]);
+    const modelIds = loadOfferedModels(envWith('["zq-alpha", "zq-beta"]'));
+    expect(modelIds).toEqual(["zq-alpha", "zq-beta"]);
   });
 
   test.each<[string, string | undefined]>([
@@ -47,11 +40,29 @@ describe("the deployment's list of model ids", () => {
   ])(
     "%s fails the live adapter, in a message that quotes none of it",
     (_what, modelIds) => {
-      const load = () => loadAnthropicConfig(envWith(modelIds));
+      const load = () => loadOfferedModels(envWith(modelIds));
       expect(load).toThrow("THEMIS_ANTHROPIC_AGENT_MODEL_IDS");
       expect(load).not.toThrow(/zq/i);
     },
   );
+});
+
+describe("the session store's address", () => {
+  test("is read from its variable", () => {
+    const config = loadSessionStoreConfig({
+      THEMIS_SESSION_STORE_URL: "https://session-store.example",
+    });
+    expect(config.sessionStoreUrl).toBe("https://session-store.example");
+  });
+
+  test.each([
+    ["a variable that is not set", undefined],
+    ["an address that is not https", "http://session-store.example"],
+  ])("%s fails the live adapter by the variable's name", (_what, url) => {
+    expect(() =>
+      loadSessionStoreConfig({ THEMIS_SESSION_STORE_URL: url }),
+    ).toThrow("THEMIS_SESSION_STORE_URL");
+  });
 });
 
 describe("the rule that names a Project's dataset storage", () => {

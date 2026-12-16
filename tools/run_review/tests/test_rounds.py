@@ -16,7 +16,6 @@ SETTINGS = rounds.Settings(
     web_origin='https://app.example.org',
     workbench_project='prj_1',
     deadline_seconds=7200,
-    settle_seconds=180,
     prepared_at='2026-10-05T09:30:00+00:00',
     scenario=rounds.CASE_ANALYSIS,
 )
@@ -104,9 +103,9 @@ def test_a_round_record_of_another_shape_is_refused(
 
 def test_a_round_record_missing_a_field_is_refused(tmp_path: pathlib.Path) -> None:
     document = dataclasses.asdict(SETTINGS)
-    del document['settle_seconds']
+    del document['deadline_seconds']
     (tmp_path / rounds.ROUND_RECORD).write_text(json.dumps(document), 'utf-8')
-    with pytest.raises(rounds.RoundError, match='has no `settle_seconds`'):
+    with pytest.raises(rounds.RoundError, match='has no `deadline_seconds`'):
         rounds.settings(tmp_path)
 
 

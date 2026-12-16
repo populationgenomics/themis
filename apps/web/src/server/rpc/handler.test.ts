@@ -338,7 +338,7 @@ describe("the served surface", () => {
     expect((await call("Poll", { analysisId: id })).status).toBe(200);
   });
 
-  test("a curator's turn joins the run it was sent to", async () => {
+  test("a curator's turn is stored, and the next poll carries it as queued", async () => {
     const created = await call("CreateAnalysis", {
       inputs: { freeForm: { prompt: "classify the variant" } },
       projectId: "fixture-cohort",
@@ -354,60 +354,141 @@ describe("the served surface", () => {
     expect(steer.status).toBe(200);
 
     const { body } = await call("Poll", { analysisId: id });
-    const events = body?.events as { user?: { text: string } }[];
-    expect(
-      events.some(
-        (event) =>
-          event.user?.text === "Treat the exon as clinically relevant.",
-      ),
-    ).toBe(true);
+    const queued = body?.queuedTurns as { text: string }[];
+    expect(queued.map((turn) => turn.text)).toContain(
+      "Treat the exon as clinically relevant.",
+    );
   });
 
-  test("a turn sent mid-step is refused typed; the interrupt clears the way", async () => {
+  /** Create an Analysis and poll it until a tool call of its run is in flight. Returns its id and
+   *  the call's. */
+  async function midStep(): Promise<{ id: string; callId: string }> {
     const created = await call("CreateAnalysis", {
       inputs: { freeForm: { prompt: "classify the variant" } },
       projectId: "fixture-cohort",
     });
     const id = created.body?.id as string;
-    let midStep = false;
-    for (let i = 0; i < 20 && !midStep; i += 1) {
+    for (let i = 0; i < 20; i += 1) {
       const poll = await call("Poll", { analysisId: id });
-      const polledEvents =
-        (poll.body?.events as { tool?: { result?: unknown } }[] | undefined) ??
-        [];
-      midStep = polledEvents.some(
-        (e) => e.tool !== undefined && e.tool.result === undefined,
-      );
+      const live = poll.body?.live as
+        | { runningTools?: { callId: string }[] }
+        | undefined;
+      const [running] = live?.runningTools ?? [];
+      if (running !== undefined) return { id, callId: running.callId };
     }
-    expect(midStep).toBe(true);
+    throw new Error("the run never had a tool call in flight");
+  }
 
-    // Refused as the state it is — actionable, never the masked internal error. The
-    // Connect code is the discriminator the composer keys on; the protocol carries
-    // failed_precondition over a plain 400.
-    const refused = await call("Steer", {
+  test("a turn sent while a tool call is in flight is accepted", async () => {
+    const { id } = await midStep();
+
+    const steer = await call("Steer", {
       analysisId: id,
       text: "Most",
       requestId: "0d9a4b7c-52e1-4f3a-8b6d-7c1e2f3a4b5c",
     });
-    expect(refused.status).toBe(400);
-    expect(refused.body?.code).toBe("failed_precondition");
 
-    expect((await call("Interrupt", { analysisId: id })).status).toBe(200);
-    const steer = await call("Steer", {
-      analysisId: id,
-      text: "Most",
-      requestId: "9e8d7c6b-5a49-4382-9716-0f1e2d3c4b5a",
-    });
     expect(steer.status).toBe(200);
+  });
 
-    const { body } = await call("Poll", { analysisId: id });
-    const events = body?.events as {
-      tool?: { result?: { isError?: boolean } };
-      user?: { text?: string };
-    }[];
-    // The halted call closed with an error result, and the turn joined the run.
-    expect(events.some((e) => e.tool?.result?.isError === true)).toBe(true);
-    expect(events.some((e) => e.user?.text === "Most")).toBe(true);
+  test("an interrupt answers that it was stored and ends the call in flight with an error result", async () => {
+    const { id, callId } = await midStep();
+
+    const interrupt = await call("Interrupt", { analysisId: id });
+    expect(interrupt.status).toBe(200);
+    expect(interrupt.body?.stored).toBe(true);
+
+    let results: { callId: string; result?: { isError?: boolean } }[] = [];
+    for (let i = 0; i < 5; i += 1) {
+      const { body } = await call("Poll", { analysisId: id });
+      results = (body?.toolResults as typeof results | undefined) ?? [];
+    }
+    expect(
+      results.find((result) => result.callId === callId)?.result?.isError,
+    ).toBe(true);
+  });
+
+  test("an interrupt whose request id is no UUID is refused", async () => {
+    const { id } = await midStep();
+
+    const interrupt = await call("Interrupt", {
+      analysisId: id,
+      requestId: "the-deadline",
+    });
+
+    expect(interrupt.status).toBe(400);
+  });
+
+  test("an interrupt that states a request id is accepted", async () => {
+    const { id } = await midStep();
+
+    const interrupt = await call("Interrupt", {
+      analysisId: id,
+      requestId: "3f2b8c1e-7a4d-4e9b-9c0f-5d6e7f8a9b0c",
+    });
+
+    expect(interrupt.status).toBe(200);
+    expect(interrupt.body?.stored).toBe(true);
+  });
+
+  test("a repeat of an interrupt under its request id, sent after the run has stopped, answers that it was stored", async () => {
+    const { id } = await midStep();
+    const requestId = "3f2b8c1e-7a4d-4e9b-9c0f-5d6e7f8a9b0c";
+    const first = await call("Interrupt", { analysisId: id, requestId });
+    let agentTurnGoing: unknown = true;
+    for (let i = 0; i < 5; i += 1) {
+      agentTurnGoing = (await call("Poll", { analysisId: id })).body
+        ?.agentTurnGoing;
+    }
+    expect(agentTurnGoing ?? false).toBe(false);
+
+    const repeat = await call("Interrupt", { analysisId: id, requestId });
+
+    expect([first.body?.stored, repeat.body?.stored]).toEqual([true, true]);
+  });
+
+  test("an interrupt under a new request id, sent after the run has stopped, answers that it was not stored", async () => {
+    const { id } = await midStep();
+    await call("Interrupt", {
+      analysisId: id,
+      requestId: "3f2b8c1e-7a4d-4e9b-9c0f-5d6e7f8a9b0c",
+    });
+    for (let i = 0; i < 5; i += 1) await call("Poll", { analysisId: id });
+
+    const later = await call("Interrupt", {
+      analysisId: id,
+      requestId: "9a1c5e7d-2b4f-4a6c-8e0d-1f3b5d7c9e2a",
+    });
+
+    expect(later.body?.stored ?? false).toBe(false);
+  });
+
+  test("a poll from a cursor returns none of the lines before it", async () => {
+    const created = await call("CreateAnalysis", {
+      inputs: { freeForm: { prompt: "classify the variant" } },
+      projectId: "fixture-cohort",
+    });
+    const id = created.body?.id as string;
+    type Lines = { id: string }[] | undefined;
+    let cursor: string | undefined;
+    let before: string[] = [];
+    for (let i = 0; i < 6; i += 1) {
+      const poll = await call("Poll", { analysisId: id });
+      cursor = poll.body?.cursor as string | undefined;
+      before = ((poll.body?.events as Lines) ?? []).map((line) => line.id);
+    }
+    expect(before.length).toBeGreaterThan(0);
+
+    // Each poll plays one more step of the run, and some steps store a line.
+    const after: string[] = [];
+    for (let i = 0; i < 6; i += 1) {
+      const { body } = await call("Poll", { analysisId: id, cursor });
+      cursor = (body?.cursor as string | undefined) ?? cursor;
+      after.push(...((body?.events as Lines) ?? []).map((line) => line.id));
+    }
+
+    expect(after.length).toBeGreaterThan(0);
+    expect(after.filter((line) => before.includes(line))).toEqual([]);
   });
 
   test.each([
@@ -463,6 +544,108 @@ describe("the served surface", () => {
       path,
     );
     expect(response.status).toBe(404);
+  });
+});
+
+describe("the conversation surface over a session store", () => {
+  /** A router over the live data plane, whose session stores the test holds, and the id of an
+   *  Analysis that was created through it. */
+  async function created() {
+    const { plane, stores } = creatingDataPlane();
+    const router = servingOver(plane, new FixtureWorkspace());
+    const reply = await createReply(
+      {
+        projectId: "fixture-cohort",
+        inputs: { freeForm: { prompt: "Summarise the cohort." } },
+      },
+      router,
+    );
+    return { router, stores, id: reply.id };
+  }
+
+  test.each([
+    ["a poll", "Poll", {}, Code.Unavailable],
+    [
+      "a steer",
+      "Steer",
+      { text: "Check the father too.", requestId: TURN },
+      Code.Unavailable,
+    ],
+    ["an interrupt", "Interrupt", {}, Code.Unavailable],
+    ["a poll that ran to its deadline", "Poll", {}, Code.DeadlineExceeded],
+  ])(
+    "%s that the session store gives no answer is unavailable, and the failure's words stay server-side",
+    async (_what, method, message, code) => {
+      const { router, stores, id } = await created();
+      stores.failure = new ConnectError(
+        "connect ECONNREFUSED session-store.internal.example:443",
+        code,
+      );
+
+      const { status, body } = await send(router, method, {
+        analysisId: id,
+        ...message,
+      });
+
+      expect(status).toBe(503);
+      expect(body).toEqual({
+        code: "unavailable",
+        message: "the session store gave no answer",
+      });
+    },
+  );
+
+  test("a steer that the session store stored without a wake-up is unavailable, and its repeat is accepted", async () => {
+    const { router, stores, id } = await created();
+    const steer = {
+      analysisId: id,
+      text: "Check the father too.",
+      requestId: TURN,
+    };
+    stores.wakeUpsFail = true;
+
+    const first = await send(router, "Steer", steer);
+    stores.wakeUpsFail = false;
+    const repeat = await send(router, "Steer", steer);
+
+    expect(first.status).toBe(503);
+    expect(first.body?.code).toBe("unavailable");
+    expect(repeat.status).toBe(200);
+  });
+
+  test("a steer under the request id of a stored steer with another text is the caller's fault", async () => {
+    const { router, id } = await created();
+    await send(router, "Steer", {
+      analysisId: id,
+      text: "Check the father too.",
+      requestId: TURN,
+    });
+
+    const { status, body } = await send(router, "Steer", {
+      analysisId: id,
+      text: "Check the mother instead.",
+      requestId: TURN,
+    });
+
+    expect(status).toBe(400);
+    expect(body).toEqual({
+      code: "invalid_argument",
+      message: "the request id was already used for a different message",
+    });
+  });
+
+  test("a status that the session store wrote for a read stays an internal error", async () => {
+    const { router, stores, id } = await created();
+    stores.failure = new ConnectError(
+      "the session's storage is of a newer format",
+      Code.FailedPrecondition,
+      { "x-themis-status-authored": "1" },
+    );
+
+    const { status, body } = await send(router, "Poll", { analysisId: id });
+
+    expect(status).toBe(500);
+    expect(body).toEqual({ code: "internal", message: INTERNAL_MESSAGE });
   });
 });
 
@@ -2053,7 +2236,7 @@ describe("failures reaching the client", () => {
   test.each([
     ["ResourceNotFoundError", 404, "not_found"],
     ["UnauthenticatedError", 401, "unauthenticated"],
-    ["SessionBusyError", 400, "failed_precondition"],
+    ["NoSessionStorageError", 400, "failed_precondition"],
     ["ClientInputError", 400, "invalid_argument"],
     ["WorkspaceDamagedError", 500, "data_loss"],
   ] as const)(

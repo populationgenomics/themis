@@ -68,31 +68,47 @@ export const workbenchService: ServiceImpl<typeof Workbench> = {
 
   async poll(request, ctx) {
     const { backend } = requireUserContext(ctx);
-    return backend.pollEvents(request.analysisId, ctx.signal);
+    return backend.pollEvents(request.analysisId, request.cursor, ctx.signal);
   },
 
   async getThread(request, ctx) {
     const { backend } = requireUserContext(ctx);
-    return backend.getThread(request.analysisId, request.threadId);
+    return backend.getThread(
+      request.analysisId,
+      request.threadId,
+      request.cursor,
+    );
   },
 
   async steer(request, ctx) {
     const { backend } = requireUserContext(ctx);
-    // `text` is non-blank and bounded by the boundary interceptor, `analysis_id` non-empty.
-    await backend.steerAnalysis(request.analysisId, request.text);
+    // `text` is non-blank and bounded by the boundary interceptor, `analysis_id` non-empty, and
+    // `request_id` a UUID.
+    await backend.steerAnalysis(
+      request.analysisId,
+      request.text,
+      request.requestId,
+    );
     return {};
   },
 
   async interrupt(request, ctx) {
     const { backend } = requireUserContext(ctx);
-    await backend.interruptAnalysis(request.analysisId);
-    return {};
+    return {
+      stored: await backend.interruptAnalysis(
+        request.analysisId,
+        request.requestId,
+      ),
+    };
   },
 
-  // Declared ahead of the adapter that serves it: every call fails, whoever makes it.
-  async readStoredConversation(_request, ctx) {
-    requireUserContext(ctx);
-    throw new Error("ReadStoredConversation has no implementation");
+  async readStoredConversation(request, ctx) {
+    const { backend } = requireUserContext(ctx);
+    return backend.readStoredConversation(
+      request.analysisId,
+      request.threadId,
+      request.cursor,
+    );
   },
 
   async readWorkspaceRefDoc(request, ctx) {

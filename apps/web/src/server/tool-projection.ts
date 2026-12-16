@@ -2,10 +2,10 @@ import { ToolLanguage } from "@/models/workbench";
 import { type DiffLineInit, replacementDiff } from "./tool-diff";
 
 // Server-side tool-call presentation: the one-line label a tool-call row shows, and the
-// body it reveals on expand, both derived from a tool_use input
-// (docs/design/conversation-view.md).
+// body it reveals on expand, both derived from a tool call's arguments
+// (docs/design/agent-output-rendering.md).
 
-// The prebuilt tools carry their subject under one of these input keys, tried in order.
+// The file tools carry their subject under one of these input keys, tried in order.
 const TARGET_KEYS = ["file_path", "pattern", "path", "url", "query"] as const;
 
 const WRITTEN_LANGUAGES: ReadonlyMap<string, ToolLanguage> = new Map([
@@ -29,8 +29,8 @@ type ToolBody =
   | { kind: "text"; text: string; language: ToolLanguage }
   | { kind: "diff"; lines: DiffLineInit[] };
 
-/** A one-line label for a tool call. The custom `shell` tool uses its model-stated
- *  `intent`; every prebuilt tool uses its well-known target field, falling back to the
+/** A one-line label for a tool call. The `shell` tool uses its model-stated
+ *  `intent`; every file tool uses its well-known target field, falling back to the
  *  tool name so the label is never empty. */
 function deriveToolLabel(name: string, input: Record<string, unknown>): string {
   const intent = input.intent;
@@ -70,7 +70,7 @@ function toolBody(input: Record<string, unknown>): ToolBody {
   };
 }
 
-/** The `ToolCall` fields for one tool_use. The single place a body is chosen, so
+/** The `ToolCall` fields for one tool call. The single place a body is chosen, so
  *  `command` and `diff` are never both set. */
 export function projectToolCall(
   name: string,

@@ -180,7 +180,6 @@ function mount(
             REGISTRY["working-doc"].headerAccessory?.(
               { pin: null },
               {
-                events: [],
                 workingDocument: document,
                 documentSignal: signal,
                 documentVersions: [

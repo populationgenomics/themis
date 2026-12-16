@@ -5225,7 +5225,6 @@ resources = [
     { name = "requests" },
 ]
 run-review = [
-    { name = "anthropic" },
     { name = "cloud-sql-python-connector" },
     { name = "google-auth" },
     { name = "google-cloud-kms" },
@@ -5734,7 +5733,6 @@ resources = [
     { name = "requests" },
 ]
 run-review = [
-    { name = "anthropic" },
     { name = "cloud-sql-python-connector" },
     { name = "google-auth" },
     { name = "google-cloud-kms" },

@@ -7,19 +7,11 @@
 
 type EnvLike = Record<string, string | undefined>;
 
-/** Managed Agents control/data-plane inputs. The four `ANTHROPIC_*` federation
- *  ids drive WIF Path B; `agentId` / `environmentId` are the control-plane
- *  resources a session references. */
-export interface AnthropicConfig {
-  federationRuleId: string;
-  organizationId: string;
-  serviceAccountId: string;
-  workspaceId: string;
-  agentId: string;
-  environmentId: string;
-  /** The ids of the models the deployment offers for an Analysis, at least one and none twice. The
-   *  first is the agent's own model, which is the default. */
-  modelIds: readonly string[];
+/** The session store the web tier stores an Analysis's messages in and reads its conversation
+ *  from. `sessionStoreUrl` is both the transport base URL and the audience the ID-token
+ *  interceptor mints for. */
+export interface SessionStoreConfig {
+  sessionStoreUrl: string;
 }
 
 /** The Cloud KMS MAC key version the bearer is derived through. Pinned to a
@@ -186,29 +178,20 @@ export function loadSampleMetadataConfig(
   };
 }
 
-/** Read + validate the Managed Agents inputs. Rejects a set `ANTHROPIC_API_KEY` /
- *  `ANTHROPIC_AUTH_TOKEN` — neither is read, and neither may be present: the SDK
- *  suppresses its env read for an explicit `profile` but not for `credentials`, so
- *  only the pinned `apiKey`/`authToken` nulls in `client.ts` keep a static
- *  credential from outranking WIF. This is the backstop for those. */
-export function loadAnthropicConfig(
+/** Read + validate the session store's URL. */
+export function loadSessionStoreConfig(
   env: EnvLike = process.env,
-): AnthropicConfig {
-  if (env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN) {
-    throw new Error(
-      "ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN must be unset for WIF Path B " +
-        "(a static credential outranks federation and silently wins)",
-    );
-  }
-  return {
-    federationRuleId: required(env, "ANTHROPIC_FEDERATION_RULE_ID"),
-    organizationId: required(env, "ANTHROPIC_ORGANIZATION_ID"),
-    serviceAccountId: required(env, "ANTHROPIC_SERVICE_ACCOUNT_ID"),
-    workspaceId: required(env, "ANTHROPIC_WORKSPACE_ID"),
-    agentId: required(env, "THEMIS_ANTHROPIC_AGENT_ID"),
-    environmentId: required(env, "ANTHROPIC_ENVIRONMENT_ID"),
-    modelIds: requiredModelIds(env, "THEMIS_ANTHROPIC_AGENT_MODEL_IDS"),
-  };
+): SessionStoreConfig {
+  return { sessionStoreUrl: requiredHttpsUrl(env, "THEMIS_SESSION_STORE_URL") };
+}
+
+/** The ids of the models the deployment offers for an Analysis, at least one and none twice. The
+ *  first is the default. The sandbox job reads the same list
+ *  (docs/design/agent-runtime.md, "Confidential model selection"). */
+export function loadOfferedModels(
+  env: EnvLike = process.env,
+): readonly string[] {
+  return requiredModelIds(env, "THEMIS_ANTHROPIC_AGENT_MODEL_IDS");
 }
 
 /** The ids of the models the deployment offers: a JSON list of one or more non-blank strings, none

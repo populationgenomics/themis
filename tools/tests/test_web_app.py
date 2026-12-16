@@ -71,6 +71,37 @@ def test_the_family_listing_is_asked_of_the_rpc_that_takes_its_request_and_the_r
 
 
 @pytest.mark.parametrize(
+    ('thread_id', 'cursor', 'stated'),
+    [
+        (None, None, workbench_rpc_pb2.ReadStoredConversationRequest(analysis_id='an_1')),
+        ('7', 104, workbench_rpc_pb2.ReadStoredConversationRequest(analysis_id='an_1', thread_id='7', cursor=104)),
+    ],
+    ids=["the coordinator's conversation from its start", "a sub-agent's from a cursor"],
+)
+def test_a_stored_conversation_is_asked_of_the_rpc_that_takes_its_request_with_the_thread_and_the_cursor_given(
+    monkeypatch: pytest.MonkeyPatch,
+    thread_id: str | None,
+    cursor: int | None,
+    stated: workbench_rpc_pb2.ReadStoredConversationRequest,
+) -> None:
+    sent: list[requests.PreparedRequest] = []
+    stored = workbench_rpc_pb2.StoredConversation(entries=['{"id": 105}'], cursor=105)
+    stored.session.lease_state = workbench_rpc_pb2.StoredSessionState.LEASE_STATE_LIVE
+
+    def answer(request: requests.PreparedRequest) -> requests.Response:
+        sent.append(request)
+        return _reply(stored.SerializeToString())
+
+    reply = _client(monkeypatch, answer).read_stored_conversation('an_1', thread_id, cursor)
+
+    assert reply == stored
+    [request] = sent
+    assert request.url == f'{_ORIGIN}/api/rpc/{_WORKBENCH.full_name}/ReadStoredConversation'
+    assert isinstance(request.body, bytes)
+    assert workbench_rpc_pb2.ReadStoredConversationRequest.FromString(request.body) == stated
+
+
+@pytest.mark.parametrize(
     'broken',
     [
         requests.exceptions.ChunkedEncodingError('the connection broke off inside the body'),

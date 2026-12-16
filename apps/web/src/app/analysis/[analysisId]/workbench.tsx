@@ -39,7 +39,7 @@ import {
   type Source,
   WORKING_DOC_TAB_ID,
 } from "@/components/workbench/workspace-model";
-import { isManagedSession } from "@/lib/harness";
+import { hasSessionStorage } from "@/lib/harness";
 import { usePoll } from "@/lib/queries";
 import { projectPath, projectScenarioPath } from "@/lib/routes";
 import { useTipAnnouncements } from "@/lib/tip-announcements";
@@ -65,7 +65,7 @@ export function Workbench({
   analysis: AnalysisIdentity;
 }) {
   const analysisId = analysis.id;
-  const managed = isManagedSession(analysis.sessionId);
+  const stored = hasSessionStorage(analysis.sessionId);
   const { projectId, familyId } = analysis;
   const analysisFamily = useMemo<AnalysisFamily | null>(
     () => (familyId === null ? null : { projectId, familyId }),
@@ -137,10 +137,8 @@ export function Workbench({
     findTab(workspace.state, WORKING_DOC_TAB_ID)?.payload,
     analysisId,
   );
-  const events = poll.data?.events ?? [];
-  // The projection, not the fallback: a turn cannot be placed against a run that has
-  // not loaded, and steering is disabled until it has.
-  const steering = useSteering(analysisId, poll.data?.events);
+  // Steering is disabled until the conversation has been read once.
+  const steering = useSteering(analysisId, poll.data !== undefined);
 
   // The working-document signal every window shares: the branch's tip + analysisId, never the body.
   // Each window (main and children) reads its own body from the browser's copy keyed on this, so a
@@ -199,7 +197,7 @@ export function Workbench({
             <AnalysisHeading analysis={analysis} />
             <AnalysisIdentifiersMenu
               analysisId={analysis.id}
-              sessionId={managed ? analysis.sessionId : null}
+              sessionId={stored ? analysis.sessionId : null}
             />
           </>
         }
@@ -214,7 +212,6 @@ export function Workbench({
         <AnalysisFamilyContext.Provider value={analysisFamily}>
           <WorkspaceDataProvider
             value={{
-              events,
               workingDocument: workingDocument.document,
               documentSignal: workingDocumentSignal,
               documentVersions: workingDocument.versions,
@@ -222,26 +219,25 @@ export function Workbench({
             }}
           >
             {(() => {
-              // Four states the region must not collapse into one: a run with no conversation here,
-              // a run whose conversation has never been read, a run whose conversation has stopped
-              // advancing, and a run that has yet to speak. Only the last is empty.
-              const conversation = !managed ? (
+              // Four states the region must not collapse into one: an Analysis with no conversation
+              // here, one whose conversation has never been read, one whose conversation has stopped
+              // advancing, and one that has yet to speak. Only the last is empty.
+              const conversation = !stored ? (
                 <ConversationNotice>
-                  This run is driven outside the workbench, so it has no
-                  conversation here and cannot be steered from this page. Its
-                  working document updates as it commits.
+                  This Analysis&rsquo;s conversation is not kept in the
+                  workbench, so it cannot be read or steered from this page. Its
+                  working document is here with its full history.
                 </ConversationNotice>
-              ) : poll.isLoadingError ? (
+              ) : poll.data === undefined ? (
                 <ConversationNotice>
-                  This run&rsquo;s conversation could not be read. The workbench
-                  keeps retrying; what the agent has done is unaffected, and its
-                  working document is unchanged by this.
+                  {poll.isLoadingError
+                    ? "This Analysis\u2019s conversation could not be read. The workbench keeps retrying; what the agent has done is unaffected, and its working document is unchanged by this."
+                    : "Reading the conversation\u2026"}
                 </ConversationNotice>
               ) : (
                 <ConversationPane
                   analysisId={analysisId}
-                  events={events}
-                  pending={steering.pending}
+                  polled={poll.data}
                   stale={poll.isRefetchError}
                   onCitation={(citation) =>
                     reveal({ kind: "conversation" }, citation)

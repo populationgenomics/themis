@@ -6,4 +6,11 @@
 // structurally — there is no hand-written validator or projection layer.
 
 export * from "@/gen/themis/workbench/models/workbench_pb";
-export { Workbench } from "@/gen/themis/workbench/rpc/workbench_pb";
+export {
+  AgentTurnSchema,
+  type StoredConversation,
+  StoredConversationSchema,
+  StoredSessionState_LeaseState,
+  StoredSessionState_WorkerOutcome_Kind,
+  Workbench,
+} from "@/gen/themis/workbench/rpc/workbench_pb";

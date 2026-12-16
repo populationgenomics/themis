@@ -3,15 +3,15 @@ import { Code, ConnectError } from "@connectrpc/connect";
 import { userContext } from "@/server/context";
 import {
   isClientInputError,
+  isNoSessionStorageError,
   isNotAdmittedError,
   isRegistryFaultError,
   isRegistryUnavailableError,
   isResourceNotFoundError,
-  isSessionBusyError,
+  isSessionStoreUnavailableError,
   isSpliceDeadlineError,
   isSpliceUnavailableError,
   isUnauthenticatedError,
-  isUnmanagedSessionError,
   isWorkspaceDamagedError,
   isWorkspacePublishError,
   type WorkspacePublishError,
@@ -73,15 +73,7 @@ function toConnectError(error: unknown): ConnectError {
   if (isNotAdmittedError(error)) {
     return new ConnectError("not admitted", Code.PermissionDenied);
   }
-  if (isSessionBusyError(error)) {
-    // A fixed phrase, not the thrown message: the upstream refusal names internal
-    // event ids, and the composer shows this text to the curator.
-    return new ConnectError(
-      "the agent is still working on its current step",
-      Code.FailedPrecondition,
-    );
-  }
-  if (isUnmanagedSessionError(error)) {
+  if (isNoSessionStorageError(error)) {
     return new ConnectError(error.message, Code.FailedPrecondition);
   }
   if (isClientInputError(error)) {
@@ -107,6 +99,13 @@ function toConnectError(error: unknown): ConnectError {
     console.error("the sample registry gave no answer", error);
     return new ConnectError(
       "the sample registry gave no usable answer",
+      Code.Unavailable,
+    );
+  }
+  if (isSessionStoreUnavailableError(error)) {
+    console.error("the session store gave no answer", error);
+    return new ConnectError(
+      "the session store gave no answer",
       Code.Unavailable,
     );
   }

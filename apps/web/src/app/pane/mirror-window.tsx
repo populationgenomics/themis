@@ -187,7 +187,6 @@ function MirrorWindow({
       <AnalysisFamilyContext.Provider value={snapshot.family}>
         <WorkspaceDataProvider
           value={{
-            events: [],
             workingDocument: workingDocument.document,
             documentSignal: snapshot.workingDocument,
             documentVersions: workingDocument.versions,
