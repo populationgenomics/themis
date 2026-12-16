@@ -13,12 +13,15 @@ import re
 import pytest
 
 from themis_infra import alerts, capture, promql, sql
+from themis_infra import operational_metrics as metrics
 
 _CHANNEL_TYPE = 'gcp:monitoring/notificationChannel:NotificationChannel'
 _POLICY_TYPE = 'gcp:monitoring/alertPolicy:AlertPolicy'
 _JOB_TYPE = 'gcp:cloudrunv2/job:Job'
+_SERVICE_TYPE = 'gcp:cloudrunv2/service:Service'
 _SCHEDULE_TYPE = 'gcp:cloudscheduler/job:Job'
-# The schedule that runs no Job: it calls the web app (test_ping.py).
+# The ping's schedule calls the web app at its public hostname, which is neither a Job's endpoint nor a service's
+# URL (test_ping.py).
 _PING_SCHEDULE = 'themis-ping'
 # A schedule that runs a Cloud Run Job POSTs to the Job's v2 `:run` endpoint.
 _RUN_ENDPOINT = re.compile(r'https://run\.googleapis\.com/v2/projects/[^/]+/locations/[^/]+/jobs/([^/:]+):run')
@@ -27,6 +30,9 @@ _JOB_MATCHER = re.compile(alerts.JOB_NAME_LABEL + r'=~"\^\(([^)"]*)\)\$"')
 # A range selector or subquery, `[5m]` or `[180h:1m]`, and an offset.
 _RANGE = re.compile(r'\[(\w+?)(?::(\w+))?\]')
 _OFFSET = re.compile(r'\boffset (\w+)')
+# The matcher `promql.among` writes for the kinds of failure that an execution outlived.
+_KIND_MATCHER = re.compile(metrics.KIND_LABEL + r'=~"\^\(([^)"]*)\)\$"')
+_SURVIVED_POLICY = 'themis-sandbox-survived-failures'
 _SPEND_COMPONENTS = frozenset({'themis:infra:CostAlerts', 'themis:infra:CostReport'})
 # Pulumi's wire-protocol marker for a secret value.
 _SECRET_SIGNATURE = '1b47061264138c4ac30d75fd1eb44270'  # noqa: S105 — a protocol marker, not a credential
@@ -110,14 +116,29 @@ def jobs(program: capture.Capture) -> set[str]:
     return names
 
 
+def _service_urls(program: capture.Capture) -> set[str]:
+    """Every URL that Cloud Run serves a service of the program at."""
+    return {
+        str(url)
+        for urn, registration in program.resources.items()
+        if capture.urn_type_chain(urn)[-1] == _SERVICE_TYPE
+        for url in _sequence(_mapping(registration.state)['urls'])
+    }
+
+
 def _schedule_targets(program: capture.Capture, *, paused: bool) -> set[str]:
-    """The Cloud Run Jobs the program's Cloud Scheduler jobs run, read off each target: the paused ones, or the rest."""
+    """The Cloud Run Jobs the program's Cloud Scheduler jobs run, read off each target: the paused ones, or the rest.
+
+    A schedule that calls a route of a Cloud Run service runs no Job and adds none. The dispatcher's sweep is one,
+    and the policy on an Analysis that waits for a worker pages on its silence (`test_wake.py`).
+    """
     schedules = [
         _mapping(registration.state)
         for urn, registration in program.resources.items()
         if capture.urn_type_chain(urn)[-1] == _SCHEDULE_TYPE
     ]
     assert schedules, 'the program schedules nothing'
+    services = _service_urls(program)
     names = set()
     for schedule in schedules:
         if bool(schedule.get('paused', False)) != paused:
@@ -126,7 +147,11 @@ def _schedule_targets(program: capture.Capture, *, paused: bool) -> set[str]:
             continue
         target = str(_mapping(schedule['httpTarget'])['uri'])
         match = _RUN_ENDPOINT.fullmatch(target)
-        assert match, f'a schedule that runs no Cloud Run Job: {target}'
+        if match is None:
+            assert any(target.startswith(f'{url}/') for url in services), (
+                f'a schedule that neither runs a Cloud Run Job nor calls a service of the program: {target}'
+            )
+            continue
         names.add(match.group(1))
     return names
 
@@ -235,6 +260,19 @@ def test_only_a_policy_on_an_unscheduled_job_skips_the_close(
         assert _prompts(policy) == (alerts.EVENT_PROMPTS if event else alerts.STATE_PROMPTS), name
 
 
+def test_the_policy_on_failures_that_an_execution_outlives_pages_on_the_faults_of_the_deployment_alone(
+    policies: dict[str, tuple[list[str], dict[str, object]]],
+) -> None:
+    # A request that Anthropic rate-limits or refuses for what it holds fails the run, which its curator sees.
+    _, policy = policies[_SURVIVED_POLICY]
+
+    [query] = _promql_queries(policy)
+
+    assert metrics.SANDBOX_SURVIVED_FAILURES in query
+    [kinds] = _KIND_MATCHER.findall(query)
+    assert set(kinds.split('|')) == {'model_token_not_obtained', 'model_access_refused', 'workspace_not_saved'}
+
+
 def _lookback(query: str) -> datetime.timedelta:
     """How far back a query reads, at most: its longest range, a subquery's inner range and its longest offset."""
     ranges = _RANGE.findall(query)
@@ -261,6 +299,20 @@ def test_every_promql_condition_evaluates_no_faster_than_its_lookback_allows(
             assert interval >= promql.evaluation_floor(lookback), (name, lookback, interval)
             if lookback > promql.RETEST_LOOKBACK_LIMIT:
                 assert not promql.duration(str(condition['duration'])), name
+            checked += 1
+    assert checked
+
+
+def test_a_policy_with_a_promql_condition_has_no_other_condition(
+    policies: dict[str, tuple[list[str], dict[str, object]]],
+) -> None:
+    # Monitoring refuses, at `pulumi up`, a policy that holds a PromQL condition beside any other condition. A preview
+    # does not check it.
+    checked = 0
+    for name, (_, policy) in policies.items():
+        conditions = _sequence(policy['conditions'])
+        if any('conditionPrometheusQueryLanguage' in _mapping(c) for c in conditions):
+            assert len(conditions) == 1, name
             checked += 1
     assert checked
 

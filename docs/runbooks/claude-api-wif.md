@@ -1,6 +1,6 @@
 # Runbook: Claude API auth via Workload Identity Federation
 
-Seven workloads call the Claude API, and none of them holds a stored `ANTHROPIC_API_KEY` (see
+Five workloads call the Claude API, and none of them holds a stored `ANTHROPIC_API_KEY` (see
 [`infrastructure.md`](../design/infrastructure.md#one-project-one-stack-and-one-workspace-per-environment)). Each one
 exchanges an OIDC token from its own identity provider for a short-lived Anthropic token bound to a **service account**
 (svac) in the Anthropic org, under a **federation rule** that pins exactly that identity. The workloads fall into three
@@ -8,10 +8,8 @@ paths by where their identity token comes from:
 
 - **Path A, GitHub Actions on `pull_request`:** the PR review (`internal-review.yml`) and the merge follow-ups
   (`internal-merge-followups.yml`).
-- **Path B, a GCP service account:** the web app (`themis-web`, the Managed Agents client), the convert worker
-  (`themis-convert-worker`, the full-text PDF transcription client), the cost exporter (`themis-cost-exporter`, the
-  workspace-spend monitor of [`../design/cost-monitoring.md`](../design/cost-monitoring.md)), and the deploy workflow's
-  agent step (`deploy.yml`), which presents the deploy SA's Google identity rather than a GitHub one.
+- **Path B, a GCP service account:** the sandbox job (`themis-sandbox-job`, whose worker forwards the agent's model
+  requests) and the convert worker (`themis-convert-worker`, the full-text PDF transcription client).
 - **Path C, GitHub Actions on the `main` ref:** the scheduled doc-gardening agent (`internal-doc-garden.yml`).
 
 Registering issuers, svacs and rules needs an admin of the Anthropic org, either in the Console (**Settings → Workload
@@ -26,23 +24,20 @@ Svacs, issuers and rules are **organization-level** objects; a workspace only ac
 Anthropic org is CPG's own, so names carry the product prefix `themis-` and nothing more. A GCP project id needs its
 `cpg-` prefix to be globally unique, but nothing in the org competes for these names.
 
-**Workspaces carry the environment.** Each deploy environment has its own workspace (`themis-dev` now, `themis-prod`
-when prod lands), so that dev and prod have separate spend limits, rate limits and Managed Agents resources; agents,
-environments, skills and sessions all belong to a workspace. CI runs in a workspace of its own, `themis-ci`, which holds
-nothing else. That gives CI its own limits, and it means a token minted for a PR-driven Claude Code run cannot reach the
-dev agent or its sessions.
+**Workspaces carry the environment.** Each deploy environment has its own workspace (`themis-dev`, `themis-prod`), so
+that dev and prod have separate spend limits and rate limits. CI runs in a workspace of its own, `themis-ci`, which
+holds nothing else. That gives CI its own limits, and it means that a token minted for a PR-driven Claude Code run
+cannot spend an environment's.
 
 **Svac names follow the workspace.** An environment's svac is `themis-<env>-<workload>`, derived from the GCP service
-account it stands for: `themis-web@cpg-themis-dev` becomes `themis-dev-web`. The three CI workflows share one svac,
-`themis-ci`, since they are the same trust class and their spend is already split by workflow in the cost monitor. A
-rule is named after its svac (`themis-dev-web-rule`), except for CI's two, which are named after the OIDC subject they
-match: `themis-ci-pull-request-rule` and `themis-ci-main-rule`.
+account it stands for: `themis-sandbox-job@cpg-themis-dev` becomes `themis-dev-sandbox-job`. The three CI workflows
+share one svac, `themis-ci`, since they are the same trust class and their spend is already split by workflow in the
+cost monitor. A rule is named after its svac (`themis-dev-sandbox-job-rule`), except for CI's two, which are named after
+the OIDC subject they match: `themis-ci-pull-request-rule` and `themis-ci-main-rule`.
 
 **Each rule grants the narrowest scope its workload uses.** `workspace:inference` reaches the Messages API, token
 counting and the models list; `workspace:developer` adds Managed Agents (agents, environments, sessions), skills and
-files. The CI workflows and the convert worker only call models, so their rules carry `workspace:inference`. The web app
-opens sessions, the cost exporter reads them and the deploy step updates the agent and its skills, so theirs carry
-`workspace:developer`; nothing narrower reaches sessions, and there is no read-only scope. Every svac is a **Workspace
+files. Every workload only calls models, so every rule carries `workspace:inference`. Every svac is a **Workspace
 Developer** member of its workspace. Anthropic checks that membership at token exchange, not when the rule is created,
 so a missing membership shows up as a failed exchange.
 
@@ -60,25 +55,27 @@ the workflows for Paths A and C and in `Pulumi.dev.yaml` for Path B.
 | svac `themis-ci` (Paths A and C)            | `svac_01GPuQDLeVFJARY6KY6EgVzM`        |
 | rule `themis-ci-pull-request-rule` (Path A) | `fdrl_01TEh7DGQAz9r4wEPWD99S89`        |
 | rule `themis-ci-main-rule` (Path C)         | `fdrl_01MbNvREUyFT4FLf76M8qZM4`        |
-| svac `themis-dev-web` (Path B)              | `svac_01XmjrcCbPooxthkbWn5JcKg`        |
-| rule `themis-dev-web-rule`                  | `fdrl_019dmRVVbye6txjip13uQTaj`        |
+| svac `themis-dev-sandbox-job` (Path B)      | `svac_01PVfSnzLPaCYDtfb1LQZmD4`        |
+| rule `themis-dev-sandbox-job-rule`          | `fdrl_01HH2QnuZ8GE56CkGcvYSE3E`        |
 | svac `themis-dev-convert-worker` (Path B)   | `svac_016CYiKBMujVhnR8WYnRuWDU`        |
 | rule `themis-dev-convert-worker-rule`       | `fdrl_01Xjz2ApMWww5fKrB3H83AGY`        |
-| svac `themis-dev-cost-exporter` (Path B)    | `svac_011Bznb6VLqXPL3gZWjebp5e`        |
-| rule `themis-dev-cost-exporter-rule`        | `fdrl_01DbotnmqhPPYMMyYSWJRnKG`        |
-| svac `themis-dev-deploy` (Path B)           | `svac_01AhdNfFYgH3QoMjZWqe1YsR`        |
-| rule `themis-dev-deploy-rule`               | `fdrl_01JczBHeE62jFpt24KzD3oiQ`        |
+
+The table has no row for a svac or a rule that an org admin has not registered. The stack keys of such a workload read
+`placeholder` in the environment's stack file, and the workload gets no token until they hold the real ids. A token
+exchange under a placeholder is refused, and the sandbox worker ends each start before it asks for one, with the reason
+that model access is not configured. The sandbox job's keys are `themis:anthropicSandboxJobServiceAccountId` and
+`themis:anthropicSandboxJobFederationRuleId`.
 
 CI only ever runs against the repo, never a deploy target, so prod adds no CI counterpart. It adds a `themis-prod`
-workspace and the four Path B svacs and rules (`themis-prod-web`, `themis-prod-convert-worker`,
-`themis-prod-cost-exporter`, `themis-prod-deploy`), each pinned to the prod project's own service account.
+workspace and the two Path B svacs and rules (`themis-prod-sandbox-job`, `themis-prod-convert-worker`), each pinned to
+the prod project's own service account.
 
 ## Registering through the Admin API
 
-The Console works for one-off changes. For a batch (a new environment's four svacs and rules, say), the Admin API is
-less error-prone, since the rule bodies below can be sent as written. Issuer, svac and rule endpoints accept only an
-OAuth token carrying `org:admin`; an Admin API key is rejected. An org admin gets one through a dedicated `ant` profile,
-so that the token never replaces the everyday profile:
+The Console works for one-off changes. For a batch (a new environment's two svacs and rules, say), the Admin API is less
+error-prone, since the rule bodies below can be sent as written. Issuer, svac and rule endpoints accept only an OAuth
+token carrying `org:admin`; an Admin API key is rejected. An org admin gets one through a dedicated `ant` profile, so
+that the token never replaces the everyday profile:
 
 ```sh
 ant auth login --profile <name> --scope org:admin --workspace-id <any workspace id in the org>
@@ -137,68 +134,75 @@ whatever its type, so both present the same identity and share one rule.
 
 ## Path B: a GCP service account
 
-Four workloads travel this path, each under its own svac and rule, pinned to its own GCP service account: the web app,
-the convert worker and the cost exporter as their Cloud Run runtime SAs, and the deploy workflow's agent step as the
-deploy SA. Keeping the identities separate on both sides means that disabling one GCP account revokes only that
-workload, and that Anthropic-side usage stays attributable per workload.
+Two workloads travel this path, each under its own svac and rule, pinned to its own GCP service account, which is the
+runtime SA of its Cloud Run job or service: the sandbox job and the convert worker. Keeping the identities separate on
+both sides means that disabling one GCP account revokes only that workload, and that Anthropic-side usage stays
+attributable per workload.
 
-All four rules have the same shape. Each matches a Google service account by its numeric unique ID (the `sub` of a
-Google ID token) and its `email`, uses the `gcp` issuer (issuer URL `https://accounts.google.com`, JWKS from discovery,
-which covers every GCP surface), and binds the token to the environment's workspace. The web app's, in full:
+Both rules pin the same things. Each matches a Google service account by its numeric unique ID (the `sub` of a Google ID
+token) and its `email`, uses the `gcp` issuer (issuer URL `https://accounts.google.com`, JWKS from discovery, which
+covers every GCP surface), and binds the token to the environment's workspace. The sandbox job's, in full, where
+`service_account_id` is the id of the svac `themis-dev-sandbox-job`, created in the step before:
 
 ```json
 {
-  "name": "themis-dev-web-rule",
+  "name": "themis-dev-sandbox-job-rule",
   "issuer_id": "fdis_0112F9BkK9icqCBXdtzDudYx",
   "match": {
-    "subject_prefix": "111207962341197569515",
     "audience": "https://api.anthropic.com",
-    "claims": { "email": "themis-web@cpg-themis-dev.iam.gserviceaccount.com" }
+    "claims": {
+      "sub": "107750548402507605206",
+      "email": "themis-sandbox-job@cpg-themis-dev.iam.gserviceaccount.com"
+    }
   },
-  "target": { "type": "service_account", "service_account_id": "svac_01XmjrcCbPooxthkbWn5JcKg" },
+  "target": { "type": "service_account", "service_account_id": "svac_01PVfSnzLPaCYDtfb1LQZmD4" },
   "workspace_id": "wrkspc_01LQBHT9sifFeFz3DQiuJKB7",
-  "oauth_scope": "workspace:developer",
+  "oauth_scope": "workspace:inference",
   "token_lifetime_seconds": 600
 }
 ```
 
-Google never reissues a unique ID, so the `sub` match fails closed when an account is deleted and recreated under the
-same email: the new account gets a new ID and stops matching. The `email` is the readable half of the pin, and it is
-only present in the token when the token is fetched with `format=full`. The account must be user-managed, never a
-default compute account.
+The unique ID is matched as the claim `sub`, which is the form Anthropic's documentation asks for with Google tokens: a
+Google `sub` has no stable prefix, so a rule that matched it as a subject prefix with a trailing `*` would admit service
+accounts of any project. Google never reissues a unique ID, so the `sub` match fails closed when an account is deleted
+and recreated under the same email: the new account gets a new ID and stops matching. The `email` is the readable half
+of the pin, and it is only present in the token when the token is fetched with `format=full`. The account must be
+user-managed, never a default compute account.
 
-The other three rules differ only in these values:
-
-| Rule                             | GCP service account                                            | Svac                        | Scope                 |
-| -------------------------------- | -------------------------------------------------------------- | --------------------------- | --------------------- |
-| `themis-dev-convert-worker-rule` | `themis-convert-worker@cpg-themis-dev.iam.gserviceaccount.com` | `themis-dev-convert-worker` | `workspace:inference` |
-| `themis-dev-cost-exporter-rule`  | `themis-cost-exporter@cpg-themis-dev.iam.gserviceaccount.com`  | `themis-dev-cost-exporter`  | `workspace:developer` |
-| `themis-dev-deploy-rule`         | `themis-deploy@cpg-themis-dev.iam.gserviceaccount.com`         | `themis-dev-deploy`         | `workspace:developer` |
+The convert worker's rule, `themis-dev-convert-worker-rule`, differs in its name, in the account it pins
+(`themis-convert-worker@cpg-themis-dev.iam.gserviceaccount.com`, with that account's unique ID) and in its svac
+(`themis-dev-convert-worker`). Its scope is the same.
 
 **A rule can only be registered against an account that already exists**, because it pins the account's unique ID. Read
 it from the stack output, which is the source of truth, or from GCP:
 
 ```sh
-pulumi stack output web_sa_unique_id             # also convert_worker_sa_unique_id, cost_exporter_sa_unique_id
-gcloud iam service-accounts describe themis-deploy@<project>.iam.gserviceaccount.com --format='value(uniqueId)'
+pulumi stack output sandbox_job_sa_unique_id     # also convert_worker_sa_unique_id
+gcloud iam service-accounts describe themis-sandbox-job@<project>.iam.gserviceaccount.com --format='value(uniqueId)'
 ```
 
-The web app's and the cost exporter's accounts are minted by the environment's first `up`, so their rules follow the
-first deploy; until then their `themis:anthropic*FederationRuleId` keys hold placeholders
+The sandbox job's account is created by the environment's bring-up, so its rule follows it; until then its
+`themis:anthropicSandboxJobServiceAccountId` and `themis:anthropicSandboxJobFederationRuleId` keys hold placeholders
 ([`fresh-environment.md`](fresh-environment.md) §3). The convert worker's account is created by hand and adopted, so its
 rule can be registered while the Pulumi change is still in review ([`fresh-environment.md`](fresh-environment.md), §
-Adopting a service account created ahead of the program). The deploy SA is created by bootstrap, so its rule can precede
-the first `up`.
+Adopting a service account created ahead of the program).
 
 ### Runtime wiring
 
-**The web app and the cost exporter** fetch their Google ID token from the metadata server with
-`audience=https://api.anthropic.com&format=full`. The stack carries each workload's svac and rule as plaintext config
-(`themis:anthropicServiceAccountId` and `themis:anthropicFederationRuleId` for the web app,
-`themis:anthropicCostExporter*` for the exporter), and the `web` and `cost` components set them, with the shared
-`themis:anthropicOrganizationId` and `themis:anthropicWorkspaceId`, as the four `ANTHROPIC_*` env vars. The web app's
-TypeScript client pins `apiKey` and `authToken` to null alongside its credential provider, so a stray
-`ANTHROPIC_API_KEY` cannot take precedence.
+Every Path B workload mints its Google ID token from the metadata server with
+`audience=https://api.anthropic.com&format=full`
+([`themis/clients/anthropic_wif.py`](../../themis/clients/anthropic_wif.py)). The stack carries each workload's svac and
+rule as plaintext config, and the workload's component sets them, with the shared `themis:anthropicOrganizationId` and
+`themis:anthropicWorkspaceId`, as the four `ANTHROPIC_*` env vars.
+
+**The sandbox job** takes the four from `themis:anthropicSandboxJob*`, and the worker exits at the start of an execution
+without any one of them. The worker alone holds the exchanged token. The harness, which runs the agent loop, sends each
+model request to a local port that the worker serves, and the worker adds the token as it forwards the request to the
+Messages API ([`../design/agent-harness.md`](../design/agent-harness.md#model-access)). A wrong or missing rule is
+silent at a deploy, because the first exchange happens at an agent's first model request: the job deploys healthy, and
+the failure appears only when an Analysis is created. Before the first Analysis in a new environment, compare
+`pulumi stack output sandbox_job_sa_unique_id` with the `sub` that the rule matches. They differ only if the account was
+replaced, which `protect` and `retain_on_delete` on its declaration exist to prevent.
 
 **The convert worker** reads the same four env vars at startup (from `themis:anthropicWorker*`), so a revision missing
 one fails its startup probe rather than a conversion. It builds an `anthropic.WorkloadIdentityCredentials` per
@@ -209,17 +213,30 @@ the one the rule pins, because a mismatch is silent until the first exchange: th
 correct. Compare `pulumi stack output convert_worker_sa_unique_id` with the rule's `subject_prefix`. They differ only if
 the account was replaced, which `protect` and `retain_on_delete` on its declaration exist to prevent.
 
-**The deploy step** applies `agents/analysis.agent.yaml` to the Managed Agents agent after the stack
-([`self-hosted-sandbox.md`](self-hosted-sandbox.md), the agent). The workflow impersonates the deploy SA through its
-GitHub OIDC token under the ref-scoped WIF binding, so the path to the agent is gated exactly as the stack is
-([`../design/deployment.md`](../design/deployment.md), "Who can deploy"). `google-github-actions/auth` mints the ID
-token for the impersonated account (`token_format: id_token`, audience `https://api.anthropic.com`,
-`id_token_include_email`) in place of a metadata server, and the SDK exchanges it as `ANTHROPIC_IDENTITY_TOKEN`. Nothing
-is granted on the GCP side for this: the ref-scoped principals already hold `roles/iam.workloadIdentityUser` on the
-deploy SA, which carries `iam.serviceAccounts.getOpenIdToken`. The stack exports
-`themis:anthropicDeployServiceAccountId` and `themis:anthropicDeployFederationRuleId` for the workflow to read; while
-either is a placeholder, every deploy's agent step fails at the exchange after the stack has applied, and the
-declaration is applied by hand.
+### Identities of workloads that no longer call the API
+
+The web app and the deploy workflow hold no Anthropic identity: the web app stores a curator's messages in the session
+store, and the agent's definition ships in the sandbox job's image, so no deploy step calls Anthropic. The spend monitor
+holds none either, because each producer counts its own usage and nothing lists sessions at Anthropic
+([`../design/cost-monitoring.md`](../design/cost-monitoring.md)). An environment that registered identities for them
+still has the three svacs and their rules. Remove each rule first and then its svac, so that none of the accounts can
+exchange a token any more:
+
+| Environment | Svac                        | Svac id                         | Rule                             | Rule id                         |
+| ----------- | --------------------------- | ------------------------------- | -------------------------------- | ------------------------------- |
+| dev         | `themis-dev-web`            | `svac_01XmjrcCbPooxthkbWn5JcKg` | `themis-dev-web-rule`            | `fdrl_019dmRVVbye6txjip13uQTaj` |
+| dev         | `themis-dev-deploy`         | `svac_01AhdNfFYgH3QoMjZWqe1YsR` | `themis-dev-deploy-rule`         | `fdrl_01JczBHeE62jFpt24KzD3oiQ` |
+| dev         | `themis-dev-cost-exporter`  | `svac_011Bznb6VLqXPL3gZWjebp5e` | `themis-dev-cost-exporter-rule`  | `fdrl_01DbotnmqhPPYMMyYSWJRnKG` |
+| prod        | `themis-prod-web`           | `svac_01PZt4ebM139BEgC6siJ3SdR` | `themis-prod-web-rule`           | `fdrl_016aq62XA92FhCzC83ZQKn74` |
+| prod        | `themis-prod-deploy`        | `svac_01StP31ShVgUcHX69cQTwXpa` | `themis-prod-deploy-rule`        | `fdrl_014LT6sFCLSrGYgaZvggdGHq` |
+| prod        | `themis-prod-cost-exporter` | `svac_019L24VAP6TDCE3ZUtXM2pTc` | `themis-prod-cost-exporter-rule` | `fdrl_01HbjqUxqUMijVmjADEY4rNr` |
+
+Remove the first two of an environment once it runs a deploy without the web app's Anthropic client and without the
+agent step, and the cost exporter's once a deploy has removed the job `themis-cost-exporter`. The cost exporter's rule
+is the one rule with the `workspace:developer` scope. Its GCP service account, `themis-cost-exporter@<project>`, is
+still declared in the stack, with no grant and with nothing running as it, so removing the rule and the svac is what
+ends its reach at Anthropic. What else an environment may still hold at Anthropic from Managed Agents is in
+[`self-hosted-sandbox.md`](self-hosted-sandbox.md#what-an-environment-no-longer-needs-at-anthropic).
 
 ## Path C: GitHub Actions on the `main` ref
 

@@ -26,8 +26,9 @@ config:
   themis:workSweepScheduled: "false"
   themis:enablePrScreenshotBucket: "false"
   themis:enableCiTelemetry: "false"
-  # Dev's shared-core, single-zone tier. It admits 25 connections, which the instance caps below share, so they
-  # match dev's.
+  # Dev's shared-core, single-zone tier. It admits 25 connections. The instance caps below match dev's, and at them
+  # the pools can ask for 30 (Pulumi.dev.yaml). The excess is accepted until the database is seen to refuse
+  # connections.
   themis:sqlTier: db-f1-micro
   themis:sqlAvailabilityType: ZONAL
   # Monday 03:00 Sydney summer time (02:00 in winter).
@@ -37,6 +38,7 @@ config:
   themis:webMinInstances: "0"
   themis:webMaxInstances: "2"
   themis:evidenceMaxInstances: "2"
+  themis:sessionStoreMaxInstances: "2"
   # Where the SpliceAI2 model runs. This is not the environment's region, because Cloud Run offers no GPU in
   # Australia. A request to the model carries one variant (chromosome, position, alleles, strand) and names no
   # person, family or session, so no sensitive data leaves the environment's region.
@@ -46,25 +48,14 @@ config:
   # Starting at dev's tuning until prod's own spend has a baseline.
   themis:costSpikeAlertCents: "10000"
   themis:costSpikeWindowMinutes: "30"
-  themis:costFreshnessMinutes: "25"
   themis:anthropicOrganizationId: e10fa9c3-34d4-42e7-a1ac-1d13dc023d88
   themis:iapOauthClientId: 186726836905-ef9tdonvichfria4jtp4ivms7ig8o0oc.apps.googleusercontent.com
-  themis:anthropicEnvironmentId: env_01Q8odmKJs1Mo1qaWRox1ER1
-  themis:anthropicAgentId: agent_019nEq7seUCyXNYMZx1CJSCZ
-  themis:anthropicSkillIds:
-    classifying-sequence-variants: skill_01CY8hPcGoch6Ji42WeWSnZp
-    diagnosing-family-cases: skill_01DSjPQPqVCLp5k8Ef2cG9Az
-    reading-panelapp-australia: skill_01XLC8nYNNd8DgWwY1xdvG4A
-    reading-spliceai2-scores: skill_01J5x9mA6sZt9sk54s9z4UbJ
-  themis:anthropicFederationRuleId: fdrl_016aq62XA92FhCzC83ZQKn74
-  themis:anthropicServiceAccountId: svac_01PZt4ebM139BEgC6siJ3SdR
   themis:anthropicWorkspaceId: wrkspc_01AXDCXV8JPE3m5J3KnEeFGh
+  # The sandbox job's svac and rule, registered against prod's job account (docs/runbooks/claude-api-wif.md).
+  themis:anthropicSandboxJobFederationRuleId: fdrl_01VkHgMC23JJkar5Ld5LdL5t
+  themis:anthropicSandboxJobServiceAccountId: svac_017dmv3KxDqAEie8gdiHB6PV
   themis:anthropicWorkerFederationRuleId: fdrl_01B7CPoNxK2Lqdguw5LmboAQ
   themis:anthropicWorkerServiceAccountId: svac_01XcUM233gL7enrV7SbNmzam
-  themis:anthropicCostExporterFederationRuleId: fdrl_01HbjqUxqUMijVmjADEY4rNr
-  themis:anthropicCostExporterServiceAccountId: svac_019L24VAP6TDCE3ZUtXM2pTc
-  themis:anthropicDeployFederationRuleId: fdrl_014LT6sFCLSrGYgaZvggdGHq
-  themis:anthropicDeployServiceAccountId: svac_01StP31ShVgUcHX69cQTwXpa
   themis:slackChannel: '#themis-prod-cost'
   themis:slackChannelId: C0CDCKP5QUW
   # The operational alerts' channel; the same Slack app posts to both (docs/design/infrastructure.md, Alerting).
@@ -75,10 +66,6 @@ config:
     secure: v1:m8s8oXP6EA+qr9Mc:85/cFDh9Yohyn5Y3SCH1l7+omHncxK+h1DV+t3SHa3lz7OZotCj5XzDScxPAUi1zPY7mAXAyQqiPi5DY7ZkQnwmcO44=
   themis:openalexApiKey:
     secure: v1:I+urSFk6Xy88njee:7npBsz6onhBjzPNo5AS08rTjlNDDbmc/Eowu/666x6voIkRAx3k=
-  themis:anthropicEnvironmentKey:
-    secure: v1:i7UW2zbRX5Z8eazJ:BYjkTYnvu6QSR5GjQaHz2C6CnN9zLXHgBoOcADeXI/ClI6mpvxJZJQBtxq9N9j258Hm0Q5K58qgybGF6NAXDgCREdzUlJdNmVLouqypaNjmMu+vrGnlcmhI+pU2JqMOu6aGRXX8oVYS8KhVRp9odQ1Xg/M2VA6LbPRYlaQ==
-  themis:anthropicWebhookSigningKey:
-    secure: v1:4xM5W6p1M1xzsJBe:6BcrxG1msAoVaccfW+jfvqVdezAbURlXpMCASr9Zu9Z0NajddSaesSYT4ZZ86Fs/5HYOiftNWpYsF+fzYW1Pfla2
   themis:slackBotToken:
     secure: v1:nY3/SWczWXn0FDRl:vFXA0feurOOprYybHoAS3tD/1Yf/gMoKsbIDWS8OSFn3QL+gsIlMh/GGhs8MFAqiwy0zzOhRTo+tCtzsgClFf1ZdU2QMqR4ATVg=
   themis:anthropicAgentModelIds:

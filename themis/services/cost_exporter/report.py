@@ -1,14 +1,14 @@
 """The morning spend report (`python -m themis.services.cost_exporter.report`): one run, then exit.
 
-A Cloud Run Job execution on the report's schedule (`infra/themis_infra/cost_report.py`), from the exporter's image.
-The environment carries the queries as the program renders them, the GCP project whose metrics they read, the Slack
-channel and bot token the report posts with, the schedule's time zone and the run's deadline; all are read before any
-network call, and a missing or malformed one fails the run naming it. The run reads the day's figures at the
-window's end — the total across producers, then each producer, the sessions figure split into runtime, tokens and
-web search — and posts them once with a chart of the window hour by hour, or posts nothing when no figure moved. A
-producer no series answered for reads as no data, not as nothing spent; a figure below zero is shown as it is. The
-heading names the window's end in the schedule's zone. A query Monitoring could not serve is asked again, a bounded
-number of times and within the deadline; the post is made once.
+A Cloud Run Job execution on the report's schedule (`infra/themis_infra/cost_report.py`). The environment carries the
+queries as the program renders them, one variable each, the GCP project whose metrics they read, the Slack channel
+and bot token the report posts with, the schedule's time zone and the run's deadline; all are read before any network
+call, and a missing or malformed one fails the run naming it. The run reads the day's figures at the window's end,
+which are the total across producers, then each producer, with the agent's figure split by the model that ran each
+attempt. It posts them once with a chart of the window hour by hour, or posts nothing when no figure moved. A producer
+no series answered for reads as no data, not as nothing spent. The heading names the window's end in the schedule's
+zone. A query Monitoring could not serve is asked again, a bounded number of times and within the deadline; the post
+is made once.
 """
 
 from __future__ import annotations
@@ -26,8 +26,8 @@ import google.auth
 from google.auth.transport import requests as google_auth_requests
 
 from themis.services.cost_exporter import chart, env, money, promql, report_queries, slack
+from themis.telemetry import names
 
-_QUERIES_VAR = 'THEMIS_COST_REPORT_QUERIES'
 _DEADLINE_VAR = 'THEMIS_COST_REPORT_DEADLINE_SECONDS'
 _TIME_ZONE_VAR = 'THEMIS_COST_REPORT_TIME_ZONE'
 
@@ -37,7 +37,7 @@ _REQUESTS_PER_QUERY = 3
 _PAUSE_BETWEEN_REQUESTS_SECONDS = 2.0
 _SCOPES = ('https://www.googleapis.com/auth/cloud-platform',)
 
-_SESSIONS_TITLE = 'Managed Agents sessions'
+_AGENT_TITLE = 'Agent'
 _CONVERT_TITLE = 'Convert worker'
 _CI_TITLE = 'CI (Claude Code)'
 
@@ -70,9 +70,9 @@ class Settings:
 def settings_from(environ: Mapping[str, str]) -> Settings:
     """Read the run's settings from `environ`; a missing or malformed value exits naming its variable."""
     try:
-        queries = report_queries.parse(env.require(environ, _QUERIES_VAR))
+        queries = report_queries.read(environ)
     except ValueError as e:
-        raise SystemExit(f'{_QUERIES_VAR}: {e}') from None
+        raise SystemExit(str(e)) from None
     zone_name = env.require(environ, _TIME_ZONE_VAR)
     try:
         time_zone = zoneinfo.ZoneInfo(zone_name)
@@ -112,31 +112,23 @@ class Day:
     """The trailing day's figures, in cents; `None` where no series answered — nothing to read, not zero spend.
 
     Attributes:
-        sessions: Managed Agents list cost.
-        sessions_runtime: Its runtime share.
-        sessions_search: Its web-search share.
-        sessions_tokens: Its token share.
-        convert: The convert worker's derived spend.
+        workspace: Every producer's spend as one figure.
+        agent: The agent's spend.
+        agent_by_model: The agent's spend by the model that ran each attempt, for the models with spend.
+        convert: The convert workers' spend.
         ci: Claude Code's spend in CI.
     """
 
-    sessions: float | None
-    sessions_runtime: float | None
-    sessions_search: float | None
-    sessions_tokens: float | None
+    workspace: float | None
+    agent: float | None
+    agent_by_model: Mapping[str, float]
     convert: float | None
     ci: float | None
 
     @property
-    def total(self) -> float | None:
-        """Every producer with a figure, summed; `None` when none has one."""
-        figures = [figure for figure in (self.sessions, self.convert, self.ci) if figure is not None]
-        return sum(figures) if figures else None
-
-    @property
     def moved(self) -> bool:
         """Whether any figure is non-zero: what makes the day worth a post."""
-        return any(figure for figure in dataclasses.astuple(self) if figure is not None)
+        return any((self.workspace, self.agent, self.convert, self.ci))
 
 
 @dataclasses.dataclass(frozen=True)
@@ -194,10 +186,14 @@ def read_day(
         return _answer(f'day {name}', lambda: source.instant(query, at=at), deadline=deadline, sleep=sleep)
 
     return Day(
-        sessions=read('sessions', queries.sessions),
-        sessions_runtime=read('sessions_runtime', queries.sessions_runtime),
-        sessions_search=read('sessions_search', queries.sessions_search),
-        sessions_tokens=read('sessions_tokens', queries.sessions_tokens),
+        workspace=read('workspace', queries.workspace),
+        agent=read('agent', queries.agent),
+        agent_by_model=_answer(
+            'day agent_by_model',
+            lambda: source.instant_by(queries.agent_by_model, label=names.MODEL_LABEL, at=at),
+            deadline=deadline,
+            sleep=sleep,
+        ),
         convert=read('convert', queries.convert),
         ci=read('ci', queries.ci),
     )
@@ -225,27 +221,25 @@ def read_hourly(
         return chart.Series(label, [(at, money.to_dollars(value)) for at, value in points])
 
     return [
-        read('sessions', _SESSIONS_TITLE, queries.sessions),
+        read('agent', _AGENT_TITLE, queries.agent),
         read('convert', _CONVERT_TITLE, queries.convert),
         read('ci', _CI_TITLE, queries.ci),
     ]
 
 
 def message(day: Day, at: datetime.datetime, tz: zoneinfo.ZoneInfo, *, dashboard_url: str) -> str:
-    """The post's text: the total, one line per producer (the sessions line carrying its split), the dashboard link.
+    """The post's text: the total, one line per producer (the agent's line with its models), the dashboard link.
 
     The link is in Slack's own syntax, `<url|text>`, which a file upload's comment renders as a link.
     """
-    split = ''
-    if day.sessions is not None:
-        split = (
-            f' — runtime {figure(day.sessions_runtime)}, tokens {figure(day.sessions_tokens)}, '
-            f'web search {figure(day.sessions_search)}'
-        )
+    models = ''
+    if day.agent_by_model:
+        by_spend = sorted(day.agent_by_model.items(), key=lambda item: (-item[1], item[0]))
+        models = ' (' + ', '.join(f'{model} {money.dollars(cents)}' for model, cents in by_spend) + ')'
     return '\n'.join(
         [
-            f'Themis spend in the 24 h to {window_end(at, tz)}: {figure(day.total)}',
-            f'• {_SESSIONS_TITLE}: {figure(day.sessions)}{split}',
+            f'Themis spend in the 24 h to {window_end(at, tz)}: {figure(day.workspace)}',
+            f'• {_AGENT_TITLE}: {figure(day.agent)}{models}',
             f'• {_CONVERT_TITLE}: {figure(day.convert)}',
             f'• {_CI_TITLE}: {figure(day.ci)}',
             f'<{dashboard_url}|Spend dashboard>',
@@ -311,7 +305,13 @@ def run(
 
 
 def _log(day: Day) -> None:
-    for name, cents in dataclasses.asdict(day).items():
+    for name, cents in (
+        ('workspace', day.workspace),
+        ('agent', day.agent),
+        *((f'agent on {model}', cents) for model, cents in sorted(day.agent_by_model.items())),
+        ('convert', day.convert),
+        ('ci', day.ci),
+    ):
         _logger.info('%s: %s in the last 24 h', name, figure(cents))
 
 

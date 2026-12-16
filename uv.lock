@@ -4932,10 +4932,6 @@ version = "0.0.0"
 source = { virtual = "." }
 
 [package.dev-dependencies]
-agents = [
-    { name = "anthropic" },
-    { name = "pyyaml" },
-]
 auth = [
     { name = "cloud-sql-python-connector" },
     { name = "google-auth" },
@@ -4988,13 +4984,8 @@ convert-worker = [
     { name = "requests" },
 ]
 cost-exporter = [
-    { name = "anthropic" },
     { name = "google-auth" },
     { name = "matplotlib" },
-    { name = "opentelemetry-api" },
-    { name = "opentelemetry-exporter-otlp-proto-grpc" },
-    { name = "opentelemetry-resourcedetector-gcp" },
-    { name = "opentelemetry-sdk" },
     { name = "requests" },
     { name = "slack-sdk" },
 ]
@@ -5441,10 +5432,6 @@ tracing = [
 [package.metadata]
 
 [package.metadata.requires-dev]
-agents = [
-    { name = "anthropic" },
-    { name = "pyyaml" },
-]
 auth = [
     { name = "cloud-sql-python-connector" },
     { name = "google-auth" },
@@ -5497,13 +5484,8 @@ convert-worker = [
     { name = "requests" },
 ]
 cost-exporter = [
-    { name = "anthropic" },
     { name = "google-auth" },
     { name = "matplotlib" },
-    { name = "opentelemetry-api" },
-    { name = "opentelemetry-exporter-otlp-proto-grpc" },
-    { name = "opentelemetry-resourcedetector-gcp" },
-    { name = "opentelemetry-sdk" },
     { name = "requests" },
     { name = "slack-sdk" },
 ]

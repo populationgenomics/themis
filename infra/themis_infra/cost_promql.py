@@ -2,105 +2,50 @@
 
 Every producer writes through the Telemetry API, so each metric is a native Prometheus-style series on the
 `prometheus_target` resource, selected by its bare name; Claude Code's two names carry dots, which classic PromQL
-cannot parse, so those take the UTF-8 form `{"name", …}`. A counter's window figure is `increase`, which is exact on
-this backend: a cumulative counter carries its start time. A running total's is the exact rise between two samples,
-the newest and the newest a window earlier; `delta` is never used, since it extrapolates to the window's edges — on a
-young series by up to a third, and with a sawtooth as the extrapolated stretch grows between samples. A series younger
-than the window falls back to its rise since its first sample in the window (`min_over_time`, the first sample of a
-monotone series). The one behavioural difference: during a series' first window a session deletion reads as the rise
-since the lowest point rather than as a negative step.
+cannot parse, so those take the UTF-8 form `{"name", …}`. Every metric is a cumulative counter, and its window figure
+is `increase`, which is exact on this backend: a cumulative counter carries its start time, so the first point of a
+series counts in full.
 
-Every read of a running total — each end of a rise, and a current value — takes the newest sample within one
-tolerance: the freshness window the alerts page the exporter on, threaded in as `freshness_minutes` so the reads'
-tolerance and the alert's are one stack value. Within it a stale exporter yields its last known total, so a rise is
-measured to the last known point; beyond it the figure is absent — never zero — and the freshness alert is what names
-the fault. A window has to exceed the tolerance, or a rise's two ends could read one sample.
+Two producers write the request-token counter, and the `job` label of a series says which of them wrote it: the
+sandbox job, which counts the agent's model requests, or one of the two convert workers. A producer's figure selects
+its own `job` values (`AGENT`, `CONVERT`). The workspace's figure selects every `job`, so a producer that no figure
+here selects still counts towards the total.
 
-Every figure is in the producers' unit, cents, until `dollars` divides at display; nothing here is stored. The derived
-figures, each a builder below: a session's list cost is the provider's (`session_cents`), split into runtime and web
-search at the flat rates with tokens as the remainder; the convert worker's spend is its token counter priced by the
-program's tables (`cost_prices`), each model's four token types at their list price as literal multipliers, a model
-priced by prompt length once per rate card (`convert_cents`); Claude Code's is its own USD figure scaled (`ci_cents`).
-Wherever figures are summed each term that can be empty is guarded to zero (`total`, `guarded`), since a binary
-operator with an empty side yields nothing.
+Every figure is in cents until `dollars` divides at display; nothing here is stored. The request-token counter is
+priced by the program's tables (`cost_prices`): each rate card's token types at their list price as literal
+multipliers, and a model priced by prompt length once per card (`request_cents`). Claude Code's figure is its own
+USD figure scaled (`ci_cents`). A figure over no series is an empty vector, and a binary operator with an empty side
+yields nothing, so where figures are summed each is guarded to zero (`guarded`).
 """
 
 from __future__ import annotations
 
-import enum
-import re
 from collections.abc import Sequence
 
-from themis_infra import claude_code_metrics, cost_metrics, cost_prices, promql
+from themis_infra import claude_code_metrics, convert, cost_metrics, cost_prices, promql
 
-# A PromQL duration of one unit, as the windows here are written.
-_DURATION = re.compile(r'^(\d+)([smhdw])$')
-_UNIT_SECONDS = {'s': 1, 'm': 60, 'h': 3600, 'd': 86_400, 'w': 604_800}
 _CENTS_PER_DOLLAR = 100
 _TOKENS_PER_MTOK = 1_000_000
-_SECONDS_PER_HOUR = 3600
 # Operators that bind looser than `/`: an expression with one at the top level needs parentheses before `/ 100`.
 _LOOSER_THAN_DIVISION = frozenset({'+', '-', '==', '!=', '<', '<=', '>', '>=', 'and', 'or', 'unless'})
 
+METRICS = frozenset({cost_metrics.REQUEST_TOKENS, claude_code_metrics.TOKEN_USAGE, claude_code_metrics.COST_USAGE})
+"""Every metric the queries read, each a cumulative counter."""
 
-class Kind(enum.Enum):
-    """How a metric is written, which fixes its window figure."""
-
-    GAUGE = 'gauge'
-    COUNTER = 'counter'
-
-
-_KINDS: dict[str, Kind] = {
-    cost_metrics.SESSION_LIST_COST_CENTS: Kind.GAUGE,
-    cost_metrics.SESSION_TOKENS: Kind.GAUGE,
-    cost_metrics.SESSION_ACTIVE_SECONDS: Kind.GAUGE,
-    cost_metrics.SESSION_WEB_SEARCH_REQUESTS: Kind.GAUGE,
-    cost_metrics.EXPORTER_LAST_SUCCESS_TIMESTAMP_SECONDS: Kind.GAUGE,
-    cost_metrics.REQUEST_TOKENS: Kind.COUNTER,
-    claude_code_metrics.TOKEN_USAGE: Kind.COUNTER,
-    claude_code_metrics.COST_USAGE: Kind.COUNTER,
-}
-
-METRICS = frozenset(_KINDS)
-"""Every metric the queries read."""
-
-
-def kind(name: str) -> Kind:
-    """How the named metric is written.
-
-    Raises:
-        KeyError: `name` is not one of the spend metrics.
-    """
-    try:
-        return _KINDS[name]
-    except KeyError as e:
-        raise KeyError(f'not a spend metric: {name}') from e
-
-
-def _require_kind(name: str, expected: Kind) -> None:
-    if kind(name) is not expected:
-        raise ValueError(f'{name} is a {kind(name).value}, not a {expected.value}')
-
-
-def seconds(duration: str) -> int:
-    """A PromQL duration of one unit (`30m`, `1h`, `7d`) in seconds.
-
-    Raises:
-        ValueError: Not a duration of one unit.
-    """
-    match = _DURATION.fullmatch(duration)
-    if match is None:
-        raise ValueError(f'not a PromQL duration of one unit: {duration!r}')
-    return int(match.group(1)) * _UNIT_SECONDS[match.group(2)]
+AGENT = promql.equals(promql.JOB_LABEL, cost_metrics.SANDBOX_JOB)
+"""Selects the request tokens of the agent: the series the sandbox job wrote."""
+CONVERT = promql.among(promql.JOB_LABEL, convert.SERVICE_NAMES)
+"""Selects the request tokens of conversion: the series the two convert workers wrote."""
 
 
 def selector(name: str, *matchers: str) -> str:
-    """The series of a spend metric, narrowed by label matchers (`promql.equals`, or a dashboard template variable).
+    """The series of a spend metric, narrowed by label matchers (`promql.equals`, `AGENT`, `CONVERT`).
 
     Raises:
         KeyError: `name` is not one of the spend metrics.
     """
-    kind(name)
+    if name not in METRICS:
+        raise KeyError(f'not a spend metric: {name}')
     return promql.selector(name, *matchers)
 
 
@@ -110,95 +55,9 @@ def _aggregate(operator: str, expression: str, by: Sequence[str] = ()) -> str:
     return f'{operator}({expression})'
 
 
-def _current(selected: str, freshness_minutes: int) -> str:
-    return f'last_over_time({selected}[{freshness_minutes}m])'
-
-
-def latest(name: str, *matchers: str, freshness_minutes: int) -> str:
-    """The newest value of each selected gauge series, the newest sample within the freshness window.
-
-    Raises:
-        ValueError: `name` is a counter, whose current value is a total since its process started, not a figure.
-    """
-    _require_kind(name, Kind.GAUGE)
-    return _current(selector(name, *matchers), freshness_minutes)
-
-
-def current_total(name: str, *matchers: str, by: Sequence[str] = (), freshness_minutes: int) -> str:
-    """The summed newest value of a gauge, one series per `by` combination."""
-    return _aggregate('sum', latest(name, *matchers, freshness_minutes=freshness_minutes), by)
-
-
-def rise(name: str, duration: str, *matchers: str, by: Sequence[str] = (), freshness_minutes: int) -> str:
-    """The summed exact rise of a running total over the trailing `duration`, one series per `by` combination.
-
-    Per series, the newest sample less the newest sample a window earlier, each the newest within the freshness
-    window (both sides carry the series' labels, so they match one to one); for a series with no sample a window
-    earlier, its rise since its first sample in the window. Parenthesized so `or` joins the two forms and the
-    aggregation wraps the whole.
-
-    Raises:
-        ValueError: `name` is a counter, or `duration` does not exceed the freshness window, so the two ends could
-            read one sample.
-    """
-    _require_kind(name, Kind.GAUGE)
-    if seconds(duration) <= freshness_minutes * 60:
-        raise ValueError(
-            f'a {duration} window does not exceed the {freshness_minutes}-minute freshness window; a rise over it '
-            f'could read one sample at both ends'
-        )
-    selected = selector(name, *matchers)
-    current = _current(selected, freshness_minutes)
-    a_window_earlier = f'last_over_time({selected}[{freshness_minutes}m] offset {duration})'
-    first_in_window = f'min_over_time({selected}[{duration}])'
-    return _aggregate('sum', f'(({current} - {a_window_earlier}) or ({current} - {first_in_window}))', by)
-
-
 def increase(name: str, duration: str, *matchers: str, by: Sequence[str] = ()) -> str:
-    """The summed increase of a counter over the trailing `duration`, one series per `by` combination.
-
-    Raises:
-        ValueError: `name` is a gauge; a running total's window figure is `rise`.
-    """
-    _require_kind(name, Kind.COUNTER)
+    """The summed increase of a counter over the trailing `duration`, one series per `by` combination."""
     return _aggregate('sum', f'increase({selector(name, *matchers)}[{duration}])', by)
-
-
-def silence(name: str, duration: str) -> str:
-    """One element when no series of the metric has a sample in the trailing `duration`, else nothing."""
-    return f'absent_over_time({selector(name)}[{duration}])'
-
-
-def session_cents(duration: str, *matchers: str, by: Sequence[str] = (), freshness_minutes: int) -> str:
-    """Managed Agents list cost over `duration`, in cents: the provider's own cumulative figure, differenced."""
-    return rise(cost_metrics.SESSION_LIST_COST_CENTS, duration, *matchers, by=by, freshness_minutes=freshness_minutes)
-
-
-def session_runtime_cents(duration: str, *matchers: str, by: Sequence[str] = (), freshness_minutes: int) -> str:
-    """The runtime share of session list cost over `duration`: active seconds at the flat hourly rate."""
-    active = rise(cost_metrics.SESSION_ACTIVE_SECONDS, duration, *matchers, by=by, freshness_minutes=freshness_minutes)
-    return f'{active} / {_SECONDS_PER_HOUR} * {cost_prices.SESSION_RUNTIME_CENTS_PER_HOUR}'
-
-
-def session_search_cents(duration: str, *matchers: str, by: Sequence[str] = (), freshness_minutes: int) -> str:
-    """The web-search share of session list cost over `duration`: requests at the flat per-request rate."""
-    requests = rise(
-        cost_metrics.SESSION_WEB_SEARCH_REQUESTS, duration, *matchers, by=by, freshness_minutes=freshness_minutes
-    )
-    return f'{requests} * {cost_prices.WEB_SEARCH_CENTS_PER_REQUEST}'
-
-
-def session_token_cents(duration: str, *matchers: str, by: Sequence[str] = (), freshness_minutes: int) -> str:
-    """The token share of session list cost over `duration`: what the two flat-rate components leave of it.
-
-    The four gauges are written together each run, so their windows hold the same samples and the difference
-    lines up; the result is parenthesized, so a caller can scale it.
-    """
-    return (
-        f'({session_cents(duration, *matchers, by=by, freshness_minutes=freshness_minutes)}'
-        f' - {session_runtime_cents(duration, *matchers, by=by, freshness_minutes=freshness_minutes)}'
-        f' - {session_search_cents(duration, *matchers, by=by, freshness_minutes=freshness_minutes)})'
-    )
 
 
 def guarded(term: str) -> str:
@@ -217,20 +76,6 @@ def summed(terms: Sequence[str]) -> str:
     if len(terms) == 1:
         return terms[0]
     return '(' + ' + '.join(terms) + ')'
-
-
-def total(terms: Sequence[str]) -> str:
-    """The sum of several figures any of which can be empty, as one.
-
-    A sum over no series is an empty vector, and a binary operator with an empty side yields nothing, so with more
-    than one term each is guarded to zero; a single term stays bare, so a figure with no data reads as no data.
-
-    Raises:
-        ValueError: No terms.
-    """
-    if len(terms) == 1:
-        return terms[0]
-    return summed([guarded(term) for term in terms])
 
 
 def _rate_cards(model: str) -> list[tuple[list[str], cost_prices.RateCard]]:
@@ -252,49 +97,56 @@ def _rate_cards(model: str) -> list[tuple[list[str], cost_prices.RateCard]]:
     ]
 
 
-def _model_cents(model: str, duration: str) -> str:
-    """One model's convert spend over `duration`, in cents: each token type's increase at its list price, summed."""
+def request_cents(duration: str, *matchers: str, by: Sequence[str] = ()) -> str:
+    """The list price of the request tokens counted over `duration`, in cents, one series per `by` combination.
+
+    One term per rate card and token type: the increase of each series the card prices, times the card's price for
+    that type. The terms are joined with `or`, which keeps every series of a label set the terms before it lack. Two
+    terms never select one series, since they differ in model, token type or prompt length, so the union holds each
+    priced series once and the sum over it is the spend. The figure is empty where no priced series has a point in
+    the window. Tokens no rate card prices are in no term and contribute nothing, which `unpriced_request_tokens`
+    watches for.
+
+    Args:
+        duration: The trailing window.
+        *matchers: Narrow the series: `AGENT` or `CONVERT` for one producer, none for every producer.
+        by: The labels the figure is split by.
+    """
     priced = [
-        f'{increase(cost_metrics.REQUEST_TOKENS, duration, *matchers, of_type)} * {cents}'
-        for matchers, card in _rate_cards(model)
+        f'increase({selector(cost_metrics.REQUEST_TOKENS, *matchers, *of_card, of_type)}[{duration}]) * {cents}'
+        for model in cost_prices.priced_models()
+        for of_card, card in _rate_cards(model)
         for token_type, cents in card.items()
         for of_type in [promql.equals(cost_metrics.TYPE_LABEL, token_type)]
     ]
-    return f'{total(priced)} / {_TOKENS_PER_MTOK}'
+    return f'{_aggregate("sum", " or ".join(priced), by)} / {_TOKENS_PER_MTOK}'
 
 
-def convert_cents(duration: str) -> str:
-    """The convert worker's direct-call spend over `duration`, in cents, over every model the price tables price.
-
-    A model's figure is a sum of guarded terms and so never empty; the models add bare. Tokens no rate card prices
-    contribute nothing — priced at nothing — which `unpriced_request_tokens` watches for.
-    """
-    return summed([_model_cents(model, duration) for model in cost_prices.priced_models()])
+def agent_cents(duration: str, *, by: Sequence[str] = ()) -> str:
+    """The agent's spend over `duration`, in cents: the sandbox job's request tokens at list price."""
+    return request_cents(duration, AGENT, by=by)
 
 
-def convert_cents_by_model(duration: str) -> str:
-    """The convert worker's spend over `duration` as one series per model with usage, carrying the model label.
+def convert_cents(duration: str, *, by: Sequence[str] = ()) -> str:
+    """Conversion spend over `duration`, in cents: the convert workers' request tokens at list price."""
+    return request_cents(duration, CONVERT, by=by)
 
-    Each model's figure is a label-less sum, so the label is put back with `label_replace` and the models joined
-    with `or`, which unions series of distinct label sets. `increase` is never negative, so `> 0` drops a model
-    with no usage in the window rather than drawing it at zero.
-    """
-    return ' or '.join(
-        f'label_replace({_model_cents(model, duration)}, "{cost_metrics.MODEL_LABEL}", "{model}", "", "") > 0'
-        for model in cost_prices.priced_models()
-    )
+
+def spent(figure: str) -> str:
+    """The series of a split figure that are above zero, so a chart draws no series for a label with no usage."""
+    return f'{figure} > 0'
 
 
 def unpriced_request_tokens(duration: str) -> str:
-    """Request tokens over `duration`, by model and type, that no rate card prices.
+    """Request tokens over `duration`, by producer, model and type, that no rate card prices.
 
     Those are the tokens of a model neither table has, and the tokens of a model priced by prompt length whose
-    series names a length it has no card for or names none, as a worker that does not record prompt length writes
+    series names a length it has no card for or names none, as a producer that does not record prompt length writes
     them. The second kind is also split by prompt length, so a series says which length lacks a card and carries no
-    such label where the tokens named none. The parts are joined with `or` and parenthesized, so a comparison applies
-    to all of them.
+    such label where the tokens named none. Every producer's series are read. The parts are joined with `or` and
+    parenthesized, so a comparison applies to all of them.
     """
-    key = (cost_metrics.MODEL_LABEL, cost_metrics.TYPE_LABEL)
+    key = (promql.JOB_LABEL, cost_metrics.MODEL_LABEL, cost_metrics.TYPE_LABEL)
     outside_tables = promql.not_among(cost_metrics.MODEL_LABEL, cost_prices.priced_models())
     unpriced = [increase(cost_metrics.REQUEST_TOKENS, duration, outside_tables, by=key)]
     for model, cards in sorted(cost_prices.LIST_PRICES_CENTS_PER_MTOK_BY_PROMPT_LENGTH.items()):
@@ -317,14 +169,13 @@ def ci_cents(duration: str) -> str:
     return f'{ci_dollars(duration)} * {_CENTS_PER_DOLLAR}'
 
 
-def workspace_cents(duration: str, *, freshness_minutes: int) -> str:
+def workspace_cents(duration: str) -> str:
     """Every producer's spend over `duration` as one figure, in cents.
 
-    The sessions and CI figures are guarded, since either can be empty; the convert figure is never empty and adds
-    bare.
+    The request tokens of every `job` at list price, and Claude Code's own figure. Each can be empty, so each is
+    guarded.
     """
-    sessions = session_cents(duration, freshness_minutes=freshness_minutes)
-    return summed([guarded(sessions), convert_cents(duration), guarded(ci_cents(duration))])
+    return summed([guarded(request_cents(duration)), guarded(ci_cents(duration))])
 
 
 def _has_loose_top_level_operator(expression: str) -> bool:

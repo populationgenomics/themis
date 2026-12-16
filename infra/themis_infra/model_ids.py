@@ -1,10 +1,9 @@
 """The form of a stack's list of model ids, checked as the stack states it.
 
-`themis:anthropicAgentModelIds` is one JSON list of the ids of the models a deployment offers. `tools.agents`
-refuses a malformed list when the deploy applies the agent, after the stack has been updated. The program
-refuses it first, so a bad value fails a preview. `tools/agents/config.py` (`parse_model_ids`) holds the rule a
-second time, because the program cannot import that module; `infra/tests/test_model_ids.py` holds the two to
-one table of lists.
+`themis:anthropicAgentModelIds` is one JSON list of the ids of the models a deployment offers. Its readers are the
+web service (`apps/web/src/server/adapters/live/config.ts`) and the harness in the sandbox job, and each refuses a
+malformed list when it starts, after the stack has been updated. The program refuses it first, so a bad value fails
+a preview. The rule is held here a further time because the program cannot import either reader.
 """
 
 from __future__ import annotations

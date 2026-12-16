@@ -5,8 +5,12 @@ exactly where the worker would, and the worker waits for a service that has to s
 lets that service take. The fourth setting is the resources bucket, which holds the reference genome: the job's
 account reads that bucket, and the program grants it nothing else on storage.
 
-The job's memory is one budget for the guest's SQL engine and everything else in the job, so the limits the guest
-opens the engine with are held to the memory the program gives the job.
+The job's memory is one budget for the guest's SQL engine, the harness and everything else in the job, so the
+limits the guest opens the engine with and the two allowances are held to the memory the program gives the job.
+
+The job also hands the worker what it hosts the harness with: the session store's URL, a host user for the
+harness's sandbox that is not the guests', the region its metrics are written under, and the four ids of the
+federation rule under which it forwards model requests. Where the image keeps the harness is the image's to say.
 
 The page for a failed execution tells its reader which lines of the execution's log to look for, so what it quotes
 of the file channel's process is held to what the worker and that process write. A quote that marks a failure is in
@@ -16,10 +20,13 @@ no line that an execution writes whether or not it fails.
 from __future__ import annotations
 
 import ast
+import json
 import logging
+import os
 import pathlib
 import re
 from collections.abc import Callable, Mapping
+from unittest import mock
 
 import pytest
 
@@ -66,16 +73,100 @@ def _bytes(stated: str, units: Mapping[str, int]) -> int:
     return int(stated.removesuffix(unit)) * units[unit]
 
 
-def test_the_jobs_memory_holds_the_engines_two_limits_and_the_allowance_for_the_rest(
+def test_the_jobs_memory_holds_the_engines_two_limits_and_the_allowances_for_the_harness_and_the_rest(
     program: capture.Capture,
 ) -> None:
     # The engine spills into the guest's /tmp, which the job's memory holds, and past that memory the platform ends
-    # the execution. A larger limit, a larger allowance or a smaller job fails here.
+    # the execution, harness included. A larger limit, a larger allowance or a smaller job fails here.
     (job,) = [r for r in capture.of_type(program, _JOB_TYPE) if r.state['name'] == _JOB]
     (container,) = job.state['template']['template']['containers']
     job_memory = _bytes(container['resources']['limits']['memory'], _JOB_MEMORY_UNITS)
-    budgeted = [sql.MEMORY_LIMIT, sql.SPILL_LIMIT, sql.REST_OF_JOB_ALLOWANCE]
+    budgeted = [sql.MEMORY_LIMIT, sql.SPILL_LIMIT, sql.HARNESS_ALLOWANCE, sql.REST_OF_JOB_ALLOWANCE]
     assert sum(_bytes(part, _ENGINE_UNITS) for part in budgeted) <= job_memory
+
+
+def test_the_harness_runs_as_a_host_user_that_is_not_the_guests(program: capture.Capture) -> None:
+    # The worker exits at its start when the two are one user: the kernel counts a user's processes across the
+    # whole job, so a fork bomb in a guest would use up the harness's limit.
+    job = _env(program, _JOB_TYPE, _JOB)
+    guests = (job['THEMIS_SANDBOX_HOST_UID'], job['THEMIS_SANDBOX_HOST_GID'])
+    harness = (job[worker.HARNESS_HOST_UID_ENV], job[worker.HARNESS_HOST_GID_ENV])
+    assert all(str(value).isdecimal() for value in (*guests, *harness))
+    assert harness[0] != guests[0]
+
+
+def test_the_job_is_handed_every_setting_that_the_worker_reads_at_its_start(
+    program: capture.Capture, tmp_path: pathlib.Path
+) -> None:
+    # `settings_from_env` exits on a missing name, as the worker does at its start. Three kinds of setting are not the
+    # job's to state: the dispatcher hands each execution its session, the platform hands it its own name, and
+    # the image states where its harness is.
+    image = tmp_path / 'image'
+    (image / 'harness-root').mkdir(parents=True)
+    (image / 'skills').mkdir()
+    manifest = {'storage_format': 1, 'command': ['/opt/harness/harness'], 'pi_version': '0.0.0-test'}
+    (image / 'harness.json').write_text(json.dumps(manifest), 'utf-8')
+    not_the_jobs = {
+        worker.SESSION_ID_ENV: 'sesn-41',
+        worker.SESSION_TOKEN_ENV: 'token-of-sesn-41',
+        worker.EXECUTION_ENV: 'themis-sandbox-x7k2p',
+        worker.HARNESS_ROOTFS_ENV: str(image / 'harness-root'),
+        worker.HARNESS_MANIFEST_ENV: str(image / 'harness.json'),
+        worker.SKILLS_DIR_ENV: str(image / 'skills'),
+    }
+    # A variable that the job mounts from a secret has no value in the program, and the platform fills it in.
+    job = {
+        name: 'the content of a mounted secret' if value is None else str(value)
+        for name, value in _env(program, _JOB_TYPE, _JOB).items()
+    }
+    assert not set(not_the_jobs) & set(job)
+
+    with mock.patch.dict(os.environ, {**job, **not_the_jobs}, clear=True):
+        read = worker.settings_from_env()
+
+    assert read.session_store_url == job[worker.SESSION_STORE_URL_ENV]
+
+
+def test_the_job_is_handed_the_session_stores_url_and_its_own_region(program: capture.Capture) -> None:
+    job = _env(program, _JOB_TYPE, _JOB)
+    assert job.get(worker.SESSION_STORE_URL_ENV) == _env(program, _SERVICE, 'themis-session-store')[_AUDIENCE]
+    (registration,) = [r for r in capture.of_type(program, _JOB_TYPE) if r.state['name'] == _JOB]
+    assert job.get(worker.LOCATION_ENV) == registration.state['location']
+
+
+def test_the_job_is_handed_the_federation_rule_of_its_own_account_from_the_stack(program: capture.Capture) -> None:
+    # The worker exits at its start without any one of the four, and a rule of another workload pins another
+    # account, so every token exchange under it would be refused.
+    job = _env(program, _JOB_TYPE, _JOB)
+    stated = capture.stack_config('dev')
+    assert {
+        worker.FEDERATION_RULE_ID_ENV: job.get(worker.FEDERATION_RULE_ID_ENV),
+        worker.SERVICE_ACCOUNT_ID_ENV: job.get(worker.SERVICE_ACCOUNT_ID_ENV),
+        worker.ORGANIZATION_ID_ENV: job.get(worker.ORGANIZATION_ID_ENV),
+        worker.WORKSPACE_ID_ENV: job.get(worker.WORKSPACE_ID_ENV),
+    } == {
+        worker.FEDERATION_RULE_ID_ENV: stated['themis:anthropicSandboxJobFederationRuleId'],
+        worker.SERVICE_ACCOUNT_ID_ENV: stated['themis:anthropicSandboxJobServiceAccountId'],
+        worker.ORGANIZATION_ID_ENV: stated['themis:anthropicOrganizationId'],
+        worker.WORKSPACE_ID_ENV: stated['themis:anthropicWorkspaceId'],
+    }
+
+
+def test_the_job_leaves_the_place_of_the_harness_in_the_image_to_the_image(program: capture.Capture) -> None:
+    # The image states the three paths in its own environment, and a value on the job would replace the image's:
+    # a path that moved in the image would then be read at its old place by every execution.
+    job = _env(program, _JOB_TYPE, _JOB)
+    stated = {worker.HARNESS_ROOTFS_ENV, worker.HARNESS_MANIFEST_ENV, worker.SKILLS_DIR_ENV} & set(job)
+    assert not stated
+
+
+def test_the_jobs_account_may_write_the_metrics_and_the_spans_an_execution_exports(
+    program: capture.Capture,
+) -> None:
+    # The model exit counts the tokens of each model request, and the worker records each session's spans.
+    (job,) = [w for w in program.workloads if w.kind == 'job' and w.name == _JOB]
+    roles = {b.role for b in program.bindings if b.member == f'serviceAccount:{job.service_account}'}
+    assert {'roles/telemetry.metricsWriter', 'roles/telemetry.tracesWriter'} <= roles
 
 
 def test_the_job_is_handed_the_auth_and_sample_metadata_urls_and_the_stacks_storage_template(
@@ -175,8 +266,13 @@ def _logged(level: int, logger: str, message: str) -> str:
 
 def _page(program: capture.Capture) -> str:
     """The page of the alert for a failed execution of the sandbox job."""
-    pages = [str(policy.state['documentation']['content']) for policy in capture.of_type(program, _POLICY_TYPE)]
-    (page,) = [content for content in pages if f'/{_JOB}/executions' in content]
+    (policy,) = [
+        registration
+        for urn, registration in program.resources.items()
+        if capture.urn_type_chain(urn)[-1] == _POLICY_TYPE and urn.endswith(f'::{_JOB}-failed')
+    ]
+    page = str(policy.state['documentation']['content'])
+    assert f'/{_JOB}/executions' in page
     return page
 
 

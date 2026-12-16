@@ -39,6 +39,9 @@ _EVALUATION_FLOORS = (
 )
 # A query reading back further than this takes no retest window: its condition's duration is zero.
 RETEST_LOOKBACK_LIMIT = _EVALUATION_FLOORS[0][0]
+# The labels of the `prometheus_target` resource that say which workload wrote a series, and which process of it.
+JOB_LABEL = 'job'
+INSTANCE_LABEL = 'instance'
 
 
 def selector(name: str, *matchers: str) -> str:

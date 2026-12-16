@@ -59,8 +59,9 @@ config:
   # The identity the repository's Claude Code workflows write their token usage as; any run of the repository may take
   # it, and every writer reports here.
   themis:enableCiTelemetry: "true"
-  # Shared-core, single zone: dev carries no data worth an SLA. db-f1-micro admits 25 connections, which the
-  # instance caps below share.
+  # Shared-core, single zone: dev carries no data worth an SLA. db-f1-micro admits 25 connections. At the instance
+  # caps below the pools can ask for 30: the auth service 3 x 4, the web app 2 x 5, the session store 2 x 4. The
+  # excess is accepted until the database is seen to refuse connections.
   themis:sqlTier: db-f1-micro
   themis:sqlAvailabilityType: ZONAL
   themis:sqlMaintenanceWindow: any
@@ -70,6 +71,7 @@ config:
   themis:webMinInstances: "0"
   themis:webMaxInstances: "2"
   themis:evidenceMaxInstances: "2"
+  themis:sessionStoreMaxInstances: "2"
   # Where the SpliceAI2 model runs. This is not the environment's region, because Cloud Run offers no GPU in
   # Australia. A request to the model carries one variant (chromosome, position, alleles, strand) and names no
   # person, family or session, so no sensitive data leaves the environment's region.
@@ -78,41 +80,22 @@ config:
   themis:quotaContactEmail: themis-dev@populationgenomics.org.au
   themis:semanticScholarApiKey:
     secure: v1:R9mnb/QAg1sWkuIY:Qa4GUnAvokKtLhkzwa1BRjuQlfbPiN6O0EGVvzK0XYNPQBYrKeDyB4UX8aB23eRebq232Hyju/xDX0OJQpvCzc4d9ag=
-  themis:anthropicEnvironmentKey:
-    secure: v1:888fbKK1fq853U3+:c2vnbSDhPB75EIB0hJ4eIUOpJAsIbjiPywMkHOvsjUDRAscAikbaERWvAivUU6uvCjvI5MLxMW+6NDFcW49q/gDD1NhbOhRyehpO8JqOxvLKXBskvlr9Xi/o5vT2HPr3n/zuQDTRoSIZcZWzA7uzEZzD0LzorFdDachKug==
-  themis:anthropicWebhookSigningKey:
-    secure: v1:DQ1iZKU/qKhK3UBa:TDjspt29xiwSTpslOuaBDNDeHZhLIZM94NiKBxBDrqoMt2WDBwFYiEmcy9KYn7FlBwiYuGAjmcj9HZIyhMkqOiB8
-  themis:anthropicEnvironmentId: env_0151RnzYTzVpqjunmookpAwr
-  # The Managed Agents agent the BFF opens sessions against.
-  themis:anthropicAgentId: agent_01DcGE4w5BTrxL4Ay9pgu1H7
-  themis:anthropicSkillIds:
-    classifying-sequence-variants: skill_01MYJGLbkKRETy17gFiZAfPW
-    diagnosing-family-cases: skill_01K339Q5hxgmxv4exJF2tXEG
-    reading-panelapp-australia: skill_01W5LnrGu44KmSXiRZTgwvSd
-    reading-spliceai2-scores: skill_01JkUWCNjyAu2xP5xaptw5DN
-  # Anthropic Managed-Agents WIF (Path B) identifiers — plaintext, not credentials
-  # (docs/runbooks/claude-api-wif.md).
-  themis:anthropicFederationRuleId: fdrl_019dmRVVbye6txjip13uQTaj
+  # The Anthropic organization and dev's workspace, which every federated workload of the stack names: plaintext,
+  # not credentials (docs/runbooks/claude-api-wif.md, Path B).
   themis:anthropicOrganizationId: e10fa9c3-34d4-42e7-a1ac-1d13dc023d88
-  themis:anthropicServiceAccountId: svac_01XmjrcCbPooxthkbWn5JcKg
   themis:anthropicWorkspaceId: wrkspc_01LQBHT9sifFeFz3DQiuJKB7
+  # The sandbox job's own Path B identifiers: its own svac + rule with the inference scope, pinned to the job's SA,
+  # under which the worker forwards the agent's model requests (docs/runbooks/claude-api-wif.md).
+  themis:anthropicSandboxJobFederationRuleId: fdrl_01HH2QnuZ8GE56CkGcvYSE3E
+  themis:anthropicSandboxJobServiceAccountId: svac_01PVfSnzLPaCYDtfb1LQZmD4
   # The convert worker's own Path B identifiers — its own svac + rule, pinned to the worker SA
   # (docs/runbooks/claude-api-wif.md); the org and workspace above are shared.
   themis:anthropicWorkerFederationRuleId: fdrl_01Xjz2ApMWww5fKrB3H83AGY
   themis:anthropicWorkerServiceAccountId: svac_016CYiKBMujVhnR8WYnRuWDU
-  # The cost exporter's own Path B identifiers — its own svac + rule, pinned to the exporter SA
-  # (docs/runbooks/claude-api-wif.md); the org and workspace above are shared.
-  themis:anthropicCostExporterFederationRuleId: fdrl_01DbotnmqhPPYMMyYSWJRnKG
-  themis:anthropicCostExporterServiceAccountId: svac_011Bznb6VLqXPL3gZWjebp5e
-  # The deploy workflow's own Path B identifiers — its own svac + rule, pinned to the deploy SA
-  # (docs/runbooks/claude-api-wif.md, the deploy workflow); the org and workspace above are shared.
-  themis:anthropicDeployFederationRuleId: fdrl_01JczBHeE62jFpt24KzD3oiQ
-  themis:anthropicDeployServiceAccountId: svac_01AhdNfFYgH3QoMjZWqe1YsR
   # The spend monitor's Slack channel (docs/design/cost-monitoring.md), by name for the alerts and by id for the
   # morning report's file uploads, and the alert tuning: a spike is this many cents of workspace spend, every
-  # producer summed, within the window; freshness is how long the exporter's heartbeat may go unwritten before it
-  # pages, and so how long every read of its gauges takes the last sample as current — the spike window must exceed
-  # it. The bot token of the Slack app that posts to the channel is `themis:slackBotToken`, encrypted.
+  # producer summed, within the window. The bot token of the Slack app that posts to the channel is
+  # `themis:slackBotToken`, encrypted.
   themis:slackChannel: "#themis-dev-cost"
   themis:slackChannelId: C0BVCG38L14
   # The operational alerts' channel; the same Slack app posts to both (docs/design/infrastructure.md, Alerting).
@@ -121,7 +104,6 @@ config:
     secure: v1:92S9qybuELcCA6Iw:qXhCmv75AtauZWSvwaX1j4BGF1dypezI+QM6qn5iaXOQ1oKZKeZ3ZjxHIBMhi2S3TJSAo19vwPWR4rTeGORSzKokH13b5zxq7og=
   themis:costSpikeAlertCents: "10000"
   themis:costSpikeWindowMinutes: "30"
-  themis:costFreshnessMinutes: "25"
   themis:openalexApiKey:
     secure: v1:5DdJLE9zKkP4ABsJ:+45Cks4XLJoeVGn/A4dgt7AKNjKquVG7Q4v9GNigOO8DeHOcqF8=
   themis:anthropicAgentModelIds:

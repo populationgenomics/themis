@@ -1,7 +1,7 @@
 """A Job's settings from its environment: every variable required, and a miss or a malformed value exits naming it.
 
-Both entrypoints of the image (`__main__`, `report`) read their whole configuration before any network call, so a
-misconfigured Job fails at startup with the variable in the message, never partway through a run.
+The report reads its whole configuration before any network call, so a misconfigured Job fails at startup with the
+variable in the message, never partway through a run.
 """
 
 from __future__ import annotations

@@ -126,11 +126,12 @@ not satisfy. These come from outside the repo:
 
 - The OAuth client IAP signs people in through, `themis:iapOauthClientId` and `themis:iapOauthClientSecret`
   ([`access-control.md`](access-control.md)). The tool stops before the full `up` while the client id is a placeholder.
-- The Anthropic workspace and the deploy account's svac and rule (round 1 of [`claude-api-wif.md`](claude-api-wif.md)),
-  plus the self-hosted environment and its key, each custom skill (`tools.agents create-skill`, its id in
-  `themis:anthropicSkillIds`), the agent, and the webhook. The webhook's URL, `https://<domain>/webhooks/anthropic`, is
-  known as soon as the hostname is chosen, so it can be registered before the run; its signing key goes into
-  `themis:anthropicWebhookSigningKey`.
+- The environment's Anthropic workspace, `themis-<env>`, which an org admin creates (round 1 of
+  [`claude-api-wif.md`](claude-api-wif.md)). Its id goes into `themis:anthropicWorkspaceId`, beside the organization's
+  in `themis:anthropicOrganizationId`. Nothing else is created at Anthropic before the run: the agent's definition ships
+  in the sandbox job's image, and no step of a deploy calls Anthropic.
+- `themis:anthropicAgentModelIds`, the ids of the models the deployment offers, set with `pulumi config set --secret`
+  ([`self-hosted-sandbox.md`](self-hosted-sandbox.md), "Changing the offered models").
 - `themis:openalexApiKey` and `themis:semanticScholarApiKey`, the literature APIs' keys; set each with
   `pulumi config set --secret`.
 - The environment's Slack app and its two channels: `themis:slackChannel` and `themis:slackChannelId` for spend,
@@ -180,24 +181,21 @@ declare it up front. The first `up` runs against placeholders; each real value i
 registered against one) and set, and a second `up` applies it. What each one feeds is inert or fails loudly until then —
 the table says which. On a first bring-up nobody uses the environment yet, so none of it costs anything.
 
-| Key                                                                                            | Real value                                                                                                                                                     | Inert until set                                                                                        |
-| ---------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `themis:anthropicFederationRuleId`                                                             | The rule registered in the Anthropic console against `pulumi stack output web_sa_unique_id` — [`claude-api-wif.md`](claude-api-wif.md) Path B                  | The BFF cannot mint a Managed-Agents token.                                                            |
-| `themis:anthropicCostExporterServiceAccountId`, `themis:anthropicCostExporterFederationRuleId` | The svac and rule registered together against `pulumi stack output cost_exporter_sa_unique_id` — [`claude-api-wif.md`](claude-api-wif.md), the cost exporter   | The cost exporter fails every scheduled run at the token exchange, so the spend gauge stays empty.     |
-| `themis:anthropicWorkerServiceAccountId`, `themis:anthropicWorkerFederationRuleId`             | The svac and rule registered together against `pulumi stack output convert_worker_sa_unique_id` — [`claude-api-wif.md`](claude-api-wif.md), the convert worker | The convert worker fails each paper's transcription at the token exchange, and Cloud Tasks retries it. |
+| Key                                                                                        | Real value                                                                                                                                                     | Inert until set                                                                                           |
+| ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `themis:anthropicSandboxJobServiceAccountId`, `themis:anthropicSandboxJobFederationRuleId` | The svac and rule registered together against `pulumi stack output sandbox_job_sa_unique_id` — [`claude-api-wif.md`](claude-api-wif.md), the sandbox job       | The sandbox worker ends each start with the reason that model access is not configured, so no agent runs. |
+| `themis:anthropicWorkerServiceAccountId`, `themis:anthropicWorkerFederationRuleId`         | The svac and rule registered together against `pulumi stack output convert_worker_sa_unique_id` — [`claude-api-wif.md`](claude-api-wif.md), the convert worker | The convert worker fails each paper's transcription at the token exchange, and Cloud Tasks retries it.    |
 
-Any non-empty string serves as the placeholder; neither the program nor the app parses these beyond requiring them. The
-remaining `themis:anthropic*` ids are set for real from the start: the web app's svac, the org and the workspace are
-Anthropic-side entities that exist before any GCP service account does; and the deploy workflow's svac and rule
-(`themis:anthropicDeployServiceAccountId`, `themis:anthropicDeployFederationRuleId` —
-[`claude-api-wif.md`](claude-api-wif.md), the deploy workflow) pin the deploy SA, which bootstrap creates, so they too
-precede the first `up`. While either deploy id is a placeholder, the deploy's agent step fails at the token exchange
-after the stack has applied, and the agent's declaration is applied by hand.
+The placeholder is the word `placeholder`. The program requires a non-empty string and parses nothing, and the sandbox
+worker compares the ids of its federation with that word at each start. The remaining `themis:anthropic*` ids are set
+for real from the start: the org and the workspace are Anthropic-side entities that exist before any GCP service account
+does. The bring-up's first step creates the sandbox job's account, so the org-admin request for its svac and rule can go
+out as soon as that step has run, while the bring-up waits for the site's ACL. No deploy waits for any of these
+registrations, because a deploy does not call Anthropic.
 
 ```sh
-pulumi config set themis:anthropicFederationRuleId fdrl_...   # from the Anthropic console
-pulumi config set themis:anthropicCostExporterServiceAccountId svac_...
-pulumi config set themis:anthropicCostExporterFederationRuleId fdrl_...
+pulumi config set themis:anthropicSandboxJobServiceAccountId svac_...   # from the Anthropic console
+pulumi config set themis:anthropicSandboxJobFederationRuleId fdrl_...
 pulumi config set themis:anthropicWorkerServiceAccountId svac_...
 pulumi config set themis:anthropicWorkerFederationRuleId fdrl_...
 # Commit the stack file, then dispatch deploy.yml on main for the environment.
@@ -207,12 +205,12 @@ Never copy these values from another environment's `Pulumi.<stack>.yaml`. A copi
 environment's service account, so the token exchange refuses it. The failure reads as a broken deploy rather than a
 wrong constant.
 
-### Retiring a first-deploy image placeholder
+### The image of a service that a change adds
 
 `preview` reads each Cloud Run service's or job's live image so a plan shows no spurious image change, which needs the
-resource to exist. One added in the same change has none, so `preview.yml` passes a placeholder for it. Once the first
-deploy creates it, delete that line: the override keeps winning otherwise, and every later preview plans the real image
-back to the placeholder.
+resource to exist. One added in the same change has none, so the program plans it with a public placeholder image in a
+preview, and with no line in `preview.yml` (`_image` in [`infra/__main__.py`](../../infra/__main__.py)). The first
+deploy creates it on the image it built, and later previews read that image, so nothing has to be retired.
 
 ### Adopting a service account created ahead of the program
 
@@ -262,7 +260,7 @@ in full, so every image override has to be set even though no service is created
 
 ```sh
 for v in CONVERT_WORKER WEB AUTH HELLO GENE_DISEASE_REFRESH REFERENCE_BUILD DISPATCHER SANDBOX_WORKER EVIDENCE SHEAF \
-  SAMPLE_METADATA SPLICEAI2_MODEL COST_EXPORTER; do
+  SESSION_STORE SAMPLE_METADATA SPLICEAI2_MODEL COST_EXPORTER; do
   export "THEMIS_${v}_IMAGE=gcr.io/cloudrun/hello"
 done
 pulumi up --stack <env> --target 'urn:pulumi:<env>::themis::gcp:compute/globalAddress:GlobalAddress::themis-ip'

@@ -4,8 +4,8 @@ name: deploy
 run-name: deploy ${{ inputs.environment || (github.ref == 'refs/heads/main' && 'prod' || 'dev') }}${{ inputs.images_only && ' (images only)' || '' }}
 
 # Deploys an environment: check the migration ledger against this tree, build the service images,
-# push to the environment's Artifact Registry, then `pulumi up`, apply migrations, and apply the agent's
-# declaration on the Anthropic side (docs/design/deployment.md, "Deploy triggers").
+# push to the environment's Artifact Registry, then `pulumi up` and apply migrations
+# (docs/design/deployment.md, "Deploy triggers").
 # - dev: push `deployed/dev`, or dispatch on `main`; merging to `main` is neither.
 # - prod: every push to `main` (a merge), or a dispatch on `main` to redeploy, and only once lint,
 #   tests, web, session-storage, harness and both schema checks pass on the commit it deploys (`main`'s required checks are not
@@ -245,44 +245,6 @@ jobs:
           THEMIS_DB_USER: ${{ steps.pulumi.outputs.migrator_db_user }}
           THEMIS_MIGRATE_SUBSTITUTIONS: '{"AUTH_DB_USER": "${{ steps.pulumi.outputs.auth_db_user }}", "WEB_DB_USER": "${{ steps.pulumi.outputs.web_db_user }}", "INGEST_DB_USER": "${{ steps.pulumi.outputs.ingest_db_user }}", "EVIDENCE_DB_USER": "${{ steps.pulumi.outputs.evidence_db_user }}", "SESSION_STORE_DB_USER": "${{ steps.pulumi.outputs.session_store_db_user }}"}'
         run: uv run --locked --group migrate python -m themis.migrate
-      # The agent is a control-plane resource on the Anthropic side, declared in
-      # agents/analysis.agent.yaml and applied whole after the stack: the skills it carries
-      # name what the guest image and the services serve. The deploy SA's identity carries over —
-      # an ID token minted for it here is exchanged under the federation rule that pins the account
-      # (docs/runbooks/claude-api-wif.md, the deploy workflow) — so the same ref binding gates the
-      # stack and the agent.
-      - uses: google-github-actions/auth@v3
-        id: anthropic_identity
-        if: env.IMAGES_ONLY != 'true'
-        with:
-          project_id: ${{ env.PROJECT }}
-          workload_identity_provider: ${{ env.WIF_PROVIDER }}
-          service_account: ${{ env.DEPLOY_SA }}
-          token_format: id_token
-          id_token_audience: https://api.anthropic.com
-          id_token_include_email: true
-          create_credentials_file: false
-      - name: Apply the agent declaration
-        if: env.IMAGES_ONLY != 'true'
-        env:
-          ANTHROPIC_IDENTITY_TOKEN: ${{ steps.anthropic_identity.outputs.id_token }}
-          ANTHROPIC_FEDERATION_RULE_ID: ${{ steps.pulumi.outputs.anthropic_deploy_federation_rule_id }}
-          ANTHROPIC_ORGANIZATION_ID: ${{ steps.pulumi.outputs.anthropic_organization_id }}
-          ANTHROPIC_SERVICE_ACCOUNT_ID: ${{ steps.pulumi.outputs.anthropic_deploy_service_account_id }}
-          ANTHROPIC_WORKSPACE_ID: ${{ steps.pulumi.outputs.anthropic_workspace_id }}
-          THEMIS_ANTHROPIC_AGENT_ID: ${{ steps.pulumi.outputs.anthropic_agent_id }}
-          # An object output; the action writes it as JSON.
-          THEMIS_AGENT_SKILL_IDS: ${{ steps.pulumi.outputs.anthropic_skill_ids }}
-          # A secret output, one JSON list of model ids. The action masks the whole string in the log; the
-          # first line below masks each id, since an error from the provider can quote one on its own. That
-          # line prints nothing but whole string entries and drops jq's own errors, which quote the start of
-          # a value: the tool is what refuses a malformed list, in a message that quotes none of it.
-          THEMIS_AGENT_MODEL_IDS: ${{ steps.pulumi.outputs.anthropic_agent_model_ids }}
-        run: |-
-          jq -r '.[] | strings' <<< "$THEMIS_AGENT_MODEL_IDS" 2>/dev/null | sed 's/^/::add-mask::/'
-          uv run --locked --group agents python -m tools.agents apply \
-            agents/analysis.agent.yaml --agent-id "$THEMIS_ANTHROPIC_AGENT_ID" \
-            --skill-ids "$THEMIS_AGENT_SKILL_IDS"
       # Every run that signed in records how it ended, as the deploy account, on the series the deploy-failure
       # alert reads (infra/themis_infra/alerts.py): a failure or cancellation opens it, and a later successful
       # deploy closes it. An images-only run puts nothing live, so its success records nothing; a failure before

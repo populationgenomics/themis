@@ -25,7 +25,7 @@ def _render(*series: chart.Series) -> bytes:
 
 def test_three_producers_stack_into_one_png() -> None:
     png = _render(
-        chart.Series('sessions', _hours(1.0, 2.5, 3.0)),
+        chart.Series('agent', _hours(1.0, 2.5, 3.0)),
         chart.Series('convert', _hours(0.0, 0.5)),
         chart.Series('CI', _hours(0.25, 0.25, 0.25, 0.25)),
     )
@@ -34,14 +34,14 @@ def test_three_producers_stack_into_one_png() -> None:
 
 
 def test_a_negative_hour_renders() -> None:
-    # A deleted session lowers a running total; the bar goes below the baseline rather than failing the run.
-    assert _render(chart.Series('sessions', _hours(1.0, -2.0, 0.5)), chart.Series('CI', _hours(0.1))).startswith(
+    # A figure below zero is drawn below the baseline and does not fail the run.
+    assert _render(chart.Series('agent', _hours(1.0, -2.0, 0.5)), chart.Series('CI', _hours(0.1))).startswith(
         _PNG_SIGNATURE
     )
 
 
 def test_producers_with_nothing_to_draw_still_render() -> None:
-    assert _render(chart.Series('sessions', []), chart.Series('convert', []), chart.Series('CI', [])).startswith(
+    assert _render(chart.Series('agent', []), chart.Series('convert', []), chart.Series('CI', [])).startswith(
         _PNG_SIGNATURE
     )
 

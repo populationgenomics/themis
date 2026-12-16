@@ -9,9 +9,11 @@ Second-review content is:
 - a design doc: anything under `docs/design/`
 - an interface change: an authored proto contract (`schema/proto/`), or a data-contract doc
 - a database schema change: a migration (`themis/migrate/migrations/`)
-- an agent-capability addition: a change to an agent definition's `tools` (`agents/*.agent.yaml`) that lets the agent
-  use a tool it could not use before, or a host added to the evidence destinations list
-  (`themis/services/evidence/upstreams/destinations.py`). Removing, disabling or re-stating one is not.
+- an agent-capability addition: a change to the tools the harness declares to the model (`apps/harness`,
+  `themis/services/sandbox_worker/tool_declarations.json`) that lets the agent use a tool it could not use before, a
+  host added to the evidence destinations list (`themis/services/evidence/upstreams/destinations.py`), or an entry added
+  to the lists of what the model exit forwards (`themis/services/sandbox_worker/model_exit_request.py`). Removing,
+  disabling or re-stating one is not.
 
 Flag either of the following. Both are T2 by construction — once the PR merges, the review this concern exists to prompt
 can no longer gate anything:

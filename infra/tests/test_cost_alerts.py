@@ -11,14 +11,11 @@ import re
 
 import pytest
 
-from themis_infra import capture, cost, cost_alerts, cost_metrics, cost_promql, promql
+from themis_infra import capture, cost_alerts, cost_promql, promql
 
 _CHANNEL_TYPE = 'gcp:monitoring/notificationChannel:NotificationChannel'
 _POLICY_TYPE = 'gcp:monitoring/alertPolicy:AlertPolicy'
 _SPEND_COMPONENTS = ('themis:infra:CostAlerts', 'themis:infra:CostReport')
-_EXPORTER_JOB_CHAIN = ['themis:infra:CostExporter', 'gcp:cloudrunv2/job:Job']
-_EXPORTER_SCHEDULE_CHAIN = ['themis:infra:CostExporter', 'gcp:cloudscheduler/job:Job']
-_EVERY_N_MINUTES = re.compile(r'\*/(\d+) \* \* \* \*')
 # Pulumi's wire-protocol marker for a secret value.
 _SECRET_SIGNATURE = '1b47061264138c4ac30d75fd1eb44270'  # noqa: S105 — a protocol marker, not a credential
 # A documentation variable: Monitoring renders labels, never the observed value, so the texts carry none.
@@ -64,16 +61,6 @@ def config() -> dict[str, str]:
 
 
 @pytest.fixture(scope='module')
-def tick_seconds(program: capture.Capture) -> int:
-    # The exporter's schedule, read off its Cloud Scheduler cron rather than the constant the alerts were handed, so
-    # the alerts are held to what actually fires.
-    [schedule] = [r for urn, r in program.resources.items() if capture.urn_type_chain(urn) == _EXPORTER_SCHEDULE_CHAIN]
-    match = _EVERY_N_MINUTES.fullmatch(str(schedule.state['schedule']))
-    assert match, schedule.state['schedule']
-    return int(match.group(1)) * 60
-
-
-@pytest.fixture(scope='module')
 def channel(program: capture.Capture) -> dict[str, object]:
     """The spend monitor's channel: the one its own component declares."""
     [only] = [
@@ -92,12 +79,6 @@ def policies(program: capture.Capture) -> dict[str, dict[str, object]]:
         for urn, registration in program.resources.items()
         if capture.urn_type_chain(urn) in ([parent, _POLICY_TYPE] for parent in _SPEND_COMPONENTS)
     }
-
-
-@pytest.fixture(scope='module')
-def exporter_job_name(program: capture.Capture) -> str:
-    [job] = [r for urn, r in program.resources.items() if capture.urn_type_chain(urn) == _EXPORTER_JOB_CHAIN]
-    return str(job.state['name'])
 
 
 def test_the_channel_is_slack_to_the_stacks_channel(channel: dict[str, object], config: dict[str, str]) -> None:
@@ -132,7 +113,7 @@ def test_no_alert_text_carries_a_documentation_variable(policies: dict[str, dict
 
 
 def test_no_policy_renotifies_more_than_daily(policies: dict[str, dict[str, object]]) -> None:
-    # Monitoring's floor is 30 minutes; a reminder per tick would be the spam the channel is meant to avoid.
+    # Monitoring's floor is 30 minutes; a reminder that often would be the spam the channel is meant to avoid.
     for name, policy in policies.items():
         strategy = _mapping(policy['alertStrategy'])
         for channel_strategy in _sequence(strategy.get('notificationChannelStrategies') or []):
@@ -140,8 +121,8 @@ def test_no_policy_renotifies_more_than_daily(policies: dict[str, dict[str, obje
         assert 'OPENED' in _sequence(strategy['notificationPrompts']), name
 
 
-def test_every_promql_condition_evaluates_at_its_metrics_cadence_with_no_metric_validation(
-    policies: dict[str, dict[str, object]], tick_seconds: int
+def test_every_promql_condition_evaluates_as_often_as_its_lookback_allows_with_no_metric_validation(
+    policies: dict[str, dict[str, object]],
 ) -> None:
     promql_names = [
         name for name, policy in policies.items() if 'conditionPrometheusQueryLanguage' in _only_condition(policy)
@@ -150,51 +131,40 @@ def test_every_promql_condition_evaluates_at_its_metrics_cadence_with_no_metric_
     for name in promql_names:
         condition = _promql_condition(policies[name])
         interval = _seconds(str(condition['evaluationInterval']))
-        # The spend gauges change at the exporter's tick, so a query over them has nothing newer to read between.
-        if any(metric in str(condition['query']) for metric in cost_promql.METRICS):
-            assert interval == tick_seconds, name
+        [window] = set(re.findall(r'\[(\w+)\]', str(condition['query'])))
+        assert interval >= promql.evaluation_floor(promql.duration(window)).total_seconds(), name
         assert interval % 30 == 0, name
         assert _seconds(str(condition['duration'])) % interval == 0, name
         assert condition['disableMetricValidation'] is True, name
         assert 'rate(' not in str(condition['query']), name
-        assert 'delta(' not in str(condition['query']), name
 
 
 def test_the_spike_is_the_workspace_total_over_the_configured_window(
     policies: dict[str, dict[str, object]], config: dict[str, str]
 ) -> None:
     spike = policies['themis-cost-spike']
-    query = str(_promql_condition(spike)['query'])
-    window = f'{config["themis:costSpikeWindowMinutes"]}m'
-    freshness_minutes = int(config['themis:costFreshnessMinutes'])
-    # The dashboard's own workspace figure over the configured window, against the configured threshold; every range
-    # in it is that window or the freshness tolerance every gauge read shares with the freshness alert.
-    expected = cost_promql.workspace_cents(window, freshness_minutes=freshness_minutes)
-    assert query == f'{expected} > {config["themis:costSpikeAlertCents"]}'
-    assert set(re.findall(r'\[(\w+)\]', query)) == {window, f'{freshness_minutes}m'}
-    assert _promql_condition(spike)['duration'] == '0s'
-
-
-def test_the_freshness_condition_is_the_heartbeat_silent_for_the_configured_window(
-    policies: dict[str, dict[str, object]], config: dict[str, str], exporter_job_name: str, tick_seconds: int
-) -> None:
-    # The heartbeat, not an agent's series: every successful run sets it, sessions in the workspace or none, so an
-    # empty workspace under a healthy exporter is not silence.
-    freshness = policies['themis-cost-exporter-freshness']
-    condition = _promql_condition(freshness)
-    window = f'[{config["themis:costFreshnessMinutes"]}m]'
+    condition = _promql_condition(spike)
     query = str(condition['query'])
-    heartbeat = cost_promql.selector(cost_metrics.EXPORTER_LAST_SUCCESS_TIMESTAMP_SECONDS)
-    assert query == f'absent_over_time({heartbeat}{window})'
-    # A never-written metric is absent too: the condition holds one tick before firing, so a fresh environment's first
-    # run lands inside it.
-    assert _seconds(str(condition['duration'])) == tick_seconds
-    strategy = _mapping(freshness['alertStrategy'])
-    assert strategy['notificationChannelStrategies'], 'a silent exporter is re-notified, not forgotten'
-    # A PromQL incident ignores auto-close; declaring one would promise a close that never comes.
-    assert not strategy.get('autoClose')
-    content = str(_mapping(freshness['documentation'])['content'])
-    assert f'/jobs/details/{config["gcp:region"]}/{exporter_job_name}/executions' in content
+    window = f'{config["themis:costSpikeWindowMinutes"]}m'
+    # The dashboard's own workspace figure over the configured window, against the configured threshold.
+    assert query == f'{cost_promql.workspace_cents(window)} > {config["themis:costSpikeAlertCents"]}'
+    assert set(re.findall(r'\[(\w+)\]', query)) == {window}
+    assert condition['duration'] == '0s'
+    # No stretch of the window's length falls between two evaluations.
+    assert _seconds(str(condition['evaluationInterval'])) <= promql.duration(window).total_seconds()
+
+
+def test_the_spike_page_sends_its_reader_to_the_drill_down_by_execution(
+    policies: dict[str, dict[str, object]],
+) -> None:
+    content = str(_mapping(policies['themis-cost-spike']['documentation'])['content'])
+    assert 'docs/design/cost-monitoring.md#appendix-drill-down-by-execution' in content
+
+
+def test_the_spend_policies_are_the_spike_unpriced_usage_and_the_failed_report(
+    policies: dict[str, dict[str, object]],
+) -> None:
+    assert set(policies) == {'themis-cost-spike', 'themis-cost-unpriced-usage', 'themis-cost-report-failed'}
 
 
 def test_the_unpriced_condition_is_usage_no_rate_card_prices(policies: dict[str, dict[str, object]]) -> None:
@@ -213,18 +183,10 @@ def test_the_unpriced_condition_is_usage_no_rate_card_prices(policies: dict[str,
     assert f'{lookback / datetime.timedelta(days=1):g} days' in content
 
 
-@pytest.mark.parametrize(
-    ('window', 'freshness', 'match'),
-    [
-        (2 * cost.TICK_MINUTES - 1, 10 * cost.TICK_MINUTES, 'two samples'),
-        (10 * cost.TICK_MINUTES, 2 * cost.TICK_MINUTES, 'two missed ticks'),
-        # A window at or under the tolerance: a rise's two ends could read one sample.
-        (6 * cost.TICK_MINUTES, 6 * cost.TICK_MINUTES, 'does not exceed'),
-        (5 * cost.TICK_MINUTES, 6 * cost.TICK_MINUTES, 'does not exceed'),
-    ],
-)
-def test_tuning_the_conditions_cannot_evaluate_is_refused(window: int, freshness: int, match: str) -> None:
-    with pytest.raises(ValueError, match=match):
-        cost_alerts.check_tuning(
-            spike_window_minutes=window, freshness_minutes=freshness, tick_minutes=cost.TICK_MINUTES
-        )
+def test_a_spike_window_shorter_than_the_evaluation_interval_is_refused() -> None:
+    with pytest.raises(ValueError, match='between two evaluations'):
+        cost_alerts.check_tuning(spike_window_minutes=4)
+
+
+def test_a_spike_window_of_the_evaluation_interval_is_accepted() -> None:
+    cost_alerts.check_tuning(spike_window_minutes=5)

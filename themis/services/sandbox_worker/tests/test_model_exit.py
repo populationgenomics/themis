@@ -779,7 +779,56 @@ def test_the_tokens_of_a_streamed_reply_are_counted_under_its_model_and_stop_rea
             return served.counted()
 
     assert asyncio.run(scenario()) == {
-        ('claude-sonnet-4-6', 'end_turn'): {'input': 25, 'output': 15, 'cacheRead': 4000, 'cacheCreation': 300}
+        ('claude-sonnet-4-6', 'end_turn'): {
+            'input': 25,
+            'output': 15,
+            'cacheRead': 4000,
+            'cacheCreation': 300,
+            'cacheCreation1h': 0,
+        }
+    }
+
+
+def test_the_cache_writes_of_a_streamed_reply_are_counted_by_how_long_the_cache_keeps_them() -> None:
+    # A stream splits its cache writes by lifetime in `message_start` alone; `message_delta` repeats the total.
+    reply = (
+        model_exit_serving.message_start(
+            model='claude-sonnet-4-6',
+            usage={
+                'input_tokens': 25,
+                'cache_creation_input_tokens': 300,
+                'cache_read_input_tokens': 4000,
+                'cache_creation': {'ephemeral_5m_input_tokens': 80, 'ephemeral_1h_input_tokens': 220},
+                'output_tokens': 1,
+                'service_tier': 'standard',
+            },
+        )
+        + model_exit_serving.text_block('Two files are new.')
+        + model_exit_serving.message_end(
+            stop_reason='end_turn',
+            usage={
+                'input_tokens': 25,
+                'cache_creation_input_tokens': 300,
+                'cache_read_input_tokens': 4000,
+                'output_tokens': 15,
+            },
+        )
+    )
+
+    async def scenario() -> dict[tuple[str, str], dict[str, int | float]]:
+        upstream = model_exit_serving.Upstream(model_exit_serving.Reply(headers=_SSE, body=reply))
+        async with model_exit_serving.serving(upstream) as served:
+            await _post(served, pi_ai_requests.thinking_turn())
+            return served.counted()
+
+    assert asyncio.run(scenario()) == {
+        ('claude-sonnet-4-6', 'end_turn'): {
+            'input': 25,
+            'output': 15,
+            'cacheRead': 4000,
+            'cacheCreation': 80,
+            'cacheCreation1h': 220,
+        }
     }
 
 
@@ -813,7 +862,52 @@ def test_the_tokens_of_a_reply_that_is_not_streamed_are_counted_from_its_message
 
     assert response.json() == message
     assert counted == {
-        ('claude-sonnet-4-6', 'max_tokens'): {'input': 31, 'output': 17, 'cacheRead': 0, 'cacheCreation': 9}
+        ('claude-sonnet-4-6', 'max_tokens'): {
+            'input': 31,
+            'output': 17,
+            'cacheRead': 0,
+            'cacheCreation': 9,
+            'cacheCreation1h': 0,
+        }
+    }
+
+
+def test_the_cache_writes_of_a_reply_that_is_not_streamed_are_counted_by_how_long_the_cache_keeps_them() -> None:
+    recorded = pi_ai_requests.plain_turn()
+    recorded = dataclasses.replace(recorded, body=recorded.body | {'stream': False})
+    message = {
+        'id': 'msg_01',
+        'type': 'message',
+        'role': 'assistant',
+        'model': 'claude-sonnet-4-6',
+        'content': [{'type': 'text', 'text': 'Two files are new.'}],
+        'stop_reason': 'end_turn',
+        'stop_sequence': None,
+        'usage': {
+            'input_tokens': 31,
+            'output_tokens': 17,
+            'cache_read_input_tokens': 4000,
+            'cache_creation_input_tokens': 300,
+            'cache_creation': {'ephemeral_5m_input_tokens': 80, 'ephemeral_1h_input_tokens': 220},
+        },
+    }
+
+    async def scenario() -> dict[tuple[str, str], dict[str, int | float]]:
+        upstream = model_exit_serving.Upstream(
+            model_exit_serving.Reply(headers={'content-type': 'application/json'}, body=json.dumps(message).encode())
+        )
+        async with model_exit_serving.serving(upstream) as served:
+            await _post(served, recorded)
+            return served.counted()
+
+    assert asyncio.run(scenario()) == {
+        ('claude-sonnet-4-6', 'end_turn'): {
+            'input': 31,
+            'output': 17,
+            'cacheRead': 4000,
+            'cacheCreation': 80,
+            'cacheCreation1h': 220,
+        }
     }
 
 
@@ -860,9 +954,73 @@ def test_a_reply_that_a_fallback_model_answered_is_counted_per_attempt_under_the
             return served.counted()
 
     assert asyncio.run(scenario()) == {
-        ('claude-fable-5-2', 'refusal'): {'input': 200, 'output': 300, 'cacheRead': 1000, 'cacheCreation': 0},
-        ('claude-opus-5', 'tool_use'): {'input': 1200, 'output': 80, 'cacheRead': 0, 'cacheCreation': 0},
+        ('claude-fable-5-2', 'refusal'): {
+            'input': 200,
+            'output': 300,
+            'cacheRead': 1000,
+            'cacheCreation': 0,
+            'cacheCreation1h': 0,
+        },
+        ('claude-opus-5', 'tool_use'): {
+            'input': 1200,
+            'output': 80,
+            'cacheRead': 0,
+            'cacheCreation': 0,
+            'cacheCreation1h': 0,
+        },
     }
+
+
+def test_each_attempt_of_a_reply_that_a_fallback_model_answered_has_its_own_cache_writes_by_lifetime() -> None:
+    reply = model_exit_serving.message_start(
+        model='claude-opus-5',
+        usage={
+            'input_tokens': 40,
+            'output_tokens': 1,
+            'cache_creation_input_tokens': 900,
+            'cache_creation': {'ephemeral_5m_input_tokens': 0, 'ephemeral_1h_input_tokens': 900},
+        },
+    ) + model_exit_serving.message_end(
+        stop_reason='end_turn',
+        usage={
+            'input_tokens': 40,
+            'output_tokens': 80,
+            'cache_creation_input_tokens': 900,
+            'iterations': [
+                {
+                    'type': 'message',
+                    'model': 'claude-fable-5-2',
+                    'input_tokens': 30,
+                    'output_tokens': 300,
+                    'cache_read_input_tokens': 0,
+                    'cache_creation_input_tokens': 700,
+                    'cache_creation': {'ephemeral_5m_input_tokens': 200, 'ephemeral_1h_input_tokens': 500},
+                },
+                {
+                    'type': 'fallback_message',
+                    'model': 'claude-opus-5',
+                    'input_tokens': 40,
+                    'output_tokens': 80,
+                    'cache_read_input_tokens': 0,
+                    'cache_creation_input_tokens': 900,
+                    'cache_creation': {'ephemeral_5m_input_tokens': 0, 'ephemeral_1h_input_tokens': 900},
+                },
+            ],
+        },
+    )
+
+    async def scenario() -> dict[tuple[str, str], dict[str, int | float]]:
+        upstream = model_exit_serving.Upstream(model_exit_serving.Reply(headers=_SSE, body=reply))
+        async with model_exit_serving.serving(upstream) as served:
+            await _post(served, pi_ai_requests.fallbacks_turn())
+            return served.counted()
+
+    counted = asyncio.run(scenario())
+
+    assert counted['claude-fable-5-2', 'refusal']['cacheCreation'] == 200
+    assert counted['claude-fable-5-2', 'refusal']['cacheCreation1h'] == 500
+    assert counted['claude-opus-5', 'end_turn']['cacheCreation'] == 0
+    assert counted['claude-opus-5', 'end_turn']['cacheCreation1h'] == 900
 
 
 def test_a_reply_that_breaks_off_midway_is_counted_as_unfinished_and_reaches_the_client_as_a_failure() -> None:
@@ -885,7 +1043,13 @@ def test_a_reply_that_breaks_off_midway_is_counted_as_unfinished_and_reaches_the
             return served.counted()
 
     assert asyncio.run(scenario()) == {
-        ('claude-sonnet-4-6', 'unfinished'): {'input': 25, 'output': 1, 'cacheRead': 0, 'cacheCreation': 0}
+        ('claude-sonnet-4-6', 'unfinished'): {
+            'input': 25,
+            'output': 1,
+            'cacheRead': 0,
+            'cacheCreation': 0,
+            'cacheCreation1h': 0,
+        }
     }
 
 
@@ -944,7 +1108,13 @@ def test_a_client_that_leaves_midway_ends_the_request_at_anthropic_and_what_arri
             return served.counted()
 
     assert asyncio.run(scenario()) == {
-        ('claude-sonnet-4-6', 'unfinished'): {'input': 25, 'output': 1, 'cacheRead': 0, 'cacheCreation': 0}
+        ('claude-sonnet-4-6', 'unfinished'): {
+            'input': 25,
+            'output': 1,
+            'cacheRead': 0,
+            'cacheCreation': 0,
+            'cacheCreation1h': 0,
+        }
     }
 
 
@@ -974,7 +1144,13 @@ def test_closing_the_exit_ends_a_request_in_progress_at_anthropic_and_for_the_cl
 
     assert closed_at_anthropic
     assert counted == {
-        ('claude-sonnet-4-6', 'unfinished'): {'input': 25, 'output': 1, 'cacheRead': 0, 'cacheCreation': 0}
+        ('claude-sonnet-4-6', 'unfinished'): {
+            'input': 25,
+            'output': 1,
+            'cacheRead': 0,
+            'cacheCreation': 0,
+            'cacheCreation1h': 0,
+        }
     }
 
 

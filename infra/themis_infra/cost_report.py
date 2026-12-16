@@ -1,37 +1,36 @@
 """The morning spend report (`docs/design/cost-monitoring.md`): the trailing day's spend per producer, posted to Slack.
 
-A second Cloud Run Job from the exporter's image, run daily and reading rather than writing: it evaluates the report's
-PromQL against Monitoring's Prometheus endpoint, draws a chart of the last 24 hours, and posts both to the spend
-channel through the Slack app's bot token, only when spend occurred. The Job holds one Monitoring grant (read) and one
-secret (the token), and none of the exporter's Anthropic identifiers.
+A Cloud Run Job, run daily, that reads the spend metrics: it evaluates the report's PromQL against Monitoring's
+Prometheus endpoint, draws a chart of the last 24 hours, and posts both to the spend channel through the Slack app's
+bot token, only when spend occurred. The Job holds one Monitoring grant (read) and one secret (the token), and no
+Anthropic identity.
 
-The queries reach the report as JSON the program renders into the Job's environment, so the program stays the one
-source of PromQL over the spend metrics (`cost_promql`). The shape is fixed and flat — for the day, one query per
-producer figure, the sessions split included; for the hourly chart, one per producer — and every query yields cents,
-which the report divides for display. The report parses the rendering strictly, and its own tests round-trip it.
+The queries reach the report in the Job's environment, one variable for each, so the program stays the one source of
+PromQL over the spend metrics (`cost_promql`). The set is fixed: for the day, the workspace's total, one query per
+producer and the agent's figure by model; for the hourly chart, one per producer. Every query yields cents, which the
+report divides for display. The report refuses an environment with a query missing or one it does not read, and its
+own tests round-trip the rendering.
 
 A morning the report posts nothing on is a quiet one or a failed one, and the channel cannot tell them apart, so a
 failed run pages: a policy on Cloud Run's own attempt count notifies the spend monitor's Slack channel while the
 latest run has failed, and again once a later run succeeds.
 
 - `CostReport` — the report Job, its schedule, its identity and grants, the token secret, and the failure policy.
-- `report_json` — the queries as the report reads them.
+- `report_environment` — the queries as the report reads them.
 """
 
 from __future__ import annotations
 
-import json
-
 import pulumi
 import pulumi_gcp as gcp
 
-from themis_infra import alerts, cost_promql, grants, secrets
+from themis_infra import alerts, cost_metrics, cost_promql, grants, secrets
 
 JOB_NAME = 'themis-cost-report'
 # Every morning, Sydney time; the window is the trailing 24 hours from the run.
 _SCHEDULE = '0 8 * * *'
 _TIME_ZONE = 'Australia/Sydney'
-# Nine PromQL queries and one Slack upload. The deadline is checked between calls, so the Job's timeout margin
+# Eight PromQL queries and one Slack upload. The deadline is checked between calls, so the Job's timeout margin
 # covers the last call in full: an upload is up to three requests of 30 seconds each.
 _RUN_DEADLINE_SECONDS = 120
 _JOB_TIMEOUT_MARGIN_SECONDS = 120
@@ -55,40 +54,45 @@ _ALERT = alerts.JobAlert(
 # The day's figures are read at one instant over this window; the chart's series over this one, hour by hour.
 _DAY = '24h'
 _HOUR = '1h'
+_QUERY_VARIABLE_PREFIX = 'THEMIS_COST_REPORT_QUERY_'
 
 
-def report_queries(*, freshness_minutes: int) -> dict[str, dict[str, str]]:
+def report_queries() -> dict[str, dict[str, str]]:
     """The report's PromQL, every figure in cents.
 
-    `day` is the trailing day's figure per producer, evaluated at one instant: Managed Agents list cost and its
-    runtime, web-search and token shares, the convert worker's spend derived from the price table, and Claude Code's
-    own CI figure. `hourly` is the trailing hour's figure per producer, evaluated as a range at hourly steps, for
-    the chart.
-
-    Args:
-        freshness_minutes: The freshness window the alerts page the exporter on; every read of its gauges takes the
-            newest sample within it, so a morning after a stale stretch reads the last known totals rather than none.
+    `day` is the trailing day's figures, evaluated at one instant: the workspace's total over every producer, the
+    agent's spend and its split by the model that ran each attempt, conversion spend, and Claude Code's own CI
+    figure. The two figures over the request-token counter are derived from the price table. `hourly` is the
+    trailing hour's figure per producer, evaluated as a range at hourly steps, for the chart.
     """
+    by_model = [cost_metrics.MODEL_LABEL]
     return {
         'day': {
-            'sessions': cost_promql.session_cents(_DAY, freshness_minutes=freshness_minutes),
-            'sessions_runtime': cost_promql.session_runtime_cents(_DAY, freshness_minutes=freshness_minutes),
-            'sessions_search': cost_promql.session_search_cents(_DAY, freshness_minutes=freshness_minutes),
-            'sessions_tokens': cost_promql.session_token_cents(_DAY, freshness_minutes=freshness_minutes),
+            'workspace': cost_promql.workspace_cents(_DAY),
+            'agent': cost_promql.agent_cents(_DAY),
+            'agent_by_model': cost_promql.spent(cost_promql.agent_cents(_DAY, by=by_model)),
             'convert': cost_promql.convert_cents(_DAY),
             'ci': cost_promql.ci_cents(_DAY),
         },
         'hourly': {
-            'sessions': cost_promql.session_cents(_HOUR, freshness_minutes=freshness_minutes),
+            'agent': cost_promql.agent_cents(_HOUR),
             'convert': cost_promql.convert_cents(_HOUR),
             'ci': cost_promql.ci_cents(_HOUR),
         },
     }
 
 
-def report_json(*, freshness_minutes: int) -> str:
-    """`report_queries`, as the JSON the Job's environment carries."""
-    return json.dumps(report_queries(freshness_minutes=freshness_minutes), sort_keys=True)
+def report_environment() -> dict[str, str]:
+    """`report_queries`, as the Job's environment carries it: each query by the name of its variable.
+
+    A variable is named for the query's group and key. The queries do not share one variable, because Cloud Run takes
+    at most 32,768 bytes in a variable's value and a priced query grows with every row of the price table.
+    """
+    return {
+        f'{_QUERY_VARIABLE_PREFIX}{group}_{key}'.upper(): query
+        for group, queries in report_queries().items()
+        for key, query in queries.items()
+    }
 
 
 def _env(name: str, value: pulumi.Input[str]) -> gcp.cloudrunv2.JobTemplateTemplateContainerEnvArgs:
@@ -119,7 +123,6 @@ class CostReport(pulumi.ComponentResource):
         slack_bot_token: pulumi.Input[str],
         slack_notification_channel: pulumi.Input[str],
         dashboard_url: pulumi.Input[str],
-        freshness_minutes: int,
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
         """Declare the Job, its schedule, its identity, the secret and the failure policy.
@@ -127,8 +130,7 @@ class CostReport(pulumi.ComponentResource):
         Args:
             project: The GCP project the metrics live in.
             region: The Job's region.
-            image: The exporter image; the report is another entrypoint in it.
-            freshness_minutes: The freshness window the alerts page the exporter on (`report_queries`).
+            image: The image of `themis/services/cost_exporter`, whose entrypoint is the report.
             slack_channel_id: The Slack channel the report posts to, by id (a file upload addresses a channel by id).
             slack_bot_token: The bot token of the Slack app that posts; a secret, kept in Secret Manager for the Job.
             slack_notification_channel: The spend monitor's Monitoring notification channel
@@ -177,7 +179,7 @@ class CostReport(pulumi.ComponentResource):
                             image=image,
                             commands=['python', '-m', 'themis.services.cost_exporter.report'],
                             envs=[
-                                _env('THEMIS_COST_REPORT_QUERIES', report_json(freshness_minutes=freshness_minutes)),
+                                *(_env(name, query) for name, query in report_environment().items()),
                                 _env('THEMIS_COST_REPORT_PROJECT', project),
                                 _env('THEMIS_COST_REPORT_SLACK_CHANNEL_ID', slack_channel_id),
                                 _env('THEMIS_COST_REPORT_DASHBOARD_URL', dashboard_url),

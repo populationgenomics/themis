@@ -204,12 +204,10 @@ convert_worker = [
     "grus==0.5.0",
     { include-group = "tracing" },
 ]
-# cost exporter (themis/services/cost_exporter): the workspace-spend monitor's Cloud Run Job. anthropic lists the
-# workspace's Managed Agents sessions, whose cumulative usage is the signal; google-auth mints the Google identity
-# token the SDK exchanges for a federation token, and requests is its transport; the telemetry group carries the
-# per-agent gauges to Cloud Monitoring. The morning report runs from the same image: matplotlib draws its chart,
-# slack-sdk posts it.
-cost_exporter = ["anthropic", "google-auth", "requests", "matplotlib", "slack-sdk", { include-group = "telemetry" }]
+# morning spend report (themis/services/cost_exporter): the workspace-spend monitor's Cloud Run Job. google-auth
+# authorizes its queries to Cloud Monitoring and requests carries them; matplotlib draws its chart, slack-sdk posts
+# it.
+cost_exporter = ["google-auth", "requests", "matplotlib", "slack-sdk"]
 # metrics pipeline (themis/telemetry), shared by every workload that emits a metric: the OpenTelemetry API the
 # instruments are typed against, the SDK's meter provider, its OTLP/gRPC exporter to Google Cloud's Telemetry API,
 # the GCP resource detector that places a Cloud Run service's series, google-auth for the Application Default
@@ -293,7 +291,7 @@ metamist_schema = ["metamist==8.0.0", "graphql-core"]
 # The schema tests compile fixture protos with grpcio-tools' protoc (schema/tests/test_guest_contract.py), so
 # the test group carries the protoc group. The metamist_schema group is the registry schema the sample
 # metadata tests check against.
-test = ["pytest", "pytest-xdist", "pyyaml", "testcontainers[postgres]", { include-group = "metamist_schema" }, { include-group = "infra" }, { include-group = "agents" }, { include-group = "sheaf" }, { include-group = "litcache" }, { include-group = "dataflow" }, { include-group = "auth" }, { include-group = "session_store" }, { include-group = "session" }, { include-group = "hello" }, { include-group = "sheaf_service" }, { include-group = "sample_metadata" }, { include-group = "dispatcher" }, { include-group = "sandbox_worker" }, { include-group = "evidence" }, { include-group = "gene_disease_refresh" }, { include-group = "screenshot" }, { include-group = "convert_worker" }, { include-group = "cost_exporter" }, { include-group = "run_review" }, { include-group = "curation" }, { include-group = "resources" }, { include-group = "protoc" }, { include-group = "guest" }]
+test = ["pytest", "pytest-xdist", "pyyaml", "testcontainers[postgres]", { include-group = "metamist_schema" }, { include-group = "infra" }, { include-group = "sheaf" }, { include-group = "litcache" }, { include-group = "dataflow" }, { include-group = "auth" }, { include-group = "session_store" }, { include-group = "session" }, { include-group = "hello" }, { include-group = "sheaf_service" }, { include-group = "sample_metadata" }, { include-group = "dispatcher" }, { include-group = "sandbox_worker" }, { include-group = "evidence" }, { include-group = "gene_disease_refresh" }, { include-group = "screenshot" }, { include-group = "convert_worker" }, { include-group = "cost_exporter" }, { include-group = "run_review" }, { include-group = "curation" }, { include-group = "resources" }, { include-group = "protoc" }, { include-group = "guest" }]
 # laptop git remote over the sheaf service (tools/sheaf_remote.py, tools/session_token.py): the
 # session client is the channel, stub and google-auth the impersonation rides on; the sheaf group is
 # the mirror the server serves; google-cloud-kms derives the session token (google-crc32c checks its
@@ -310,15 +308,12 @@ run_review = ["google-auth", "requests", "pyyaml", "protobuf", "protovalidate>=2
 # Pulumi program deps (infra/). Also the venv Pulumi runs the program in
 # (infra/Pulumi.yaml -> virtualenv ../.venv): `uv sync --group infra`.
 infra = ["pulumi", "pulumi-gcp", "pyyaml"]
-# agent declarations (tools/agents): the Managed Agents control plane through the SDK — skills published, the
-# agent created or updated from its yaml.
-agents = ["anthropic", "pyyaml"]
 # pre-commit: the lint CI job runs `pre-commit run --all-files`, so the hook
 # config is the single source of truth for static checks — CI can't drift from
 # what runs locally. lxml-stubs: litcache/efetch.py parses efetch XML via lxml (a direct
 # dependency, unstubbed); pyright needs the stubs to resolve `lxml.etree`. The metamist_schema
 # group is what pyright resolves the sample metadata tests' imports of the registry schema against.
-lint = ["pre-commit", "ruff", "pyright", "pytest", "pyyaml", "types-PyYAML", "lxml-stubs", "testcontainers[postgres]", { include-group = "metamist_schema" }, { include-group = "sheaf" }, { include-group = "protoc" }, { include-group = "infra" }, { include-group = "agents" }, { include-group = "litcache" }, { include-group = "dataflow" }, { include-group = "auth" }, { include-group = "session_store" }, { include-group = "migrate" }, { include-group = "session" }, { include-group = "hello" }, { include-group = "sheaf_service" }, { include-group = "sample_metadata" }, { include-group = "dispatcher" }, { include-group = "sandbox_worker" }, { include-group = "evidence" }, { include-group = "gene_disease_refresh" }, { include-group = "screenshot" }, { include-group = "convert_worker" }, { include-group = "cost_exporter" }, { include-group = "run_review" }, { include-group = "curation" }, { include-group = "resources" }, { include-group = "guest" }]
+lint = ["pre-commit", "ruff", "pyright", "pytest", "pyyaml", "types-PyYAML", "lxml-stubs", "testcontainers[postgres]", { include-group = "metamist_schema" }, { include-group = "sheaf" }, { include-group = "protoc" }, { include-group = "infra" }, { include-group = "litcache" }, { include-group = "dataflow" }, { include-group = "auth" }, { include-group = "session_store" }, { include-group = "migrate" }, { include-group = "session" }, { include-group = "hello" }, { include-group = "sheaf_service" }, { include-group = "sample_metadata" }, { include-group = "dispatcher" }, { include-group = "sandbox_worker" }, { include-group = "evidence" }, { include-group = "gene_disease_refresh" }, { include-group = "screenshot" }, { include-group = "convert_worker" }, { include-group = "cost_exporter" }, { include-group = "run_review" }, { include-group = "curation" }, { include-group = "resources" }, { include-group = "guest" }]
 
 [tool.pytest.ini_options]
 # schema/tests holds the proto compat-gate tests (buf breaking, baseline helpers).

@@ -44,11 +44,6 @@ _WORKFLOW = 'deploy.yml'
 _PLACEHOLDER = 'placeholder'
 _PLACEHOLDER_IMAGE = 'gcr.io/cloudrun/hello'
 REFRESH_JOB = 'themis-gene-disease-refresh'
-# The Secret Manager secret the site writes each version of the ACL into.
-# The deploy workflow's step that applies the agent on the Anthropic side: it fails while the deploy
-# account's Anthropic identity is still a placeholder.
-AGENT_STEP = 'Apply the agent declaration'
-_DEPLOY_IDENTITY_KEYS = ('themis:anthropicDeployFederationRuleId', 'themis:anthropicDeployServiceAccountId')
 
 _IMAGES_DEADLINE = datetime.timedelta(minutes=60)
 _DEPLOY_DEADLINE = datetime.timedelta(minutes=90)
@@ -423,14 +418,7 @@ class BringUp:
 
     def _deploy(self, sha: str) -> None:
         _say(f'Deploying {sha[:12]} through {_WORKFLOW}, which applies the migrations.')
-        placeholders = [key for key in _DEPLOY_IDENTITY_KEYS if stack.value(self._env.project, key) == _PLACEHOLDER]
-        tolerated = (AGENT_STEP,) if placeholders else ()
-        if placeholders:
-            _say(
-                f'{", ".join(placeholders)} still read "{_PLACEHOLDER}", so the run fails at "{AGENT_STEP}" and the '
-                'deploy-failed alert fires for it; the bring-up accepts that failure and no other.'
-            )
-        self._run_workflow(sha, images_only=False, deadline=_DEPLOY_DEADLINE, tolerated=tolerated)
+        self._run_workflow(sha, images_only=False, deadline=_DEPLOY_DEADLINE)
 
     def _runs(self, title: str, sha: str) -> list[dict[str, object]]:
         listed = json.loads(
@@ -450,9 +438,7 @@ class BringUp:
         )
         return [run for run in listed if run['displayTitle'] == title and run['headSha'] == sha]
 
-    def _run_workflow(
-        self, sha: str, *, images_only: bool, deadline: datetime.timedelta, tolerated: Sequence[str] = ()
-    ) -> None:
+    def _run_workflow(self, sha: str, *, images_only: bool, deadline: datetime.timedelta) -> None:
         """Dispatch the deploy workflow on `main` for `sha`, unless a run for it is already going, and wait for it."""
         title = f'deploy {self._env.stack}{" (images only)" if images_only else ""}'
         earlier = self._runs(title, sha)
@@ -462,7 +448,7 @@ class BringUp:
             _say(f'A "{title}" run for {sha[:12]} is already going; waiting for it.')
         else:
             run = self._dispatch(title, sha, images_only=images_only, earlier={str(r['databaseId']) for r in earlier})
-        self._wait_for(run, deadline, tolerated=tolerated)
+        self._wait_for(run, deadline)
 
     def _dispatch(self, title: str, sha: str, *, images_only: bool, earlier: set[str]) -> str:
         self._text(
@@ -492,11 +478,11 @@ class BringUp:
             self._shell.sleep(datetime.timedelta(seconds=5))
             waited += datetime.timedelta(seconds=5)
 
-    def _wait_for(self, run: str, deadline: datetime.timedelta, *, tolerated: Sequence[str]) -> None:
+    def _wait_for(self, run: str, deadline: datetime.timedelta) -> None:
         """Wait for `run` to finish.
 
         Raises:
-            BringUpError: If it outlived `deadline`, or failed in a step outside `tolerated`.
+            BringUpError: If it outlived `deadline`, or did not succeed.
         """
         url = f'https://github.com/{_REPOSITORY}/actions/runs/{run}'
         _say(f'Waiting for {url}.')
@@ -508,16 +494,14 @@ class BringUp:
         if view['conclusion'] == 'success':
             return
         failed = [step['name'] for job in view['jobs'] for step in job['steps'] if step.get('conclusion') == 'failure']
-        if not failed or any(step not in tolerated for step in failed):
-            raise BringUpError(f'{url} ended {view["conclusion"]}, failing in {failed or "no step"}')
-        _say(f'{url} failed only in {failed}, which this bring-up accepts.')
+        raise BringUpError(f'{url} ended {view["conclusion"]}, failing in {failed or "no step"}')
 
 
 _NEXT = """
 The first bring-up of {project} is done. What follows is outside this tool:
-- Anthropic round 2: register the web app's, the cost exporter's and the convert worker's identities against
+- Anthropic round 2: register the sandbox job's and the convert worker's identities against
   the service accounts this bring-up created, set their ids in the stack file, and dispatch deploy.yml again
-  (docs/runbooks/claude-api-wif.md).
+  (docs/runbooks/claude-api-wif.md). No agent reaches the model before the sandbox job's rule is registered.
 - A second Owner who runs Pulumi locally needs encrypt and decrypt on the stack's KMS key
   (docs/runbooks/fresh-environment.md, Local-operator KMS access).
 """

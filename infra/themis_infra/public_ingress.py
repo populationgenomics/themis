@@ -17,8 +17,6 @@ _SECURITY_DOC = 'docs/design/security.md'
 class Kind(enum.Enum):
     """What kind of resource an exception names, and so which controls the test holds it to."""
 
-    CLOUD_RUN_SERVICE = 'Cloud Run service'
-    """Public invoker, reached only through a load-balancer backend whose Cloud Armor policy denies by default."""
     BUCKET = 'bucket'
     """Public object reads by name, with no listing."""
     SQL_INSTANCE = 'Cloud SQL instance'
@@ -36,11 +34,6 @@ class PublicIngressException(NamedTuple):
 
 
 EXCEPTIONS: tuple[PublicIngressException, ...] = (
-    PublicIngressException(
-        Kind.CLOUD_RUN_SERVICE,
-        'themis-dispatcher',
-        f'{_SECURITY_DOC}#the-sandbox-dispatchers-webhook',
-    ),
     PublicIngressException(Kind.BUCKET, 'pr-screenshots', f'{_SECURITY_DOC}#the-pr-screenshots-bucket'),
     PublicIngressException(Kind.SQL_INSTANCE, 'themis-sql', f'{_SECURITY_DOC}#cloud-sqls-public-ip'),
 )

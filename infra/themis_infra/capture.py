@@ -16,7 +16,6 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import inspect
-import json
 import multiprocessing
 import pathlib
 import re
@@ -45,8 +44,6 @@ GRANT_TYPE_PREFIX = 'themis:grants:'
 OPT_INS = frozenset({'themis:cluDerivesSessionTokens', 'themis:enablePrScreenshotBucket', 'themis:enableCiTelemetry'})
 # The stack switches that add no grant, so neither the dev-on nor the prod-off rule applies.
 NON_GRANT_SWITCHES = frozenset({'themis:workSweepScheduled'})
-# The keys whose value is an object; any other structured value is a secret's `secure` envelope.
-OBJECT_KEYS = frozenset({'themis:anthropicSkillIds'})
 # The secrets whose form the program checks, each with a placeholder of that form; any other is `mock-secret`.
 _SECRET_PLACEHOLDERS = {model_ids.CONFIG_KEY: '["mock-model"]'}
 
@@ -112,6 +109,8 @@ class Capture(NamedTuple):
     workloads: list[Workload]
     outputs: dict[str, bool]
     """Each stack output the program exports, by name, with whether its value is a secret."""
+    guarded: frozenset[str]
+    """The URN of each resource registered with `protect` or `retain_on_delete`."""
 
 
 class _Mocks(mocks.Mocks):
@@ -160,7 +159,7 @@ class _Mocks(mocks.Mocks):
             case 'gcp:cloudrunv2/getService:getService':
                 return {'templates': [{'containers': [image]}]}, []
             case 'gcp:cloudrunv2/getJob:getJob':
-                containers = [{'name': container, **image} for container in ('build', 'exporter', 'refresh', 'worker')]
+                containers = [{'name': container, **image} for container in ('build', 'refresh', 'report', 'worker')]
                 return {'templates': [{'templates': [{'containers': containers}]}]}, []
         raise NotImplementedError(f'the program invoked {args.token}, which this mock does not answer')
 
@@ -170,12 +169,14 @@ class _Monitor(mocks.MockMonitor):
 
     At least as strict as the engine: a mock URN carries only the immediate parent's type, so two
     same-named bindings under different grandparents collide here and not in a real update. It also
-    keeps the dependencies each resource is registered with, which the base drops.
+    keeps the dependencies each resource is registered with and whether it is guarded against deletion, which the
+    base drops.
     """
 
     def __init__(self, program_mocks: mocks.Mocks) -> None:
         super().__init__(program_mocks)
         self.dependencies: dict[str, frozenset[str]] = {}
+        self.guarded: set[str] = set()
 
     @override
     def RegisterResource(self, request: resource_pb2.RegisterResourceRequest) -> resource_pb2.RegisterResourceResponse:
@@ -183,6 +184,8 @@ class _Monitor(mocks.MockMonitor):
         if response.urn in self.dependencies:
             raise AssertionError(f'registered twice: {response.urn}')
         self.dependencies[response.urn] = frozenset(request.dependencies)
+        if request.protect or request.retainOnDelete:
+            self.guarded.add(response.urn)
         return response
 
 
@@ -227,18 +230,16 @@ def stack_config(stack: str) -> dict[str, str]:
 
 
 def config_values(raw: Mapping[str, object], source: str) -> dict[str, str]:
-    """A stack file's config values as the program reads them: an object as JSON, every secret a placeholder.
+    """A stack file's config values as the program reads them, every secret a placeholder.
 
     Raises:
-        ValueError: If a value outside `OBJECT_KEYS` is structured and not a secret, or see
+        ValueError: If a value is structured and not a secret's `secure` envelope, or see
             `check_switches_classified`.
     """
     check_switches_classified(raw, source)
     config = {}
     for key, value in raw.items():
-        if key in OBJECT_KEYS:
-            config[key] = json.dumps(value)  # how Pulumi hands an object value to the program
-        elif isinstance(value, dict | list):
+        if isinstance(value, dict | list):
             if not isinstance(value, dict) or set(value) != {'secure'}:
                 raise ValueError(f'{key}: unexpected structured config in {source}')
             config[key] = _SECRET_PLACEHOLDERS.get(key, 'mock-secret')
@@ -275,7 +276,6 @@ def urn_type_chain(urn: str) -> list[str]:
 Registration = mocks.MockMonitor.ResourceRegistration
 NEG_TYPE = 'gcp:compute/regionNetworkEndpointGroup:RegionNetworkEndpointGroup'
 BACKEND_TYPE = 'gcp:compute/backendService:BackendService'
-SECURITY_POLICY_TYPE = 'gcp:compute/securityPolicy:SecurityPolicy'
 
 
 def of_type(program: Capture, type_: str) -> list[Registration]:
@@ -303,18 +303,6 @@ def fronted_services(program: Capture, backend: Registration) -> set[str]:
 def backends_fronting(program: Capture, service: str) -> list[Registration]:
     """The backend services whose serverless NEG points at the Cloud Run service `service`."""
     return [backend for backend in of_type(program, BACKEND_TYPE) if service in fronted_services(program, backend)]
-
-
-def security_policy(program: Capture, backend: Registration) -> Registration | None:
-    """The Cloud Armor policy attached to a backend service, or None when it has none."""
-    if 'securityPolicy' not in backend.state:
-        return None
-    (policy,) = [
-        policy
-        for policy in of_type(program, SECURITY_POLICY_TYPE)
-        if policy.state['self_link'] == backend.state['securityPolicy']
-    ]
-    return policy
 
 
 def _bindings(resources: dict[str, mocks.MockMonitor.ResourceRegistration]) -> list[Binding]:
@@ -413,7 +401,13 @@ def capture_program(stack: str, overrides: Mapping[str, str] | None = None) -> C
         loop.close()
     resources = monitor.resources
     return Capture(
-        config['gcp:project'], resources, monitor.dependencies, _bindings(resources), _workloads(resources), outputs
+        config['gcp:project'],
+        resources,
+        monitor.dependencies,
+        _bindings(resources),
+        _workloads(resources),
+        outputs,
+        frozenset(monitor.guarded),
     )
 
 

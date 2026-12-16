@@ -12,6 +12,7 @@ from __future__ import annotations
 import importlib.util
 import pathlib
 
+from themis.services.sandbox_worker import service_name
 from themis.telemetry import names
 
 _COST_METRICS = pathlib.Path(__file__).resolve().parents[4] / 'infra' / 'themis_infra' / 'cost_metrics.py'
@@ -38,6 +39,8 @@ def test_the_infrastructure_names_exactly_what_the_producers_write() -> None:
     vocabulary: dict[str, object] = {name: value for name, value in constants.items() if name not in _NOT_VOCABULARY}
     vocabulary['TOKEN_TYPES'] = tuple(token_type.value for token_type in names.TokenType)
     vocabulary['PROMPT_LENGTHS'] = tuple(prompt_length.value for prompt_length in names.PromptLength)
+    # The `job` label of the sandbox job's series is the service name its worker exports under.
+    vocabulary['SANDBOX_JOB'] = service_name.SERVICE_NAME
     assert len(vocabulary) > 1  # a vocabulary of nothing would hold trivially
 
     assert _infra_vocabulary() == vocabulary

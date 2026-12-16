@@ -22,6 +22,7 @@ _AUDIENCE_CHECKING = (
     'themis-auth',
     'themis-evidence',
     'themis-sample-metadata',
+    'themis-session-store',
     'themis-sheaf',
     'themis-spliceai2-model',
 )

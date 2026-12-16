@@ -1,7 +1,7 @@
 """The measurement the sweep records: how many sessions have work and no live lease, and how long the oldest has waited.
 
-The deployment's alert on an Analysis that waits too long for a worker reads these two gauges
-(docs/design/session-store.md, "What happens when a step fails"), by the names in
+The deployment's alerts on an Analysis that waits too long for a worker and on a sweep that reports nothing
+read these two gauges (docs/design/session-store.md, "What happens when a step fails"), by the names in
 `themis/telemetry/operational_names.py`. Every sweep writes both, and writes zero for each when no session
 waits, so a sweep that has stopped shows as a series without new points.
 

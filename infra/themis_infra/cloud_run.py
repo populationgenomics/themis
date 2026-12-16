@@ -33,6 +33,9 @@ on it.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
+import pulumi
 import pulumi_gcp as gcp
 
 EXECUTION_ENVIRONMENT = 'EXECUTION_ENVIRONMENT_GEN2'
@@ -70,6 +73,21 @@ def check_instance_counts(
 def service_url(*, name: str, project_number: str, region: str) -> str:
     """The URL Cloud Run serves the service `name` at, built from the name, project number and region."""
     return f'https://{name}-{project_number}.{region}.run.app'
+
+
+def reported_url(service: gcp.cloudrunv2.Service, url: str) -> pulumi.Output[str]:
+    """`url`, once Cloud Run reports it among the service's URLs, so whatever is handed it depends on the service.
+
+    The value fails to resolve, with a `ValueError`, if Cloud Run does not serve the service at `url`; every caller
+    minting for it would be refused.
+    """
+
+    def check(urls: Sequence[str]) -> str:
+        if url not in urls:
+            raise ValueError(f'Cloud Run serves the service at {urls}, not at {url}')
+        return url
+
+    return service.urls.apply(check)
 
 
 def http_startup_probe(

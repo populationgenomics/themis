@@ -148,38 +148,6 @@ class ServiceInvoker(_Capability):
         self.register_outputs({})
 
 
-class PublicService(_Capability):
-    """Anyone on the internet may call one Cloud Run service, unauthenticated.
-
-    Cloud Run's IAM gate is open (`allUsers`); whatever check the servicer applies to a request is the
-    only authentication there is. The service's ingress setting, and a load balancer in front of it, can
-    still narrow which sources reach it.
-    """
-
-    def __init__(
-        self,
-        *,
-        service: pulumi.Input[str],
-        project: str,
-        location: str,
-        target: str,
-        prior: Prior | None = None,
-        opts: pulumi.ResourceOptions | None = None,
-    ) -> None:
-        name = f'public-invokes-{target}'
-        super().__init__(name, opts)
-        gcp.cloudrunv2.ServiceIamMember(
-            name,
-            project=project,
-            location=location,
-            name=service,
-            role='roles/run.invoker',
-            member='allUsers',
-            opts=self._binding(prior),
-        )
-        self.register_outputs({})
-
-
 class JobRunner(_Capability):
     """May start an execution of one Cloud Run Job, as the Job is declared.
 
@@ -273,9 +241,9 @@ class SessionBearerDeriver(_Capability):
     """May MAC-sign with the session-token key, and so derive the bearer of any live session.
 
     A session's bearer is `HMAC(key, session_id)`; with this and a session id the holder acts as that
-    session against every session-scoped service — hello, evidence, the sheaf service — for as long as
-    the session lives. The key material never leaves KMS, so the holder cannot take the key itself, but
-    every session, past and present, is derivable while the grant stands. The holders are the
+    session against every session-scoped service — hello, evidence, the sheaf service, the session store —
+    for as long as the session lives. The key material never leaves KMS, so the holder cannot take the key
+    itself, but every session, past and present, is derivable while the grant stands. The holders are the
     credential's blast radius (`docs/plans/self-hosted-sandbox.md` §7).
     """
 

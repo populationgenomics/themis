@@ -2,7 +2,7 @@
 
 Run from `infra/`: `uv run --frozen --group infra python -m themis_infra.grants_diagram`. It captures the
 program (`capture.py`), writes one mermaid source per view under `docs/design/grants/`, and renders each
-to an SVG beside it through mermaid-cli (bun, from `apps/web`) — a maintainer-run step, not CI's. Each SVG
+to an SVG beside it through mermaid-cli (bun, from the repository root) — a maintainer-run step, not CI's. Each SVG
 ends with a comment naming the SHA-256 of the source it was rendered from; `infra/tests/test_grants_diagram.py`
 fails when a source lags the program or an SVG lags its source.
 
@@ -25,8 +25,8 @@ from themis_infra import capture
 
 _REPO = pathlib.Path(__file__).resolve().parents[2]
 OUTPUT_DIR = _REPO / 'docs' / 'design' / 'grants'
-# bunx from apps/web so its bunfig's release-age gate applies to what it fetches.
-_MERMAID_CLI_CWD = _REPO / 'apps' / 'web'
+# bunx from the repository root so the release-age gate of its bunfig applies to what it fetches.
+_MERMAID_CLI_CWD = _REPO
 _MERMAID_CLI = '@mermaid-js/mermaid-cli@11.16.0'
 COMMAND = 'cd infra && uv run --frozen --group infra python -m themis_infra.grants_diagram'
 # SVG text labels rather than HTML ones: an <img> viewer need not render foreignObject.
@@ -57,7 +57,6 @@ VIEWS = (
         frozenset(
             {
                 'ServiceInvoker',
-                'PublicService',
                 'JobRunner',
                 'SandboxSpawner',
                 'TaskEnqueuer',
@@ -176,7 +175,7 @@ def _target(binding: capture.Binding, project: str) -> _Node:
     """The node a binding is over, labelled for the view it appears in."""
     target = binding.target
     match binding.capability:
-        case 'ServiceInvoker' | 'PublicService' | 'JobRunner' | 'SandboxSpawner' | 'IapAccessor':
+        case 'ServiceInvoker' | 'JobRunner' | 'SandboxSpawner' | 'IapAccessor':
             return _Node(_WORKLOAD, target)
         case 'AccountImpersonator' | 'FederatedImpersonator' | 'AccountUser':
             return _account_target(target, project)

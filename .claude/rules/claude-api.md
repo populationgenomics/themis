@@ -1,17 +1,13 @@
 ---
 paths:
-  - "agents/**/*"
-  - "apps/web/src/server/adapters/real/**/*"
-  - "themis/clients/work_queue/**/*"
-  - "themis/services/dispatcher/**/*"
+  - "apps/harness/**/*"
   - "themis/services/sandbox_worker/**/*"
 ---
 
-These directories integrate with the Claude API / Managed Agents: the Python `anthropic` SDK
-(`themis/clients/work_queue`, `themis/services/dispatcher`, and `themis/services/sandbox_worker` — the
-`anthropic.lib.environments.EnvironmentWorker` loop), the TypeScript `@anthropic-ai/sdk`
-(`apps/web/src/server/adapters/real`), and the agent/environment YAML (`agents`).
+These directories integrate with the Claude API: `apps/harness` sends the agent's Messages API requests through
+`pi-ai`'s Anthropic provider, and `themis/services/sandbox_worker` uses the Python `anthropic` SDK (the model exit to
+the Messages API, the federation credentials, and the SDK's file tools in the guest).
 
-The SDK surface and the Managed Agents beta diverge from training data and deprecate quickly — model IDs, `thinking`
-config, and the `beta.sessions` / `beta.environments` shapes all change. Before writing or modifying code here, verify
-against the installed SDK source and the `claude-api` skill rather than recalled patterns.
+The Messages API and both libraries diverge from training data and deprecate quickly: model IDs, `thinking` config, beta
+headers and request fields all change. Before writing or modifying code here, verify against the installed library
+source and the `claude-api` skill rather than recalled patterns.

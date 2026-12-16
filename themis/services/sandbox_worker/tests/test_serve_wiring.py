@@ -1943,7 +1943,11 @@ def test_leaving_the_platforms_harness_side_exports_the_tokens_that_were_counted
     with _platform_harness_side_exporting(monkeypatch) as (side, collector):
         side.tokens.add(
             model_exit_usage.Usage(
-                input_tokens=1200, output_tokens=340, cache_read_input_tokens=5600, cache_creation_input_tokens=78
+                input_tokens=1200,
+                output_tokens=340,
+                cache_read_input_tokens=5600,
+                cache_creation_input_tokens=78,
+                cache_creation=model_exit_usage.CacheCreation(ephemeral_1h_input_tokens=60),
             ),
             model='model-under-test',
             stop_reason='end_turn',
@@ -1954,7 +1958,8 @@ def test_leaving_the_platforms_harness_side_exports_the_tokens_that_were_counted
         _token_labels('input'): 1200,
         _token_labels('output'): 340,
         _token_labels('cacheRead'): 5600,
-        _token_labels('cacheCreation'): 78,
+        _token_labels('cacheCreation'): 18,
+        _token_labels('cacheCreation1h'): 60,
     }
 
 

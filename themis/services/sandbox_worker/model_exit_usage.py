@@ -7,6 +7,9 @@ the pieces that arrive and gives the attempts that those bytes report, also for 
 
 A streamed response reports its model and the prompt's tokens in `message_start`, and cumulative counts, the stop
 reason and the per-attempt record in `message_delta`. A response that is not streamed is one JSON message.
+
+A usage has its cache writes as one count and, in `cache_creation`, how many of them the cache keeps an hour. A
+stream reports that split in `message_start` alone, and each entry of the per-attempt record has a split of its own.
 """
 
 from __future__ import annotations
@@ -22,18 +25,32 @@ UNFINISHED = 'unfinished'
 DECLINED = 'refusal'
 
 _COUNTS = ('input_tokens', 'output_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens')
+# The member of a usage that splits its cache writes by lifetime, and the split's count of the writes kept an hour.
+_SPLIT = 'cache_creation'
+_KEPT_AN_HOUR = 'ephemeral_1h_input_tokens'
 
 type _Json = bool | int | float | str | list[_Json] | dict[str, _Json] | None
 
 
 @dataclasses.dataclass(frozen=True)
+class CacheCreation:
+    """How many of an attempt's cache writes the cache keeps an hour."""
+
+    ephemeral_1h_input_tokens: int
+
+
+@dataclasses.dataclass(frozen=True)
 class Usage:
-    """The token counts of one attempt, in the shape `request_tokens.RequestTokens.add` takes."""
+    """The token counts of one attempt, in the shape `request_tokens.RequestTokens.add` takes.
+
+    `cache_creation` is `None` for an attempt whose usage did not split its cache writes by lifetime.
+    """
 
     input_tokens: int = 0
     output_tokens: int = 0
     cache_read_input_tokens: int = 0
     cache_creation_input_tokens: int = 0
+    cache_creation: CacheCreation | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -149,10 +166,23 @@ def _parsed(data: bytes) -> _Json:
 
 
 def _counts(usage: dict[str, _Json]) -> dict[str, int]:
-    """The token counts that `usage` has. A count that is absent or null is left out."""
-    return {
-        name: count for name in _COUNTS if isinstance(count := usage.get(name), int) and not isinstance(count, bool)
-    }
+    """The token counts that `usage` has, by name. A count that is absent or null is left out.
+
+    The cache writes that are kept an hour are in the usage's split, and here under `_KEPT_AN_HOUR`.
+    """
+    split = usage.get(_SPLIT)
+    stated = {name: usage.get(name) for name in _COUNTS}
+    if isinstance(split, dict):
+        stated[_KEPT_AN_HOUR] = split.get(_KEPT_AN_HOUR)
+    return {name: count for name, count in stated.items() if isinstance(count, int) and not isinstance(count, bool)}
+
+
+def _usage(counts: dict[str, int]) -> Usage:
+    """The usage of an attempt with `counts`, as `_counts` gives them."""
+    return Usage(
+        **{name: counts[name] for name in _COUNTS if name in counts},
+        cache_creation=CacheCreation(counts[_KEPT_AN_HOUR]) if _KEPT_AN_HOUR in counts else None,
+    )
 
 
 def _attempts(model: str, counts: dict[str, int], stop_reason: str | None, iterations: _Json) -> list[Attempt]:
@@ -167,11 +197,11 @@ def _attempts(model: str, counts: dict[str, int], stop_reason: str | None, itera
     ended = stop_reason if stop_reason is not None else UNFINISHED
     recorded = _recorded(iterations)
     if not recorded:
-        return [Attempt(model, Usage(**counts), ended)]
+        return [Attempt(model, _usage(counts), ended)]
     *declined, answered = recorded
     return [
-        *(Attempt(ran, Usage(**counted), DECLINED) for ran, counted in declined),
-        Attempt(answered[0], Usage(**answered[1]), ended),
+        *(Attempt(ran, _usage(counted), DECLINED) for ran, counted in declined),
+        Attempt(answered[0], _usage(answered[1]), ended),
     ]
 
 

@@ -1,17 +1,16 @@
 """The report Job reads the rendered queries, posts with the secret, runs on Sydney mornings, and pages when it fails.
 
-The exact key set the rendering carries is the report's contract, held by the round trip in
+The exact set of queries the rendering carries is the report's contract, held by the round trip in
 `themis/services/cost_exporter/tests/test_report_queries.py`; here the rendering's shape and windows are checked.
 """
 
 from __future__ import annotations
 
-import json
 import re
 
 import pytest
 
-from themis_infra import capture, cost_promql, cost_report
+from themis_infra import capture, cost_metrics, cost_promql, cost_report
 
 _JOB_CHAIN = ['themis:infra:CostReport', 'gcp:cloudrunv2/job:Job']
 _SCHEDULE_CHAIN = ['themis:infra:CostReport', 'gcp:cloudscheduler/job:Job']
@@ -21,9 +20,6 @@ _LEGACY_NAME = re.compile(r'\bthemis_[A-Za-z0-9_]+')
 _QUOTED_NAME = re.compile(r'\{"([^"]+)"')
 # The cents-to-dollars division, as distinct from the per-million-tokens one.
 _CENTS_TO_DOLLARS = re.compile(r'/ 100(?!\d)')
-# Every read of a running total takes the newest sample within the stack's freshness window.
-_FRESHNESS_MINUTES = int(capture.stack_config('dev')['themis:costFreshnessMinutes'])
-_CURRENT_READ = re.compile(r'last_over_time\([^\[]+\[(\w+)\]')
 
 
 def _mapping(value: object) -> dict[str, object]:
@@ -55,7 +51,9 @@ def _envs(container: dict[str, object]) -> dict[str, dict[str, object]]:
 def test_the_job_runs_the_report_entrypoint_over_the_rendered_queries(container: dict[str, object]) -> None:
     assert container['commands'] == ['python', '-m', 'themis.services.cost_exporter.report']
     envs = _envs(container)
-    assert envs['THEMIS_COST_REPORT_QUERIES']['value'] == cost_report.report_json(freshness_minutes=_FRESHNESS_MINUTES)
+    rendered = cost_report.report_environment()
+    assert rendered
+    assert {name: envs[name]['value'] for name in rendered} == rendered
     assert envs['THEMIS_COST_REPORT_SLACK_CHANNEL_ID']['value'] == capture.stack_config('dev')['themis:slackChannelId']
 
 
@@ -84,7 +82,7 @@ def test_the_schedule_is_a_sydney_morning(program: capture.Capture) -> None:
 
 
 def test_the_rendering_is_two_flat_groups_of_cents_queries_over_their_windows() -> None:
-    rendered = json.loads(cost_report.report_json(freshness_minutes=_FRESHNESS_MINUTES))
+    rendered = cost_report.report_queries()
     assert set(rendered) == {'day', 'hourly'}
     day, hourly = rendered['day'], rendered['hourly']
     assert day
@@ -99,18 +97,33 @@ def test_the_rendering_is_two_flat_groups_of_cents_queries_over_their_windows() 
         assert isinstance(query, str)
         # Cents throughout: the report divides once at display, so no query converts.
         assert not _CENTS_TO_DOLLARS.search(query), query
-        # A running total's window figure is an exact rise, never `delta`'s extrapolation, and every read of a total
-        # tolerates exactly the freshness window, so a morning after a stale stretch reads the last known totals.
-        assert 'delta(' not in query, query
-        assert set(_CURRENT_READ.findall(query)) <= {f'{_FRESHNESS_MINUTES}m'}, query
         names = set(_LEGACY_NAME.findall(query)) | set(_QUOTED_NAME.findall(query))
         assert names, query
         assert names <= cost_promql.METRICS, (query, names - cost_promql.METRICS)
 
 
-def test_the_sessions_split_reads_the_same_window_as_its_total() -> None:
-    day = json.loads(cost_report.report_json(freshness_minutes=_FRESHNESS_MINUTES))['day']
-    assert day['sessions_tokens'] == f'({day["sessions"]} - {day["sessions_runtime"]} - {day["sessions_search"]})'
+def test_each_query_has_a_variable_of_its_own_named_for_its_group_and_key() -> None:
+    assert cost_report.report_environment() == {
+        f'THEMIS_COST_REPORT_QUERY_{group}_{key}'.upper(): query
+        for group, queries in cost_report.report_queries().items()
+        for key, query in queries.items()
+    }
+
+
+def test_each_figure_is_the_figure_the_dashboard_draws_for_its_producer() -> None:
+    rendered = cost_report.report_queries()
+    assert rendered['day'] == {
+        'workspace': cost_promql.workspace_cents('24h'),
+        'agent': cost_promql.agent_cents('24h'),
+        'agent_by_model': cost_promql.spent(cost_promql.agent_cents('24h', by=[cost_metrics.MODEL_LABEL])),
+        'convert': cost_promql.convert_cents('24h'),
+        'ci': cost_promql.ci_cents('24h'),
+    }
+    assert rendered['hourly'] == {
+        'agent': cost_promql.agent_cents('1h'),
+        'convert': cost_promql.convert_cents('1h'),
+        'ci': cost_promql.ci_cents('1h'),
+    }
 
 
 def test_the_report_identity_reads_metrics_and_the_token_and_nothing_else(program: capture.Capture) -> None:

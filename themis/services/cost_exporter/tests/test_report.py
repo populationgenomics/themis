@@ -6,7 +6,6 @@ The query source and the channel are in-memory fakes; the Prometheus and Slack a
 from __future__ import annotations
 
 import datetime
-import json
 import typing
 import zoneinfo
 from collections import abc
@@ -37,16 +36,26 @@ class _Source(promql.PromQL):
         self,
         instants: abc.Mapping[str, float] | None = None,
         ranges: abc.Mapping[str, abc.Sequence[promql.Point]] | None = None,
+        *,
+        split: abc.Mapping[str, abc.Mapping[str, float]] | None = None,
     ) -> None:
         self._instants = dict(instants or {})
         self._ranges = dict(ranges or {})
+        self._split = dict(split or {})
         self.instant_queries: list[tuple[str, datetime.datetime]] = []
+        self.split_labels: list[str] = []
         self.range_queries: list[tuple[str, datetime.datetime, datetime.datetime, datetime.timedelta]] = []
 
     @typing.override
     def instant(self, query: str, *, at: datetime.datetime) -> float | None:
         self.instant_queries.append((query, at))
         return self._instants.get(query)
+
+    @typing.override
+    def instant_by(self, query: str, *, label: str, at: datetime.datetime) -> dict[str, float]:
+        self.instant_queries.append((query, at))
+        self.split_labels.append(label)
+        return dict(self._split.get(query, {}))
 
     @typing.override
     def range(
@@ -87,6 +96,11 @@ class _Faltering(_Source):
     def instant(self, query: str, *, at: datetime.datetime) -> float | None:
         self._request(query)
         return super().instant(query, at=at)
+
+    @typing.override
+    def instant_by(self, query: str, *, label: str, at: datetime.datetime) -> dict[str, float]:
+        self._request(query)
+        return super().instant_by(query, label=label, at=at)
 
     @typing.override
     def range(
@@ -137,7 +151,7 @@ def _run(
     'instants',
     [
         pytest.param({}, id='no-series'),
-        pytest.param({'day/sessions': 0.0, 'day/sessions_runtime': 0.0, 'day/convert': 0.0}, id='zero-spend'),
+        pytest.param({'day/workspace': 0.0, 'day/agent': 0.0, 'day/convert': 0.0}, id='zero-spend'),
     ],
 )
 def test_nothing_moved_posts_nothing_and_reads_no_hourly_series(instants: dict[str, float]) -> None:
@@ -153,14 +167,9 @@ def test_nothing_moved_posts_nothing_and_reads_no_hourly_series(instants: dict[s
 
 def test_spend_posts_once_with_the_total_first_then_every_producer() -> None:
     source = _Source(
-        instants={
-            'day/sessions': 1234,
-            'day/sessions_runtime': 100,
-            'day/sessions_search': 34,
-            'day/sessions_tokens': 1100,
-            'day/ci': 250,
-        },
-        ranges={'hourly/sessions': _points(100, 200, 934), 'hourly/ci': _points(250)},
+        instants={'day/workspace': 1484, 'day/agent': 1234, 'day/ci': 250},
+        ranges={'hourly/agent': _points(100, 200, 934), 'hourly/ci': _points(250)},
+        split={'day/agent_by_model': {'model-b': 134, 'model-a': 1100}},
     )
     channel = _Channel()
 
@@ -171,72 +180,44 @@ def test_spend_posts_once_with_the_total_first_then_every_producer() -> None:
     assert channel_id == 'C01'
     assert png.startswith(_PNG_SIGNATURE)
     assert filename == 'themis-spend-2026-09-07.png'
-    # 22:00 UTC on the 6th is 08:00 on the 7th in Sydney (AEST, UTC+10); the total is the three producers, so the
-    # sessions split is not counted twice, and a producer with no series says so rather than reading as $0.00.
+    # 22:00 UTC on the 6th is 08:00 on the 7th in Sydney (AEST, UTC+10). The agent's models are in the order of
+    # their spend, and a producer with no series says so and does not read as $0.00.
     assert text.splitlines() == [
         'Themis spend in the 24 h to Mon 7 Sep 2026 08:00 (Australia/Sydney): $14.84',
-        '• Managed Agents sessions: $12.34 — runtime $1.00, tokens $11.00, web search $0.34',
+        '• Agent: $12.34 (model-a $11.00, model-b $1.34)',
         '• Convert worker: no data',
         '• CI (Claude Code): $2.50',
         f'<{_DASHBOARD}|Spend dashboard>',
     ]
 
 
-def test_sessions_with_no_series_carries_no_split() -> None:
+def test_the_total_is_the_workspace_figure_and_not_the_sum_of_the_producers_shown() -> None:
+    # The workspace figure prices every producer of the counter, also one that has no line of its own.
     channel = _Channel()
 
-    _run(_Source(instants={'day/convert': 500}), channel)
+    _run(_Source(instants={'day/workspace': 900, 'day/convert': 500}), channel)
 
     [(_, text, _, _)] = channel.posts
     lines = text.splitlines()
-    assert lines[0].endswith(': $5.00')
-    assert lines[1] == '• Managed Agents sessions: no data'
+    assert lines[0].endswith(': $9.00')
+    assert lines[2] == '• Convert worker: $5.00'
 
 
-def test_a_share_with_no_series_reads_no_data_inside_the_split() -> None:
+def test_an_agent_with_no_series_carries_no_models() -> None:
     channel = _Channel()
 
-    _run(_Source(instants={'day/sessions': 500, 'day/sessions_runtime': 100, 'day/sessions_search': 0}), channel)
+    _run(_Source(instants={'day/workspace': 500, 'day/convert': 500}), channel)
 
     [(_, text, _, _)] = channel.posts
-    assert text.splitlines()[1] == '• Managed Agents sessions: $5.00 — runtime $1.00, tokens no data, web search $0.00'
+    assert text.splitlines()[1] == '• Agent: no data'
 
 
-def test_a_negative_day_is_shown_as_negative_and_still_posted() -> None:
-    source = _Source(instants={'day/sessions': -1500})
-    channel = _Channel()
+def test_the_agents_split_is_read_by_the_model_label() -> None:
+    source = _Source(instants={'day/agent': 1})
 
-    outcome = _run(source, channel)
+    _run(source, _Channel())
 
-    assert outcome.posted is True
-    [(_, text, _, _)] = channel.posts
-    assert text.splitlines()[0].endswith(': -$15.00')
-    assert text.splitlines()[1].startswith('• Managed Agents sessions: -$15.00')
-
-
-def test_a_share_moving_while_the_total_stands_still_posts() -> None:
-    # A deleted session on one agent cancelling another's spend leaves a day with something to report.
-    source = _Source(instants={'day/sessions': 0, 'day/sessions_runtime': 200, 'day/sessions_tokens': -200})
-    channel = _Channel()
-
-    outcome = _run(source, channel)
-
-    assert outcome.posted is True
-    [(_, text, _, _)] = channel.posts
-    lines = text.splitlines()
-    assert lines[0].endswith(': $0.00')
-    assert lines[1] == '• Managed Agents sessions: $0.00 — runtime $2.00, tokens -$2.00, web search no data'
-
-
-def test_a_share_moving_with_no_producer_series_posts_no_data_as_the_total() -> None:
-    source = _Source(instants={'day/sessions_runtime': 100})
-    channel = _Channel()
-
-    outcome = _run(source, channel)
-
-    assert outcome.posted is True
-    [(_, text, _, _)] = channel.posts
-    assert text.splitlines()[0].endswith(': no data')
+    assert source.split_labels == ['model']
 
 
 def test_the_day_is_read_at_the_windows_end_and_the_hours_tile_the_window() -> None:
@@ -253,9 +234,9 @@ def test_the_day_is_read_at_the_windows_end_and_the_hours_tile_the_window() -> N
 
 def test_hourly_cents_reach_the_chart_as_dollars_under_the_producers_names() -> None:
     source = _Source(
-        instants={'day/sessions': 300, 'day/convert': 175, 'day/ci': 135},
+        instants={'day/agent': 300, 'day/convert': 175, 'day/ci': 135},
         ranges={
-            'hourly/sessions': _points(300),
+            'hourly/agent': _points(300),
             'hourly/convert': _points(150, 25),
             'hourly/ci': _points(75, 50, 10),
         },
@@ -268,7 +249,7 @@ def test_hourly_cents_reach_the_chart_as_dollars_under_the_producers_names() -> 
     expected = chart.render(
         'Themis spend per hour, by producer — 24 h to Mon 7 Sep 2026 08:00 (Australia/Sydney)',
         [
-            chart.Series('Managed Agents sessions', [(_END, 3.0)]),
+            chart.Series('Agent', [(_END, 3.0)]),
             chart.Series('Convert worker', [(_END - _HOUR, 1.5), (_END, 0.25)]),
             chart.Series('CI (Claude Code)', [(_END - 2 * _HOUR, 0.75), (_END - _HOUR, 0.5), (_END, 0.1)]),
         ],
@@ -298,7 +279,7 @@ def test_a_naive_clock_fails_before_any_query() -> None:
 def test_a_spent_deadline_stops_the_run_before_the_next_call() -> None:
     ticks = iter([0.0, 61.0])
     deadline = report.Deadline(60, clock=lambda: next(ticks))
-    source = _Source(instants={'day/sessions': 1})
+    source = _Source(instants={'day/agent': 1})
     channel = _Channel()
 
     with pytest.raises(TimeoutError, match='60s deadline'):
@@ -323,7 +304,7 @@ def test_a_failed_read_posts_nothing_and_is_not_asked_again() -> None:
     assert pauses == []
 
 
-_ANY_QUERY = pytest.mark.parametrize('query', ['day/ci', 'hourly/ci'])
+_ANY_QUERY = pytest.mark.parametrize('query', ['day/ci', 'day/agent_by_model', 'hourly/ci'])
 
 
 @_ANY_QUERY
@@ -361,7 +342,7 @@ def test_no_request_starts_once_the_deadline_is_spent(requests_inside_the_budget
     # The first tick is the start; each later one is the check before a request.
     ticks = iter([0.0, *[1.0] * requests_inside_the_budget, 61.0])
     deadline = report.Deadline(60, clock=lambda: next(ticks))
-    source = _Faltering('day/sessions', _EVERY_REQUEST)
+    source = _Faltering('day/workspace', _EVERY_REQUEST)
     channel = _Channel()
 
     with pytest.raises(TimeoutError, match='60s deadline'):
@@ -372,12 +353,8 @@ def test_no_request_starts_once_the_deadline_is_spent(requests_inside_the_budget
 
 
 _ENV = {
-    'THEMIS_COST_REPORT_QUERIES': json.dumps(
-        {
-            'day': dict.fromkeys(report_queries.DAY_KEYS, 'q'),
-            'hourly': dict.fromkeys(report_queries.HOURLY_KEYS, 'q'),
-        }
-    ),
+    **{report_queries.variable('day', key): 'q' for key in report_queries.DAY_KEYS},
+    **{report_queries.variable('hourly', key): 'q' for key in report_queries.HOURLY_KEYS},
     'THEMIS_COST_REPORT_PROJECT': 'themis-test',
     'THEMIS_COST_REPORT_SLACK_CHANNEL_ID': 'C0123',
     'THEMIS_COST_REPORT_SLACK_BOT_TOKEN': 'xoxb-test',
@@ -396,7 +373,7 @@ def test_a_complete_environment_reads_as_the_settings() -> None:
     assert settings.dashboard_url == _DASHBOARD
     assert settings.deadline_seconds == 120
     assert settings.time_zone.key == 'Australia/Sydney'
-    assert settings.queries.day.sessions == 'q'
+    assert settings.queries.day.agent == 'q'
     assert 'xoxb-test' not in repr(settings)
 
 
@@ -412,11 +389,9 @@ def test_a_missing_variable_exits_naming_it(missing: str) -> None:
         report.settings_from(environ)
 
 
-def test_malformed_queries_exit_naming_the_variable_and_the_path() -> None:
-    broken = json.loads(_ENV['THEMIS_COST_REPORT_QUERIES'])
-    del broken['day']['ci']
-    with pytest.raises(SystemExit, match=r"THEMIS_COST_REPORT_QUERIES: queries\.day: missing \['ci'\]"):
-        report.settings_from({**_ENV, 'THEMIS_COST_REPORT_QUERIES': json.dumps(broken)})
+def test_a_query_the_report_does_not_read_exits_naming_its_variable() -> None:
+    with pytest.raises(SystemExit, match='THEMIS_COST_REPORT_QUERY_DAY_SESSIONS'):
+        report.settings_from({**_ENV, 'THEMIS_COST_REPORT_QUERY_DAY_SESSIONS': 'q'})
 
 
 @pytest.mark.parametrize('deadline', ['0', '-5', '1.5', 'soon'])

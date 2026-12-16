@@ -1,14 +1,17 @@
 """The shared VPC every caller of an internal-ingress service reaches it over (docs/design/security.md).
 
-The auth, hello, sample metadata and SpliceAI2 model services admit only internal traffic, and the evidence
-and sheaf services only internal traffic and the load balancer's. A request counts as internal only if it
+The auth, hello, sample metadata, session store and SpliceAI2 model services admit only internal traffic, and the
+evidence and sheaf services only internal traffic and the load balancer's. A request counts as internal only if it
 arrives over a same-project VPC. A `run.app` host resolves publicly to an address Cloud Run reaches over the
 internet, so a caller with no VPC attachment reaches the service's public front end and is rejected before IAM.
-This module provisions that VPC. The hello, sheaf, evidence and sample metadata services attach to it because
-they call auth, the web tier because it calls auth, evidence, sheaf and sample metadata, and the sandbox Job
-because it calls auth, hello, evidence, sheaf and sample metadata. The evidence service also calls the SpliceAI2
-model service over it. That service runs in another region and calls no service, so it does not attach, and the
-network has no subnet there: a subnet serves the workloads that send into the VPC, from their own region.
+This module provisions that VPC. The hello, sheaf, evidence, sample metadata and session store services attach to
+it because they call auth, the web tier because it calls auth, evidence, sheaf, sample metadata and the session
+store, the sandbox Job because it calls auth, hello, evidence, sheaf, sample metadata and the session store, and
+the dispatcher because it calls the session store. The evidence service also calls the SpliceAI2 model service over
+it. That service runs in another region and calls no service, so it does not attach, and the network has no subnet
+there: a subnet serves the workloads that send into the VPC, from their own region. The dispatcher admits only
+internal traffic too, and no workload on the network dials it: Cloud Tasks and Cloud Scheduler call it from the
+project, which internal ingress admits at the public answer of its host, so it has no zone here.
 
 Each attaches with Direct VPC egress for private ranges only. An attached workload sends all of its DNS queries
 to the VPC's DNS. For each internal service that is dialed over the network, the network has a private zone whose
@@ -37,10 +40,11 @@ from __future__ import annotations
 import ipaddress
 import re
 import urllib.parse
-from collections.abc import Sequence
 
 import pulumi
 import pulumi_gcp as gcp
+
+from themis_infra import cloud_run
 
 # Distinct from the sandbox subnet (10.90/24) and the LB proxy-only subnet (10.91/24).
 _SERVICES_SUBNET_CIDR = '10.92.0.0/24'
@@ -72,21 +76,6 @@ def _host(url: str) -> str:
     if host is None:
         raise ValueError(f'{url!r} has no host')
     return host
-
-
-def _reported_url(service: gcp.cloudrunv2.Service, url: str) -> pulumi.Output[str]:
-    """`url`, once Cloud Run reports it among the service's URLs, so a caller handed it depends on the service.
-
-    The value fails to resolve, with a `ValueError`, if Cloud Run does not serve the service at `url`; every caller
-    minting for it would be refused.
-    """
-
-    def check(urls: Sequence[str]) -> str:
-        if url not in urls:
-            raise ValueError(f'Cloud Run serves the service at {urls}, not at {url}')
-        return url
-
-    return service.urls.apply(check)
 
 
 class ServicesNetwork(pulumi.ComponentResource):
@@ -188,4 +177,4 @@ class ServicesNetwork(pulumi.ComponentResource):
         )
         # A revision that started before the record can keep the host's public answer for hours. The record's
         # name is an input, so the URL stays known in a preview that creates the record.
-        return pulumi.Output.all(_reported_url(service, url), record.name).apply(lambda values: str(values[0]))
+        return pulumi.Output.all(cloud_run.reported_url(service, url), record.name).apply(lambda values: str(values[0]))

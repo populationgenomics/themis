@@ -9,14 +9,9 @@ from typing import NamedTuple
 
 import pytest
 
-from themis_infra import capture, claude_code_metrics, cost_metrics, cost_prices, cost_promql
+from themis_infra import capture, claude_code_metrics, cost_metrics, cost_prices, cost_promql, promql
 
 _DASHBOARD_CHAIN = ['themis:infra:CostDashboard', 'gcp:monitoring/dashboard:Dashboard']
-# Every read of a running total takes the newest sample within the stack's freshness window; a query's other range
-# is its window.
-_FRESHNESS_MINUTES = int(capture.stack_config('dev')['themis:costFreshnessMinutes'])
-_TOLERANCE = f'{_FRESHNESS_MINUTES}m'
-_GAUGE_READ = re.compile(r'(?:last|min)_over_time\([^\[]+\[(\w+)\](?: offset (\w+))?\)')
 # A metric name as it can appear in a query: a bare identifier that is not a call, or quoted inside the braces.
 _IDENTIFIER = re.compile(r'(?<![A-Za-z0-9_:])[A-Za-z_:][A-Za-z0-9_:]*')
 _QUOTED_NAME = re.compile(r'\{"([^"]+)"')
@@ -29,15 +24,6 @@ _NOT_A_METRIC = re.compile(r'\{(?:[^{}]|\$\{[^}]*\})*\}|"[^"]*"|\b(?:by|on|ignor
 _MULTIPLIER = re.compile(r'\) \* (\d+(?:\.\d+)?)(?![\d.])')
 # The cents-to-dollars division, as distinct from the per-million-tokens one.
 _CENTS_TO_DOLLARS = re.compile(r'/ 100(?!\d)')
-# The gauges that carry the agent label.
-_SESSION_GAUGES = frozenset(
-    {
-        cost_metrics.SESSION_LIST_COST_CENTS,
-        cost_metrics.SESSION_TOKENS,
-        cost_metrics.SESSION_ACTIVE_SECONDS,
-        cost_metrics.SESSION_WEB_SEARCH_REQUESTS,
-    }
-)
 
 
 class _Tile(NamedTuple):
@@ -145,25 +131,9 @@ def test_every_query_reads_only_the_spend_metrics(dashboard: dict[str, object]) 
     for query in queries:
         # The builders select by name, never by an `__name__` matcher the name tokenizer would not see.
         assert '__name__' not in query.promql, query
-        # A running total's window figure is an exact rise, never `delta`'s extrapolation.
-        assert 'delta(' not in query.promql, query
         names = _metric_names(query.promql)
         assert names, query
         assert names <= cost_promql.METRICS, (query.title, names - cost_promql.METRICS)
-
-
-def test_every_gauge_read_tolerates_exactly_the_freshness_window(dashboard: dict[str, object]) -> None:
-    # The reads' tolerance and the freshness alert's window are one stack value: within it a stale exporter shows
-    # its last known totals, beyond it nothing — never a zero. A `min_over_time` reads a whole window instead.
-    reads = [(q, m) for q in _queries(dashboard) for m in _GAUGE_READ.finditer(q.promql)]
-    assert reads
-    for query, read in reads:
-        lookback, offset = read.groups()
-        if read.group().startswith('last_over_time'):
-            assert lookback == _TOLERANCE, (query.title, read.group())
-        else:
-            assert lookback != _TOLERANCE, (query.title, read.group())
-        assert offset is None or offset != _TOLERANCE, (query.title, read.group())
 
 
 def test_a_dotted_name_appears_only_in_its_quoted_form(dashboard: dict[str, object]) -> None:
@@ -173,22 +143,61 @@ def test_a_dotted_name_appears_only_in_its_quoted_form(dashboard: dict[str, obje
             assert name not in bare, query
 
 
-def test_the_agent_filter_narrows_whole_sections_of_session_gauges(dashboard: dict[str, object]) -> None:
-    # The picker narrows a section or leaves it alone: a query in a narrowed section that omits the variable stays
-    # unfiltered while the picker says otherwise. A query that carries it reads only the gauges with the label; on a
-    # producer's series without it the matcher would blank the widget whenever an agent is picked. A default value
-    # would be a selected value, and the wildcard is only what an omitted default resolves to.
-    [agent_filter] = [_mapping(f) for f in _sequence(dashboard['dashboardFilters'])]
-    assert agent_filter['labelKey'] == cost_metrics.AGENT_LABEL
-    assert 'stringValue' not in agent_filter
-    variable = '${' + str(agent_filter['templateVariable']) + '}'
-    queries = _queries(dashboard)
-    narrowed = {query.section for query in queries if variable in query.promql}
-    assert narrowed
+def _section_titles(dashboard: dict[str, object]) -> list[str]:
+    """The title of each section header, from the top: a query's `section` indexes this list."""
+    _, tiles = _layout(dashboard)
+    headers = [tile for tile in tiles if 'sectionHeader' in _mapping(tile['widget'])]
+    return [str(_mapping(tile['widget'])['title']) for tile in sorted(headers, key=lambda tile: _int(tile['yPos']))]
+
+
+def _request_token_selectors(promql_query: str) -> list[str]:
+    """The label matchers of each selector over the request-token counter in a query."""
+    return re.findall(rf'{cost_metrics.REQUEST_TOKENS}\{{(.*?)\}}\[', promql_query)
+
+
+@pytest.mark.parametrize(
+    ('section', 'producer'), [('Agent', cost_promql.AGENT), ('Convert worker', cost_promql.CONVERT)]
+)
+def test_a_producers_section_reads_the_request_tokens_of_its_own_job_alone(
+    dashboard: dict[str, object], section: str, producer: str
+) -> None:
+    # Both producers write one metric name, so a selector without the section's `job` matcher would draw the other
+    # producer's tokens in this section too.
+    titles = _section_titles(dashboard)
+    queries = [query for query in _queries(dashboard) if titles[query.section] == section]
+    assert queries
     for query in queries:
-        assert (variable in query.promql) == (query.section in narrowed), query
-        if variable in query.promql:
-            assert _metric_names(query.promql) <= _SESSION_GAUGES, query
+        selectors = _request_token_selectors(query.promql)
+        assert selectors, query
+        for matchers in selectors:
+            assert matchers == producer or matchers.startswith(f'{producer}, '), (query.title, matchers)
+
+
+def test_the_chart_by_producer_draws_each_producers_figure_as_a_series_of_its_own(dashboard: dict[str, object]) -> None:
+    [chart] = [
+        _mapping(_mapping(tile['widget'])['xyChart'])
+        for tile in _layout(dashboard)[1]
+        if _mapping(tile['widget']).get('title') == 'Spend per rolling hour, by producer'
+    ]
+    series = {
+        str(_mapping(data_set)['legendTemplate']): str(
+            _mapping(_mapping(data_set)['timeSeriesQuery'])['prometheusQuery']
+        )
+        for data_set in _sequence(chart['dataSets'])
+    }
+    assert series == {
+        'agent': cost_promql.dollars(cost_promql.agent_cents('1h')),
+        'convert worker': cost_promql.dollars(cost_promql.convert_cents('1h')),
+        'CI': cost_promql.ci_dollars('1h'),
+    }
+
+
+def test_the_agents_spend_is_split_by_model_and_by_execution(dashboard: dict[str, object]) -> None:
+    # A fallback model that answered shows as a model of its own, and one runaway run as one execution.
+    titles = _section_titles(dashboard)
+    priced = [q for q in _queries(dashboard) if titles[q.section] == 'Agent' and 'USD' in q.unit]
+    split_by = {re.findall(r'sum by \((\w+)\) \(', query.promql)[0] for query in priced}
+    assert split_by == {cost_metrics.MODEL_LABEL, promql.INSTANCE_LABEL}
 
 
 def test_every_dollar_figure_divides_cents_by_100_exactly_once(dashboard: dict[str, object]) -> None:
@@ -212,14 +221,14 @@ def _table_prices() -> set[str]:
     return {str(cents) for card in cards for cents in card.values()}
 
 
-def test_every_convert_multiplier_is_a_table_price(dashboard: dict[str, object]) -> None:
-    # The price table is rendered into the convert queries as literals; a figure multiplied by anything else is
-    # mispriced. Scoped to the queries reading the token counter alone: a workspace total also carries the
-    # cents-per-dollar factor on its CI term.
-    convert = [q for q in _queries(dashboard) if _metric_names(q.promql) == {cost_metrics.REQUEST_TOKENS}]
-    priced = [q for q in convert if 'USD' in q.unit]
+def test_every_multiplier_on_request_tokens_is_a_table_price(dashboard: dict[str, object]) -> None:
+    # The price table is rendered into the queries over the token counter as literals; a figure multiplied by
+    # anything else is mispriced. Scoped to the queries reading the token counter alone: a workspace total also
+    # carries the cents-per-dollar factor on its CI term.
+    of_tokens = [q for q in _queries(dashboard) if _metric_names(q.promql) == {cost_metrics.REQUEST_TOKENS}]
+    priced = [q for q in of_tokens if 'USD' in q.unit]
     assert priced
-    for query in convert:
+    for query in of_tokens:
         multipliers = set(_MULTIPLIER.findall(query.promql))
         assert multipliers <= _table_prices(), (query.title, multipliers - _table_prices())
         if query in priced:
@@ -231,7 +240,7 @@ def test_the_workspace_totals_only_other_multiplier_is_cents_per_dollar(dashboar
     totals = [q for q in _queries(dashboard) if _metric_names(q.promql) > {cost_metrics.REQUEST_TOKENS}]
     assert totals
     for query in totals:
-        [window] = set(re.findall(r'\[(\w+)\]', query.promql)) - {_TOLERANCE}
+        [window] = set(re.findall(r'\[(\w+)\]', query.promql))
         # The CI term is USD scaled to cents; every other multiplier prices tokens.
         ci_in_cents = f'{cost_promql.ci_cents(window)} or vector(0))'
         assert ci_in_cents in query.promql, query
@@ -253,10 +262,9 @@ def test_the_scorecards_are_the_workspace_figure_over_distinct_windows(dashboard
     assert scorecards
     windows = []
     for query in scorecards:
-        [window] = set(re.findall(r'\[(\w+)\]', query.promql)) - {_TOLERANCE}
+        [window] = set(re.findall(r'\[(\w+)\]', query.promql))
         windows.append(window)
-        expected = cost_promql.workspace_cents(window, freshness_minutes=_FRESHNESS_MINUTES)
-        assert query.promql == cost_promql.dollars(expected), query
+        assert query.promql == cost_promql.dollars(cost_promql.workspace_cents(window)), query
     assert len(set(windows)) == len(windows)
 
 

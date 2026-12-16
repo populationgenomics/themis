@@ -1,16 +1,19 @@
-"""The report's queries as the program renders them into the Job's environment: a fixed, flat shape, parsed strictly.
+"""The report's queries as the program renders them into the Job's environment: one variable for each query.
 
-The Pulumi program (`infra/themis_infra/cost_report.py`, `report_json`) is the one source of the PromQL; this side
-knows only the names — which producer figure each query is, and whether it is read at an instant over the day or as
-an hourly range for the chart — and fails the run at startup, naming the path, on a key missing or unexpected, so the
-two sides cannot drift silently. Every query yields cents.
+The Pulumi program (`infra/themis_infra/cost_report.py`, `report_environment`) is the one source of the PromQL; this
+side knows only the names, which say what figure each query is and whether it is read at an instant over the day or
+as an hourly range for the chart. A variable is named for its group and its key, `THEMIS_COST_REPORT_QUERY_DAY_AGENT`
+for the day's agent figure. The run fails at startup, naming the variable, where one is missing or where the
+environment holds a query this side does not read, so the two sides cannot drift silently. Every query yields cents.
 """
 
 from __future__ import annotations
 
 import dataclasses
-import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
+
+VARIABLE_PREFIX = 'THEMIS_COST_REPORT_QUERY_'
+"""What the name of every variable that carries a query starts with."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -18,18 +21,16 @@ class DayQueries:
     """PromQL for the trailing day's figures, each evaluated at one instant.
 
     Attributes:
-        sessions: Managed Agents list cost, the provider's own figure.
-        sessions_runtime: Its runtime share, at the flat hourly rate.
-        sessions_search: Its web-search share, at the flat per-request rate.
-        sessions_tokens: Its token share, what the two flat-rate shares leave of it.
-        convert: The convert worker's spend, derived from the price table.
+        workspace: Every producer's spend as one figure.
+        agent: The agent's spend, derived from the price table.
+        agent_by_model: The agent's spend as one series per model that ran an attempt, by the `model` label.
+        convert: The convert workers' spend, derived from the price table.
         ci: Claude Code's spend in CI, its own figure.
     """
 
-    sessions: str
-    sessions_runtime: str
-    sessions_search: str
-    sessions_tokens: str
+    workspace: str
+    agent: str
+    agent_by_model: str
     convert: str
     ci: str
 
@@ -39,12 +40,12 @@ class HourlyQueries:
     """PromQL for the trailing hour's figure per producer, evaluated as a range at hourly steps.
 
     Attributes:
-        sessions: Managed Agents list cost.
-        convert: The convert worker's derived spend.
+        agent: The agent's derived spend.
+        convert: The convert workers' derived spend.
         ci: Claude Code's spend in CI.
     """
 
-    sessions: str
+    agent: str
     convert: str
     ci: str
 
@@ -58,48 +59,36 @@ class Queries:
 
 
 DAY_KEYS = tuple(field.name for field in dataclasses.fields(DayQueries))
-"""The keys of the rendering's `day` object, in the report's order."""
+"""The keys of the day's queries, in the report's order."""
 HOURLY_KEYS = tuple(field.name for field in dataclasses.fields(HourlyQueries))
-"""The keys of the rendering's `hourly` object, in the report's order."""
-_ROOT_KEYS = ('day', 'hourly')
+"""The keys of the hourly queries, in the report's order."""
+_DAY = 'day'
+_HOURLY = 'hourly'
 
 
-def parse(text: str) -> Queries:
-    """The queries from the rendered JSON.
+def variable(group: str, key: str) -> str:
+    """The environment variable that carries the query `key` of the group `group`, which is `day` or `hourly`."""
+    return f'{VARIABLE_PREFIX}{group}_{key}'.upper()
+
+
+def read(environ: Mapping[str, str]) -> Queries:
+    """The queries from the Job's environment.
 
     Raises:
-        ValueError: The text is not JSON, or some part of it is not the shape the program renders — a key missing or
-            unexpected, a query not a non-empty string. The message names the path.
+        ValueError: A query's variable is unset or empty, or a variable with the queries' prefix carries a query the
+            report does not read. The message names the variables.
     """
-    try:
-        document = json.loads(text)
-    except json.JSONDecodeError as e:
-        raise ValueError(f'queries: not JSON: {e}') from e
-    root = _object(document, 'queries', _ROOT_KEYS)
-    return Queries(
-        day=DayQueries(**_strings(root['day'], 'queries.day', DAY_KEYS)),
-        hourly=HourlyQueries(**_strings(root['hourly'], 'queries.hourly', HOURLY_KEYS)),
-    )
-
-
-def _object(value: object, path: str, keys: Sequence[str]) -> Mapping[str, object]:
-    if not isinstance(value, Mapping):
-        raise ValueError(f'{path}: expected an object, got {type(value).__name__}')
-    missing = set(keys) - value.keys()
-    if missing:
-        raise ValueError(f'{path}: missing {sorted(missing)}')
-    unexpected = value.keys() - set(keys)
+    expected = {
+        *(variable(_DAY, key) for key in DAY_KEYS),
+        *(variable(_HOURLY, key) for key in HOURLY_KEYS),
+    }
+    unexpected = sorted(name for name in environ if name.startswith(VARIABLE_PREFIX) and name not in expected)
     if unexpected:
-        raise ValueError(f'{path}: unexpected {sorted(unexpected)}')
-    return value
-
-
-def _strings(value: object, path: str, keys: Sequence[str]) -> dict[str, str]:
-    record = _object(value, path, keys)
-    strings = {}
-    for key in keys:
-        query = record[key]
-        if not isinstance(query, str) or not query:
-            raise ValueError(f'{path}.{key}: expected a non-empty string, got {query!r}')
-        strings[key] = query
-    return strings
+        raise ValueError(f'the environment carries queries the report does not read: {", ".join(unexpected)}')
+    missing = sorted(name for name in expected if not environ.get(name))
+    if missing:
+        raise ValueError(f'required environment variables are unset or empty: {", ".join(missing)}')
+    return Queries(
+        day=DayQueries(**{key: environ[variable(_DAY, key)] for key in DAY_KEYS}),
+        hourly=HourlyQueries(**{key: environ[variable(_HOURLY, key)] for key in HOURLY_KEYS}),
+    )

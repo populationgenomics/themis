@@ -1,7 +1,7 @@
 """The metrics Claude Code writes from CI, as the program's dashboard and alert queries read them.
 
 The two names are Claude Code's own OpenTelemetry instruments, as its monitoring reference names them: a token
-counter by `type` (the same four values as `cost_metrics.TOKEN_TYPES`) and `model`, and a cost counter in USD by
+counter by `type` (the first four values of `cost_metrics.TOKEN_TYPES`) and `model`, and a cost counter in USD by
 `model` that Claude Code computes itself from its own price table. They keep their dots, so a PromQL selector
 over them takes the UTF-8 quoted form (`cost_promql.selector`). No Themis producer stands behind them, so unlike
 `cost_metrics.py` no contract test holds them: the vocabulary is Anthropic's.

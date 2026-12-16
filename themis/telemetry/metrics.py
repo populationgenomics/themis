@@ -66,8 +66,9 @@ def workload_resource(
         project: The GCP project the points are written to.
         service_name: The workload's name — the series' `job` label.
         attributes: Explicit attributes, taking precedence over what `detectors` find. A Cloud Run Job
-            passes its region and a stable `service.instance.id` here: a new process per execution
-            would otherwise start a new series every run.
+            passes its region and its `service.instance.id` here. A job that runs one execution at a time
+            passes a stable id, so each run continues one series. A job whose executions run side by side
+            passes the execution's id, so no two processes write one series.
         detectors: Resource detectors to run, `telemetry_api.google_cloud_detectors()` on a Cloud Run service.
 
     Raises:

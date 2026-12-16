@@ -484,6 +484,11 @@ class ModelExit:
             attempts = reader.attempts()
             for attempt in attempts:
                 self._tokens.add(attempt.usage, model=attempt.model, stop_reason=attempt.stop_reason)
+                if attempt.usage.cache_creation is None and attempt.usage.cache_creation_input_tokens:
+                    _logger.warning(
+                        'a reply to a model request did not say how long its cache writes are kept, '
+                        'and they are counted as kept five minutes'
+                    )
         except Exception:
             _logger.exception("the model exit could not count a reply's tokens")
             return

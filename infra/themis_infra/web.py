@@ -6,12 +6,12 @@ external Application Load Balancer that fronts it (serverless NEG, Google-manage
 certificate, HTTP→HTTPS redirect). IAP establishes who the caller is; what they may
 reach is the auth service's answer from the ACL (docs/design/access-control.md).
 The load balancer also carries the routes other components hand it, each sent to that
-component's own backend service: a `Route` is one exact path, a `GrpcRoute` every
-method of one gRPC service. Identical across environments; all per-environment
-values arrive as constructor arguments.
+component's own backend service: a `GrpcRoute` is every method of one gRPC service.
+Identical across environments; all per-environment values arrive as constructor arguments.
 
 The web tier attaches to the services network with Direct VPC egress, because the
-auth, evidence and sheaf services it calls take only internal traffic.
+auth, evidence, sheaf, sample metadata and session store services it calls take only
+internal traffic.
 
 The app serves the scheduled ping (`ping.py`) to one account alone, whose email it is
 told.
@@ -50,31 +50,6 @@ def _env(name: str, value: pulumi.Input[str]) -> gcp.cloudrunv2.ServiceTemplateC
     return gcp.cloudrunv2.ServiceTemplateContainerEnvArgs(name=name, value=value)
 
 
-@dataclasses.dataclass(frozen=True)
-class Route:
-    """One path on the web hostname that the load balancer sends to another backend service.
-
-    The backend service brings its own access control: a routed request bypasses the web service,
-    and with it IAP, which is enabled on the web Cloud Run service rather than on the load balancer.
-
-    Attributes:
-        path: The exact request path, without a wildcard; every other path stays on the web service.
-        backend_service: The id of the global backend service the path is sent to.
-    """
-
-    path: str
-    backend_service: pulumi.Input[str]
-
-    def __post_init__(self) -> None:
-        if not self.path.startswith('/') or any(char in self.path for char in '*?#'):
-            raise ValueError(f'route path {self.path!r} must be an exact path starting with /')
-
-    @property
-    def url_map_path(self) -> str:
-        """The path as the URL map's path rule matches it."""
-        return self.path
-
-
 # `<package>.<Service>`: lower-case dotted package segments, then one capitalised service segment.
 _GRPC_SERVICE = re.compile(r'[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*\.[A-Z][A-Za-z0-9]*')
 
@@ -85,7 +60,8 @@ class GrpcRoute:
 
     A gRPC call's path is `/<package>.<Service>/<Method>`, so the route matches the prefix `/<package>.<Service>/`
     and nothing outside it. A path under the prefix that names no method of the service still reaches the backend,
-    which answers `UNIMPLEMENTED`. As with `Route`, the backend service brings its own access control.
+    which answers `UNIMPLEMENTED`. The backend service brings its own access control: a routed request bypasses the
+    web service, and with it IAP, which is enabled on the web Cloud Run service and not on the load balancer.
 
     Attributes:
         service: The fully-qualified gRPC service name the proto declares (`themis.rpc.sheaf.Sheaf`).
@@ -112,22 +88,15 @@ class GrpcRoute:
         return f'{self.prefix}*'
 
 
-def check_routes(routes: Sequence[Route | GrpcRoute]) -> None:
-    """Raise unless each route matches paths no other route matches.
-
-    The URL map sends a request to its longest matching path rule, so an exact path under a gRPC route's prefix
-    would take that one method away from the gRPC route's backend, and with it that backend's access control.
+def check_routes(routes: Sequence[GrpcRoute]) -> None:
+    """Raise unless each route is for a gRPC service of its own.
 
     Raises:
-        ValueError: If two routes share a path, or an exact path falls under a gRPC route's prefix.
+        ValueError: If two routes share a path.
     """
     paths = [route.url_map_path for route in routes]
     if len(set(paths)) != len(paths):
         raise ValueError(f'duplicate route paths: {sorted(paths)}')
-    prefixes = tuple(route.prefix for route in routes if isinstance(route, GrpcRoute))
-    shadowed = sorted(route.path for route in routes if isinstance(route, Route) and route.path.startswith(prefixes))
-    if shadowed:
-        raise ValueError(f'exact route paths under a gRPC route prefix: {shadowed}')
 
 
 def reserve_address(*, project: str) -> gcp.compute.GlobalAddress:
@@ -166,16 +135,15 @@ class WebService(pulumi.ComponentResource):
     grant. The program grants the account read on the two buckets. The site grants it read on the dataset
     storage; the stack grants nothing on it.
 
+    The service holds no Anthropic identity. It stores a curator's messages in the session store at
+    `THEMIS_SESSION_STORE_URL` and reads an Analysis's conversation from there.
+
     Attributes:
         ip_address: The load balancer's reserved global IP. The environment's
             hostname A record points here (added out of band).
         url: The service URL once DNS and the certificate are live.
-        service_account_email: The runtime SA's email — the `email` claim the
-            Anthropic WIF federation pins (the web app is the Managed-Agents
-            client; see ../../docs/runbooks/claude-api-wif.md).
-        service_account_unique_id: The runtime SA's numeric unique ID — the
-            stable `sub` claim the federation pins; never reissued, so a
-            recreated account with the same email does not match the rule.
+        service_account_email: The runtime SA's email, which the site grants read on the
+            storage of the deployment's datasets.
         db_user: The web SA's Cloud SQL IAM DB-user login — `THEMIS_DB_USER`
             for the container, and the `${WEB_DB_USER}` the `analyses` and
             `session_context` write grants substitute.
@@ -207,40 +175,28 @@ class WebService(pulumi.ComponentResource):
         dataset_storage_template: naming_templates.DatasetStorageTemplate,
         sheaf_url: pulumi.Input[str],
         sample_metadata_url: pulumi.Input[str],
-        anthropic_environment_id: str,
-        anthropic_agent_id: str,
+        session_store_url: pulumi.Input[str],
         anthropic_agent_model_ids: secrets.StackSecret,
-        anthropic_federation_rule_id: str,
-        anthropic_organization_id: str,
-        anthropic_service_account_id: str,
-        anthropic_workspace_id: str,
         project_number: pulumi.Input[str],
         trace_sample_ratio: float,
         min_instances: int,
         max_instances: int,
         iap_service_agent: pulumi.Input[str],
         ping_account_email: pulumi.Input[str],
-        routes: Sequence[Route | GrpcRoute],
+        routes: Sequence[GrpcRoute],
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
         super().__init__('themis:infra:WebService', 'themis', None, opts)
         child = pulumi.ResourceOptions(parent=self)
 
-        # Dedicated runtime identity: the web app is the Managed-Agents (Anthropic)
-        # client and the Cloud SQL writer. The Anthropic WIF federation pins this SA's
-        # email/unique_id (../../docs/runbooks/claude-api-wif.md); the unique_id is never
-        # reissued, so protect + retain_on_delete refuse a delete/replace that would
-        # strand the pinned rule. account_id/project (the replace triggers) don't change
-        # on a normal `up`.
         service_account = gcp.serviceaccount.Account(
             'themis-runtime',
             project=project,
             account_id='themis-web',
-            display_name='Themis web service runtime (Managed Agents client)',
-            opts=pulumi.ResourceOptions.merge(child, pulumi.ResourceOptions(protect=True, retain_on_delete=True)),
+            display_name='Themis web service runtime',
+            opts=child,
         )
         self.service_account_email = service_account.email
-        self.service_account_unique_id = service_account.unique_id
 
         # The SA's Cloud SQL IAM DB-user login and its connect roles; the analyses and
         # session_context write grants are applied by the migration, keyed on this login.
@@ -322,15 +278,7 @@ class WebService(pulumi.ComponentResource):
                         ),
                         envs=[
                             _env('THEMIS_BACKEND', 'live'),
-                            # Anthropic Managed-Agents client credentials: keyless WIF (Path B),
-                            # no static API key (../../docs/runbooks/claude-api-wif.md).
-                            _env('ANTHROPIC_ENVIRONMENT_ID', anthropic_environment_id),
-                            _env('ANTHROPIC_FEDERATION_RULE_ID', anthropic_federation_rule_id),
-                            _env('ANTHROPIC_ORGANIZATION_ID', anthropic_organization_id),
-                            _env('ANTHROPIC_SERVICE_ACCOUNT_ID', anthropic_service_account_id),
-                            _env('ANTHROPIC_WORKSPACE_ID', anthropic_workspace_id),
-                            _env('THEMIS_ANTHROPIC_AGENT_ID', anthropic_agent_id),
-                            # A JSON list, the agent's own model first, read at `latest` as each instance starts.
+                            # A JSON list, the default model first, read at `latest` as each instance starts.
                             secrets.secret_env(
                                 'THEMIS_ANTHROPIC_AGENT_MODEL_IDS', anthropic_agent_model_ids.secret.secret_id
                             ),
@@ -348,6 +296,7 @@ class WebService(pulumi.ComponentResource):
                             _env('THEMIS_DATASET_STORAGE_TEMPLATE', dataset_storage_template.template),
                             _env('THEMIS_SHEAF_URL', sheaf_url),
                             _env('THEMIS_SAMPLE_METADATA_URL', sample_metadata_url),
+                            _env('THEMIS_SESSION_STORE_URL', session_store_url),
                             # The IAP-assertion audience the app verifies:
                             # /projects/<number>/locations/<region>/services/<name>.
                             _env('THEMIS_PROJECT_NUMBER', project_number),
@@ -418,7 +367,6 @@ class WebService(pulumi.ComponentResource):
                 'ip_address': self.ip_address,
                 'url': self.url,
                 'service_account_email': self.service_account_email,
-                'service_account_unique_id': self.service_account_unique_id,
                 'db_user': self.db_user,
                 'service_name': self.service_name,
             }
@@ -432,7 +380,7 @@ class WebService(pulumi.ComponentResource):
         region: str,
         domain: str,
         address: gcp.compute.GlobalAddress,
-        routes: Sequence[Route | GrpcRoute],
+        routes: Sequence[GrpcRoute],
         child: pulumi.ResourceOptions,
     ) -> pulumi.Output[str]:
         """Build the external HTTPS load balancer chain.

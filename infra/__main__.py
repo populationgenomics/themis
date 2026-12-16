@@ -23,8 +23,6 @@ from themis_infra import (
     clu,
     convert,
     cost,
-    cost_alerts,
-    cost_dashboard,
     cost_report,
     deploy_iam,
     evidence,
@@ -47,6 +45,7 @@ from themis_infra import (
     spliceai2,
     sql,
     storage,
+    wake,
     web,
 )
 
@@ -64,11 +63,6 @@ _SESSION_STORE_IMAGE_ENV = 'THEMIS_SESSION_STORE_IMAGE'
 _SAMPLE_METADATA_IMAGE_ENV = 'THEMIS_SAMPLE_METADATA_IMAGE'
 _SPLICEAI2_MODEL_IMAGE_ENV = 'THEMIS_SPLICEAI2_MODEL_IMAGE'
 _COST_EXPORTER_IMAGE_ENV = 'THEMIS_COST_EXPORTER_IMAGE'
-# Sized comfortably above worst-case poll→ack (§5): the reclaim clock starts at the dispatcher's poll, so
-# it must cover Job cold-start + Direct VPC egress cold-connect (§8, "a minute or more") + restore (up to
-# the 180 s startup-probe window) — a booting item is then never reclaimed mid-restore and double-spawned.
-# The cost of a wider window is that a genuinely failed spawn takes this long to become re-pollable.
-_RECLAIM_OLDER_THAN_MS = 600_000
 # Caps the whole session execution: a classification with the literature sweep and the reviewer thread runs for hours.
 # Above the run-review deadline and the three interrupt graces after it (tools/run_review): a run interrupted at the
 # deadline ends its turn and pushes before the task is stopped.
@@ -97,39 +91,23 @@ semantic_scholar_api_key = config.require_secret('semanticScholarApiKey')
 # The OpenAlex API key every litcache lookup of a work sends; encrypted stack config, provisioned into Secret
 # Manager below and read by the evidence service and the Dataflow ingest workers.
 openalex_api_key = config.require_secret('openalexApiKey')
-# Anthropic worker credential for the self-hosted sandbox; encrypted stack config.
-anthropic_environment_key = config.require_secret('anthropicEnvironmentKey')
-# The webhook signing key (whsec_, encrypted config) the dispatcher verifies deliveries against, and the
-# self-hosted environment id.
-anthropic_webhook_signing_key = config.require_secret('anthropicWebhookSigningKey')
-anthropic_environment_id = config.require('anthropicEnvironmentId')
-anthropic_agent_id = config.require('anthropicAgentId')
-# Each custom skill directory under agents/skills/ to its skill in this stack's workspace; `tools.agents` checks the
-# ids against the declaration when it applies them from the exported output.
-anthropic_skill_ids = config.require_object('anthropicSkillIds')
-# The ids of the models the deployment offers for an Analysis, as one JSON list with the agent's own model first.
-# Confidential config, so encrypted here and never in plain text: `tools.agents` applies the declaration with the
-# first from the exported output, and the web service reads the list from Secret Manager. A malformed list fails here.
+# The ids of the models the deployment offers for an Analysis, as one JSON list with the default model first.
+# Confidential config, so encrypted here and never in plain text: the web service and the sandbox job read the list
+# from Secret Manager. A malformed list fails here.
 anthropic_agent_model_ids = config.require_secret('anthropicAgentModelIds').apply(model_ids.checked)
-# Anthropic Managed-Agents WIF (Path B) identifiers — plaintext, not credentials
-# (docs/runbooks/claude-api-wif.md); the web app (the client) presents these.
-anthropic_federation_rule_id = config.require('anthropicFederationRuleId')
+# The Anthropic organization and the environment's workspace, which every federated workload of the stack names
+# (docs/runbooks/claude-api-wif.md, Path B). Plaintext, not credentials.
 anthropic_organization_id = config.require('anthropicOrganizationId')
-anthropic_service_account_id = config.require('anthropicServiceAccountId')
 anthropic_workspace_id = config.require('anthropicWorkspaceId')
+# The sandbox job's own Path B identifiers: its own svac + rule, pinned to the job's runtime SA, under which the
+# worker forwards the agent's model requests. On a fresh environment, placeholders until the org-admin
+# registration, which can only follow the `up` that mints that SA (docs/runbooks/fresh-environment.md §3).
+anthropic_sandbox_job_federation_rule_id = config.require('anthropicSandboxJobFederationRuleId')
+anthropic_sandbox_job_service_account_id = config.require('anthropicSandboxJobServiceAccountId')
 # The convert worker's own Path B identifiers — its own svac + rule, pinned to the worker's runtime
 # SA; the org and workspace above are shared.
 anthropic_worker_federation_rule_id = config.require('anthropicWorkerFederationRuleId')
 anthropic_worker_service_account_id = config.require('anthropicWorkerServiceAccountId')
-# The cost exporter's own Path B identifiers, likewise pinned to its runtime SA. On a fresh environment,
-# placeholders until the org-admin registration, which can only follow the deploy that mints that SA
-# (docs/runbooks/fresh-environment.md §3).
-anthropic_cost_exporter_federation_rule_id = config.require('anthropicCostExporterFederationRuleId')
-anthropic_cost_exporter_service_account_id = config.require('anthropicCostExporterServiceAccountId')
-# The deploy's own Path B identifiers, pinned to the bootstrap-created deploy SA: the deploy workflow applies the
-# agent's declaration under them after the stack.
-anthropic_deploy_federation_rule_id = config.require('anthropicDeployFederationRuleId')
-anthropic_deploy_service_account_id = config.require('anthropicDeployServiceAccountId')
 # The spend monitor's Slack channel — by name for the alerts' notification channel, by id for the report's file
 # uploads — the bot token of the Slack app that posts to it (encrypted config), and the alert tuning the design
 # leaves to the stack (docs/design/cost-monitoring.md).
@@ -140,7 +118,6 @@ slack_bot_token = config.require_secret('slackBotToken')
 alerts_slack_channel = config.require('alertsSlackChannel')
 cost_spike_alert_cents = config.require_int('costSpikeAlertCents')
 cost_spike_window_minutes = config.require_int('costSpikeWindowMinutes')
-cost_freshness_minutes = config.require_int('costFreshnessMinutes')
 # The project's numeric id: part of the IAP-JWT audience the web app verifies, and of the IAP settings' name.
 project_number = gcp.organizations.get_project(project_id=project).number
 # May impersonate the themis-clu account to call a backend service by hand. The group + roster live
@@ -172,14 +149,17 @@ sample_metadata_registry = sample_metadata.registry_from_config(config.require)
 # The site's rule for naming the storage of a Project's dataset, `gs://…{project}…`: the sandbox worker reads a
 # session's files by it, and the web service serves a family's aligned reads by it.
 dataset_storage_template = naming_templates.DatasetStorageTemplate(config.require('datasetStorageTemplate'))
-# Instances kept warm and instance caps. Each instance of the auth service and the web app pools its own Cloud SQL
-# connections and each evidence instance opens one per worker thread, so their caps together must fit the tier's
-# connection limit. Required, not defaulted: both trade cost against latency or capacity, so a stack decides.
+# Instances kept warm and instance caps. Each instance of the auth service, the web app and the session store pools
+# its own Cloud SQL connections and each evidence instance opens one per worker thread, so their caps together must
+# fit the tier's connection limit. Required, not defaulted: both trade cost against latency or capacity, so a stack
+# decides. The session store has no warm minimum to state: it scales to zero, as the sweep's cost requires
+# (session_store.py).
 auth_min_instances = config.require_int('authMinInstances')
 auth_max_instances = config.require_int('authMaxInstances')
 web_min_instances = config.require_int('webMinInstances')
 web_max_instances = config.require_int('webMaxInstances')
 evidence_max_instances = config.require_int('evidenceMaxInstances')
+session_store_max_instances = config.require_int('sessionStoreMaxInstances')
 # The region the SpliceAI2 model runs in, which is not the environment's (spliceai2.py).
 spliceai2_model_region = config.require('spliceai2ModelRegion')
 quota_contact_email = config.require('quotaContactEmail')
@@ -196,6 +176,7 @@ cloud_run.check_instance_counts(
     max_instances=web_max_instances,
 )
 cloud_run.check_instance_counts(max_key='themis:evidenceMaxInstances', max_instances=evidence_max_instances)
+cloud_run.check_instance_counts(max_key='themis:sessionStoreMaxInstances', max_instances=session_store_max_instances)
 if not 0 <= trace_sample_ratio <= 1:
     raise ValueError(f'themis:traceSampleRatio must be from 0 to 1, got {trace_sample_ratio}')
 
@@ -299,8 +280,9 @@ sample_metadata_account = sample_metadata.runtime_account(
     project=project, opts=pulumi.ResourceOptions(depends_on=[base])
 )
 # Every caller of an internal-ingress service attaches here (Direct VPC egress): the web tier and the data-plane
-# services reach auth over it, the web tier evidence, sheaf and sample metadata too, the sandbox worker auth,
-# hello, evidence, sheaf and sample metadata, and the evidence service the SpliceAI2 model service.
+# services reach auth over it, the web tier evidence, sheaf, sample metadata and the session store too, the sandbox
+# worker auth, hello, evidence, sheaf, sample metadata and the session store, the dispatcher the session store, and
+# the evidence service the SpliceAI2 model service.
 # Each of those services takes the URL its callers dial from the network, which answers its host privately.
 services_net = services_network.ServicesNetwork(
     project=project,
@@ -332,12 +314,6 @@ hello_service = hello.HelloService(
     auth_url=auth_service.url,
     services_net=services_net,
     opts=pulumi.ResourceOptions(depends_on=[base]),
-)
-# The login that holds the grants on the `session_store` schema, which the migrations apply to it by name.
-session_store_service = session_store.SessionStoreService(
-    project=project,
-    sql_instance=database.instance,
-    opts=pulumi.ResourceOptions(depends_on=[base, database]),
 )
 # The workspace repository's storage protocol, over a bucket of repositories of its own (sheaf-service.md).
 sheaf_service = sheaf.SheafService(
@@ -466,6 +442,56 @@ evidence_service = evidence.EvidenceService(
         ]
     ),
 )
+# Wake-ups (docs/design/session-store.md, "Waking a worker"): the queue the session store puts each one on, and the
+# account a wake-up task calls the dispatcher as. Both are inputs to the session store's env, so they are declared
+# above it.
+wake_ups = wake.WakeUps(
+    project=project,
+    region=region,
+    tasks_service_agent=convert_invoker.tasks_service_agent,
+    opts=pulumi.ResourceOptions(depends_on=[base]),
+)
+# The URL a wake-up task and the sweep are addressed to. It is built from the dispatcher's name, since the session
+# store is declared before the dispatcher, which in turn dials the session store.
+dispatcher_url = cloud_run.service_url(
+    name=sandbox.DISPATCHER_SERVICE_NAME, project_number=project_number, region=region
+)
+# An Analysis's transcript, its inbound messages and its writer lease, in the `session_store` schema, whose grants
+# the migrations apply to the service's login by name.
+session_store_service = session_store.SessionStoreService(
+    project=project,
+    project_number=project_number,
+    region=region,
+    image=_image(_SESSION_STORE_IMAGE_ENV, lambda: _live_service_image('themis-session-store', location=region)),
+    auth_url=auth_service.url,
+    services_net=services_net,
+    sql_instance=database.instance,
+    sql_connection_name=database.instance_connection_name,
+    sql_database=database.database_name,
+    wake_queue_path=wake_ups.queue_path,
+    wake_invoker_sa_email=wake_ups.invoker_service_account_email,
+    dispatcher_url=dispatcher_url,
+    trace_sample_ratio=trace_sample_ratio,
+    max_instances=session_store_max_instances,
+    opts=pulumi.ResourceOptions(depends_on=[base, database, wake_ups]),
+)
+# What the session store needs to put a wake-up on the queue: the queue, and the identity whose OIDC token the task
+# carries to the dispatcher. No other account holds either, so nothing else can enqueue a wake-up.
+session_store_member = grants.service_account(session_store_service.service_account_email)
+grants.TaskEnqueuer(
+    'themis-session-store',
+    member=session_store_member,
+    queue=wake_ups.queue_name,
+    project=project,
+    location=region,
+    target='wake-ups',
+)
+grants.AccountUser(
+    'themis-session-store',
+    member=session_store_member,
+    account=wake_ups.invoker_service_account_id,
+    target='wake-invoker',
+)
 # What the evidence service needs to put a task on the lane: the queue, and the identity whose OIDC
 # token the task carries into the worker.
 evidence_member = grants.service_account(evidence_service.service_account_email)
@@ -510,14 +536,18 @@ for label, invoker_sa_email in (
         target='auth',
         prior=grants.Prior(f'themis-{label}-invokes-auth'),
     )
-grants.ServiceInvoker(
-    'themis-sample-metadata',
-    member=grants.service_account(sample_metadata_service.service_account_email),
-    service=auth_service.service_name,
-    project=project,
-    location=region,
-    target='auth',
-)
+for label, invoker_sa_email in (
+    ('sample-metadata', sample_metadata_service.service_account_email),
+    ('session-store', session_store_service.service_account_email),
+):
+    grants.ServiceInvoker(
+        f'themis-{label}',
+        member=grants.service_account(invoker_sa_email),
+        service=auth_service.service_name,
+        project=project,
+        location=region,
+        target='auth',
+    )
 # The weekly reference-refresh job fetches the GenCC / ClinGen / PanelApp upstreams (public) and writes the
 # GenCC and ClinGen dumps the gene_disease live backend reads, and a snapshot of PanelApp Australia. It has no
 # VPC access (only public upstreams and GCS), and its own SA is the only one that may replace or delete
@@ -645,27 +675,20 @@ session_token_key = sandbox.session_token_signing_key(
     region=region,
     opts=pulumi.ResourceOptions(depends_on=[base]),
 )
+# Version 1 is pinned for both: a different version derives different bearers and strands live sessions (§7).
 session_token_key_version = pulumi.Output.concat(session_token_key.id, '/cryptoKeyVersions/1')
-# Self-hosted sandbox: the Anthropic secrets, then the sandbox job and the dispatcher that runs it
-# (sandbox-worker.md §"One trusted process, not two containers"). No dedicated VPC / egress firewall /
-# internal load balancer — the guest has zero network, and the trusted worker reaches the internal services
-# over Direct VPC egress. (The session-token KMS key is the shared substrate created above.)
-# The worker credential (`sk-ant-oat01-…`) that claims work and posts results for the whole environment, and the
-# key the dispatcher verifies webhook deliveries against; the dispatcher alone reads either.
-anthropic_environment_key_secret = secrets.stack_secret(
-    'anthropic-environment-key',
+# The ids of the models the deployment offers, which the web service and the sandbox job read at run time.
+anthropic_agent_model_ids_secret = secrets.stack_secret(
+    'anthropic-agent-model-ids',
     project=project,
     region=region,
-    value=anthropic_environment_key,
+    value=anthropic_agent_model_ids,
     opts=pulumi.ResourceOptions(depends_on=[base]),
 )
-anthropic_webhook_signing_key_secret = secrets.stack_secret(
-    'anthropic-webhook-signing-key',
-    project=project,
-    region=region,
-    value=anthropic_webhook_signing_key,
-    opts=pulumi.ResourceOptions(depends_on=[base]),
-)
+# Self-hosted sandbox: the sandbox job and the dispatcher that runs it (sandbox-worker.md §"One trusted process,
+# not two containers"). No dedicated VPC / egress firewall / internal load balancer: the guest has zero network,
+# and the trusted worker reaches the internal services over Direct VPC egress. (The session-token KMS key is the
+# shared substrate created above.)
 sandbox_job = sandbox.SandboxJob(
     project=project,
     region=region,
@@ -678,8 +701,14 @@ sandbox_job = sandbox.SandboxJob(
     sheaf_url=sheaf_service.url,
     auth_url=auth_service.url,
     sample_metadata_url=sample_metadata_service.url,
+    session_store_url=session_store_service.url,
     dataset_storage_template=dataset_storage_template,
     resources_bucket=resources.name,
+    anthropic_agent_model_ids=anthropic_agent_model_ids_secret,
+    anthropic_federation_rule_id=anthropic_sandbox_job_federation_rule_id,
+    anthropic_organization_id=anthropic_organization_id,
+    anthropic_service_account_id=anthropic_sandbox_job_service_account_id,
+    anthropic_workspace_id=anthropic_workspace_id,
     task_timeout_seconds=_TASK_TIMEOUT_SECONDS,
     trace_sample_ratio=trace_sample_ratio,
     opts=pulumi.ResourceOptions(
@@ -691,6 +720,7 @@ sandbox_job = sandbox.SandboxJob(
             evidence_service,
             sheaf_service,
             sample_metadata_service,
+            session_store_service,
         ]
     ),
 )
@@ -712,10 +742,13 @@ for label, invoke_target in (
         prior=grants.Prior(f'themis-sandbox-invokes-{label}'),
     )
 # The worker resolves its own session through auth and asks the sample metadata service which files to serve
-# (family-data.md). On auth the binding reaches `ResolveSession` alone: `GetAccess` admits only the web tier.
+# (family-data.md). On auth the binding reaches `ResolveSession` alone: `GetAccess` admits only the web tier. It
+# takes the writer lease from the session store and forwards the harness's storage calls there, each under the
+# session's token.
 for label, invoke_target in (
     ('auth', auth_service.service_name),
     ('sample-metadata', sample_metadata_service.service_name),
+    ('session-store', session_store_service.service_name),
 ):
     grants.ServiceInvoker(
         'themis-sandbox',
@@ -727,34 +760,52 @@ for label, invoke_target in (
     )
 dispatcher_service = sandbox.DispatcherService(
     project=project,
+    project_number=project_number,
     region=region,
-    image=_image(_DISPATCHER_IMAGE_ENV, lambda: _live_service_image('themis-dispatcher', location=region)),
-    environment_id=anthropic_environment_id,
-    environment_key_secret_id=anthropic_environment_key_secret.secret.secret_id,
-    webhook_signing_key_secret_id=anthropic_webhook_signing_key_secret.secret.secret_id,
+    image=_image(_DISPATCHER_IMAGE_ENV, lambda: _live_service_image(sandbox.DISPATCHER_SERVICE_NAME, location=region)),
+    session_store_url=session_store_service.url,
     session_token_key_id=session_token_key.id,
+    session_token_key_version=session_token_key_version,
     sandbox_job_name=sandbox_job.job_name,
-    reclaim_older_than_ms=_RECLAIM_OLDER_THAN_MS,
-    # Confirmed against dev's load-balancer log (docs/runbooks/self-hosted-sandbox.md, "Webhook source allowlist").
-    enforce_source_range=True,
-    # Its revision reads both secrets at `latest`, which has to exist when Cloud Run creates it.
-    opts=pulumi.ResourceOptions(
-        depends_on=[
-            base,
-            sandbox_job,
-            anthropic_environment_key_secret.version,
-            anthropic_webhook_signing_key_secret.version,
-        ]
-    ),
+    services_net=services_net,
+    opts=pulumi.ResourceOptions(depends_on=[base, sandbox_job, session_store_service]),
 )
+dispatcher_member = grants.service_account(dispatcher_service.service_account_email)
 grants.SandboxSpawner(
     'themis-dispatcher',
-    member=grants.service_account(dispatcher_service.service_account_email),
+    member=dispatcher_member,
     job=sandbox_job.job_name,
     project=project,
     location=region,
     prior=grants.Prior('themis-dispatcher-runs-job'),
     role_prior=grants.Prior('themis-sandbox-job-runner'),
+)
+# The dispatcher asks the session store whether an Analysis needs a worker, under the session's token, and for the
+# sessions that wait, as itself: the one rpc that admits it without a session returns ids and times alone.
+grants.ServiceInvoker(
+    'themis-dispatcher',
+    member=dispatcher_member,
+    service=session_store_service.service_name,
+    project=project,
+    location=region,
+    target='session-store',
+)
+# The two accounts that may invoke the dispatcher: the one a wake-up task calls as, here, and the sweep's scheduler
+# account, in `wake.SessionSweep`. Either reaches both routes, and both lead only to the session store's decision.
+grants.ServiceInvoker(
+    'themis-wake-invoker',
+    member=wake_ups.invoker_member,
+    service=dispatcher_service.service_name,
+    project=project,
+    location=region,
+    target='dispatcher',
+)
+session_sweep = wake.SessionSweep(
+    project=project,
+    region=region,
+    dispatcher_service_name=dispatcher_service.service_name,
+    dispatcher_url=dispatcher_service.url,
+    opts=pulumi.ResourceOptions(depends_on=[base, dispatcher_service]),
 )
 # How an operator reaches the data-plane services from a laptop: their gRPC methods on the web load balancer, each
 # service behind an IAP-enabled backend that admits only the accessors granted below.
@@ -775,13 +826,6 @@ operator_routes = [
     for label, grpc_services in (('evidence', evidence.GRPC_SERVICES), ('sheaf', sheaf.GRPC_SERVICES))
     for grpc_service in grpc_services
 ]
-anthropic_agent_model_ids_secret = secrets.stack_secret(
-    'anthropic-agent-model-ids',
-    project=project,
-    region=region,
-    value=anthropic_agent_model_ids,
-    opts=pulumi.ResourceOptions(depends_on=[base]),
-)
 # The scheduled ping's account exists before the web service, which is told its email.
 ping_account = ping.scheduler_account(project=project, opts=pulumi.ResourceOptions(depends_on=[base]))
 site = web.WebService(
@@ -803,13 +847,8 @@ site = web.WebService(
     dataset_storage_template=dataset_storage_template,
     sheaf_url=sheaf_service.url,
     sample_metadata_url=sample_metadata_service.url,
-    anthropic_environment_id=anthropic_environment_id,
-    anthropic_agent_id=anthropic_agent_id,
+    session_store_url=session_store_service.url,
     anthropic_agent_model_ids=anthropic_agent_model_ids_secret,
-    anthropic_federation_rule_id=anthropic_federation_rule_id,
-    anthropic_organization_id=anthropic_organization_id,
-    anthropic_service_account_id=anthropic_service_account_id,
-    anthropic_workspace_id=anthropic_workspace_id,
     project_number=project_number,
     trace_sample_ratio=trace_sample_ratio,
     min_instances=web_min_instances,
@@ -818,12 +857,8 @@ site = web.WebService(
     ping_account_email=ping_account.email,
     vpc_network=services_net.network,
     vpc_subnetwork=services_net.subnetwork,
-    # Anthropic's webhook reaches the dispatcher through this load balancer, past the dispatcher's Cloud Armor policy.
-    routes=[
-        web.Route(path=sandbox.DISPATCHER_WEBHOOK_PATH, backend_service=dispatcher_service.backend_service),
-        *operator_routes,
-    ],
-    opts=pulumi.ResourceOptions(depends_on=[base, database, sheaf_service]),
+    routes=operator_routes,
+    opts=pulumi.ResourceOptions(depends_on=[base, database, sheaf_service, session_store_service]),
 )
 # Any Google account, service accounts included, may pass IAP: IAP only establishes who the caller is, and the ACL
 # decides who is admitted (the auth service's GetAccess, at the app's perimeter and its data seam).
@@ -905,6 +940,16 @@ grants.ServiceInvoker(
     project=project,
     location=region,
     target='sample-metadata',
+)
+# The BFF stores a curator's messages in the session store and reads an Analysis's conversation from it, each
+# through a session it derives for the Analysis (session-store.md, "Who may call").
+grants.ServiceInvoker(
+    'themis-web',
+    member=web_member,
+    service=session_store_service.service_name,
+    project=project,
+    location=region,
+    target='session-store',
 )
 # themis-clu, by hand: the corpus, the sheaf protocol, and — where the stack allows it — any live
 # session. It passes IAP on each operator backend, and IAP calls the service as its own agent, so the
@@ -1003,19 +1048,6 @@ grants.AccountUser(
     target='convert-invoker',
 )
 
-# The workspace-spend monitor (docs/design/cost-monitoring.md), beside the data plane rather than in it. The
-# exporter and the morning report are two Jobs from one image; the report reads the live image off the exporter's.
-cost_exporter_image = _image(_COST_EXPORTER_IMAGE_ENV, lambda: _live_job_image('themis-cost-exporter', 'exporter'))
-cost_exporter = cost.CostExporter(
-    project=project,
-    region=region,
-    image=cost_exporter_image,
-    anthropic_federation_rule_id=anthropic_cost_exporter_federation_rule_id,
-    anthropic_organization_id=anthropic_organization_id,
-    anthropic_service_account_id=anthropic_cost_exporter_service_account_id,
-    anthropic_workspace_id=anthropic_workspace_id,
-    opts=pulumi.ResourceOptions(depends_on=[base]),
-)
 # The identity the repository's Claude Code workflows report each run's token usage and cost as.
 if ci_telemetry_enabled:
     ci_telemetry_account = ci_telemetry.CiTelemetryAccount(
@@ -1024,27 +1056,21 @@ if ci_telemetry_enabled:
         opts=pulumi.ResourceOptions(depends_on=[base]),
     )
     pulumi.export('ci_telemetry_sa_email', ci_telemetry_account.service_account_email)
-# What reads the spend metrics: the dashboard over every producer, and the policies that page on them. Both are
-# Monitoring resources the deploy SA edits under `roles/monitoring.editor`.
-spend_dashboard = cost_dashboard.CostDashboard(
-    project=project,
-    tick_minutes=cost.TICK_MINUTES,
-    freshness_minutes=cost_freshness_minutes,
-    opts=pulumi.ResourceOptions(depends_on=[base, deploy.bindings['roles/monitoring.editor']]),
-)
-spend_alerts = cost_alerts.CostAlerts(
+# The workspace-spend monitor (docs/design/cost-monitoring.md), beside the data plane and not in it: the dashboard
+# over every producer, the policies that page on them and the morning report. The first two are Monitoring resources
+# the deploy SA edits under `roles/monitoring.editor`.
+cost_dashboard_url = cost.monitor(
     project=project,
     region=region,
+    report_image=_image(_COST_EXPORTER_IMAGE_ENV, lambda: _live_job_image(cost_report.JOB_NAME, 'report')),
     slack_channel=slack_channel,
+    slack_channel_id=slack_channel_id,
     slack_bot_token=slack_bot_token,
     spike_cents=cost_spike_alert_cents,
     spike_window_minutes=cost_spike_window_minutes,
-    freshness_minutes=cost_freshness_minutes,
-    tick_minutes=cost.TICK_MINUTES,
-    exporter_job_name=cost_exporter.job_name,
-    dashboard_url=spend_dashboard.console_url,
     opts=pulumi.ResourceOptions(depends_on=[base, deploy.bindings['roles/monitoring.editor']]),
 )
+cost.CostExporter(project=project, opts=pulumi.ResourceOptions(depends_on=[base]))
 # A paused sweep runs only by hand, so no later run is due to repair a failed one: it pages as an event.
 scheduled_jobs = [gene_disease_refresh_alert]
 unscheduled_jobs = [sandbox_job.alert, reference_build.alert]
@@ -1054,8 +1080,7 @@ alerts.OperationalAlerts(
     region=region,
     slack_channel=alerts_slack_channel,
     slack_bot_token=slack_bot_token,
-    # The cost report's own latest-run alert posts to the spend channel; the exporter pages on its heartbeat's
-    # silence.
+    # The cost report's own latest-run alert posts to the spend channel.
     scheduled_jobs=scheduled_jobs,
     unscheduled_jobs=unscheduled_jobs,
     # The services a curator's request or an agent's session goes through; the convert worker answers 5xx on purpose,
@@ -1065,23 +1090,15 @@ alerts.OperationalAlerts(
         auth_service.service_name,
         evidence_service.service_name,
         sheaf_service.service_name,
+        session_store_service.service_name,
         dispatcher_service.service_name,
     ],
     sql_instance=database.instance_name,
     sql_tier_connections=sql.max_connections(sql_tier),
     domain=domain,
-    opts=pulumi.ResourceOptions(depends_on=[base, deploy.bindings['roles/monitoring.editor']]),
-)
-cost_report.CostReport(
-    project=project,
-    region=region,
-    image=cost_exporter_image,
-    slack_channel_id=slack_channel_id,
-    slack_bot_token=slack_bot_token,
-    slack_notification_channel=spend_alerts.notification_channel_name,
-    dashboard_url=spend_dashboard.console_url,
-    freshness_minutes=cost_freshness_minutes,
-    opts=pulumi.ResourceOptions(depends_on=[base, deploy.bindings['roles/monitoring.editor']]),
+    sweep_interval_minutes=wake.SWEEP_INTERVAL_MINUTES,
+    # After the schedule, so that the silence of a sweep that never ran is not counted from before it could.
+    opts=pulumi.ResourceOptions(depends_on=[base, deploy.bindings['roles/monitoring.editor'], session_sweep]),
 )
 
 # Developer-workflow storage, unattached to the data plane: the review screenshots a
@@ -1101,7 +1118,6 @@ pulumi.export('image_registry', base.image_prefix)
 pulumi.export('lb_ip', site.ip_address)
 pulumi.export('url', site.url)
 pulumi.export('web_sa_email', site.service_account_email)
-pulumi.export('web_sa_unique_id', site.service_account_unique_id)
 # The web SA's DB login — the ${WEB_DB_USER} the migrate step substitutes into the
 # analyses/session_context write grants.
 pulumi.export('web_db_user', site.db_user)
@@ -1142,25 +1158,17 @@ pulumi.export('ingest_db_user', ingestion.db_user.name)
 # The subnet the Dataflow launch targets (`--subnetwork`), consumed from outside this program.
 pulumi.export('ingest_subnetwork', ingest_net.subnetwork.self_link)
 pulumi.export('session_token_signing_key', session_token_key.id)
-pulumi.export('anthropic_environment_key_secret_id', anthropic_environment_key_secret.secret.secret_id)
-pulumi.export('anthropic_webhook_signing_key_secret_id', anthropic_webhook_signing_key_secret.secret.secret_id)
-# The ids of the models the deployment offers, for the deploy workflow's agent step, which applies the declaration
-# with the first; a secret output, as the config it comes from.
-pulumi.export('anthropic_agent_model_ids', anthropic_agent_model_ids)
-# What the deploy workflow's agent step reads: the agent it applies the declaration to, the skills the declaration
-# names, and the identity it federates into the workspace as.
-pulumi.export('anthropic_agent_id', anthropic_agent_id)
-pulumi.export('anthropic_skill_ids', anthropic_skill_ids)
-pulumi.export('anthropic_organization_id', anthropic_organization_id)
-pulumi.export('anthropic_workspace_id', anthropic_workspace_id)
-pulumi.export('anthropic_deploy_federation_rule_id', anthropic_deploy_federation_rule_id)
-pulumi.export('anthropic_deploy_service_account_id', anthropic_deploy_service_account_id)
 pulumi.export('sandbox_job_name', sandbox_job.job_name)
+# The job SA's email and never-reissued unique id: the two claims its Anthropic federation rule matches
+# (docs/runbooks/claude-api-wif.md, Path B). The site also grants the email read on the datasets.
 pulumi.export('sandbox_job_sa_email', sandbox_job.service_account_email)
+pulumi.export('sandbox_job_sa_unique_id', sandbox_job_account.unique_id)
 # The site grants this account read on its sample registry.
 pulumi.export('sample_metadata_sa_email', sample_metadata_account.email)
-pulumi.export('dispatcher_webhook_url', pulumi.Output.concat(site.url, sandbox.DISPATCHER_WEBHOOK_PATH))
 pulumi.export('dispatcher_sa_email', dispatcher_service.service_account_email)
+pulumi.export('session_store_url', session_store_service.url)
+pulumi.export('session_store_sa_email', session_store_service.service_account_email)
+pulumi.export('wake_queue', wake_ups.queue_name)
 pulumi.export('convert_queue', convert_queue.name)
 pulumi.export('convert_bulk_queue', work_queues.bulk.name)
 pulumi.export('work_sweep_job_name', work_sweep.job_name)
@@ -1171,10 +1179,4 @@ pulumi.export('convert_worker_sa_email', convert_worker.service_account_email)
 pulumi.export('convert_worker_sa_unique_id', convert_worker.service_account_unique_id)
 # The identity a conversion task's OIDC token names — the subject of the producer's actAs grant.
 pulumi.export('convert_invoker_sa_email', convert_invoker.service_account_email)
-# The exporter SA's email and never-reissued unique id — the two claims its Anthropic federation rule
-# matches (docs/runbooks/claude-api-wif.md, Path B).
-pulumi.export('cost_exporter_sa_email', cost_exporter.service_account_email)
-pulumi.export('cost_exporter_sa_unique_id', cost_exporter.service_account_unique_id)
-pulumi.export('cost_exporter_job_name', cost_exporter.job_name)
-# The account the Claude Code workflows' auth step names (.github/workflows/internal-*.yml).
-pulumi.export('cost_dashboard_url', spend_dashboard.console_url)
+pulumi.export('cost_dashboard_url', cost_dashboard_url)

@@ -152,6 +152,8 @@ _BULK = _Deployment(
     cpu='2',
     memory='8Gi',
 )
+# A worker exports its metrics under the name of its Cloud Run service, which is the `job` label of its series.
+SERVICE_NAMES = (_INTERACTIVE.name, _BULK.name)
 
 
 def _worker_service(
@@ -317,6 +319,8 @@ class ConversionInvoker(pulumi.ComponentResource):
             on each task it creates.
         service_account_id: The invoker SA's fully-qualified resource name — the target of the
             enqueuer's `actAs` grant.
+        tasks_service_agent: The IAM member of the project's Cloud Tasks service agent, which mints the token of
+            every task in the project, whichever queue and invoker account it names.
     """
 
     def __init__(
@@ -375,6 +379,7 @@ class ConversionInvoker(pulumi.ComponentResource):
             service='cloudtasks.googleapis.com',
             opts=child,
         )
+        self.tasks_service_agent = tasks_agent.member
         grants.AccountUser(
             'cloudtasks-service-agent',
             member=tasks_agent.member,
@@ -395,6 +400,7 @@ class ConversionInvoker(pulumi.ComponentResource):
             {
                 'service_account_email': self.service_account_email,
                 'service_account_id': self.service_account_id,
+                'tasks_service_agent': self.tasks_service_agent,
             }
         )
 

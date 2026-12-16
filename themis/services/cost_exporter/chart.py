@@ -55,7 +55,7 @@ def render(
 ) -> bytes:
     """The series as one PNG: hourly bars stacked by series over `window`, the x axis labelled in `tz`.
 
-    A negative hour — a deleted session lowers a running total — stacks below the baseline, apart from the positives.
+    A negative figure stacks below the baseline, apart from the positives.
 
     Raises:
         ValueError: No series, or more than the palette has hues for.

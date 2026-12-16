@@ -16,6 +16,8 @@ _SCHEDULER_TYPE = 'gcp:cloudscheduler/job:Job'
 # Each queue and the worker service it delivers to.
 _LANES = {'themis-convert': 'themis-convert-worker', 'themis-convert-bulk': 'themis-convert-bulk-worker'}
 _SWEEP_SCHEDULE = 'themis-work-sweep-schedule'
+# The queue of the session store's wake-ups, which delivers to the dispatcher (`test_wake.py`).
+_WAKE_UPS = 'themis-wake-ups'
 
 
 def _of_type(program: capture.Capture, resource_type: str) -> dict[str, dict[str, object]]:
@@ -41,7 +43,7 @@ def test_every_queue_has_a_worker_service_of_its_own(program: capture.Capture) -
     queues = _of_type(program, _QUEUE_TYPE)
     services = _of_type(program, _SERVICE_TYPE)
 
-    assert set(queues) == set(_LANES)
+    assert set(queues) == set(_LANES) | {_WAKE_UPS}
     assert set(_LANES.values()) <= set(services)
     assert len(set(_LANES.values())) == len(_LANES)
 

@@ -12,8 +12,10 @@ from themis_infra import cost_metrics, cost_prices
 # `cacheRead` is the input rate over this, per model; a tenth for a model not named here.
 _CACHE_READ_DIVISOR = {'claude-sonnet-5-5': 20, 'claude-fable-5-1': 40, 'claude-fable-5-2': 40}
 _DEFAULT_CACHE_READ_DIVISOR = 10
-# `cacheCreation` at the 5-minute write rate is five quarters of the input rate.
+# A write that the cache keeps five minutes (`cacheCreation`) is five quarters of the input rate, and one that it
+# keeps an hour (`cacheCreation1h`) is twice the input rate.
 _CACHE_CREATION_RATIO = fractions.Fraction(5, 4)
+_CACHE_CREATION_1H_RATIO = 2
 
 
 def _cards() -> list[tuple[str, str, cost_prices.RateCard]]:
@@ -28,7 +30,9 @@ _CARDS = [pytest.param(model, card, id=card_id) for card_id, model, card in _car
 
 
 @pytest.mark.parametrize(('model', 'card'), _CARDS)
-def test_every_card_prices_exactly_the_four_token_types(model: str, card: cost_prices.RateCard) -> None:
+def test_every_card_prices_exactly_the_token_types_that_the_counter_writes(
+    model: str, card: cost_prices.RateCard
+) -> None:
     # A missing type would leave that share of a model's tokens unpriced with no alert to say so; a stray key would
     # never match a series.
     assert set(card) == set(cost_metrics.TOKEN_TYPES), model
@@ -45,19 +49,13 @@ def test_every_cards_cache_rates_derive_from_its_input_rate(model: str, card: co
     divisor = _CACHE_READ_DIVISOR.get(model, _DEFAULT_CACHE_READ_DIVISOR)
     assert rates['cacheRead'] == rates['input'] / divisor, model
     assert rates['cacheCreation'] == rates['input'] * _CACHE_CREATION_RATIO, model
+    assert rates['cacheCreation1h'] == rates['input'] * _CACHE_CREATION_1H_RATIO, model
     assert rates['output'] > rates['input'], model
 
 
 def test_the_committed_tables_price_each_model_once() -> None:
     # `priced_models` raises on a model in both tables; non-empty rules out a vacuous pass.
     assert cost_prices.priced_models()
-
-
-def test_the_flat_session_rates_are_positive_exact_numbers() -> None:
-    for rate in (cost_prices.SESSION_RUNTIME_CENTS_PER_HOUR, cost_prices.WEB_SEARCH_CENTS_PER_REQUEST):
-        assert isinstance(rate, int | decimal.Decimal)
-        assert not isinstance(rate, bool)
-        assert rate > 0
 
 
 def test_a_model_in_both_tables_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:

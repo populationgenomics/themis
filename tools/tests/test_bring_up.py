@@ -27,11 +27,7 @@ _ENV = bring_up.Environment(
 _MAIN = 'a' * 40
 _OLD = 'b' * 40
 _VALID_ACL = json.dumps({'format': 1, 'projects': {}}).encode('utf-8')
-_REAL = {
-    'themis:iapOauthClientId': '1-a.apps.googleusercontent.com',
-    'themis:anthropicDeployFederationRuleId': 'fdrl_1',
-    'themis:anthropicDeployServiceAccountId': 'svac_1',
-}
+_REAL = {'themis:iapOauthClientId': '1-a.apps.googleusercontent.com'}
 
 
 @dataclasses.dataclass
@@ -326,23 +322,8 @@ def test_a_missing_acl_stops_at_the_deadline() -> None:
         _bring_up(world, acl_wait=dt.timedelta(0))
 
 
-def test_the_agent_step_may_fail_while_the_deploy_identity_is_a_placeholder(values: dict[str, str]) -> None:
-    values['themis:anthropicDeployServiceAccountId'] = 'placeholder'
-    world = _World()
-    world.deploy_fails_in = (bring_up.AGENT_STEP,)
-    _bring_up(world)
-
-
 @pytest.mark.usefixtures('values')
-def test_the_agent_step_failing_with_a_real_deploy_identity_stops_the_bring_up() -> None:
-    world = _World()
-    world.deploy_fails_in = (bring_up.AGENT_STEP,)
-    with pytest.raises(bring_up.BringUpError, match=bring_up.AGENT_STEP):
-        _bring_up(world)
-
-
-def test_any_other_failing_step_stops_the_bring_up(values: dict[str, str]) -> None:
-    values['themis:anthropicDeployServiceAccountId'] = 'placeholder'
+def test_a_failing_step_of_the_deploy_stops_the_bring_up() -> None:
     world = _World()
     world.deploy_fails_in = ('Apply database migrations',)
     with pytest.raises(bring_up.BringUpError, match='Apply database migrations'):
@@ -395,10 +376,3 @@ def test_every_stack_is_an_environment_the_workflow_deploys() -> None:
     stacks = {path.name.removeprefix('Pulumi.').removesuffix('.yaml') for path in files}
     assert stacks
     assert stacks <= set(inputs['environment']['options'])
-
-
-def test_the_tolerated_step_is_a_step_of_the_deploy_workflow() -> None:
-    jobs = _workflow()['jobs']
-    # A job that calls a reusable workflow has no steps of its own.
-    names = {step.get('name') for job in jobs.values() for step in job.get('steps', ())}  # pyright: ignore[reportAttributeAccessIssue]
-    assert bring_up.AGENT_STEP in names

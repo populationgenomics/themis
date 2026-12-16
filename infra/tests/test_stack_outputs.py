@@ -1,8 +1,7 @@
 """Every stack output a deploy step reads off the Pulumi step is one the program exports, in every stack.
 
 GitHub Actions gives a step that reads an output the Pulumi step did not set the empty string, with no error. A
-renamed or dropped export therefore reaches the migrations or the agent step as an unset variable, after
-`pulumi up` has already run.
+renamed or dropped export therefore reaches the migrations as an unset variable, after `pulumi up` has already run.
 """
 
 from __future__ import annotations

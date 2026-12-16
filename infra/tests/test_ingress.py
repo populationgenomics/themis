@@ -7,9 +7,8 @@ services network, and with one of two egress settings. Either it routes all of i
 address the URL's host resolves to. Or it routes only private ranges into the VPC, and the URL's host resolves into
 one of them: the network's private DNS answers every attached workload with a private-access VIP
 (`test_services_network.py`), which that setting counts among the private ranges. An invoker grant to any other
-caller is a call Cloud Run refuses before IAM. Two invokers arrive another way, through the load balancer, and only
-where the ingress admits it: IAP's service agent, and the public invoker of a named exception, which
-`test_public_ingress.py` holds to its own controls.
+caller is a call Cloud Run refuses before IAM. One invoker arrives another way, through the load balancer, and only
+where the ingress admits it: IAP's service agent.
 """
 
 from __future__ import annotations
@@ -23,7 +22,7 @@ _LOAD_BALANCER = 'INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER'
 _INTERNAL = frozenset({'INGRESS_TRAFFIC_INTERNAL_ONLY', _LOAD_BALANCER})
 _INVOKER = 'roles/run.invoker'
 _IAP_AGENT_DOMAIN = '@gcp-sa-iap.iam.gserviceaccount.com'
-_PUBLIC_MEMBERS = frozenset({'allUsers', 'allAuthenticatedUsers'})
+_SCHEDULE_TYPE = 'gcp:cloudscheduler/job:Job'
 _AUTH = 'themis-auth'
 
 
@@ -51,8 +50,16 @@ def _task_identities(program: capture.Capture) -> set[str]:
     }
 
 
+def _schedule_identities(program: capture.Capture) -> set[str]:
+    """The accounts a Cloud Scheduler job calls a Cloud Run service as: those its identity token names."""
+    targets = [schedule.state['httpTarget'] for schedule in capture.of_type(program, _SCHEDULE_TYPE)]
+    return {
+        f'serviceAccount:{target["oidcToken"]["serviceAccountEmail"]}' for target in targets if 'oidcToken' in target
+    }
+
+
 def _through_the_load_balancer(member: str) -> bool:
-    return member.endswith(_IAP_AGENT_DOMAIN) or member in _PUBLIC_MEMBERS
+    return member.endswith(_IAP_AGENT_DOMAIN)
 
 
 def test_every_invoker_of_an_internal_service_is_on_the_services_network(program: capture.Capture) -> None:
@@ -64,7 +71,8 @@ def test_every_invoker_of_an_internal_service_is_on_the_services_network(program
         for w in program.workloads
         if network in w.all_traffic_networks | w.private_ranges_networks
     }
-    tasks = _task_identities(program)
+    # Cloud Tasks and Cloud Scheduler count as internal traffic from the service's own project.
+    event_sources = _task_identities(program) | _schedule_identities(program)
     # A project-level invoker reaches every service, the internal ones included.
     invokers = [
         (b.target if b.type_ != _PROJECT_BINDING_TYPE else 'every service', b.member)
@@ -76,7 +84,7 @@ def test_every_invoker_of_an_internal_service_is_on_the_services_network(program
         {
             (target, member)
             for target, member in invokers
-            if member not in attached | tasks
+            if member not in attached | event_sources
             and not (target in behind_load_balancer and _through_the_load_balancer(member))
         }
     )

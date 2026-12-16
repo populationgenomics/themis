@@ -1,4 +1,4 @@
-"""The PromQL builders: the selector's form follows the name, the window figure the kind, and dollars divide once."""
+"""The PromQL builders: the selector follows the name, a producer's figure reads its own series, dollars divide once."""
 
 from __future__ import annotations
 
@@ -8,14 +8,14 @@ from collections.abc import Callable
 
 import pytest
 
-from themis_infra import claude_code_metrics, cost_metrics, cost_prices, cost_promql, promql
+from themis_infra import claude_code_metrics, convert, cost_metrics, cost_prices, cost_promql, promql
 
-# The freshness window every read of a running total tolerates as staleness; the tests' windows exceed it.
-_FRESHNESS = 30
 _NOT_IN_TABLE = 'claude-3-opus-20240229'
 _AWKWARD_VALUES = ('claude-3.5', 'back\\slash', 'quo"te', 'a|b')
-_GAUGES = sorted(name for name in cost_promql.METRICS if cost_promql.kind(name) is cost_promql.Kind.GAUGE)
-_COUNTERS = sorted(name for name in cost_promql.METRICS if cost_promql.kind(name) is cost_promql.Kind.COUNTER)
+# The `job` label of a series of each producer, and of a workload that no figure here selects by name.
+_SANDBOX_JOB = 'themis-sandbox'
+_CONVERT_JOBS = ('themis-convert-worker', 'themis-convert-bulk-worker')
+_ANOTHER_JOB = 'themis-another-producer'
 
 
 # One label matcher of a selector: the label, the operator and the string literal's body.
@@ -47,79 +47,9 @@ def test_a_name_no_producer_writes_is_refused() -> None:
         cost_promql.selector('themis_anthropic_session_list_cost')
 
 
-@pytest.mark.parametrize(('duration', 'expected'), [('30s', 30), ('30m', 1800), ('1h', 3600), ('7d', 604_800)])
-def test_a_duration_of_one_unit_is_read_in_seconds(duration: str, expected: int) -> None:
-    assert cost_promql.seconds(duration) == expected
-
-
-@pytest.mark.parametrize('duration', ['1h30m', '90', 'h', '1y'])
-def test_a_duration_of_another_form_is_refused(duration: str) -> None:
-    with pytest.raises(ValueError, match='duration'):
-        cost_promql.seconds(duration)
-
-
-@pytest.mark.parametrize('name', _GAUGES)
-def test_a_gauges_window_figure_is_the_exact_rise_read_within_the_freshness_window(name: str) -> None:
-    # Never extrapolated: the newest sample less the newest a window earlier, each within the tolerance; or the
-    # rise since the first sample for a series younger than the window.
-    figure = cost_promql.rise(name, '1h', 'agent="a"', freshness_minutes=_FRESHNESS)
-    selected = re.escape(cost_promql.selector(name, 'agent="a"'))
-    assert 'delta(' not in figure
-    match = re.fullmatch(
-        rf'sum\(\(\(last_over_time\({selected}\[(\d+)m\]\) - last_over_time\({selected}\[(\d+)m\] offset 1h\)\)'
-        rf' or \(last_over_time\({selected}\[(\d+)m\]\) - min_over_time\({selected}\[1h\]\)\)\)\)',
-        figure,
-    )
-    assert match, figure
-    assert {int(g) for g in match.groups()} == {_FRESHNESS}
-    with pytest.raises(ValueError, match='not a counter'):
-        cost_promql.increase(name, '1h')
-
-
-@pytest.mark.parametrize('name', _COUNTERS)
+@pytest.mark.parametrize('name', sorted(cost_promql.METRICS))
 def test_a_counters_window_figure_is_its_increase(name: str) -> None:
     assert cost_promql.increase(name, '1h', by=['x']) == f'sum by (x) (increase({cost_promql.selector(name)}[1h]))'
-    with pytest.raises(ValueError, match='not a gauge'):
-        cost_promql.rise(name, '1h', freshness_minutes=_FRESHNESS)
-
-
-@pytest.mark.parametrize('duration', [f'{_FRESHNESS}m', f'{_FRESHNESS - 5}m', f'{_FRESHNESS * 60}s'])
-def test_a_rise_over_a_window_within_the_tolerance_is_refused(duration: str) -> None:
-    # Both ends could read the same sample.
-    with pytest.raises(ValueError, match='does not exceed'):
-        cost_promql.rise(cost_metrics.SESSION_LIST_COST_CENTS, duration, freshness_minutes=_FRESHNESS)
-
-
-def test_every_session_figure_is_one_exact_rise_per_gauge_with_its_fallback() -> None:
-    figures = {
-        cost_promql.session_cents('1h', freshness_minutes=_FRESHNESS): 1,
-        cost_promql.session_runtime_cents('1h', freshness_minutes=_FRESHNESS): 1,
-        cost_promql.session_search_cents('1h', freshness_minutes=_FRESHNESS): 1,
-        cost_promql.session_token_cents('1h', freshness_minutes=_FRESHNESS): 3,
-    }
-    for figure, gauges in figures.items():
-        assert 'delta(' not in figure
-        assert figure.count(' offset 1h)') == gauges, figure
-        assert figure.count(' or (last_over_time(') == gauges, figure
-        assert figure.count('min_over_time(') == gauges, figure
-        assert set(re.findall(r'\[(\w+)\]', figure)) == {'1h', f'{_FRESHNESS}m'}, figure
-
-
-def test_only_a_gauge_has_a_current_value_read_within_the_freshness_window() -> None:
-    metric = cost_metrics.SESSION_LIST_COST_CENTS
-    latest = cost_promql.latest(metric, 'agent="a"', freshness_minutes=_FRESHNESS)
-    assert latest == f'last_over_time({metric}{{agent="a"}}[{_FRESHNESS}m])'
-    current = cost_promql.current_total(metric, 'agent="a"', by=['agent'], freshness_minutes=_FRESHNESS)
-    assert current == f'sum by (agent) (last_over_time({metric}{{agent="a"}}[{_FRESHNESS}m]))'
-    with pytest.raises(ValueError, match='not a gauge'):
-        cost_promql.latest(cost_metrics.REQUEST_TOKENS, freshness_minutes=_FRESHNESS)
-    with pytest.raises(ValueError, match='not a gauge'):
-        cost_promql.current_total(cost_metrics.REQUEST_TOKENS, freshness_minutes=_FRESHNESS)
-
-
-def test_silence_is_absence_over_the_whole_metric() -> None:
-    heartbeat = cost_metrics.EXPORTER_LAST_SUCCESS_TIMESTAMP_SECONDS
-    assert cost_promql.silence(heartbeat, '30m') == f'absent_over_time({heartbeat}[30m])'
 
 
 def test_a_dotted_model_id_is_matched_literally() -> None:
@@ -140,28 +70,52 @@ def test_matchers_survive_both_escaping_layers(value: str) -> None:
     assert not regex.fullmatch(value.replace('.', 'x').replace('|', 'x') + 'x')
 
 
-def test_a_total_guards_every_term_only_when_there_is_more_than_one() -> None:
-    assert cost_promql.total(['a']) == 'a'
-    assert cost_promql.total(['a', 'b']) == '((a or vector(0)) + (b or vector(0)))'
+def test_a_sum_adds_its_terms_bare_and_a_guard_reads_an_empty_term_as_zero() -> None:
     assert cost_promql.summed(['a', 'b']) == '(a + b)'
     assert cost_promql.summed(['a']) == 'a'
+    assert cost_promql.guarded('a') == '(a or vector(0))'
     with pytest.raises(ValueError, match='at least one'):
         cost_promql.summed([])
 
 
-def test_the_workspace_total_guards_the_producers_that_can_be_empty(
+def test_the_workspace_total_is_the_request_tokens_of_every_job_and_ci_each_guarded(
     top_level_terms: Callable[[str], list[str]],
 ) -> None:
-    total = cost_promql.workspace_cents('1h', freshness_minutes=_FRESHNESS)
-    sessions, convert, ci = top_level_terms(total)
-    session_rise = cost_promql.rise(cost_metrics.SESSION_LIST_COST_CENTS, '1h', freshness_minutes=_FRESHNESS)
-    # Sessions and CI read one series set each and can be empty; the convert figure is a sum of guarded terms.
-    assert sessions == f'({session_rise} or vector(0))'
+    total = cost_promql.workspace_cents('1h')
+    tokens, ci = top_level_terms(total)
+    # Either can be empty, and a sum with an empty side is empty.
+    assert tokens == f'({cost_promql.request_cents("1h")} or vector(0))'
     assert ci == f'(sum(increase({{"{claude_code_metrics.COST_USAGE}"}}[1h])) * 100 or vector(0))'
-    assert convert == cost_promql.convert_cents('1h')
-    assert not convert.endswith(' or vector(0))')
-    # The window, and the tolerance each end of a rise reads within; nothing else.
-    assert set(re.findall(r'\[(\w+)\]', total)) == {'1h', f'{_FRESHNESS}m'}
+    assert f'{promql.JOB_LABEL}=' not in tokens
+    assert set(re.findall(r'\[(\w+)\]', total)) == {'1h'}
+
+
+def test_a_producers_figure_selects_the_job_values_that_its_series_carry() -> None:
+    # The sandbox worker exports under its service name, and a convert worker under its Cloud Run service's name.
+    [sandbox_job] = re.findall(r'^job="(.*)"$', cost_promql.AGENT)
+    assert sandbox_job == _SANDBOX_JOB
+    assert set(convert.SERVICE_NAMES) == set(_CONVERT_JOBS)
+    [literal] = re.findall(r'^job=~(".*")$', cost_promql.CONVERT)
+    regex = re.compile(_decode_string_literal(literal))
+    for job in _CONVERT_JOBS:
+        assert regex.fullmatch(job), job
+    assert not regex.fullmatch(_SANDBOX_JOB)
+    assert not regex.fullmatch(f'{_CONVERT_JOBS[0]}-2')
+
+
+def test_request_cents_is_one_sum_over_a_union_of_priced_increases(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cost_prices, 'LIST_PRICES_CENTS_PER_MTOK', {'m': {'input': 200, 'output': 1000}})
+    monkeypatch.setattr(cost_prices, 'LIST_PRICES_CENTS_PER_MTOK_BY_PROMPT_LENGTH', {})
+    tokens = cost_metrics.REQUEST_TOKENS
+    assert cost_promql.request_cents('1h', 'job="j"', by=['instance']) == (
+        f'sum by (instance) (increase({tokens}{{job="j", model="m", type="input"}}[1h]) * 200'
+        f' or increase({tokens}{{job="j", model="m", type="output"}}[1h]) * 1000)'
+        ' / 1000000'
+    )
+    assert cost_promql.agent_cents('1h') == cost_promql.request_cents('1h', cost_promql.AGENT)
+    assert cost_promql.convert_cents('1h', by=['model']) == cost_promql.request_cents(
+        '1h', cost_promql.CONVERT, by=['model']
+    )
 
 
 def test_a_model_priced_by_prompt_length_prices_each_side_of_the_boundary_at_its_own_card(
@@ -176,9 +130,9 @@ def test_a_model_priced_by_prompt_length_prices_each_side_of_the_boundary_at_its
         {'m': {'upTo100k': {'input': 10}, 'over100k': {'input': 50}}},
     )
     tokens = cost_metrics.REQUEST_TOKENS
-    assert cost_promql.convert_cents('1h') == (
-        f'((sum(increase({tokens}{{model="m", prompt_length="upTo100k", type="input"}}[1h])) * 10 or vector(0))'
-        f' + (sum(increase({tokens}{{model="m", prompt_length="over100k", type="input"}}[1h])) * 50 or vector(0)))'
+    assert cost_promql.request_cents('1h') == (
+        f'sum(increase({tokens}{{model="m", prompt_length="upTo100k", type="input"}}[1h]) * 10'
+        f' or increase({tokens}{{model="m", prompt_length="over100k", type="input"}}[1h]) * 50)'
         ' / 1000000'
     )
 
@@ -186,20 +140,20 @@ def test_a_model_priced_by_prompt_length_prices_each_side_of_the_boundary_at_its
 def test_a_price_that_is_not_whole_cents_renders_as_written(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cost_prices, 'LIST_PRICES_CENTS_PER_MTOK', {'m': {'cacheCreation': decimal.Decimal('12.5')}})
     monkeypatch.setattr(cost_prices, 'LIST_PRICES_CENTS_PER_MTOK_BY_PROMPT_LENGTH', {})
-    assert cost_promql.convert_cents('1h').endswith('[1h])) * 12.5 / 1000000')
+    assert cost_promql.request_cents('1h').endswith('[1h]) * 12.5) / 1000000')
 
 
-def test_convert_cents_by_model_carries_the_model_label_and_drops_an_idle_model() -> None:
-    by_model = cost_promql.convert_cents_by_model('1h')
-    series = by_model.split(' or label_replace(')
-    assert len(series) == len(cost_prices.priced_models())
-    for model in cost_prices.priced_models():
-        assert f', "{cost_metrics.MODEL_LABEL}", "{model}", "", "") > 0' in by_model, model
+def test_a_split_figure_keeps_only_the_series_above_zero_and_divides_whole() -> None:
+    by_model = cost_promql.spent(cost_promql.agent_cents('1h', by=[cost_metrics.MODEL_LABEL]))
+    assert by_model.startswith(f'sum by ({cost_metrics.MODEL_LABEL}) (')
+    assert by_model.endswith(' / 1000000 > 0')
+    # A comparison binds looser than `/`, so the whole figure is divided and not the zero it is compared with.
+    assert cost_promql.dollars(by_model) == f'({by_model}) / 100'
 
 
 def test_unpriced_usage_is_every_model_outside_the_tables() -> None:
     unpriced = cost_promql.unpriced_request_tokens('1h')
-    assert f'sum by ({cost_metrics.MODEL_LABEL}, {cost_metrics.TYPE_LABEL}) (increase(' in unpriced
+    assert f'sum by ({promql.JOB_LABEL}, {cost_metrics.MODEL_LABEL}, {cost_metrics.TYPE_LABEL}) (increase(' in unpriced
     [literal] = re.findall(rf'{cost_metrics.MODEL_LABEL}!~(".*?")\}}', unpriced)
     regex = re.compile(_decode_string_literal(literal))
     for model in cost_prices.priced_models():
@@ -222,7 +176,9 @@ def test_unpriced_usage_is_also_a_model_priced_by_prompt_length_counted_under_no
     assert not regex.fullmatch('')
     assert not regex.fullmatch('over200k')
     # Split by prompt length too, so a series says which length has no card.
-    key = f'{cost_metrics.MODEL_LABEL}, {cost_metrics.TYPE_LABEL}, {cost_metrics.PROMPT_LENGTH_LABEL}'
+    key = (
+        f'{promql.JOB_LABEL}, {cost_metrics.MODEL_LABEL}, {cost_metrics.TYPE_LABEL}, {cost_metrics.PROMPT_LENGTH_LABEL}'
+    )
     of_model = f'{cost_metrics.REQUEST_TOKENS}{{{cost_metrics.MODEL_LABEL}="{model}", '
     assert f'sum by ({key}) (increase({of_model}' in unpriced
 
@@ -250,19 +206,25 @@ def _selecting(query: str, series: dict[str, str]) -> int:
     return sum(_selects(matchers, series) for matchers in selectors)
 
 
+@pytest.mark.parametrize('job', [_SANDBOX_JOB, *_CONVERT_JOBS, _ANOTHER_JOB])
 @pytest.mark.parametrize('prompt_length', [*cost_metrics.PROMPT_LENGTHS, None, 'over200k'])
+@pytest.mark.parametrize('token_type', cost_metrics.TOKEN_TYPES)
 @pytest.mark.parametrize('model', [*cost_prices.priced_models(), _NOT_IN_TABLE])
-def test_every_series_is_priced_by_one_rate_card_or_reported_unpriced(model: str, prompt_length: str | None) -> None:
-    # Never both and never neither: a series two terms select is counted twice, and one no term selects is spend
-    # that reaches neither the dashboard nor the alert.
+def test_every_series_is_priced_by_one_rate_card_or_reported_unpriced(
+    model: str, token_type: str, prompt_length: str | None, job: str
+) -> None:
+    # Never both and never neither, whichever producer wrote the series and whichever token type it counts: a
+    # series two terms select is counted twice, and one no term selects is spend that reaches neither the dashboard
+    # nor the alert.
     series = {
+        promql.JOB_LABEL: job,
         cost_metrics.MODEL_LABEL: model,
-        cost_metrics.TYPE_LABEL: 'input',
+        cost_metrics.TYPE_LABEL: token_type,
         cost_metrics.STOP_REASON_LABEL: 'end_turn',
     }
     if prompt_length is not None:
         series[cost_metrics.PROMPT_LENGTH_LABEL] = prompt_length
-    priced = _selecting(cost_promql.convert_cents('1h'), series)
+    priced = _selecting(cost_promql.request_cents('1h'), series)
     unpriced = _selecting(cost_promql.unpriced_request_tokens('1h'), series)
     assert priced + unpriced == 1, (priced, unpriced)
     # One rate card prices a model's tokens whatever their prompt length; a card of several prices only its own.
@@ -271,6 +233,32 @@ def test_every_series_is_priced_by_one_rate_card_or_reported_unpriced(model: str
         and prompt_length in cost_prices.LIST_PRICES_CENTS_PER_MTOK_BY_PROMPT_LENGTH[model]
     )
     assert priced == int(has_a_card)
+
+
+@pytest.mark.parametrize(
+    ('job', 'in_the_agents_figure', 'in_the_convert_figure'),
+    [
+        (_SANDBOX_JOB, 1, 0),
+        (_CONVERT_JOBS[0], 0, 1),
+        (_CONVERT_JOBS[1], 0, 1),
+        (_ANOTHER_JOB, 0, 0),
+    ],
+)
+def test_a_priced_series_is_in_its_producers_figure_alone_and_in_the_workspace_total(
+    job: str, in_the_agents_figure: int, in_the_convert_figure: int
+) -> None:
+    # A series in both producers' figures would be spend shown twice, and one in neither figure and not in the
+    # total would be spend that no surface shows.
+    series = {
+        promql.JOB_LABEL: job,
+        cost_metrics.MODEL_LABEL: 'claude-sonnet-5',
+        cost_metrics.TYPE_LABEL: 'output',
+        cost_metrics.STOP_REASON_LABEL: 'end_turn',
+        cost_metrics.PROMPT_LENGTH_LABEL: 'upTo100k',
+    }
+    assert _selecting(cost_promql.agent_cents('1h'), series) == in_the_agents_figure
+    assert _selecting(cost_promql.convert_cents('1h'), series) == in_the_convert_figure
+    assert _selecting(cost_promql.workspace_cents('1h'), series) == 1
 
 
 def test_the_unpriced_parts_compare_as_one(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -291,34 +279,6 @@ def test_the_unpriced_parts_compare_as_one(monkeypatch: pytest.MonkeyPatch) -> N
     assert one.startswith('sum by (')
 
 
-def test_the_session_components_price_at_the_flat_rates_and_tokens_are_the_remainder(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(cost_prices, 'SESSION_RUNTIME_CENTS_PER_HOUR', 12)
-    monkeypatch.setattr(cost_prices, 'WEB_SEARCH_CENTS_PER_REQUEST', decimal.Decimal('1.5'))
-    matcher = 'agent="a"'
-    by = ['agent']
-    runtime = cost_promql.session_runtime_cents('1h', matcher, by=by, freshness_minutes=_FRESHNESS)
-    search = cost_promql.session_search_cents('1h', matcher, by=by, freshness_minutes=_FRESHNESS)
-    sessions = cost_promql.session_cents('1h', matcher, by=by, freshness_minutes=_FRESHNESS)
-    tokens = cost_promql.session_token_cents('1h', matcher, by=by, freshness_minutes=_FRESHNESS)
-    active_rise = cost_promql.rise(
-        cost_metrics.SESSION_ACTIVE_SECONDS, '1h', matcher, by=by, freshness_minutes=_FRESHNESS
-    )
-    search_rise = cost_promql.rise(
-        cost_metrics.SESSION_WEB_SEARCH_REQUESTS, '1h', matcher, by=by, freshness_minutes=_FRESHNESS
-    )
-    session_rise = cost_promql.rise(
-        cost_metrics.SESSION_LIST_COST_CENTS, '1h', matcher, by=by, freshness_minutes=_FRESHNESS
-    )
-    for rise in (active_rise, search_rise, session_rise):
-        assert rise.startswith('sum by (agent) (')
-    assert runtime == f'{active_rise} / 3600 * 12'
-    assert search == f'{search_rise} * 1.5'
-    assert sessions == session_rise
-    assert tokens == f'({sessions} - {runtime} - {search})'
-
-
 @pytest.mark.parametrize(
     ('cents', 'expected'),
     [
@@ -335,13 +295,3 @@ def test_the_session_components_price_at_the_flat_rates_and_tokens_are_the_remai
 )
 def test_dollars_parenthesize_what_binds_looser_than_division(cents: str, expected: str) -> None:
     assert cost_promql.dollars(cents) == expected
-
-
-def test_a_one_row_table_still_divides_the_whole_by_model_figure(monkeypatch: pytest.MonkeyPatch) -> None:
-    # With one model there is no `or` between series to force the parentheses; the `> 0` alone must.
-    monkeypatch.setattr(cost_prices, 'LIST_PRICES_CENTS_PER_MTOK', {'claude-sonnet-5': {'input': 200, 'output': 1000}})
-    monkeypatch.setattr(cost_prices, 'LIST_PRICES_CENTS_PER_MTOK_BY_PROMPT_LENGTH', {})
-    by_model = cost_promql.convert_cents_by_model('1h')
-    assert by_model.startswith('label_replace(')
-    assert by_model.endswith('"", "") > 0')
-    assert cost_promql.dollars(by_model) == f'({by_model}) / 100'

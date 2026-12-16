@@ -47,7 +47,9 @@ def test_views_partition_the_capabilities() -> None:
 
 
 def _capture_with(binding: capture.Binding) -> capture.Capture:
-    return capture.Capture(project='p', resources={}, dependencies={}, bindings=[binding], workloads=[], outputs={})
+    return capture.Capture(
+        project='p', resources={}, dependencies={}, bindings=[binding], workloads=[], outputs={}, guarded=frozenset()
+    )
 
 
 def test_check_drawable_refuses_a_capability_no_view_draws() -> None:

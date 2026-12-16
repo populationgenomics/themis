@@ -65,6 +65,35 @@ def test_more_than_one_series_is_a_fault_in_the_query() -> None:
         promql.range_points(_matrix([(1757196000, '1')], [(1757196000, '2')]))
 
 
+def test_a_split_result_reads_as_each_series_value_by_the_label() -> None:
+    body = _vector(({'model': 'model-a'}, '1100'), ({'model': 'model-b'}, '134.5'))
+
+    assert promql.instant_values_by(body, label='model') == {'model-a': 1100.0, 'model-b': 134.5}
+
+
+def test_an_empty_split_result_is_no_series() -> None:
+    assert promql.instant_values_by(_vector(), label='model') == {}
+
+
+@pytest.mark.parametrize(
+    ('body', 'complaint'),
+    [
+        pytest.param(_vector(({}, '1')), 'carries no model label', id='no-label'),
+        pytest.param(_vector(({'job': 'j'}, '1')), 'carries no model label', id='another-label'),
+        pytest.param(
+            _vector(({'model': 'model-a'}, '1'), ({'model': 'model-a'}, '2')),
+            "two series carry model='model-a'",
+            id='one-value-twice',
+        ),
+        pytest.param(_vector(({'model': 'model-a'}, 'NaN')), 'not finite', id='nan'),
+        pytest.param(_matrix(), 'expected a vector result', id='matrix'),
+    ],
+)
+def test_a_split_body_the_report_cannot_use_is_a_query_error(body: object, complaint: str) -> None:
+    with pytest.raises(promql.QueryError, match=complaint):
+        promql.instant_values_by(body, label='model')
+
+
 @pytest.mark.parametrize(
     ('body', 'complaint'),
     [
@@ -123,6 +152,19 @@ def test_the_client_posts_an_instant_query_as_a_json_body_to_the_projects_endpoi
     assert url == 'https://monitoring.googleapis.com/v1/projects/themis-test/location/global/prometheus/api/v1/query'
     assert body == {'query': 'sum(x)', 'time': _END.isoformat()}
     assert 0 < timeout <= 30
+
+
+def test_the_client_reads_a_split_query_from_the_instant_endpoint() -> None:
+    transport = _Transport(_response(200, _vector(({'model': 'model-a'}, '3'), ({'model': 'model-b'}, '4'))))
+
+    values = promql.CloudMonitoringPromQL(transport, 'themis-test').instant_by(
+        'sum by (model) (x)', label='model', at=_END
+    )
+
+    assert values == {'model-a': 3.0, 'model-b': 4.0}
+    [(url, body, _)] = transport.calls
+    assert url.endswith('/api/v1/query')
+    assert body == {'query': 'sum by (model) (x)', 'time': _END.isoformat()}
 
 
 def test_the_client_posts_a_range_query_with_rfc3339_bounds_and_a_step_in_seconds() -> None:

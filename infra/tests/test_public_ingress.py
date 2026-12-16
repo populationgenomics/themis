@@ -10,9 +10,11 @@ is that service's decision and is not checked here; who an operator backend's IA
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
-from themis_infra import capture, public_ingress, sandbox, web
+from themis_infra import capture, public_ingress, web
 
 _SERVICE_TYPE = 'gcp:cloudrunv2/service:Service'
 _SQL_INSTANCE_TYPE = 'gcp:sql/databaseInstance:DatabaseInstance'
@@ -20,17 +22,17 @@ _SQL_INSTANCE_TYPE = 'gcp:sql/databaseInstance:DatabaseInstance'
 _UNREAD_BACKEND_TYPES = frozenset(
     {'gcp:compute/regionBackendService:RegionBackendService', 'gcp:compute/backendBucket:BackendBucket'}
 )
-_SERVICE_IAM_TYPE = 'gcp:cloudrunv2/serviceIamMember:ServiceIamMember'
 _BUCKET_IAM_TYPE = 'gcp:storage/bucketIAMMember:BucketIAMMember'
 _IAP_SERVICE_IAM_TYPE = 'gcp:iap/webCloudRunServiceIamMember:WebCloudRunServiceIamMember'
 _IAP_BACKEND_IAM_TYPE = 'gcp:iap/webBackendServiceIamMember:WebBackendServiceIamMember'
 _BUCKET_TYPE = 'gcp:storage/bucket:Bucket'
+_URL_MAP_TYPE = 'gcp:compute/uRLMap:URLMap'
+# A path rule for every method of one gRPC service: `/<package>.<Service>/*`.
+_GRPC_PREFIX = re.compile(r'/[a-z][a-z0-9_.]*\.[A-Z][A-Za-z0-9]*/\*')
 _PUBLIC_MEMBERS = frozenset({'allUsers', 'allAuthenticatedUsers'})
 _IAP_ACCESSOR = 'roles/iap.httpsResourceAccessor'
-_INVOKER = 'roles/run.invoker'
 # Exactly `storage.objects.get`: an object is read by a name the reader already knows, and the bucket is not listed.
 _PUBLIC_OBJECT_READ = 'roles/storage.legacyObjectReader'
-_PUBLIC_SERVICES = public_ingress.names(public_ingress.Kind.CLOUD_RUN_SERVICE)
 _PUBLIC_BUCKETS = public_ingress.names(public_ingress.Kind.BUCKET)
 _PUBLIC_SQL = public_ingress.names(public_ingress.Kind.SQL_INSTANCE)
 
@@ -72,7 +74,9 @@ def test_only_a_sign_in_service_carries_iap_on_itself(program: capture.Capture) 
     assert granted <= public_ingress.SIGN_IN_SERVICES, f'IAP access granted on services that are not sign-in: {granted}'
 
 
-def test_every_load_balancer_backend_is_behind_iap_or_fronts_an_exception(program: capture.Capture) -> None:
+def test_every_load_balancer_backend_is_behind_iap(program: capture.Capture) -> None:
+    # No Cloud Run service is an exception to the rule, so a backend with no IAP in front of it would hand the
+    # internet a service whose own checks are all that stands before it.
     services = _services(program)
     backends = capture.of_type(program, capture.BACKEND_TYPE)
     assert backends, 'the program declared no load-balancer backend'
@@ -81,38 +85,9 @@ def test_every_load_balancer_backend_is_behind_iap_or_fronts_an_exception(progra
         fronted = capture.fronted_services(program, backend)
         assert fronted, f'backend {backend.state["name"]} fronts no Cloud Run service'
         behind_iap = _iap_on_backend(backend) or all(services[name].state.get('iapEnabled') is True for name in fronted)
-        if not behind_iap and not fronted <= _PUBLIC_SERVICES:
+        if not behind_iap:
             ungated.append((str(backend.state['name']), sorted(fronted)))
-    assert not ungated, f'backends with no IAP in front of a service that is not an exception: {ungated}'
-
-
-@pytest.mark.parametrize('service', sorted(_PUBLIC_SERVICES))
-def test_an_exception_service_is_reached_only_through_a_deny_by_default_policy(
-    program: capture.Capture, service: str
-) -> None:
-    assert _services(program)[service].state['ingress'] == 'INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER', (
-        f'{service}: reachable other than through the load balancer, past its Cloud Armor policy'
-    )
-    backends = capture.backends_fronting(program, service)
-    assert backends, f'{service}: no load-balancer backend'
-    for backend in backends:
-        policy = capture.security_policy(program, backend)
-        assert policy is not None, f'{service}: backend {backend.state["name"]} has no Cloud Armor policy'
-        rules = policy.state['rules']
-        catch_alls = [
-            rule['priority']
-            for rule in rules
-            if str(rule['action']).startswith('deny') and rule['match']['config']['srcIpRanges'] == ['*']
-        ]
-        assert catch_alls, f'{service}: no deny matching every source'
-        previewed = [
-            rule['priority'] for rule in rules if rule['priority'] in catch_alls and rule.get('preview') is True
-        ]
-        assert not previewed, f'{service}: the deny matching every source only previews: {previewed}'
-        (default,) = [rule for rule in rules if rule['priority'] == sandbox.DEFAULT_RULE_PRIORITY]
-        assert str(default['action']).startswith('deny'), f'{service}: the default rule admits every source'
-        narrow = [rule['priority'] for rule in rules if rule['action'] == 'allow']
-        assert all(priority < min(catch_alls) for priority in narrow), f'{service}: an allow below the deny'
+    assert not ungated, f'backends with no IAP in front of the service they front: {ungated}'
 
 
 def test_operator_backends_admit_only_the_operator_account(program: capture.Capture) -> None:
@@ -137,8 +112,6 @@ def test_iap_access_is_granted_on_one_resource_at_a_time(program: capture.Captur
 
 
 def _public_grant_allowed(binding: capture.Binding, project: str) -> bool:
-    if binding.type_ == _SERVICE_IAM_TYPE and binding.role == _INVOKER:
-        return binding.target in _PUBLIC_SERVICES
     if binding.type_ == _BUCKET_IAM_TYPE and binding.role == _PUBLIC_OBJECT_READ:
         return binding.target.removeprefix(f'{project}-') in _PUBLIC_BUCKETS
     # A sign-in service's IAP is the gate, and it may admit any signed-in Google account; never an anonymous one.
@@ -161,7 +134,6 @@ def test_nothing_is_granted_to_the_public_but_the_exceptions(program: capture.Ca
 def test_every_exception_names_a_resource_the_program_declares(program: capture.Capture) -> None:
     # An exception nothing uses is a standing permission for whatever takes its name next.
     declared = {
-        public_ingress.Kind.CLOUD_RUN_SERVICE: set(_services(program)),
         public_ingress.Kind.BUCKET: {
             str(b.state['name']).removeprefix(f'{program.project}-') for b in capture.of_type(program, _BUCKET_TYPE)
         },
@@ -207,14 +179,21 @@ def test_a_grpc_route_refuses_anything_but_a_service_name(service: str) -> None:
         web.GrpcRoute(service=service, backend_service='backend')
 
 
-def test_an_exact_route_may_not_take_a_method_from_a_grpc_route() -> None:
-    # The URL map's longest match would send that one method past the gRPC route's backend and its IAP.
-    routes = [
-        web.GrpcRoute(service='themis.rpc.sheaf.Sheaf', backend_service='operator'),
-        web.Route(path='/themis.rpc.sheaf.Sheaf/Publish', backend_service='public'),
+def test_every_path_the_load_balancer_routes_away_from_the_web_service_is_a_grpc_services_prefix(
+    program: capture.Capture,
+) -> None:
+    # An exact path under a gRPC service's prefix would be the URL map's longest match for that one method, and
+    # would send it past the operator backend and its IAP.
+    paths = [
+        path
+        for url_map in capture.of_type(program, _URL_MAP_TYPE)
+        for matcher in url_map.state.get('pathMatchers', [])
+        for rule in matcher['pathRules']
+        for path in rule['paths']
     ]
-    with pytest.raises(ValueError, match='under a gRPC route prefix'):
-        web.check_routes(routes)
+    assert paths, 'the load balancer routes no path; the check is vacuous'
+    exact = sorted(path for path in paths if not _GRPC_PREFIX.fullmatch(path))
+    assert not exact, f'path rules that are no gRPC service prefix: {exact}'
 
 
 def test_two_routes_may_not_share_a_path() -> None:

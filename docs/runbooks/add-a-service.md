@@ -12,8 +12,8 @@ piece exists: [`services.md`](../design/services.md) (read it first if the servi
 
 - The repo builds offline: `uv sync` clean, `pre-commit install` done.
 - `buf` on `PATH` (regen and the freshness gate need it) — see [`proto.md`](../design/proto.md).
-- `bun install --cwd apps/web` done — regen's protobuf-es leg runs unconditionally and needs the local `protoc-gen-es`
-  plugin.
+- `bun install` done at the repository root — regen's protobuf-es leg runs unconditionally and needs the local
+  `protoc-gen-es` plugin.
 - You know which consumer the service is for — the **sandbox agent** or **platform service-to-service**
   ([`services.md`](../design/services.md), "Who calls a service"). It decides whether you do step 6.
 
@@ -134,7 +134,15 @@ CI; run it locally if you changed an existing `.proto`.
 ## 8. Follow-up PRs
 
 - **Deploy** — the Pulumi Cloud Run service is a **separate stacked PR** (infra review is a distinct concern);
-  [`deployment.md`](../design/deployment.md).
+  [`deployment.md`](../design/deployment.md). The session store's module is the model
+  ([`infra/themis_infra/session_store.py`](../../infra/themis_infra/session_store.py)): internal ingress, a runtime SA,
+  a gRPC startup probe, `cpu_idle=True` stated beside the resource limits, and Direct VPC egress because it calls auth.
+  The invoker grants go into `infra/__main__.py`: the service's own on the auth service, and one on the service for each
+  of its callers. The service's name joins `_AUDIENCE_CHECKING` in
+  [`infra/tests/test_service_urls.py`](../../infra/tests/test_service_urls.py), which holds the service to the audience
+  it checks and each caller to the URL and the grant it needs. A service with a database login also exports the login
+  for the migrate step's substitutions in [`deploy.yml`](../../.github/workflows/deploy.yml). Regenerate the grants
+  diagrams last: `cd infra && uv run --frozen --group infra python -m themis_infra.grants_diagram`.
 - **Real backend / DB** — a DB-backed backend needs its tables and grants from the **migrate runner** (cross-service,
   not this PR's to define; [`migrations.md`](../design/migrations.md)).
 - **Sandbox reachability** — an agent-facing service's deploy also needs its network/IAM path to the worker; see the

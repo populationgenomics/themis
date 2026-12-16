@@ -1,11 +1,10 @@
 """The spend dashboard (`docs/design/cost-monitoring.md`): every producer's Anthropic spend, read from the metrics.
 
 One Cloud Monitoring dashboard in four sections, top to bottom: the workspace total across producers, then one
-section per producer — Managed Agents sessions (the exporter's gauges), the convert worker (its request-token
-counter, priced by the program's table) and Claude Code in CI (its own counters). Every query is PromQL
+section per producer. The agent and the convert worker each have the request-token counter's series of their own
+`job`, priced by the program's table, and Claude Code in CI has its own counters. Every query is PromQL
 (`cost_promql`); the dashboard holds no data and fixes no time range, so whatever range the viewer picks is drawn
-from the series (Monitoring keeps 24 months). The agent picker is a template variable only the sessions section's
-queries carry: the other producers' series have no agent label, and a matcher on one would blank them.
+from the series (Monitoring keeps 24 months).
 
 - `CostDashboard` — the dashboard resource, and its console URL.
 - `dashboard_json` — the dashboard, as the JSON the Monitoring API takes.
@@ -20,20 +19,17 @@ from typing import NamedTuple
 import pulumi
 import pulumi_gcp as gcp
 
-from themis_infra import claude_code_metrics, cost_metrics, cost_prices, cost_promql
+from themis_infra import claude_code_metrics, cost_metrics, cost_promql, promql
 
-# The agent filter, a template variable the sessions queries carry so the console's picker reaches PromQL. Named apart
-# from the label it filters: `${…}` is variable substitution in a query and label substitution in a legend.
-_FILTER_VARIABLE = 'agent_filter'
-_AGENT = '${' + _FILTER_VARIABLE + '}'
 _COLUMNS = 12
 _HEADER_HEIGHT = 1
 _ABOUT_HEIGHT = 2
 _SCORECARD_HEIGHT = 4
 _CHART_HEIGHT = 6
-# The rolling window every per-producer chart shares; the workspace scorecards read a day, a week and a month.
+# The rolling window every chart shares; the workspace scorecards read a day, a week and a month.
 _HOUR = '1h'
-_DAY = '1d'
+# How many executions of the sandbox job the by-execution chart draws.
+_TOP_EXECUTIONS = 10
 
 _Widget = dict[str, object]
 
@@ -95,12 +91,12 @@ def _chart(title: str, series: Sequence[_Series], *, unit: str, stacked: bool) -
     }
 
 
-def _workspace(freshness_minutes: int) -> _Section:
+def _workspace() -> _Section:
     def spend(duration: str) -> str:
-        return cost_promql.dollars(cost_promql.workspace_cents(duration, freshness_minutes=freshness_minutes))
+        return cost_promql.dollars(cost_promql.workspace_cents(duration))
 
     by_producer = [
-        _Series(cost_promql.dollars(cost_promql.session_cents(_HOUR, freshness_minutes=freshness_minutes)), 'sessions'),
+        _Series(cost_promql.dollars(cost_promql.agent_cents(_HOUR)), 'agent'),
         _Series(cost_promql.dollars(cost_promql.convert_cents(_HOUR)), 'convert worker'),
         _Series(cost_promql.ci_dollars(_HOUR), 'CI'),
     ]
@@ -108,11 +104,11 @@ def _workspace(freshness_minutes: int) -> _Section:
         title='Workspace',
         subtitle='Every producer, at list price',
         about=(
-            'Anthropic spend in USD at list price, from three producers: Managed Agents sessions (the cumulative '
-            '`list_cost` the sessions API reports, authoritative), the convert worker (its direct Messages API tokens, '
-            "priced by the program's list-price table) and Claude Code in CI (the USD figure Claude Code computes "
-            'itself). Window figures are exact query-time rises of running totals between two samples and increases '
-            'of counters; a total guards each producer to zero, so one with no data does not blank the sum.'
+            'Anthropic spend in USD at list price. The agent and the convert worker count the tokens of their own '
+            "Messages API requests in one counter, which the program's list-price table prices, and Claude Code in "
+            'CI reports the USD figure it computes itself. Every window figure is the increase of a counter. The '
+            'totals price the request tokens of every `job`, so they include a producer that the chart below does '
+            'not draw, and they guard each part to zero, so one with no data does not blank the sum.'
         ),
         rows=[
             _Row(
@@ -131,71 +127,45 @@ def _workspace(freshness_minutes: int) -> _Section:
     )
 
 
-def _sessions(tick_minutes: int, freshness_minutes: int) -> _Section:
-    agent = cost_metrics.AGENT_LABEL
-    by_agent = [agent]
-    fresh = freshness_minutes
+def _tokens_by(producer: str, label: str) -> list[_Series]:
+    """One producer's request tokens per rolling hour, one series per value of `label`."""
+    return [_Series(cost_promql.increase(cost_metrics.REQUEST_TOKENS, _HOUR, producer, by=[label]), _label(label))]
 
-    def by_agent_window(duration: str) -> list[_Series]:
-        cents = cost_promql.session_cents(duration, _AGENT, by=by_agent, freshness_minutes=fresh)
-        return [_Series(cost_promql.dollars(cents), _label(agent))]
 
-    components = [
-        _Series(cost_promql.dollars(cost_promql.session_token_cents(_HOUR, _AGENT, freshness_minutes=fresh)), 'tokens'),
-        _Series(
-            cost_promql.dollars(cost_promql.session_runtime_cents(_HOUR, _AGENT, freshness_minutes=fresh)), 'runtime'
-        ),
-        _Series(
-            cost_promql.dollars(cost_promql.session_search_cents(_HOUR, _AGENT, freshness_minutes=fresh)), 'web search'
-        ),
+def _agent() -> _Section:
+    model = cost_metrics.MODEL_LABEL
+    execution = promql.INSTANCE_LABEL
+    dollars_by_model = [
+        _Series(cost_promql.dollars(cost_promql.spent(cost_promql.agent_cents(_HOUR, by=[model]))), _label(model))
     ]
-    tokens = [
-        _Series(
-            cost_promql.rise(
-                cost_metrics.SESSION_TOKENS, _HOUR, _AGENT, by=[cost_metrics.TYPE_LABEL], freshness_minutes=fresh
-            ),
-            _label(cost_metrics.TYPE_LABEL),
-        )
-    ]
-    cumulative = [
-        _Series(
-            cost_promql.dollars(
-                cost_promql.current_total(
-                    cost_metrics.SESSION_LIST_COST_CENTS, _AGENT, by=by_agent, freshness_minutes=fresh
-                )
-            ),
-            _label(agent),
-        )
-    ]
+    by_execution = cost_promql.dollars(cost_promql.agent_cents(_HOUR, by=[execution]))
+    dollars_by_execution = [_Series(f'topk({_TOP_EXECUTIONS}, {by_execution})', _label(execution))]
     return _Section(
-        title='Managed Agents sessions',
-        subtitle="The exporter's gauges; the agent picker narrows this section",
+        title='Agent',
+        subtitle="The sandbox job's model requests; dollars derived from the price table",
         about=(
-            f"The exporter's gauges, written every {tick_minutes} minutes: each agent's cumulative `list_cost`, "
-            'tokens, active seconds and web searches over every session in the workspace. Window figures are exact '
-            'rises of those running totals between the newest sample and the one a window earlier (a series younger '
-            "than the window: since its first sample), so a deleted session shows as a negative step in its agent's "
-            f'series once the series is older than the window. A read takes the newest sample within '
-            f'{freshness_minutes} minutes (the freshness window), so a stale exporter shows its last known totals '
-            'until the freshness alert names the fault, and no figure beyond it. The '
-            f'components price runtime at {cost_prices.SESSION_RUNTIME_CENTS_PER_HOUR} ¢ per active hour and a web '
-            f'search at {cost_prices.WEB_SEARCH_CENTS_PER_REQUEST} ¢ (the flat list rates); tokens are what '
-            '`list_cost` leaves after those two. Which session is behind a step is a live query against the sessions '
-            'API (`docs/design/cost-monitoring.md`, appendix).'
+            "The request-token counter as the sandbox job writes it: the tokens of every attempt of the agent's "
+            'model requests, by the model that ran the attempt, token type, stop reason and prompt length. Dollars '
+            'are derived at query time from the tables in `infra/themis_infra/cost_prices.py`, so usage those '
+            'tables have no rate card for prices at nothing here, shows in the tokens by model, and raises the '
+            'unpriced-usage alert. A fallback '
+            'model that answered shows as a model of its own, and the attempt it replaced has the stop reason '
+            '`refusal`. Each execution of the job writes series of its own, with its id as `instance`. An '
+            'execution that is killed before its last export is missing what it counted in its last minute.'
         ),
         rows=[
             _Row(
                 [
                     _chart(
-                        'List cost per rolling hour, by agent',
-                        by_agent_window(_HOUR),
-                        unit='USD per rolling hour',
-                        stacked=False,
+                        'Derived spend per rolling hour, by model',
+                        dollars_by_model,
+                        unit='USD per rolling hour, derived',
+                        stacked=True,
                     ),
                     _chart(
-                        'List cost per rolling day, by agent',
-                        by_agent_window(_DAY),
-                        unit='USD per rolling day',
+                        f'Derived spend per rolling hour, by execution (top {_TOP_EXECUTIONS})',
+                        dollars_by_execution,
+                        unit='USD per rolling hour, derived',
                         stacked=False,
                     ),
                 ],
@@ -204,17 +174,29 @@ def _sessions(tick_minutes: int, freshness_minutes: int) -> _Section:
             _Row(
                 [
                     _chart(
-                        'List cost per rolling hour, by component',
-                        components,
-                        unit='USD per rolling hour',
+                        'Tokens per rolling hour, by type',
+                        _tokens_by(cost_promql.AGENT, cost_metrics.TYPE_LABEL),
+                        unit='tokens per rolling hour',
                         stacked=True,
                     ),
-                    _chart('Tokens per rolling hour, by type', tokens, unit='tokens per rolling hour', stacked=True),
+                    _chart(
+                        'Tokens per rolling hour, by model',
+                        _tokens_by(cost_promql.AGENT, model),
+                        unit='tokens per rolling hour',
+                        stacked=True,
+                    ),
                 ],
                 _CHART_HEIGHT,
             ),
             _Row(
-                [_chart('Cumulative list cost, by agent', cumulative, unit='USD, cumulative', stacked=False)],
+                [
+                    _chart(
+                        'Tokens per rolling hour, by stop reason',
+                        _tokens_by(cost_promql.AGENT, cost_metrics.STOP_REASON_LABEL),
+                        unit='tokens per rolling hour',
+                        stacked=True,
+                    ),
+                ],
                 _CHART_HEIGHT,
             ),
         ],
@@ -222,35 +204,33 @@ def _sessions(tick_minutes: int, freshness_minutes: int) -> _Section:
 
 
 def _convert_worker() -> _Section:
-    def tokens_by(label: str) -> list[_Series]:
-        return [_Series(cost_promql.increase(cost_metrics.REQUEST_TOKENS, _HOUR, by=[label]), _label(label))]
-
+    model = cost_metrics.MODEL_LABEL
     dollars_by_model = [
-        _Series(cost_promql.dollars(cost_promql.convert_cents_by_model(_HOUR)), _label(cost_metrics.MODEL_LABEL))
+        _Series(cost_promql.dollars(cost_promql.spent(cost_promql.convert_cents(_HOUR, by=[model]))), _label(model))
     ]
     return _Section(
         title='Convert worker',
-        subtitle='Direct Messages API calls; dollars derived from the price table',
+        subtitle="The convert workers' model requests; dollars derived from the price table",
         about=(
-            "The convert worker's request-token counter: every direct Messages API call's tokens, by model, token "
-            'type, stop reason and prompt length. Dollars are derived at query time: the counter priced by the '
-            'tables in `infra/themis_infra/cost_prices.py` (cents per million tokens by model and type, and by '
-            'prompt length for a model whose list price depends on it, literal in the query), so usage those tables '
-            'have no rate card for prices at nothing here and raises the unpriced-usage alert. A model appears in '
-            'the by-model chart once it has usage in the window.'
+            'The request-token counter as the two convert workers write it: the tokens of every Messages API call '
+            'of a conversion, by model, token type, stop reason and prompt length. Dollars are derived at query '
+            'time: the counter priced by the tables in `infra/themis_infra/cost_prices.py` (cents per million '
+            'tokens by model and type, and by prompt length for a model whose list price depends on it, literal in '
+            'the query), so usage those tables have no rate card for prices at nothing here and raises the '
+            'unpriced-usage alert. A model appears in the by-model chart once it has usage in the window.'
         ),
         rows=[
             _Row(
                 [
                     _chart(
                         'Tokens per rolling hour, by type',
-                        tokens_by(cost_metrics.TYPE_LABEL),
+                        _tokens_by(cost_promql.CONVERT, cost_metrics.TYPE_LABEL),
                         unit='tokens per rolling hour',
                         stacked=True,
                     ),
                     _chart(
                         'Tokens per rolling hour, by model',
-                        tokens_by(cost_metrics.MODEL_LABEL),
+                        _tokens_by(cost_promql.CONVERT, cost_metrics.MODEL_LABEL),
                         unit='tokens per rolling hour',
                         stacked=True,
                     ),
@@ -267,7 +247,7 @@ def _convert_worker() -> _Section:
                     ),
                     _chart(
                         'Tokens per rolling hour, by stop reason',
-                        tokens_by(cost_metrics.STOP_REASON_LABEL),
+                        _tokens_by(cost_promql.CONVERT, cost_metrics.STOP_REASON_LABEL),
                         unit='tokens per rolling hour',
                         stacked=True,
                     ),
@@ -345,25 +325,11 @@ def _tiles(sections: Sequence[_Section]) -> list[dict[str, object]]:
     return tiles
 
 
-def dashboard_json(*, tick_minutes: int, freshness_minutes: int) -> str:
-    """The dashboard, as the JSON the Monitoring API takes.
-
-    Args:
-        tick_minutes: The exporter's schedule (`cost.TICK_MINUTES`), as the sessions section states it.
-        freshness_minutes: The freshness window the alerts page the exporter on; every read of its gauges takes the
-            newest sample within it.
-    """
-    sections = [_workspace(freshness_minutes), _sessions(tick_minutes, freshness_minutes), _convert_worker(), _ci()]
+def dashboard_json() -> str:
+    """The dashboard, as the JSON the Monitoring API takes."""
+    sections = [_workspace(), _agent(), _convert_worker(), _ci()]
     dashboard = {
         'displayName': 'Themis: Anthropic spend',
-        # No default value: an omitted default is the wildcard, which resolves to a no-op matcher in every query.
-        'dashboardFilters': [
-            {
-                'labelKey': cost_metrics.AGENT_LABEL,
-                'filterType': 'METRIC_LABEL',
-                'templateVariable': _FILTER_VARIABLE,
-            }
-        ],
         'mosaicLayout': {'columns': _COLUMNS, 'tiles': _tiles(sections)},
     }
     return json.dumps(dashboard, indent=2, sort_keys=True)
@@ -376,14 +342,12 @@ class CostDashboard(pulumi.ComponentResource):
         console_url: Where the dashboard renders in the Cloud console.
     """
 
-    def __init__(
-        self, *, project: str, tick_minutes: int, freshness_minutes: int, opts: pulumi.ResourceOptions | None = None
-    ) -> None:
+    def __init__(self, *, project: str, opts: pulumi.ResourceOptions | None = None) -> None:
         super().__init__('themis:infra:CostDashboard', 'themis', None, opts)
         dashboard = gcp.monitoring.Dashboard(
             'themis-cost-dashboard',
             project=project,
-            dashboard_json=dashboard_json(tick_minutes=tick_minutes, freshness_minutes=freshness_minutes),
+            dashboard_json=dashboard_json(),
             opts=pulumi.ResourceOptions(parent=self),
         )
         # The resource id is `projects/<project>/dashboards/<id>`; the console addresses the dashboard by the id alone.

@@ -45,7 +45,7 @@ _CLOUD_RUN_SERVICE = {
 def test_a_job_places_itself_with_explicit_region_and_a_stable_instance() -> None:
     resource = metrics.workload_resource(
         project='themis-test',
-        service_name='themis-cost-exporter',
+        service_name='themis-deploy',
         attributes={
             metrics.CLOUD_REGION: 'australia-southeast1',
             metrics.SERVICE_INSTANCE_ID: 'w',
@@ -54,7 +54,7 @@ def test_a_job_places_itself_with_explicit_region_and_a_stable_instance() -> Non
     )
 
     assert resource.attributes[telemetry_api.GCP_PROJECT_ID] == 'themis-test'
-    assert resource.attributes[metrics.SERVICE_NAME] == 'themis-cost-exporter'
+    assert resource.attributes[metrics.SERVICE_NAME] == 'themis-deploy'
     assert resource.attributes[metrics.CLOUD_REGION] == 'australia-southeast1'
     assert resource.attributes[metrics.SERVICE_INSTANCE_ID] == 'w'
 

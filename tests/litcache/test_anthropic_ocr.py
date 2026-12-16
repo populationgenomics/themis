@@ -399,6 +399,7 @@ def test_the_turn_reports_what_it_cost() -> None:
         series(type='output'): 8765,
         series(type='cacheRead'): 7,
         series(type='cacheCreation'): 9,
+        series(type='cacheCreation1h'): 0,
     }
 
 

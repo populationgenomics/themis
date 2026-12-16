@@ -2,10 +2,11 @@
 
 The failures a curator would otherwise find first (docs/design/infrastructure.md, Alerting): a scheduled Job whose
 latest run failed, a failed execution of a Job no schedule runs, a service answering 5xx, a saturated database, a
-certificate that stopped renewing, a gRPC call ending in a server fault, an ACL version the auth service refused, and a
-deploy that failed. Every policy posts to the alerts channel, which is separate from the spend monitor's channel
-(`cost_alerts.CostAlerts`). The server-fault, ACL and deploy policies read metrics the services and the deploy write
-through OpenTelemetry (`operational_metrics`); the rest read the platform's.
+certificate that stopped renewing, a gRPC call ending in a server fault, an ACL version the auth service refused, a
+deploy that failed, an Analysis that has work and gets no worker, and a sweep for such Analyses that reports nothing.
+Every policy posts to the alerts channel, which is separate from the spend monitor's channel
+(`cost_alerts.CostAlerts`). The server-fault, ACL, deploy, waiting and silent-sweep policies read metrics the services
+and the deploy write through OpenTelemetry (`operational_metrics`); the rest read the platform's.
 
 Every policy is a state, opening while something is wrong and closing once it is not, except the policies on Jobs no
 schedule runs (the sandbox, one execution per agent session, the reference build, and a paused sweep). Those are events:
@@ -225,18 +226,44 @@ _CERTIFICATE_DAYS_LEFT = 14
 _CERTIFICATE_UNREACHABLE = '7200s'
 # Uptime checks run from several regions; more than one failing rules out a single checker's fault.
 _CHECK_REGIONS_FAILING = 1
+# How long an Analysis may have had work and no live lease before it pages. A healthy restart stays under a lease, a
+# sweep interval and a start taken together, which is eleven minutes with the values the session store starts with
+# (themis/services/session_store/settings.py; `infra/tests/test_wake.py` holds this above their sum). Fifteen also
+# lets one failed start be tried again before anyone is paged.
+SESSION_WAIT_LIMIT = datetime.timedelta(minutes=15)
+# How many sweep intervals without a measurement the silent-sweep policy looks back over, and for how many more its
+# condition has to hold. The absence of a metric that never existed holds from a policy's first evaluation, so without
+# the second count a first deploy would page before its first sweep.
+_SWEEPS_MISSED = 3
+_SWEEPS_SILENCE_HELD = 2
+# The failures that an execution of the sandbox job outlives and that the deployment causes: no retry of the run
+# cures one, and the execution's exit status does not show it.
+_SURVIVED_DEPLOYMENT_FAULTS = (
+    metrics.SURVIVED_MODEL_TOKEN_NOT_OBTAINED,
+    metrics.SURVIVED_MODEL_ACCESS_REFUSED,
+    metrics.SURVIVED_WORKSPACE_NOT_SAVED,
+)
+# The worker exports its count every minute and once more as it exits, so the window holds each failure for several
+# evaluations, and the failures of one cause within ten minutes share one incident.
+_SURVIVED_FAILURE_WINDOW = '10m'
 
 
 def _promql(
-    query: pulumi.Input[str], *, lookback: datetime.timedelta
+    query: pulumi.Input[str], *, lookback: datetime.timedelta, held_for: datetime.timedelta = datetime.timedelta(0)
 ) -> gcp.monitoring.AlertPolicyConditionConditionPrometheusQueryLanguageArgs:
-    """A PromQL condition that holds as soon as `query` returns, its query reading `lookback` back."""
+    """A PromQL condition that holds once `query` has returned for `held_for`, its query reading `lookback` back.
+
+    Raises:
+        ValueError: `held_for` is set on a query reading past `promql.RETEST_LOOKBACK_LIMIT`, where Monitoring
+            refuses a retest window.
+    """
+    if held_for and lookback > promql.RETEST_LOOKBACK_LIMIT:
+        raise ValueError(f'a query reading {lookback} back takes no retest window, got {held_for}')
     interval = max(_PROMQL_EVALUATION, promql.evaluation_floor(lookback))
     return gcp.monitoring.AlertPolicyConditionConditionPrometheusQueryLanguageArgs(
         query=query,
         evaluation_interval=f'{interval.total_seconds():.0f}s',
-        # Zero also because Monitoring refuses a retest window past `promql.RETEST_LOOKBACK_LIMIT`.
-        duration='0s',
+        duration=f'{held_for.total_seconds():.0f}s',
         # The policies are declared with the producers, before the first point on a fresh environment.
         disable_metric_validation=True,
     )
@@ -317,6 +344,7 @@ class OperationalAlerts(pulumi.ComponentResource):
         sql_instance: pulumi.Input[str],
         sql_tier_connections: int,
         domain: str,
+        sweep_interval_minutes: int,
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
         """Declare the alerts channel and the operational policies.
@@ -333,6 +361,8 @@ class OperationalAlerts(pulumi.ComponentResource):
             sql_instance: The Cloud SQL instance's name.
             sql_tier_connections: The connection limit of the instance's tier (`sql.max_connections`).
             domain: The hostname the load balancer's certificate covers.
+            sweep_interval_minutes: How often the dispatcher's sweep runs, and so how often it writes what it
+                found waiting (`wake.SWEEP_INTERVAL_MINUTES`).
             opts: Resource options (dependency wiring).
 
         Raises:
@@ -445,7 +475,8 @@ class OperationalAlerts(pulumi.ComponentResource):
                 meaning=(
                     f'The service returned more than {_SERVER_ERRORS_PER_WINDOW} server errors in '
                     f'{_SERVER_ERROR_WINDOW_SECONDS // 60} minutes, so requests through it are failing. For a gRPC '
-                    'service (auth, evidence, sheaf) this counts transport failures only; the "failing calls" alert '
+                    'service (auth, evidence, sheaf, session store) this counts transport failures only; the "failing '
+                    'calls" alert '
                     'counts the errors its handlers return.'
                 ),
                 steps=[
@@ -577,6 +608,137 @@ class OperationalAlerts(pulumi.ComponentResource):
                 closes=(
                     'About ten minutes after the next successful deploy of this environment (a run that only builds '
                     f'the images does not count), or {in_days(_OUTCOME_LOOKBACK)} days after the failure if none comes.'
+                ),
+            ),
+        )
+
+        sweep_interval = datetime.timedelta(minutes=sweep_interval_minutes)
+        # A sweep's value stands until the next sweep's, so the newest point of the last two intervals is read: one
+        # late sweep leaves no gap, and a stopped sweep is the silent-sweep policy's to report.
+        newest = f'{2 * sweep_interval_minutes}m'
+        wait_limit_minutes = SESSION_WAIT_LIMIT // datetime.timedelta(minutes=1)
+        waiting_too_long = (
+            f'max(last_over_time({promql.selector(metrics.SESSIONS_OLDEST_WAIT_SECONDS)}[{newest}]))'
+            f' > {SESSION_WAIT_LIMIT.total_seconds():.0f}'
+        )
+        waiting_subject = 'Themis: an Analysis is waiting for a worker'
+        silent_sweep_subject = 'Themis: the sweep for waiting Analyses reports nothing'
+        dispatcher_errors = _service_errors_url(project, 'themis-dispatcher')
+        policy(
+            'themis-sessions-waiting',
+            display_name=waiting_subject,
+            conditions=[
+                gcp.monitoring.AlertPolicyConditionArgs(
+                    display_name=(f'An Analysis has had work and no worker for more than {wait_limit_minutes} min'),
+                    condition_prometheus_query_language=_promql(waiting_too_long, lookback=promql.duration(newest)),
+                )
+            ],
+            notification_prompts=STATE_PROMPTS,
+            subject=waiting_subject,
+            content=page(
+                meaning=(
+                    'An Analysis has had work (an unread message, a run that was cut off, or a timer that is due) '
+                    f'and no worker for more than {wait_limit_minutes} minutes. Its curator sees a message that is '
+                    'not answered, or a run that does not go on.'
+                ),
+                steps=[
+                    'Read why its executions fail: [the failed executions of the sandbox '
+                    f'job]({job_executions_url(project=project, region=region, job_name="themis-sandbox")}) and '
+                    f"[the dispatcher's error logs]({dispatcher_errors}). The workbench of the Analysis shows the "
+                    'reason that its last failed start recorded.',
+                    'After a few starts without progress the session store starts no further execution for an '
+                    'Analysis. Once the cause is repaired, a new message from its curator starts the count over.',
+                ],
+                closes=(
+                    'About ten minutes after a sweep reports that no Analysis has waited that long. It also closes '
+                    f'when the sweeps stop reporting, and the alert "{silent_sweep_subject}" opens for that.'
+                ),
+            ),
+        )
+
+        # A sweep that has stopped writes nothing, which the policy above reads as nothing waiting.
+        silence = f'{_SWEEPS_MISSED * sweep_interval_minutes}m'
+        silent_minutes = (_SWEEPS_MISSED + _SWEEPS_SILENCE_HELD) * sweep_interval_minutes
+        policy(
+            'themis-session-sweep-silent',
+            display_name=silent_sweep_subject,
+            conditions=[
+                gcp.monitoring.AlertPolicyConditionArgs(
+                    display_name=f'No sweep has reported for {silent_minutes} min',
+                    condition_prometheus_query_language=_promql(
+                        f'absent_over_time({promql.selector(metrics.SESSIONS_WAITING)}[{silence}])',
+                        lookback=promql.duration(silence),
+                        held_for=_SWEEPS_SILENCE_HELD * sweep_interval,
+                    ),
+                )
+            ],
+            notification_prompts=STATE_PROMPTS,
+            subject=silent_sweep_subject,
+            content=page(
+                meaning=(
+                    f'The sweep that looks every {sweep_interval_minutes} minutes for Analyses with work and no '
+                    f'worker has reported nothing for {silent_minutes} minutes. Either no sweep runs, and then an '
+                    'Analysis whose wake-up was lost or whose worker died gets no new worker, or the sweeps run and '
+                    f'their measurement does not arrive. In both cases the alert "{waiting_subject}" cannot open.'
+                ),
+                steps=[
+                    'See when the schedule themis-session-sweep last called the dispatcher, and with what status: '
+                    f'gcloud scheduler jobs describe themis-session-sweep --location {region} --project {project}',
+                    'Read what the dispatcher answered the schedule, and what the session store answered the '
+                    f"dispatcher: [the dispatcher's error logs]({dispatcher_errors}) and "
+                    f"[the session store's]({_service_errors_url(project, 'themis-session-store')}). A sweep that "
+                    'could not record its measurement logs that and answers with an error.',
+                ],
+                closes='About ten minutes after a sweep reports again.',
+            ),
+        )
+
+        survived = promql.selector(
+            metrics.SANDBOX_SURVIVED_FAILURES, promql.among(metrics.KIND_LABEL, _SURVIVED_DEPLOYMENT_FAULTS)
+        )
+        survived_minutes = promql.duration(_SURVIVED_FAILURE_WINDOW) // datetime.timedelta(minutes=1)
+        sandbox_logs = job_logs_url(project=project, job_name='themis-sandbox')
+        policy(
+            'themis-sandbox-survived-failures',
+            display_name='Themis: a run cannot reach its model or save its workspace',
+            conditions=[
+                gcp.monitoring.AlertPolicyConditionArgs(
+                    display_name=(
+                        'An execution of the sandbox job got no access token, was refused by Anthropic, or '
+                        'released its lease with the workspace not saved'
+                    ),
+                    condition_prometheus_query_language=_promql(
+                        f'sum by ({metrics.KIND_LABEL}) (increase({survived}[{_SURVIVED_FAILURE_WINDOW}])) > 0',
+                        lookback=promql.duration(_SURVIVED_FAILURE_WINDOW),
+                    ),
+                )
+            ],
+            notification_prompts=STATE_PROMPTS,
+            subject=f'Themis: a run met {_PROMQL_LABEL.format(metrics.KIND_LABEL)}',
+            content=page(
+                meaning=(
+                    'An execution of the sandbox job met a fault of the deployment and went on, so its exit status '
+                    'does not show it; the kind in the subject says which. With '
+                    f'{metrics.SURVIVED_MODEL_TOKEN_NOT_OBTAINED}, the worker could not exchange its identity for '
+                    f'an Anthropic access token. With {metrics.SURVIVED_MODEL_ACCESS_REFUSED}, Anthropic answered '
+                    '403, or 401 to a token that the worker had just renewed. Under either, the model requests of '
+                    'every run fail, and a curator sees a run that ends with an error. With '
+                    f'{metrics.SURVIVED_WORKSPACE_NOT_SAVED}, a run ended and its workspace could not be pushed, so '
+                    "the files that the run wrote are not in the Analysis's repository; the workbench of the "
+                    'Analysis says so.'
+                ),
+                steps=[
+                    f'Read [the logs of the sandbox job]({sandbox_logs}) around the time of the incident: the '
+                    'worker logs each of these failures with its cause.',
+                    "For a token or a refusal, check the job's registration with Anthropic: "
+                    f'[the federation runbook]({repository_url("docs/runbooks/claude-api-wif.md")}).',
+                    'For a workspace that was not saved, read '
+                    f"[the Sheaf service's error logs]({_service_errors_url(project, 'themis-sheaf')}). The next "
+                    'run of the Analysis restores the last workspace that was pushed.',
+                ],
+                closes=(
+                    f'About {survived_minutes} minutes after the last such failure. A close says that no execution '
+                    'has met one since, which is also the case while no run is under way.'
                 ),
             ),
         )

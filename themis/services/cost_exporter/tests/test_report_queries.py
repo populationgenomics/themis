@@ -1,107 +1,65 @@
-"""The report reads exactly what the infrastructure renders, and fails on anything else naming the path.
+"""The report reads exactly the queries the infrastructure renders, and fails on anything else naming the variable.
 
-The round trip is the contract test between the two sides: `themis_infra.cost_report.report_json` is what the Pulumi
-program puts into the Job's environment, and `report_queries.parse` is what the Job reads out of it. Production code
-never imports `themis_infra`; this test reaches it through pytest's `pythonpath`, which puts `infra` on the path.
-Unlike `test_metric_contract.py`, the module cannot be loaded by file path alone: it imports the program's other
-modules by package name.
+The round trip is the contract test between the two sides: `themis_infra.cost_report.report_environment` is what the
+Pulumi program puts into the Job's environment, and `report_queries.read` is what the Job reads out of it. Production
+code never imports `themis_infra`; this test reaches it through pytest's `pythonpath`, which puts `infra` on the
+path. Unlike `test_metric_contract.py`, the module cannot be loaded by file path alone: it imports the program's
+other modules by package name.
 """
 
 from __future__ import annotations
 
 import dataclasses
-import json
-from collections.abc import Callable
 
 import pytest
 
 from themis.services.cost_exporter import report_queries
-from themis_infra import capture, cost_report
-
-
-def _rendered() -> str:
-    """The rendering as the dev stack's program emits it, its freshness tolerance from the stack's config."""
-    return cost_report.report_json(freshness_minutes=int(capture.stack_config('dev')['themis:costFreshnessMinutes']))
+from themis_infra import cost_report
 
 
 def test_the_rendered_queries_round_trip() -> None:
-    text = _rendered()
+    rendered = cost_report.report_environment()
 
-    parsed = report_queries.parse(text)
+    parsed = report_queries.read(rendered)
 
-    assert dataclasses.asdict(parsed) == json.loads(text)
+    assert dataclasses.asdict(parsed) == cost_report.report_queries()
 
 
-def _document() -> dict[str, dict[str, object]]:
+def _environment() -> dict[str, str]:
     return {
-        'day': {key: f'day {key}' for key in report_queries.DAY_KEYS},
-        'hourly': {key: f'hourly {key}' for key in report_queries.HOURLY_KEYS},
+        **{report_queries.variable('day', key): f'day {key}' for key in report_queries.DAY_KEYS},
+        **{report_queries.variable('hourly', key): f'hourly {key}' for key in report_queries.HOURLY_KEYS},
     }
 
 
-def _missing_day_key(document: dict[str, dict[str, object]]) -> None:
-    del document['day']['sessions_tokens']
+def test_a_query_is_read_from_the_variable_of_its_group_and_key() -> None:
+    environment = {**_environment(), 'THEMIS_COST_REPORT_QUERY_DAY_AGENT_BY_MODEL': 'the split'}
+
+    assert report_queries.read(environment).day.agent_by_model == 'the split'
 
 
-def _extra_day_key(document: dict[str, dict[str, object]]) -> None:
-    document['day']['sessions_by_agent'] = 'q'
+def test_a_variable_that_carries_no_query_is_left_alone() -> None:
+    parsed = report_queries.read({**_environment(), 'THEMIS_COST_REPORT_PROJECT': 'themis-test'})
 
-
-def _missing_hourly(document: dict[str, dict[str, object]]) -> None:
-    del document['hourly']
-
-
-def _extra_root_key(document: dict[str, dict[str, object]]) -> None:
-    document['weekly'] = {}
-
-
-def _empty_query(document: dict[str, dict[str, object]]) -> None:
-    document['hourly']['ci'] = ''
-
-
-def _numeric_query(document: dict[str, dict[str, object]]) -> None:
-    document['day']['convert'] = 7
-
-
-def _day_a_list(document: dict[str, dict[str, object]]) -> None:
-    document['day'] = []  # type: ignore[assignment]
-
-
-@pytest.mark.parametrize(
-    ('mutate', 'complaint'),
-    [
-        pytest.param(_missing_day_key, r"queries\.day: missing \['sessions_tokens'\]", id='missing-day-key'),
-        pytest.param(_extra_day_key, r"queries\.day: unexpected \['sessions_by_agent'\]", id='extra-day-key'),
-        pytest.param(_missing_hourly, r"queries: missing \['hourly'\]", id='missing-hourly'),
-        pytest.param(_extra_root_key, r"queries: unexpected \['weekly'\]", id='extra-root-key'),
-        pytest.param(_empty_query, r'queries\.hourly\.ci: expected a non-empty string', id='empty-query'),
-        pytest.param(_numeric_query, r'queries\.day\.convert: expected a non-empty string, got 7', id='not-a-string'),
-        pytest.param(_day_a_list, r'queries\.day: expected an object, got list', id='day-not-an-object'),
-    ],
-)
-def test_a_document_that_is_not_the_rendered_shape_fails_naming_the_path(
-    mutate: Callable[[dict[str, dict[str, object]]], None], complaint: str
-) -> None:
-    document = _document()
-    mutate(document)
-    with pytest.raises(ValueError, match=complaint):
-        report_queries.parse(json.dumps(document))
-
-
-@pytest.mark.parametrize(
-    ('text', 'complaint'),
-    [
-        pytest.param('{"day": {', 'not JSON', id='truncated'),
-        pytest.param('[]', 'queries: expected an object, got list', id='not-an-object'),
-    ],
-)
-def test_text_that_is_not_a_document_fails(text: str, complaint: str) -> None:
-    with pytest.raises(ValueError, match=complaint):
-        report_queries.parse(text)
-
-
-def test_the_valid_document_parses() -> None:
-    # The mutations above each break this document; that it parses rules out a vacuous rejection.
-    parsed = report_queries.parse(json.dumps(_document()))
-    assert parsed.day.sessions_tokens == 'day sessions_tokens'
     assert parsed.hourly.ci == 'hourly ci'
+
+
+@pytest.mark.parametrize('missing', ['THEMIS_COST_REPORT_QUERY_DAY_WORKSPACE', 'THEMIS_COST_REPORT_QUERY_HOURLY_CI'])
+def test_a_missing_query_fails_naming_its_variable(missing: str) -> None:
+    environment = _environment()
+    del environment[missing]
+    with pytest.raises(ValueError, match=rf'unset or empty: {missing}$'):
+        report_queries.read(environment)
+
+
+def test_an_empty_query_fails_naming_its_variable() -> None:
+    environment = {**_environment(), 'THEMIS_COST_REPORT_QUERY_DAY_CONVERT': ''}
+    with pytest.raises(ValueError, match=r'unset or empty: THEMIS_COST_REPORT_QUERY_DAY_CONVERT$'):
+        report_queries.read(environment)
+
+
+def test_a_query_the_report_does_not_read_fails_naming_its_variable() -> None:
+    # The program rendering a query that this side ignores is the two sides out of step.
+    environment = {**_environment(), 'THEMIS_COST_REPORT_QUERY_DAY_CONVERT_BY_MODEL': 'q'}
+    with pytest.raises(ValueError, match=r'does not read: THEMIS_COST_REPORT_QUERY_DAY_CONVERT_BY_MODEL$'):
+        report_queries.read(environment)
