@@ -31,6 +31,11 @@ def _producer_vocabulary() -> dict[str, object]:
     # The policies name only the success of each outcome label; every other value counts as a failure.
     vocabulary['ACL_LOADED'] = operational_names.AclLoadOutcome.LOADED.value
     vocabulary['DEPLOY_SUCCEEDED'] = operational_names.DeployResult.SUCCEEDED.value
+    # The policy on the failures that an execution outlived names the kinds that are faults of the deployment.
+    survived = operational_names.SurvivedFailure
+    vocabulary['SURVIVED_MODEL_TOKEN_NOT_OBTAINED'] = survived.MODEL_TOKEN_NOT_OBTAINED.value
+    vocabulary['SURVIVED_MODEL_ACCESS_REFUSED'] = survived.MODEL_ACCESS_REFUSED.value
+    vocabulary['SURVIVED_WORKSPACE_NOT_SAVED'] = survived.WORKSPACE_NOT_SAVED.value
     return vocabulary
 
 

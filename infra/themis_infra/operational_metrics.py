@@ -22,3 +22,17 @@ ACL_LOADED = 'loaded'
 DEPLOY_FINISHED = 'themis_deploy_finished_timestamp_seconds'
 RESULT_LABEL = 'result'
 DEPLOY_SUCCEEDED = 'succeeded'
+
+# What the dispatcher's latest sweep found: how many sessions have work and no live lease, and for how many seconds
+# the one that has waited longest has been in that state, which is 0 when none waits.
+SESSIONS_WAITING = 'themis_sessions_waiting'
+SESSIONS_OLDEST_WAIT_SECONDS = 'themis_sessions_oldest_wait_seconds'
+
+# How many failures an execution of the sandbox job outlived, by kind, and the kinds that are faults of the
+# deployment: the model exit got no access token, Anthropic refused the token, and a run ended with its workspace
+# not pushed.
+SANDBOX_SURVIVED_FAILURES = 'themis_sandbox_survived_failures'
+KIND_LABEL = 'kind'
+SURVIVED_MODEL_TOKEN_NOT_OBTAINED = 'model_token_not_obtained'  # noqa: S105 - a kind's name, not a token
+SURVIVED_MODEL_ACCESS_REFUSED = 'model_access_refused'
+SURVIVED_WORKSPACE_NOT_SAVED = 'workspace_not_saved'
