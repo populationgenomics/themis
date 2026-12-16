@@ -383,7 +383,7 @@ This list of candidate diagnoses is not a diagnosis.
 └────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ┌─ Candidates ───────────────────────────────────────────────────────────────────────────────────────┐
 │ Strong candidate   GENE1 with GENE2                                                                │
-│ "A dominant seizure disorder and a recessive hearing loss together explain both features."         │
+│ "A dominant seizure disorder and a recessive hearing loss together explain both findings."         │
 │                                                                                                    │
 │ ▸ 1  ┌ GENE1   Example seizure disorder · autosomal dominant         variant evidence   strong     │
 │      │   chr2:1000200 G>A       missense    heterozygous   de novo                                 │
@@ -423,14 +423,14 @@ whenever its ranking changes. §"Alternatives considered" weighs one record for 
 Much of what a widget shows is not in its record, and some of what a record holds was not written by the agent. The
 design sorts everything that a reader sees by who can vouch for it:
 
-| What a reader sees                                                                                                                                                                                                                                                                                  | Who supplies it                                                                                 | Where it is kept                                                                                           |
-| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| The ranking, the outcome and its one-sentence summary, the ratings with their reasons, each entry's reasoning and what speaks against it, the phenotype terms that an entry explains or leaves open, the candidates set aside, and the Case widget's phenotype summary with the terms it highlights | The agent, as its judgement                                                                     | The two records                                                                                            |
-| The family's members with their sex, affected status and parents, their phenotype terms with labels, age of onset and notes, their samples, and which data exists for whom                                                                                                                          | The sample registry, read by the web tier when a widget is drawn                                | No record                                                                                                  |
-| How the affected member carries each variant: its zygosity, where the member's copies of it came from, and the phase of a diagnosis's variants                                                                                                                                                      | The agent, as part of its claim                                                                 | The candidates record, on the variant and the diagnosis                                                    |
-| What the family's tables state of a variant in each member, its annotation on a transcript, its population counts, predictor scores, constraint values and ClinVar record, and a gene's validity and panel entries                                                                                  | A builder in the agent's sandbox, from the family's annotation tables and the evidence services | The candidates record, beneath the variant and the diagnosis that they bear on, each block with its source |
-| A call's allele balance, the count of carriers among the sequenced affected members, the label of a stated id, the order of a gene's curations, and the window and the tracks of the reads view                                                                                                     | The widget, as presentation of what the rows above state (§"What stays in the web app")         | Nowhere                                                                                                    |
-| The tick that the phenotype summary is accurate, the verdict on an entry, the tick that a variant's reads were checked, and the notes                                                                                                                                                               | A curator                                                                                       | The two records, in fields that only a user can set                                                        |
+| What a reader sees                                                                                                                                                                                                                                                                                                            | Who supplies it                                                                                 | Where it is kept                                                                                           |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| The ranking, the outcome and its one-sentence summary, the ratings with their reasons, each entry's reasoning and what speaks against it, the phenotype terms and features that an entry explains or leaves open, the candidates set aside, and the Case widget's phenotype summary with the terms and features it highlights | The agent, as its judgement                                                                     | The two records                                                                                            |
+| The family's members with their sex, affected status and parents, their phenotype terms with labels, age of onset and notes, their samples, and which data exists for whom                                                                                                                                                    | The sample registry, read by the web tier when a widget is drawn                                | No record                                                                                                  |
+| How the affected member carries each variant: its zygosity, where the member's copies of it came from, and the phase of a diagnosis's variants                                                                                                                                                                                | The agent, as part of its claim                                                                 | The candidates record, on the variant and the diagnosis                                                    |
+| What the family's tables state of a variant in each member, its annotation on a transcript, its population counts, predictor scores, constraint values and ClinVar record, and a gene's validity and panel entries                                                                                                            | A builder in the agent's sandbox, from the family's annotation tables and the evidence services | The candidates record, beneath the variant and the diagnosis that they bear on, each block with its source |
+| A call's allele balance, the count of carriers among the sequenced affected members, the label of a stated id, the order of a gene's curations, and the window and the tracks of the reads view                                                                                                                               | The widget, as presentation of what the rows above state (§"What stays in the web app")         | Nowhere                                                                                                    |
+| The tick that the phenotype summary is accurate, the verdict on an entry, the tick that a variant's reads were checked, and the notes                                                                                                                                                                                         | A curator                                                                                       | The two records, in fields that only a user can set                                                        |
 
 The subsections below take these rows up one at a time. The family comes first, because both records refer to it. The
 shape of the candidates record follows, and the remaining subsections build on it.
@@ -462,10 +462,11 @@ read when a widget is drawn.
 
 A record holds a fact about the family where the run established it or rests a claim on it. The agent states what takes
 judgement: a variant's zygosity in the affected member, where the member's copies of it came from, the phase of a
-diagnosis's variants, which recorded terms a diagnosis explains and which an entry leaves open, and a summary of the
-phenotype. The builder writes what it can look up exactly, which is each member's genotype at a candidate variant, from
-the family's tables. Each of these is a statement of the run at its revision. It names a member's sample and a phenotype
-term by the registry's ids, and it holds no name, no label and no free text of the registry.
+diagnosis's variants, which recorded terms and features a diagnosis explains and which an entry leaves open, and a
+summary of the phenotype. The builder writes what it can look up exactly, which is each member's genotype at a candidate
+variant, from the family's tables. Each of these is a statement of the run at its revision. It names a member's sample
+and a phenotype term by the registry's ids, and it has no field for a name, a label or a passage of the registry's free
+text.
 
 The description of the family comes from the registry at the drawing: the members with their external ids, sex and
 affected status, their parents, the label of each phenotype term, the age of onset, the notes, and which data exists for
@@ -479,11 +480,42 @@ and a correction should reach every document that shows it. And a member's notes
 checked at each read, which a copy in a kept revision would stop.
 
 A record names no family. The Analysis that it was written in names one in its inputs, and that is the family the
-browser asks for. What a record holds are keys into the registry's answer. A `CaseOverview` holds what the agent writes
-about the phenotype: a summary in one or two sentences, and the ids of at most eight recorded phenotype terms that tell
-the most about the diagnosis. The widget finds those ids in the registry's answer and draws the terms with their labels.
-In the same way a genotype in the candidates record names a sample by the registry's id, and the widget finds the member
-whose sample it is.
+browser asks for. Of the registry's own description, a record holds only keys into the registry's answer. A
+`CaseOverview` holds what the agent writes about the phenotype: a summary in one or two sentences, and the ids of at
+most eight recorded phenotype terms that tell the most about the diagnosis. The widget finds those ids in the registry's
+answer and draws the terms with their labels. In the same way a genotype in the candidates record names a sample by the
+registry's id, and the widget finds the member whose sample it is.
+
+Terms are only a part of what a registry records about a phenotype. A site often describes a member in the free text of
+their notes, and codes few terms or none. Take a man whose record holds no term and the note "Hearing loss in both ears
+since his twenties. Poor night vision since school age. Kidney cysts on ultrasound." A record that could list only term
+ids would have nothing to list for him. No entry could say which part of his phenotype it explains, and the Candidates
+widget would draw two empty lists under each diagnosis, which a curator reads as a diagnosis that explains nothing.
+
+So beside each list of term ids a record has a list of features. A feature is one finding of the free text that no
+recorded term states, in a few words that the agent writes, such as "Hearing loss in both ears from his twenties". It is
+one line of at most 120 characters. The Case record highlights up to eight features in a list of their own, so a record
+at its limits highlights eight terms and eight features. The candidates record lists the features that a diagnosis
+explains and that an entry leaves unexplained (§"The reasoning of an entry").
+
+A phenotype that the registry records as a term stays in a list of term ids, so that it is drawn with the registry's
+label and follows a correction of that label. What a note adds to a recorded term, such as the age at which a recorded
+hearing loss began, can be a feature of its own. A feature is written in words, and the record's rules refuse one that
+is an ontology id and nothing else. Without that rule an agent could list a term that it chose itself as a feature, and
+the widget would draw the id as if it were the agent's wording of a finding. §"The agent codes the free text as terms"
+gives the reasons against a record that holds such terms.
+
+A widget draws a feature as it is written, and a curator can tell it from a term. In the Candidates widget a term has
+its id beside its label and a feature has none. In the Case widget a term's chip says in how many members the registry
+records it, while a feature's chip holds only its words and says on hover that the analysis states it from the family's
+free text.
+
+A feature is the agent's statement, as the summary is. The registry's own text is still read when a widget is drawn, for
+a reader whose access is checked: the Case widget shows each member's notes in the family's record, and no field of a
+record is there to copy them. What a feature list changes is how much of a note's content a kept revision holds in the
+agent's words. The summary and an entry's reasoning already restate the notes, and the features add an itemised form of
+the same content. Nothing checks that a feature's words differ from the note's, and a short feature such as "Kidney
+cysts" cannot differ from them.
 
 Take the document above. Its Case record holds the quoted summary and the term ids of "Seizure" and "Sensorineural
 hearing impairment". Its candidates record holds, for the variant on chromosome 2, the genotypes of the three samples
@@ -498,8 +530,13 @@ tables held it when the run read them, and a statement that rests on the registr
 stays as written when that record is corrected. A fact from the registry is as new as the drawing. If a term is added to
 the child's record a month later, the Case widget lists it, while the summary and every entry's explained and
 unexplained terms were written before it existed. Nothing in the document marks either difference. A term id in a record
-that the registry has since dropped matches nothing in the answer. The widgets also depend on the registry whenever they
-are drawn: while it is unavailable they show the agent's fields and no family. And they are complete only in an Analysis
+that the registry has since dropped matches nothing in the answer. A feature that the site later records as a term stays
+a feature in the revisions written before. The Case widget then shows the new term in the family's record and the
+feature as a chip, and nothing connects the two. A feature also outlives the note it came from. When a site corrects or
+removes a note, every revision that listed a feature from it still lists the feature, and so does the current one until
+the Analysis is continued. Nothing compares a feature with the registry when it is drawn, which is why the hover on its
+chip in the Case widget calls it a statement of the analysis. The widgets also depend on the registry whenever they are
+drawn: while it is unavailable they show the agent's fields and no family. And they are complete only in an Analysis
 whose inputs name a family. In any other Analysis the Case widget shows the agent's summary and says that there is no
 family record to show beside it. §"Alternatives considered" weighs a snapshot of the family in the record.
 
@@ -560,7 +597,7 @@ The first entry is a blended answer. It claims that the child has two conditions
 from a variant that the child carries on one copy of chromosome 2. The other is a recessive hearing loss, from a
 single-base change and a deletion of about five kilobases that lie on different copies of chromosome 7: the mother
 carries one of them and the father the other. The second entry is the alternative that the agent ranks below it, a
-single syndrome that would explain both features, from a deletion of two bases on chromosome 11.
+single syndrome that would explain both findings, from a deletion of two bases on chromosome 11.
 
 Whether two diagnoses share an entry follows from what the agent claims. An agent that concludes that a member has two
 conditions writes both diagnoses into one entry. An agent that is unsure between two explanations writes two entries and
@@ -951,8 +988,8 @@ an entry    one diagnosis
 ```
 
 The first entry leaves the hearing loss unexplained, so the agent rates its fit as weak. The rating is the entry's: the
-blended entry with the same diagnosis in it explains both features and rates its fit as strong. The second entry is a
-recessive syndrome that would explain both features, so its fit is strong. The child carries one variant in its gene and
+blended entry with the same diagnosis in it explains both findings and rates its fit as strong. The second entry is a
+recessive syndrome that would explain both findings, so its fit is strong. The child carries one variant in its gene and
 the run found no second, so the diagnosis rates its variant evidence as weak.
 
 A rating has three levels because the first thing that a reader asks of the leading entry is how good it is. The
@@ -1057,6 +1094,38 @@ unexplained only when no diagnosis of the entry explains it. In the blended entr
 seizure terms, the hearing loss lists the hearing term, and the entry leaves none open. As an entry of its own, the
 seizure disorder leaves the hearing term unexplained, which is what its weak fit sums up in a word. A curator checks a
 fit rating against these lists.
+
+Each of the two lists has a second one beside it for the features that the registry records in free text alone (§"The
+family in a record and in the registry"). A diagnosis lists the features that it explains, and an entry lists the
+features of an affected member that it leaves unexplained. The widget draws features after terms: among what a diagnosis
+explains, among what its entry leaves unexplained, and among what another diagnosis of the entry explains. For the man
+with the note on his hearing, his night vision and his kidney cysts, an entry of two diagnoses can state that one
+explains "Hearing loss in both ears from his twenties", that the other explains "Poor night vision since school age",
+and that the entry leaves "Kidney cysts" unexplained.
+
+A term has an id, and a feature has only its words. Under a diagnosis the widget lists what the entry's other diagnoses
+explain, and for that it treats two features of one entry as the same feature exactly when their words are the same. It
+compares nothing else, because a rule that matched two wordings of one finding would be a judgement in the web app
+(§"What stays in the web app"). The field's comment states this comparison, so that the agent writes a feature with the
+same words wherever an entry lists it. Where the agent words one feature in two ways, the widget draws two features. The
+record's rules narrow how two texts of one feature can differ without the agent meaning it: a feature is one line of
+words with one space between them, and it holds no other whitespace and no character that is not drawn.
+
+A feature's free wording has one more cost that a term's id does not have. A continuation that words a feature
+differently has changed the record. A reworded highlighted feature clears the curator's tick and note on the summary,
+and a reworded feature of an entry clears the entry's verdict and note (§"A curator's judgements").
+
+The obvious alternative states each feature once. An entry would hold its features, each with a key, and a diagnosis
+would refer to the features that it explains by key, so that two wordings of one feature could not exist in one entry.
+That shape needs a key that the agent writes for every feature and a rule across fields that refuses a reference to no
+feature. A rule across fields that fails costs a reader the whole record
+([`general.md`](../style/general.md#make-the-invalid-state-unrepresentable)), while two wordings of one feature cost a
+curator one row that is drawn twice. The term lists have the same nested shape, and they need no such rule because an id
+has one spelling.
+
+The features are lists of their own, and the term lists do not hold a second kind of element. A record's schema grows by
+addition ([`proto.md`](proto.md) §"Schema evolution"), so the term lists stay as they are, and one new list that could
+hold either kind would give a term two places to be stated.
 
 Reasoning in a record has costs. A field of a record is plain text of bounded length, with no markdown and none of the
 document's directives, so an argument that needs a table or a figure has no place in it. The document below the widgets
@@ -1544,7 +1613,7 @@ judgement of the first view is declared in the first commit of its record, and e
 
 | Judgement                               | What it judges                                                                                                                                                   | Who reads it                                                                                                                    |
 | --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| "Accurate" on the summary, and its note | The agent's phenotype summary and the terms it highlights                                                                                                        | A colleague who opens the Analysis, who learns that someone compared the summary with the family's phenotype record             |
+| "Accurate" on the summary, and its note | The agent's phenotype summary and the terms and features it highlights                                                                                           | A colleague who opens the Analysis, who learns that someone compared the summary with the family's phenotype record             |
 | The verdict on an entry, and its note   | Everything beneath the entry: what it claims, which is its diagnoses and their variants, the ratings and the reasoning, and the facts that were fetched for them | Whoever works on the case next, who sees which entries were triaged and how                                                     |
 | "Reads checked" on a variant            | The variant as the record states it: its position, its alleles and how it is carried, its origin included                                                        | Whoever weighs the variant's evidence, who learns that a person looked at the reads and did not rely on the caller's call alone |
 
@@ -2159,7 +2228,21 @@ the Project, while access to participant data is checked against the reader at e
 put a family's phenotype terms and free-text notes into every revision that the agent pushed, where a correction in the
 registry does not reach them. It would also be a second copy of records that the family list shows from the registry,
 and the two would differ after the first correction. §"The family in a record and in the registry" states what reading
-at the time of showing costs.
+at the time of showing costs. The same section weighs the feature lists, which put a part of a note's content into a
+revision in the agent's words.
+
+### The agent codes the free text as terms
+
+The agent would find a phenotype term for each finding of a member's notes and list term ids alone, for the terms that
+the registry records and for the terms it chose itself. A record would then have one kind of list, and every phenotype
+in it would have a place in the ontology.
+
+It lost for two reasons. Choosing a term loses what the note says beyond it: no term states that a hearing loss began in
+a man's twenties and that he has had poor night vision since school age. And a term that the agent chose is one that the
+registry does not record for the family. The registry's answer carries labels for a family's recorded terms only, so the
+widgets would draw every such term as a bare id that is marked as missing from the family's record, which is how they
+draw a mistyped id. §"The family in a record and in the registry" describes the feature lists that a record has in its
+place.
 
 ### The agent types the facts
 
@@ -2254,11 +2337,13 @@ The cost is two longer labels on every row.
   lookup, and nothing makes it when the record is written: the widget shows such an id afterwards, as a term without a
   label. The builder could ask the registry for the family once when it fills the record and report each written id that
   no member has. Which terms an entry leaves unexplained would stay the agent's to state, because a diagnosis can
-  explain a term in one affected member and not in another who has it too.
+  explain a term in one affected member and not in another who has it too. A feature is unchecked as well: nothing
+  compares it with the family's recorded terms or with the notes it came from, and no exact lookup could, because a
+  feature is the agent's wording.
 - **Where a weak candidate ranks.** The design has no rule for it (§"Ratings and an outcome"). Whether it needs one, and
   what the rule would say, waits for runs that show where agents place weak candidates of each kind.
 - **A source for disease hallmarks.** The comparison with the phenotype shows the recorded terms that a diagnosis
-  explains and the terms that an entry leaves open. A third part would show the features that are typical of the disease
+  explains and the terms that an entry leaves open. A third part would show the findings that are typical of the disease
   and that the family's record lacks or states as absent. That needs associations between diseases and phenotype terms
   that the agent can read from a source that can be cited and reproduced. Without one, the list would rest on the
   model's memory. Which source that is, and how it is served, is open.

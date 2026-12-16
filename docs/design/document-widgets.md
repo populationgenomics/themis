@@ -880,10 +880,12 @@ The Case widget is a second instance of the same principle, with a record of the
 family's members, their phenotype terms and their samples, and no payload holds any of those. The payloads of a case
 analysis hold keys, such as the id of a phenotype term or of a sample. The browser reads the family when the widget is
 shown, through the web tier's relay to the sample metadata service, which checks on each read that the reader is a
-member of the Project ([`project-families.md`](project-families.md) §"The web tier names the Project"). So no
-participant data is copied into a revision that is kept indefinitely. A widget that reads when it is shown draws the
-registry as it is at that moment, which can differ from what the agent read during the run, and
-[`analysis-scenarios.md`](analysis-scenarios.md) §"The family in a record and in the registry" weighs that cost.
+member of the Project ([`project-families.md`](project-families.md) §"The web tier names the Project"). So the
+registry's record of a participant is not copied into a revision that is kept indefinitely. What the agent states about
+the family in its own words is kept with the revision: its summary of the phenotype, its reasoning, and the features
+that it lists from the registry's free text. A widget that reads when it is shown draws the registry as it is at that
+moment, which can differ from what the agent read during the run, and [`analysis-scenarios.md`](analysis-scenarios.md)
+§"The family in a record and in the registry" weighs both costs.
 
 ### The SVCv4 classification and the two case widgets
 

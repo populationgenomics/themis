@@ -68,6 +68,10 @@ Shared definitions so we use terms consistently (and so tooling has one source o
   usually one. Two entries are alternatives. The list holds at most ten, best first, weak candidates included.
 - **Phenotype fit** — the rating on an entry of how well its diagnoses, taken together, explain the family's recorded
   phenotype: strong, moderate or weak, with a reason.
+- **Feature** — in a record of a case analysis, one finding of an affected member's phenotype that the registry holds in
+  free text and that no recorded phenotype term states, in a few words that the agent writes. A record lists features
+  beside phenotype terms: those a diagnosis explains, those an entry leaves unexplained, and those the Case record
+  highlights.
 - **Variant evidence** — the rating on a candidate diagnosis of how strong the evidence is that its variants cause the
   disease: strong, moderate or weak, with a reason. It is no classification of a variant.
 - **Outcome** — the agent's call on the list of a case analysis as a whole: a strong candidate, a possible candidate, or
