@@ -831,6 +831,28 @@ message CandidateDiagnoses {
         }
       }
     }];
+    // The features of an affected member's phenotype that this diagnosis explains and that no
+    // recorded term states, from the registry's free text, as in a member's notes or the family's
+    // description: one feature to an item, in a few words. The workbench takes two features in the
+    // lists of one entry, its diagnoses' `explained_features` and its `unexplained_features`, for
+    // the same feature exactly when their text is equal.
+    repeated string explained_features = 12 [(buf.validate.field).repeated = {
+      max_items: 32
+      unique: true
+      items: {
+        cel: {
+          id: "candidate_diagnosis.explained_features.single_spaced_line"
+          message: "a feature is one line of words with one space between them: it holds no other whitespace and no control or format character"
+          expression: "this.matches('^[^\\\\p{Z}\\\\p{C}]+( [^\\\\p{Z}\\\\p{C}]+)*$')"
+        }
+        cel: {
+          id: "candidate_diagnosis.explained_features.no_term_id"
+          message: "a feature is written in words and is no ontology id, and a term that the registry records is listed by its id among the terms"
+          expression: "!this.matches('^[A-Za-z][A-Za-z0-9_]*:[0-9]{4,}$')"
+        }
+        string: {max_len: 120}
+      }
+    }];
     // The facts about the gene that `hgnc_id` names, which `themis.agent.candidate_diagnoses`
     // writes anew from their sources each time it fills the record; set only where the diagnosis
     // names a gene. A user's verdict and note on the entry do not stand when they change.
@@ -875,7 +897,7 @@ message CandidateDiagnoses {
     // How well the entry's diagnoses, taken together, explain what the registry records of the
     // family.
     //   STRONG: They explain the recorded phenotype of every affected member.
-    //   MODERATE: They explain its main features and leave some of it open.
+    //   MODERATE: They explain its main findings and leave some of it open.
     //   WEAK: They fit poorly or explain only a part of it.
     Rating phenotype_fit = 5;
     // The phenotype terms recorded as present in an affected member that the entry leaves
@@ -888,6 +910,25 @@ message CandidateDiagnoses {
           max_len: 32
           pattern: "^[A-Za-z][A-Za-z0-9_]*:[A-Za-z0-9_]+$"
         }
+      }
+    }];
+    // The features present in an affected member that the entry leaves unexplained and that no
+    // recorded term states, under the rules of `CandidateDiagnosis.explained_features`.
+    repeated string unexplained_features = 10 [(buf.validate.field).repeated = {
+      max_items: 32
+      unique: true
+      items: {
+        cel: {
+          id: "entry.unexplained_features.single_spaced_line"
+          message: "a feature is one line of words with one space between them: it holds no other whitespace and no control or format character"
+          expression: "this.matches('^[^\\\\p{Z}\\\\p{C}]+( [^\\\\p{Z}\\\\p{C}]+)*$')"
+        }
+        cel: {
+          id: "entry.unexplained_features.no_term_id"
+          message: "a feature is written in words and is no ontology id, and a term that the registry records is listed by its id among the terms"
+          expression: "!this.matches('^[A-Za-z][A-Za-z0-9_]*:[0-9]{4,}$')"
+        }
+        string: {max_len: 120}
       }
     }];
     // Why the entry ranks where it does, as plain text.

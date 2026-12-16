@@ -1078,7 +1078,10 @@ def main() -> None:
     biome = _WEB / 'node_modules' / '.bin' / 'biome'
     if not biome.exists():
         raise FileNotFoundError(f'{biome} is missing; run `bun install` in {_WEB}')
-    subprocess.run([str(biome), 'format', '--write', *map(str, files)], cwd=_WEB, check=True)  # noqa: S603
+    # A warning is an error: biome skips a file over its size limit with a warning alone.
+    subprocess.run(  # noqa: S603
+        [str(biome), 'format', '--write', '--error-on-warnings', *map(str, files)], cwd=_WEB, check=True
+    )
 
 
 if __name__ == '__main__':

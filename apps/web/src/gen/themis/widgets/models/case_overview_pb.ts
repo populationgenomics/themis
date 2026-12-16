@@ -17,14 +17,14 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file themis/widgets/models/case_overview.proto.
  */
 export const file_themis_widgets_models_case_overview: GenFile = /*@__PURE__*/
-  fileDesc("Cil0aGVtaXMvd2lkZ2V0cy9tb2RlbHMvY2FzZV9vdmVydmlldy5wcm90bxIVdGhlbWlzLndpZGdldHMubW9kZWxzIscCCgxDYXNlT3ZlcnZpZXcSHgoQc3VtbWFyeV9hY2N1cmF0ZRgBIAEoCEIEqrYYABIaCgRub3RlGAIgASgJQgy6SAVyAxigH6q2GAASnQEKEXBoZW5vdHlwZV9zdW1tYXJ5GAMgASgJQoEBukh+ugF2CiljYXNlX292ZXJ2aWV3LnBoZW5vdHlwZV9zdW1tYXJ5Lm5vbl9ibGFuaxI0dGhlIHN1bW1hcnkgaG9sZHMgYSBjaGFyYWN0ZXIgdGhhdCBpcyBub3Qgd2hpdGVzcGFjZRoTdGhpcy5tYXRjaGVzKCdcXFMnKXIDGNgEElUKFGhpZ2hsaWdodGVkX3Rlcm1faWRzGAQgAygJQje6SDSSATEQCBgBIityKRggMiVeW0EtWmEtel1bQS1aYS16MC05X10qOltBLVphLXowLTlfXSskOgSgthgBYgZwcm90bzM", [file_buf_validate_validate, file_themis_widgets_models_widget]);
+  fileDesc("Cil0aGVtaXMvd2lkZ2V0cy9tb2RlbHMvY2FzZV9vdmVydmlldy5wcm90bxIVdGhlbWlzLndpZGdldHMubW9kZWxzItIGCgxDYXNlT3ZlcnZpZXcSHgoQc3VtbWFyeV9hY2N1cmF0ZRgBIAEoCEIEqrYYABIaCgRub3RlGAIgASgJQgy6SAVyAxigH6q2GAASnQEKEXBoZW5vdHlwZV9zdW1tYXJ5GAMgASgJQoEBukh+ugF2CiljYXNlX292ZXJ2aWV3LnBoZW5vdHlwZV9zdW1tYXJ5Lm5vbl9ibGFuaxI0dGhlIHN1bW1hcnkgaG9sZHMgYSBjaGFyYWN0ZXIgdGhhdCBpcyBub3Qgd2hpdGVzcGFjZRoTdGhpcy5tYXRjaGVzKCdcXFMnKXIDGNgEElUKFGhpZ2hsaWdodGVkX3Rlcm1faWRzGAQgAygJQje6SDSSATEQCBgBIityKRggMiVeW0EtWmEtel1bQS1aYS16MC05X10qOltBLVphLXowLTlfXSskEogEChRoaWdobGlnaHRlZF9mZWF0dXJlcxgFIAMoCULpA7pI5QOSAeEDEAgYASLaA7oB7AEKNWNhc2Vfb3ZlcnZpZXcuaGlnaGxpZ2h0ZWRfZmVhdHVyZXMuc2luZ2xlX3NwYWNlZF9saW5lEnthIGZlYXR1cmUgaXMgb25lIGxpbmUgb2Ygd29yZHMgd2l0aCBvbmUgc3BhY2UgYmV0d2VlbiB0aGVtOiBpdCBob2xkcyBubyBvdGhlciB3aGl0ZXNwYWNlIGFuZCBubyBjb250cm9sIG9yIGZvcm1hdCBjaGFyYWN0ZXIaNnRoaXMubWF0Y2hlcygnXlteXFxwe1p9XFxwe0N9XSsoIFteXFxwe1p9XFxwe0N9XSspKiQnKboB4gEKLWNhc2Vfb3ZlcnZpZXcuaGlnaGxpZ2h0ZWRfZmVhdHVyZXMubm9fdGVybV9pZBJ9YSBmZWF0dXJlIGlzIHdyaXR0ZW4gaW4gd29yZHMgYW5kIGlzIG5vIG9udG9sb2d5IGlkLCBhbmQgYSB0ZXJtIHRoYXQgdGhlIHJlZ2lzdHJ5IHJlY29yZHMgaXMgbGlzdGVkIGJ5IGl0cyBpZCBhbW9uZyB0aGUgdGVybXMaMiF0aGlzLm1hdGNoZXMoJ15bQS1aYS16XVtBLVphLXowLTlfXSo6WzAtOV17NCx9JCcpcgIYeDoEoLYYAWIGcHJvdG8z", [file_buf_validate_validate, file_themis_widgets_models_widget]);
 
 /**
  * @generated from message themis.widgets.models.CaseOverview
  */
 export type CaseOverview = Message<"themis.widgets.models.CaseOverview"> & {
   /**
-   * A user's tick that the summary and the highlighted terms are accurate.
+   * A user's tick that the summary and the highlighted terms and features are accurate.
    *
    * @generated from field: bool summary_accurate = 1;
    */
@@ -52,6 +52,15 @@ export type CaseOverview = Message<"themis.widgets.models.CaseOverview"> & {
    * @generated from field: repeated string highlighted_term_ids = 4;
    */
   highlightedTermIds: string[];
+
+  /**
+   * The features most useful for a differential diagnosis among those that no recorded term
+   * states, from the registry's free text, as in a member's notes or the family's description: one
+   * feature to an item, in a few words, at most eight, each once.
+   *
+   * @generated from field: repeated string highlighted_features = 5;
+   */
+  highlightedFeatures: string[];
 };
 
 /**

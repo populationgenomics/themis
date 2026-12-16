@@ -2,6 +2,7 @@
   "json_form": {
     "phenotype_summary": "Global developmental delay and seizures from infancy in the one affected child.",
     "highlighted_term_ids": ["HP:0001263", "HP:0001250"],
+    "highlighted_features": ["Absent deep tendon reflexes"],
     "summary_accurate": true,
     "note": "The seizures began later than the record says."
   },
@@ -94,6 +95,82 @@
       "record": {
         "phenotype_summary": "Seizures from infancy.",
         "highlighted_term_ids": ["Ab_1:c_2"]
+      },
+      "rules": []
+    },
+    {
+      "name": "a highlighted feature",
+      "record": {
+        "phenotype_summary": "Seizures from infancy.",
+        "highlighted_features": ["Optic atrophy"]
+      },
+      "rules": []
+    },
+    {
+      "name": "8 highlighted features",
+      "record": {
+        "phenotype_summary": "Seizures from infancy.",
+        "highlighted_features": [
+          "Feature 1",
+          "Feature 2",
+          "Feature 3",
+          "Feature 4",
+          "Feature 5",
+          "Feature 6",
+          "Feature 7",
+          "Feature 8"
+        ]
+      },
+      "rules": []
+    },
+    {
+      "name": "a highlighted feature of 120 characters",
+      "record": {
+        "phenotype_summary": "Seizures from infancy.",
+        "highlighted_features": [
+          "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ]
+      },
+      "rules": []
+    },
+    {
+      "name": "a highlighted feature that holds a colon between words",
+      "record": {
+        "phenotype_summary": "Seizures from infancy.",
+        "highlighted_features": ["Hearing loss: both ears"]
+      },
+      "rules": []
+    },
+    {
+      "name": "a highlighted feature that holds a term id among its words",
+      "record": {
+        "phenotype_summary": "Seizures from infancy.",
+        "highlighted_features": ["Seizure (HP:0001250)"]
+      },
+      "rules": []
+    },
+    {
+      "name": "a highlighted feature of a short label, a colon and a value",
+      "record": {
+        "phenotype_summary": "Seizures from infancy.",
+        "highlighted_features": ["IQ:70"]
+      },
+      "rules": []
+    },
+    {
+      "name": "a highlighted feature with a letter outside ASCII",
+      "record": {
+        "phenotype_summary": "Seizures from infancy.",
+        "highlighted_features": ["Café-au-lait macules"]
+      },
+      "rules": []
+    },
+    {
+      "name": "a highlighted term and a highlighted feature",
+      "record": {
+        "phenotype_summary": "Seizures from infancy.",
+        "highlighted_term_ids": ["HP:0001250"],
+        "highlighted_features": ["Optic atrophy"]
       },
       "rules": []
     },
@@ -253,6 +330,170 @@
         "highlighted_term_ids": ["HP:000000000000000000000000000000"]
       },
       "rules": ["string.max_len"]
+    },
+    {
+      "name": "the highlighted feature ''",
+      "record": {
+        "phenotype_summary": "Seizures from infancy.",
+        "highlighted_features": [""]
+      },
+      "rules": ["case_overview.highlighted_features.single_spaced_line"]
+    },
+    {
+      "name": "the highlighted feature ' '",
+      "record": {
+        "phenotype_summary": "Seizures from infancy.",
+        "highlighted_features": [" "]
+      },
+      "rules": ["case_overview.highlighted_features.single_spaced_line"]
+    },
+    {
+      "name": "the highlighted feature 'Kidney cysts '",
+      "record": {
+        "phenotype_summary": "Seizures from infancy.",
+        "highlighted_features": ["Kidney cysts "]
+      },
+      "rules": ["case_overview.highlighted_features.single_spaced_line"]
+    },
+    {
+      "name": "the highlighted feature ' Kidney cysts'",
+      "record": {
+        "phenotype_summary": "Seizures from infancy.",
+        "highlighted_features": [" Kidney cysts"]
+      },
+      "rules": ["case_overview.highlighted_features.single_spaced_line"]
+    },
+    {
+      "name": "the highlighted feature 'Kidney  cysts'",
+      "record": {
+        "phenotype_summary": "Seizures from infancy.",
+        "highlighted_features": ["Kidney  cysts"]
+      },
+      "rules": ["case_overview.highlighted_features.single_spaced_line"]
+    },
+    {
+      "name": "the highlighted feature 'Kidney\\ncysts'",
+      "record": {
+        "phenotype_summary": "Seizures from infancy.",
+        "highlighted_features": ["Kidney\ncysts"]
+      },
+      "rules": ["case_overview.highlighted_features.single_spaced_line"]
+    },
+    {
+      "name": "the highlighted feature 'Kidney\\rcysts'",
+      "record": {
+        "phenotype_summary": "Seizures from infancy.",
+        "highlighted_features": ["Kidney\rcysts"]
+      },
+      "rules": ["case_overview.highlighted_features.single_spaced_line"]
+    },
+    {
+      "name": "the highlighted feature 'Kidney\\tcysts'",
+      "record": {
+        "phenotype_summary": "Seizures from infancy.",
+        "highlighted_features": ["Kidney\tcysts"]
+      },
+      "rules": ["case_overview.highlighted_features.single_spaced_line"]
+    },
+    {
+      "name": "the highlighted feature 'Kidney cysts\\r\\n'",
+      "record": {
+        "phenotype_summary": "Seizures from infancy.",
+        "highlighted_features": ["Kidney cysts\r\n"]
+      },
+      "rules": ["case_overview.highlighted_features.single_spaced_line"]
+    },
+    {
+      "name": "the highlighted feature '\\xa0'",
+      "record": {
+        "phenotype_summary": "Seizures from infancy.",
+        "highlighted_features": [" "]
+      },
+      "rules": ["case_overview.highlighted_features.single_spaced_line"]
+    },
+    {
+      "name": "the highlighted feature 'Kidney\\xa0cysts'",
+      "record": {
+        "phenotype_summary": "Seizures from infancy.",
+        "highlighted_features": ["Kidney cysts"]
+      },
+      "rules": ["case_overview.highlighted_features.single_spaced_line"]
+    },
+    {
+      "name": "the highlighted feature 'Kidney\\u200bcysts'",
+      "record": {
+        "phenotype_summary": "Seizures from infancy.",
+        "highlighted_features": ["Kidney​cysts"]
+      },
+      "rules": ["case_overview.highlighted_features.single_spaced_line"]
+    },
+    {
+      "name": "the highlighted feature 'Kidney\\u2028cysts'",
+      "record": {
+        "phenotype_summary": "Seizures from infancy.",
+        "highlighted_features": ["Kidney cysts"]
+      },
+      "rules": ["case_overview.highlighted_features.single_spaced_line"]
+    },
+    {
+      "name": "the highlighted feature 'HP:0001250'",
+      "record": {
+        "phenotype_summary": "Seizures from infancy.",
+        "highlighted_features": ["HP:0001250"]
+      },
+      "rules": ["case_overview.highlighted_features.no_term_id"]
+    },
+    {
+      "name": "the highlighted feature 'MONDO:0000001'",
+      "record": {
+        "phenotype_summary": "Seizures from infancy.",
+        "highlighted_features": ["MONDO:0000001"]
+      },
+      "rules": ["case_overview.highlighted_features.no_term_id"]
+    },
+    {
+      "name": "the highlighted feature 'hp:0001250'",
+      "record": {
+        "phenotype_summary": "Seizures from infancy.",
+        "highlighted_features": ["hp:0001250"]
+      },
+      "rules": ["case_overview.highlighted_features.no_term_id"]
+    },
+    {
+      "name": "a highlighted feature of 121 characters",
+      "record": {
+        "phenotype_summary": "Seizures from infancy.",
+        "highlighted_features": [
+          "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ]
+      },
+      "rules": ["string.max_len"]
+    },
+    {
+      "name": "9 highlighted features",
+      "record": {
+        "phenotype_summary": "Seizures from infancy.",
+        "highlighted_features": [
+          "Feature 1",
+          "Feature 2",
+          "Feature 3",
+          "Feature 4",
+          "Feature 5",
+          "Feature 6",
+          "Feature 7",
+          "Feature 8",
+          "Feature 9"
+        ]
+      },
+      "rules": ["repeated.max_items"]
+    },
+    {
+      "name": "one highlighted feature twice",
+      "record": {
+        "phenotype_summary": "Seizures from infancy.",
+        "highlighted_features": ["Optic atrophy", "Nystagmus", "Optic atrophy"]
+      },
+      "rules": ["repeated.unique"]
     },
     {
       "name": "a note of 4001 characters",

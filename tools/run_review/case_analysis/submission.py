@@ -10,12 +10,12 @@ The ranking alone reaches the evaluation: the entries in their order, the diagno
 variants, phase, disease, ontology id and mode of inheritance. A submission states no member of the family, as the
 record names none. Whom its candidate diagnoses are about follows from the run's kickoff text, where that names a
 member. The format has no place for anything else the record states, which the four `..._FIELDS_LEFT_OUT` tables
-list by field: the call on the list and its summary, the candidates set aside, the keys that tell entries,
-diagnoses and variants apart, the ratings of an entry and of a diagnosis with their reasons, an entry's rationale,
-what speaks against it, its citations and the terms it leaves unexplained, the gene of a diagnosis, the terms it
-explains and the facts about its gene, the transcript a variant names, its origin and the facts about it, and
-what a user set on an entry or a variant. A field left out that holds a message is left out with all that the
-message holds.
+list by field: the call on the list and its summary, the candidates set aside, the keys that tell entries, diagnoses
+and variants apart, the ratings of an entry and of a diagnosis with their reasons, an entry's rationale, what speaks
+against it, its citations and the terms and features it leaves unexplained, the gene of a diagnosis, the terms and
+features it explains and the facts about its gene, the transcript a variant names, its origin and the facts about
+it, and what a user set on an entry or a variant. A field left out that holds a message is left out with all that
+the message holds.
 
 A run submits what it left, and the ranking alone decides whether what it left is a submission. `deciding` is that
 rule: it returns the record with every field of the four tables cleared, and a record is a submission when what
@@ -90,10 +90,20 @@ VARIANT_KEYS: Mapping[str, str] = {
 # hold every field of the four messages to be in a key table or here.
 RECORD_FIELDS_LEFT_OUT: frozenset[str] = frozenset({'outcome', 'summary', 'set_aside'})
 ENTRY_FIELDS_LEFT_OUT: frozenset[str] = frozenset(
-    {'id', 'phenotype_fit', 'unexplained_term_ids', 'rationale', 'against', 'citations', 'verdict', 'note'}
+    {
+        'id',
+        'phenotype_fit',
+        'unexplained_term_ids',
+        'unexplained_features',
+        'rationale',
+        'against',
+        'citations',
+        'verdict',
+        'note',
+    }
 )
 DIAGNOSIS_FIELDS_LEFT_OUT: frozenset[str] = frozenset(
-    {'id', 'hgnc_id', 'variant_evidence', 'segregation', 'explained_term_ids', 'gene_facts'}
+    {'id', 'hgnc_id', 'variant_evidence', 'segregation', 'explained_term_ids', 'explained_features', 'gene_facts'}
 )
 VARIANT_FIELDS_LEFT_OUT: frozenset[str] = frozenset({'id', 'reads_checked', 'transcript', 'origin', 'facts'})
 

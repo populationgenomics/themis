@@ -26,7 +26,7 @@ from buf.validate import validate_pb2 as buf_dot_validate_dot_validate__pb2
 from themis.widgets.models import widget_pb2 as themis_dot_widgets_dot_models_dot_widget__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n)themis/widgets/models/case_overview.proto\x12\x15themis.widgets.models\x1a\x1b\x62uf/validate/validate.proto\x1a\"themis/widgets/models/widget.proto\"\xc7\x02\n\x0c\x43\x61seOverview\x12\x1e\n\x10summary_accurate\x18\x01 \x01(\x08\x42\x04\xaa\xb6\x18\x00\x12\x1a\n\x04note\x18\x02 \x01(\tB\x0c\xbaH\x05r\x03\x18\xa0\x1f\xaa\xb6\x18\x00\x12\x9d\x01\n\x11phenotype_summary\x18\x03 \x01(\tB\x81\x01\xbaH~r\x03\x18\xd8\x04\xba\x01v\n)case_overview.phenotype_summary.non_blank\x12\x34the summary holds a character that is not whitespace\x1a\x13this.matches(\'\\\\S\')\x12U\n\x14highlighted_term_ids\x18\x04 \x03(\tB7\xbaH4\x92\x01\x31\x10\x08\x18\x01\"+r)\x18 2%^[A-Za-z][A-Za-z0-9_]*:[A-Za-z0-9_]+$:\x04\xa0\xb6\x18\x01\x62\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n)themis/widgets/models/case_overview.proto\x12\x15themis.widgets.models\x1a\x1b\x62uf/validate/validate.proto\x1a\"themis/widgets/models/widget.proto\"\xd2\x06\n\x0c\x43\x61seOverview\x12\x1e\n\x10summary_accurate\x18\x01 \x01(\x08\x42\x04\xaa\xb6\x18\x00\x12\x1a\n\x04note\x18\x02 \x01(\tB\x0c\xbaH\x05r\x03\x18\xa0\x1f\xaa\xb6\x18\x00\x12\x9d\x01\n\x11phenotype_summary\x18\x03 \x01(\tB\x81\x01\xbaH~r\x03\x18\xd8\x04\xba\x01v\n)case_overview.phenotype_summary.non_blank\x12\x34the summary holds a character that is not whitespace\x1a\x13this.matches(\'\\\\S\')\x12U\n\x14highlighted_term_ids\x18\x04 \x03(\tB7\xbaH4\x92\x01\x31\x10\x08\x18\x01\"+r)\x18 2%^[A-Za-z][A-Za-z0-9_]*:[A-Za-z0-9_]+$\x12\x88\x04\n\x14highlighted_features\x18\x05 \x03(\tB\xe9\x03\xbaH\xe5\x03\x92\x01\xe1\x03\x10\x08\x18\x01\"\xda\x03r\x02\x18x\xba\x01\xec\x01\n5case_overview.highlighted_features.single_spaced_line\x12{a feature is one line of words with one space between them: it holds no other whitespace and no control or format character\x1a\x36this.matches(\'^[^\\\\p{Z}\\\\p{C}]+( [^\\\\p{Z}\\\\p{C}]+)*$\')\xba\x01\xe2\x01\n-case_overview.highlighted_features.no_term_id\x12}a feature is written in words and is no ontology id, and a term that the registry records is listed by its id among the terms\x1a\x32!this.matches(\'^[A-Za-z][A-Za-z0-9_]*:[0-9]{4,}$\'):\x04\xa0\xb6\x18\x01\x62\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -41,8 +41,10 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_CASEOVERVIEW'].fields_by_name['phenotype_summary']._serialized_options = b'\272H~r\003\030\330\004\272\001v\n)case_overview.phenotype_summary.non_blank\0224the summary holds a character that is not whitespace\032\023this.matches(\'\\\\S\')'
   _globals['_CASEOVERVIEW'].fields_by_name['highlighted_term_ids']._loaded_options = None
   _globals['_CASEOVERVIEW'].fields_by_name['highlighted_term_ids']._serialized_options = b'\272H4\222\0011\020\010\030\001\"+r)\030 2%^[A-Za-z][A-Za-z0-9_]*:[A-Za-z0-9_]+$'
+  _globals['_CASEOVERVIEW'].fields_by_name['highlighted_features']._loaded_options = None
+  _globals['_CASEOVERVIEW'].fields_by_name['highlighted_features']._serialized_options = b'\272H\345\003\222\001\341\003\020\010\030\001\"\332\003r\002\030x\272\001\354\001\n5case_overview.highlighted_features.single_spaced_line\022{a feature is one line of words with one space between them: it holds no other whitespace and no control or format character\0326this.matches(\'^[^\\\\p{Z}\\\\p{C}]+( [^\\\\p{Z}\\\\p{C}]+)*$\')\272\001\342\001\n-case_overview.highlighted_features.no_term_id\022}a feature is written in words and is no ontology id, and a term that the registry records is listed by its id among the terms\0322!this.matches(\'^[A-Za-z][A-Za-z0-9_]*:[0-9]{4,}$\')'
   _globals['_CASEOVERVIEW']._loaded_options = None
   _globals['_CASEOVERVIEW']._serialized_options = b'\240\266\030\001'
   _globals['_CASEOVERVIEW']._serialized_start=134
-  _globals['_CASEOVERVIEW']._serialized_end=461
+  _globals['_CASEOVERVIEW']._serialized_end=984
 # @@protoc_insertion_point(module_scope)

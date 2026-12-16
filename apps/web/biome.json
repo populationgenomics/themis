@@ -49,6 +49,12 @@
   },
   "overrides": [
     {
+      "includes": ["src/widgets/*-cases.test-support.json"],
+      "files": {
+        "maxSize": 8388608
+      }
+    },
+    {
       "includes": ["src/components/**"],
       "linter": {
         "rules": {

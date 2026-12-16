@@ -110,6 +110,10 @@ _DISEASE_NON_BLANK = 'candidate_diagnosis.disease.non_blank'
 _TRANSCRIPT_REASON_NON_BLANK = 'transcript_choice.reason.non_blank'
 _CANDIDATE_NON_BLANK = 'set_aside.candidate.non_blank'
 _SET_ASIDE_REASON_NON_BLANK = 'set_aside.reason.non_blank'
+_EXPLAINED_FEATURE_LINE = 'candidate_diagnosis.explained_features.single_spaced_line'
+_UNEXPLAINED_FEATURE_LINE = 'entry.unexplained_features.single_spaced_line'
+_EXPLAINED_FEATURE_NO_TERM_ID = 'candidate_diagnosis.explained_features.no_term_id'
+_UNEXPLAINED_FEATURE_NO_TERM_ID = 'entry.unexplained_features.no_term_id'
 _EMPTY_LIST_OUTCOME = 'candidate_diagnoses.empty_list_outcome'
 _NO_RECORD = 'clinvar.no_record_holds_nothing'
 _CONSTRAINT_STATES_A_VALUE = 'constraint.states_a_value'
@@ -189,6 +193,7 @@ _EMPTY_LIST = candidate_diagnoses_pb2.CandidateDiagnoses(
 _ID_LENGTH = 128
 _TERM_LENGTH = 32
 _TERMS = 128
+_FEATURES = 32
 _DOC_ID = '0f8fad5b-d9cb-469f-a165-70867728950e'
 _GENE = 'HGNC:99990'
 _OTHER_GENE = 'HGNC:99991'
@@ -421,6 +426,7 @@ JSON_FORM: Json = {
                     'variant_evidence': {'level': _MODERATE, 'reason': 'No functional study of the variant.'},
                     'segregation': {'level': _STRONG, 'reason': 'Neither unaffected parent carries the variant.'},
                     'explained_term_ids': ['HP:0001250', 'HP:0001263'],
+                    'explained_features': ['Absent deep tendon reflexes'],
                     'gene_facts': {
                         'gene_symbol': 'GENE1',
                         'validity': [_VALIDITY],
@@ -433,6 +439,7 @@ JSON_FORM: Json = {
             ],
             'phenotype_fit': {'level': _STRONG},
             'unexplained_term_ids': ['HP:0004322'],
+            'unexplained_features': ['Murmur noted at two weeks'],
             'rationale': 'The variant arose in the affected child and the disease matches the seizures.',
             'against': 'The short stature is not part of the disease.',
             'citations': [{'doc_id': _DOC_ID, 'quote': 'seizures in every reported patient'}, {'doc_id': _DOC_ID}],
@@ -643,6 +650,10 @@ def _terms(count: int) -> list[str]:
     return [f'HP:{number:07d}' for number in range(1, count + 1)]
 
 
+def _features(count: int) -> list[str]:
+    return [f'Feature {number}' for number in range(1, count + 1)]
+
+
 def _numbered(elements: object, letter: str) -> list[Json]:
     """`elements` with an id on each that states none: `letter` and its place in the list, from 1."""
     if not isinstance(elements, list):
@@ -850,6 +861,25 @@ def _accepted_judgement() -> list[tuple[str, Json]]:
         ('a term id from another ontology', _claiming(explained_term_ids=['MP:0000001'])),
         ('a term id of letters, digits and underscores', _claiming(explained_term_ids=['Ab_1:c_2'])),
         ('a term id of one character on each side', _claiming(explained_term_ids=['a:1'])),
+        ('a diagnosis that explains a feature', _claiming(explained_features=['Optic atrophy'])),
+        (f'a diagnosis that explains {_FEATURES} features', _claiming(explained_features=_features(_FEATURES))),
+        ('an entry that leaves a feature unexplained', _stating(unexplained_features=['Optic atrophy'])),
+        (
+            f'an entry that leaves {_FEATURES} features unexplained',
+            _stating(unexplained_features=_features(_FEATURES)),
+        ),
+        (
+            'a feature that a diagnosis explains and its entry leaves unexplained',
+            _list(_entry(_diagnosis(explained_features=['Optic atrophy']), unexplained_features=['Optic atrophy'])),
+        ),
+        ('a feature that holds a colon between words', _claiming(explained_features=['Hearing loss: both ears'])),
+        ('a feature that holds a term id among its words', _claiming(explained_features=['Seizure (HP:0001250)'])),
+        ('a feature of a short label, a colon and a value', _claiming(explained_features=['IQ:70'])),
+        ('a feature with a letter outside ASCII', _claiming(explained_features=['Café-au-lait macules'])),
+        (
+            'a diagnosis that explains a term and a feature',
+            _claiming(explained_term_ids=['HP:0001250'], explained_features=['Optic atrophy']),
+        ),
         ('an entry with a citation of a passage', _stating(citations=[{'doc_id': _DOC_ID, 'quote': 'a passage'}])),
         ('an entry with a citation of a whole paper', _stating(citations=[{'doc_id': _DOC_ID}])),
         ('an entry with ten citations', _stating(citations=[{'doc_id': _DOC_ID}] * 10)),
@@ -1151,6 +1181,8 @@ _BOUNDED_TEXT: list[tuple[str, int, Callable[[str], Json]]] = [
     ('a statement of what speaks against an entry', 1000, lambda text: _stating(against=text)),
     ('a quote', 2000, lambda text: _stating(citations=[{'doc_id': _DOC_ID, 'quote': text}])),
     ('a note on an entry', 4000, lambda text: _stating(note=text)),
+    ('a feature that a diagnosis explains', 120, lambda text: _claiming(explained_features=[text])),
+    ('a feature that an entry leaves unexplained', 120, lambda text: _stating(unexplained_features=[text])),
     ('a candidate set aside', 200, lambda text: _empty(set_aside=[{'candidate': text, 'reason': 'common'}])),
     ('a reason to set a candidate aside', 500, lambda text: _empty(set_aside=[{'candidate': 'GENE2', 'reason': text}])),
     ('a source name', 200, lambda text: _sourced({'name': text})),
@@ -1815,6 +1847,22 @@ def _refused_list() -> list[tuple[str, Json, list[str]]]:
 
 def _refused_judgement() -> list[tuple[str, Json, list[str]]]:
     terms = ['', 'Seizure', 'HP:', ':0001250', '1HP:0001250', 'HP 0001250', 'HP:0001250 ', 'HP:0001250\n', 'HP:1,HP:2']
+    untrimmed = [
+        '',
+        ' ',
+        'Kidney cysts ',
+        ' Kidney cysts',
+        'Kidney  cysts',
+        'Kidney\ncysts',
+        'Kidney\rcysts',
+        'Kidney\tcysts',
+        'Kidney cysts\r\n',
+        '\u00a0',
+        'Kidney\u00a0cysts',
+        'Kidney\u200bcysts',
+        'Kidney\u2028cysts',
+    ]
+    ontology_ids = ['HP:0001250', 'MONDO:0000001', 'hp:0001250']
     reason_alone: Json = {'reason': 'The short stature stays open.'}
     return [
         ('a phenotype fit with a reason and no level', _stating(phenotype_fit=reason_alone), ['enum.not_in']),
@@ -1859,6 +1907,54 @@ def _refused_judgement() -> list[tuple[str, Json, list[str]]]:
         ),
         (f'{_TERMS + 1} explained terms', _claiming(explained_term_ids=_terms(_TERMS + 1)), [_MAX_ITEMS]),
         (f'{_TERMS + 1} unexplained terms', _stating(unexplained_term_ids=_terms(_TERMS + 1)), [_MAX_ITEMS]),
+        *(
+            (f'the explained feature {feature!r}', _claiming(explained_features=[feature]), [_EXPLAINED_FEATURE_LINE])
+            for feature in untrimmed
+        ),
+        *(
+            (
+                f'the unexplained feature {feature!r}',
+                _stating(unexplained_features=[feature]),
+                [_UNEXPLAINED_FEATURE_LINE],
+            )
+            for feature in untrimmed
+        ),
+        *(
+            (
+                f'the explained feature {feature!r}',
+                _claiming(explained_features=[feature]),
+                [_EXPLAINED_FEATURE_NO_TERM_ID],
+            )
+            for feature in ontology_ids
+        ),
+        *(
+            (
+                f'the unexplained feature {feature!r}',
+                _stating(unexplained_features=[feature]),
+                [_UNEXPLAINED_FEATURE_NO_TERM_ID],
+            )
+            for feature in ontology_ids
+        ),
+        (
+            'one explained feature twice',
+            _claiming(explained_features=['Optic atrophy', 'Nystagmus', 'Optic atrophy']),
+            ['repeated.unique'],
+        ),
+        (
+            'one unexplained feature twice',
+            _stating(unexplained_features=['Optic atrophy', 'Optic atrophy']),
+            ['repeated.unique'],
+        ),
+        (
+            f'{_FEATURES + 1} explained features',
+            _claiming(explained_features=_features(_FEATURES + 1)),
+            [_MAX_ITEMS],
+        ),
+        (
+            f'{_FEATURES + 1} unexplained features',
+            _stating(unexplained_features=_features(_FEATURES + 1)),
+            [_MAX_ITEMS],
+        ),
         ('eleven citations', _stating(citations=[{'doc_id': _DOC_ID}] * 11), [_MAX_ITEMS]),
         ('a citation with no paper', _stating(citations=[{'quote': 'a passage'}]), ['string.uuid_empty']),
         ('a citation of a paper by its title', _stating(citations=[{'doc_id': 'A paper'}]), ['string.uuid']),

@@ -23,7 +23,7 @@ export const PHENOTYPE_FIT_HELP: RatingHelp = {
     [Strength.STRONG]:
       "They explain the recorded phenotype of every affected member.",
     [Strength.MODERATE]:
-      "They explain its main features and leave some of it open.",
+      "They explain its main findings and leave some of it open.",
     [Strength.WEAK]: "They fit poorly or explain only a part of it.",
   },
 };

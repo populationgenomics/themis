@@ -199,14 +199,14 @@ def keyed(answer: candidate_diagnoses_pb2.CandidateDiagnoses) -> candidate_diagn
 def judged(answer: candidate_diagnoses_pb2.CandidateDiagnoses) -> candidate_diagnoses_pb2.CandidateDiagnoses:
     """`answer` with every field set that a record holds beside what `answer` states, and no rule broken.
 
-    The call on the list, its summary and a candidate set aside. On each entry a phenotype fit, a term left
-    unexplained, a rationale, what speaks against it, a citation, and a user's verdict and note. On each diagnosis
-    a gene of its own, the variant evidence, the segregation, a term explained and the facts about the gene: of
-    validity for the first diagnosis of an entry and of panels for the others. On each variant a user's tick and
-    its facts: every block for the first variant of a diagnosis, which names the transcript that `FACTS_FOUND`
-    annotates on, and for every other what the sources answer about a variant they do not hold. A list of one entry
-    of two diagnoses, one of them of two variants, therefore sets every field of every message but those that
-    `answer` states.
+    The call on the list, its summary and a candidate set aside. On each entry a phenotype fit, a term and a feature
+    left unexplained, a rationale, what speaks against it, a citation, and a user's verdict and note. On each
+    diagnosis a gene of its own, the variant evidence, the segregation, a term and a feature explained and the facts
+    about the gene: of validity for the first diagnosis of an entry and of panels for the others. On each variant a
+    user's tick and its facts: every block for the first variant of a diagnosis, which names the transcript that
+    `FACTS_FOUND` annotates on, and for every other what the sources answer about a variant they do not hold. A list
+    of one entry of two diagnoses, one of them of two variants, therefore sets every field of every message but
+    those that `answer` states.
     """
     record = keyed(answer)
     record.outcome = Record.OUTCOME_POSSIBLE_CANDIDATE if record.ranked else Record.OUTCOME_NO_STRONG_CANDIDATE
@@ -215,6 +215,7 @@ def judged(answer: candidate_diagnoses_pb2.CandidateDiagnoses) -> candidate_diag
     for rank, entry in enumerate(record.ranked, 1):
         entry.phenotype_fit.CopyFrom(Record.Rating(level=Record.STRENGTH_WEAK, reason='A reason for the fit.'))
         entry.unexplained_term_ids.append('TST:0000002')
+        entry.unexplained_features.append('A feature left unexplained.')
         entry.rationale = 'A rationale for the rank.'
         entry.against = 'What speaks against the entry.'
         entry.citations.add(doc_id='00000000-0000-4000-8000-000000000001', quote='A quoted passage.')
@@ -229,6 +230,7 @@ def judged(answer: candidate_diagnoses_pb2.CandidateDiagnoses) -> candidate_diag
                 Record.Rating(level=Record.STRENGTH_STRONG, reason='A reason for the segregation.')
             )
             diagnosis.explained_term_ids.append('TST:0000001')
+            diagnosis.explained_features.append('A feature explained.')
             diagnosis.gene_facts.CopyFrom(GENE_FACTS_WITH_VALIDITY if place == 1 else GENE_FACTS_WITH_PANELS)
             diagnosis.variants[0].transcript.CopyFrom(
                 Record.TranscriptChoice(

@@ -12,7 +12,7 @@ import "themis/widgets/models/widget.proto";
 message CaseOverview {
   option (themis.widgets.models.widget) = true;
 
-  // A user's tick that the summary and the highlighted terms are accurate.
+  // A user's tick that the summary and the highlighted terms and features are accurate.
   bool summary_accurate = 1 [(themis.widgets.models.guard) = {}];
   // A user's note on the summary.
   string note = 2 [
@@ -39,6 +39,26 @@ message CaseOverview {
         max_len: 32
         pattern: "^[A-Za-z][A-Za-z0-9_]*:[A-Za-z0-9_]+$"
       }
+    }
+  }];
+  // The features most useful for a differential diagnosis among those that no recorded term
+  // states, from the registry's free text, as in a member's notes or the family's description: one
+  // feature to an item, in a few words, at most eight, each once.
+  repeated string highlighted_features = 5 [(buf.validate.field).repeated = {
+    max_items: 8
+    unique: true
+    items: {
+      cel: {
+        id: "case_overview.highlighted_features.single_spaced_line"
+        message: "a feature is one line of words with one space between them: it holds no other whitespace and no control or format character"
+        expression: "this.matches('^[^\\\\p{Z}\\\\p{C}]+( [^\\\\p{Z}\\\\p{C}]+)*$')"
+      }
+      cel: {
+        id: "case_overview.highlighted_features.no_term_id"
+        message: "a feature is written in words and is no ontology id, and a term that the registry records is listed by its id among the terms"
+        expression: "!this.matches('^[A-Za-z][A-Za-z0-9_]*:[0-9]{4,}$')"
+      }
+      string: {max_len: 120}
     }
   }];
 }

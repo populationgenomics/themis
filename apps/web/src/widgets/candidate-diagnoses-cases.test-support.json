@@ -149,6 +149,7 @@
               "reason": "Neither unaffected parent carries the variant."
             },
             "explained_term_ids": ["HP:0001250", "HP:0001263"],
+            "explained_features": ["Absent deep tendon reflexes"],
             "gene_facts": {
               "gene_symbol": "GENE1",
               "validity": [
@@ -243,6 +244,7 @@
           "level": "STRENGTH_STRONG"
         },
         "unexplained_term_ids": ["HP:0004322"],
+        "unexplained_features": ["Murmur noted at two weeks"],
         "rationale": "The variant arose in the affected child and the disease matches the seizures.",
         "against": "The short stature is not part of the disease.",
         "citations": [
@@ -4532,6 +4534,374 @@
                 "disease": "Example syndrome, type 1",
                 "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
                 "explained_term_ids": ["a:1"]
+              }
+            ]
+          }
+        ]
+      },
+      "rules": []
+    },
+    {
+      "name": "a diagnosis that explains a feature",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
+                "explained_features": ["Optic atrophy"]
+              }
+            ]
+          }
+        ]
+      },
+      "rules": []
+    },
+    {
+      "name": "a diagnosis that explains 32 features",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
+                "explained_features": [
+                  "Feature 1",
+                  "Feature 2",
+                  "Feature 3",
+                  "Feature 4",
+                  "Feature 5",
+                  "Feature 6",
+                  "Feature 7",
+                  "Feature 8",
+                  "Feature 9",
+                  "Feature 10",
+                  "Feature 11",
+                  "Feature 12",
+                  "Feature 13",
+                  "Feature 14",
+                  "Feature 15",
+                  "Feature 16",
+                  "Feature 17",
+                  "Feature 18",
+                  "Feature 19",
+                  "Feature 20",
+                  "Feature 21",
+                  "Feature 22",
+                  "Feature 23",
+                  "Feature 24",
+                  "Feature 25",
+                  "Feature 26",
+                  "Feature 27",
+                  "Feature 28",
+                  "Feature 29",
+                  "Feature 30",
+                  "Feature 31",
+                  "Feature 32"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "rules": []
+    },
+    {
+      "name": "an entry that leaves a feature unexplained",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT"
+              }
+            ],
+            "unexplained_features": ["Optic atrophy"]
+          }
+        ]
+      },
+      "rules": []
+    },
+    {
+      "name": "an entry that leaves 32 features unexplained",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT"
+              }
+            ],
+            "unexplained_features": [
+              "Feature 1",
+              "Feature 2",
+              "Feature 3",
+              "Feature 4",
+              "Feature 5",
+              "Feature 6",
+              "Feature 7",
+              "Feature 8",
+              "Feature 9",
+              "Feature 10",
+              "Feature 11",
+              "Feature 12",
+              "Feature 13",
+              "Feature 14",
+              "Feature 15",
+              "Feature 16",
+              "Feature 17",
+              "Feature 18",
+              "Feature 19",
+              "Feature 20",
+              "Feature 21",
+              "Feature 22",
+              "Feature 23",
+              "Feature 24",
+              "Feature 25",
+              "Feature 26",
+              "Feature 27",
+              "Feature 28",
+              "Feature 29",
+              "Feature 30",
+              "Feature 31",
+              "Feature 32"
+            ]
+          }
+        ]
+      },
+      "rules": []
+    },
+    {
+      "name": "a feature that a diagnosis explains and its entry leaves unexplained",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
+                "explained_features": ["Optic atrophy"]
+              }
+            ],
+            "unexplained_features": ["Optic atrophy"]
+          }
+        ]
+      },
+      "rules": []
+    },
+    {
+      "name": "a feature that holds a colon between words",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
+                "explained_features": ["Hearing loss: both ears"]
+              }
+            ]
+          }
+        ]
+      },
+      "rules": []
+    },
+    {
+      "name": "a feature that holds a term id among its words",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
+                "explained_features": ["Seizure (HP:0001250)"]
+              }
+            ]
+          }
+        ]
+      },
+      "rules": []
+    },
+    {
+      "name": "a feature of a short label, a colon and a value",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
+                "explained_features": ["IQ:70"]
+              }
+            ]
+          }
+        ]
+      },
+      "rules": []
+    },
+    {
+      "name": "a feature with a letter outside ASCII",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
+                "explained_features": ["Café-au-lait macules"]
+              }
+            ]
+          }
+        ]
+      },
+      "rules": []
+    },
+    {
+      "name": "a diagnosis that explains a term and a feature",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
+                "explained_term_ids": ["HP:0001250"],
+                "explained_features": ["Optic atrophy"]
               }
             ]
           }
@@ -13268,6 +13638,70 @@
               }
             ],
             "note": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+          }
+        ]
+      },
+      "rules": []
+    },
+    {
+      "name": "a feature that a diagnosis explains of 120 characters",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
+                "explained_features": [
+                  "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "rules": []
+    },
+    {
+      "name": "a feature that an entry leaves unexplained of 120 characters",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT"
+              }
+            ],
+            "unexplained_features": [
+              "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            ]
           }
         ]
       },
@@ -26230,6 +26664,1158 @@
       "rules": ["repeated.max_items"]
     },
     {
+      "name": "the explained feature ''",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
+                "explained_features": [""]
+              }
+            ]
+          }
+        ]
+      },
+      "rules": ["candidate_diagnosis.explained_features.single_spaced_line"]
+    },
+    {
+      "name": "the explained feature ' '",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
+                "explained_features": [" "]
+              }
+            ]
+          }
+        ]
+      },
+      "rules": ["candidate_diagnosis.explained_features.single_spaced_line"]
+    },
+    {
+      "name": "the explained feature 'Kidney cysts '",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
+                "explained_features": ["Kidney cysts "]
+              }
+            ]
+          }
+        ]
+      },
+      "rules": ["candidate_diagnosis.explained_features.single_spaced_line"]
+    },
+    {
+      "name": "the explained feature ' Kidney cysts'",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
+                "explained_features": [" Kidney cysts"]
+              }
+            ]
+          }
+        ]
+      },
+      "rules": ["candidate_diagnosis.explained_features.single_spaced_line"]
+    },
+    {
+      "name": "the explained feature 'Kidney  cysts'",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
+                "explained_features": ["Kidney  cysts"]
+              }
+            ]
+          }
+        ]
+      },
+      "rules": ["candidate_diagnosis.explained_features.single_spaced_line"]
+    },
+    {
+      "name": "the explained feature 'Kidney\\ncysts'",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
+                "explained_features": ["Kidney\ncysts"]
+              }
+            ]
+          }
+        ]
+      },
+      "rules": ["candidate_diagnosis.explained_features.single_spaced_line"]
+    },
+    {
+      "name": "the explained feature 'Kidney\\rcysts'",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
+                "explained_features": ["Kidney\rcysts"]
+              }
+            ]
+          }
+        ]
+      },
+      "rules": ["candidate_diagnosis.explained_features.single_spaced_line"]
+    },
+    {
+      "name": "the explained feature 'Kidney\\tcysts'",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
+                "explained_features": ["Kidney\tcysts"]
+              }
+            ]
+          }
+        ]
+      },
+      "rules": ["candidate_diagnosis.explained_features.single_spaced_line"]
+    },
+    {
+      "name": "the explained feature 'Kidney cysts\\r\\n'",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
+                "explained_features": ["Kidney cysts\r\n"]
+              }
+            ]
+          }
+        ]
+      },
+      "rules": ["candidate_diagnosis.explained_features.single_spaced_line"]
+    },
+    {
+      "name": "the explained feature '\\xa0'",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
+                "explained_features": [" "]
+              }
+            ]
+          }
+        ]
+      },
+      "rules": ["candidate_diagnosis.explained_features.single_spaced_line"]
+    },
+    {
+      "name": "the explained feature 'Kidney\\xa0cysts'",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
+                "explained_features": ["Kidney cysts"]
+              }
+            ]
+          }
+        ]
+      },
+      "rules": ["candidate_diagnosis.explained_features.single_spaced_line"]
+    },
+    {
+      "name": "the explained feature 'Kidney\\u200bcysts'",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
+                "explained_features": ["Kidney​cysts"]
+              }
+            ]
+          }
+        ]
+      },
+      "rules": ["candidate_diagnosis.explained_features.single_spaced_line"]
+    },
+    {
+      "name": "the explained feature 'Kidney\\u2028cysts'",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
+                "explained_features": ["Kidney cysts"]
+              }
+            ]
+          }
+        ]
+      },
+      "rules": ["candidate_diagnosis.explained_features.single_spaced_line"]
+    },
+    {
+      "name": "the unexplained feature ''",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT"
+              }
+            ],
+            "unexplained_features": [""]
+          }
+        ]
+      },
+      "rules": ["entry.unexplained_features.single_spaced_line"]
+    },
+    {
+      "name": "the unexplained feature ' '",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT"
+              }
+            ],
+            "unexplained_features": [" "]
+          }
+        ]
+      },
+      "rules": ["entry.unexplained_features.single_spaced_line"]
+    },
+    {
+      "name": "the unexplained feature 'Kidney cysts '",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT"
+              }
+            ],
+            "unexplained_features": ["Kidney cysts "]
+          }
+        ]
+      },
+      "rules": ["entry.unexplained_features.single_spaced_line"]
+    },
+    {
+      "name": "the unexplained feature ' Kidney cysts'",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT"
+              }
+            ],
+            "unexplained_features": [" Kidney cysts"]
+          }
+        ]
+      },
+      "rules": ["entry.unexplained_features.single_spaced_line"]
+    },
+    {
+      "name": "the unexplained feature 'Kidney  cysts'",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT"
+              }
+            ],
+            "unexplained_features": ["Kidney  cysts"]
+          }
+        ]
+      },
+      "rules": ["entry.unexplained_features.single_spaced_line"]
+    },
+    {
+      "name": "the unexplained feature 'Kidney\\ncysts'",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT"
+              }
+            ],
+            "unexplained_features": ["Kidney\ncysts"]
+          }
+        ]
+      },
+      "rules": ["entry.unexplained_features.single_spaced_line"]
+    },
+    {
+      "name": "the unexplained feature 'Kidney\\rcysts'",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT"
+              }
+            ],
+            "unexplained_features": ["Kidney\rcysts"]
+          }
+        ]
+      },
+      "rules": ["entry.unexplained_features.single_spaced_line"]
+    },
+    {
+      "name": "the unexplained feature 'Kidney\\tcysts'",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT"
+              }
+            ],
+            "unexplained_features": ["Kidney\tcysts"]
+          }
+        ]
+      },
+      "rules": ["entry.unexplained_features.single_spaced_line"]
+    },
+    {
+      "name": "the unexplained feature 'Kidney cysts\\r\\n'",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT"
+              }
+            ],
+            "unexplained_features": ["Kidney cysts\r\n"]
+          }
+        ]
+      },
+      "rules": ["entry.unexplained_features.single_spaced_line"]
+    },
+    {
+      "name": "the unexplained feature '\\xa0'",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT"
+              }
+            ],
+            "unexplained_features": [" "]
+          }
+        ]
+      },
+      "rules": ["entry.unexplained_features.single_spaced_line"]
+    },
+    {
+      "name": "the unexplained feature 'Kidney\\xa0cysts'",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT"
+              }
+            ],
+            "unexplained_features": ["Kidney cysts"]
+          }
+        ]
+      },
+      "rules": ["entry.unexplained_features.single_spaced_line"]
+    },
+    {
+      "name": "the unexplained feature 'Kidney\\u200bcysts'",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT"
+              }
+            ],
+            "unexplained_features": ["Kidney​cysts"]
+          }
+        ]
+      },
+      "rules": ["entry.unexplained_features.single_spaced_line"]
+    },
+    {
+      "name": "the unexplained feature 'Kidney\\u2028cysts'",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT"
+              }
+            ],
+            "unexplained_features": ["Kidney cysts"]
+          }
+        ]
+      },
+      "rules": ["entry.unexplained_features.single_spaced_line"]
+    },
+    {
+      "name": "the explained feature 'HP:0001250'",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
+                "explained_features": ["HP:0001250"]
+              }
+            ]
+          }
+        ]
+      },
+      "rules": ["candidate_diagnosis.explained_features.no_term_id"]
+    },
+    {
+      "name": "the explained feature 'MONDO:0000001'",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
+                "explained_features": ["MONDO:0000001"]
+              }
+            ]
+          }
+        ]
+      },
+      "rules": ["candidate_diagnosis.explained_features.no_term_id"]
+    },
+    {
+      "name": "the explained feature 'hp:0001250'",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
+                "explained_features": ["hp:0001250"]
+              }
+            ]
+          }
+        ]
+      },
+      "rules": ["candidate_diagnosis.explained_features.no_term_id"]
+    },
+    {
+      "name": "the unexplained feature 'HP:0001250'",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT"
+              }
+            ],
+            "unexplained_features": ["HP:0001250"]
+          }
+        ]
+      },
+      "rules": ["entry.unexplained_features.no_term_id"]
+    },
+    {
+      "name": "the unexplained feature 'MONDO:0000001'",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT"
+              }
+            ],
+            "unexplained_features": ["MONDO:0000001"]
+          }
+        ]
+      },
+      "rules": ["entry.unexplained_features.no_term_id"]
+    },
+    {
+      "name": "the unexplained feature 'hp:0001250'",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT"
+              }
+            ],
+            "unexplained_features": ["hp:0001250"]
+          }
+        ]
+      },
+      "rules": ["entry.unexplained_features.no_term_id"]
+    },
+    {
+      "name": "one explained feature twice",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
+                "explained_features": [
+                  "Optic atrophy",
+                  "Nystagmus",
+                  "Optic atrophy"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "rules": ["repeated.unique"]
+    },
+    {
+      "name": "one unexplained feature twice",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT"
+              }
+            ],
+            "unexplained_features": ["Optic atrophy", "Optic atrophy"]
+          }
+        ]
+      },
+      "rules": ["repeated.unique"]
+    },
+    {
+      "name": "33 explained features",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
+                "explained_features": [
+                  "Feature 1",
+                  "Feature 2",
+                  "Feature 3",
+                  "Feature 4",
+                  "Feature 5",
+                  "Feature 6",
+                  "Feature 7",
+                  "Feature 8",
+                  "Feature 9",
+                  "Feature 10",
+                  "Feature 11",
+                  "Feature 12",
+                  "Feature 13",
+                  "Feature 14",
+                  "Feature 15",
+                  "Feature 16",
+                  "Feature 17",
+                  "Feature 18",
+                  "Feature 19",
+                  "Feature 20",
+                  "Feature 21",
+                  "Feature 22",
+                  "Feature 23",
+                  "Feature 24",
+                  "Feature 25",
+                  "Feature 26",
+                  "Feature 27",
+                  "Feature 28",
+                  "Feature 29",
+                  "Feature 30",
+                  "Feature 31",
+                  "Feature 32",
+                  "Feature 33"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "rules": ["repeated.max_items"]
+    },
+    {
+      "name": "33 unexplained features",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT"
+              }
+            ],
+            "unexplained_features": [
+              "Feature 1",
+              "Feature 2",
+              "Feature 3",
+              "Feature 4",
+              "Feature 5",
+              "Feature 6",
+              "Feature 7",
+              "Feature 8",
+              "Feature 9",
+              "Feature 10",
+              "Feature 11",
+              "Feature 12",
+              "Feature 13",
+              "Feature 14",
+              "Feature 15",
+              "Feature 16",
+              "Feature 17",
+              "Feature 18",
+              "Feature 19",
+              "Feature 20",
+              "Feature 21",
+              "Feature 22",
+              "Feature 23",
+              "Feature 24",
+              "Feature 25",
+              "Feature 26",
+              "Feature 27",
+              "Feature 28",
+              "Feature 29",
+              "Feature 30",
+              "Feature 31",
+              "Feature 32",
+              "Feature 33"
+            ]
+          }
+        ]
+      },
+      "rules": ["repeated.max_items"]
+    },
+    {
       "name": "eleven citations",
       "record": {
         "ranked": [
@@ -28886,6 +30472,70 @@
               }
             ],
             "note": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+          }
+        ]
+      },
+      "rules": ["string.max_len"]
+    },
+    {
+      "name": "a feature that a diagnosis explains of 121 characters",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT",
+                "explained_features": [
+                  "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "rules": ["string.max_len"]
+    },
+    {
+      "name": "a feature that an entry leaves unexplained of 121 characters",
+      "record": {
+        "ranked": [
+          {
+            "id": "e1",
+            "diagnoses": [
+              {
+                "id": "d1",
+                "variants": [
+                  {
+                    "id": "v1",
+                    "chrom": "chr7",
+                    "pos": 2000300,
+                    "ref": "C",
+                    "alt": "T",
+                    "zygosity": "ZYGOSITY_HETEROZYGOUS",
+                    "origin": "ORIGIN_MATERNAL"
+                  }
+                ],
+                "disease": "Example syndrome, type 1",
+                "inheritance": "INHERITANCE_AUTOSOMAL_DOMINANT"
+              }
+            ],
+            "unexplained_features": [
+              "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            ]
           }
         ]
       },

@@ -425,7 +425,7 @@ class CandidateDiagnoses(_message.Message):
         facts: CandidateDiagnoses.VariantFacts
         def __init__(self, reads_checked: _Optional[bool] = ..., id: _Optional[str] = ..., chrom: _Optional[str] = ..., pos: _Optional[int] = ..., ref: _Optional[str] = ..., alt: _Optional[str] = ..., end: _Optional[int] = ..., zygosity: _Optional[_Union[CandidateDiagnoses.Variant.Zygosity, str]] = ..., parent_of_origin: _Optional[_Union[CandidateDiagnoses.Variant.ParentOfOrigin, str]] = ..., disomy: _Optional[_Union[CandidateDiagnoses.Variant.Disomy, str]] = ..., transcript: _Optional[_Union[CandidateDiagnoses.TranscriptChoice, _Mapping]] = ..., origin: _Optional[_Union[CandidateDiagnoses.Variant.Origin, str]] = ..., facts: _Optional[_Union[CandidateDiagnoses.VariantFacts, _Mapping]] = ...) -> None: ...
     class CandidateDiagnosis(_message.Message):
-        __slots__ = ("variants", "phase", "disease", "ontology_id", "inheritance", "id", "hgnc_id", "variant_evidence", "segregation", "explained_term_ids", "gene_facts")
+        __slots__ = ("variants", "phase", "disease", "ontology_id", "inheritance", "id", "hgnc_id", "variant_evidence", "segregation", "explained_term_ids", "explained_features", "gene_facts")
         class Phase(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
             __slots__ = ()
             PHASE_UNSPECIFIED: _ClassVar[CandidateDiagnoses.CandidateDiagnosis.Phase]
@@ -462,6 +462,7 @@ class CandidateDiagnoses(_message.Message):
         VARIANT_EVIDENCE_FIELD_NUMBER: _ClassVar[int]
         SEGREGATION_FIELD_NUMBER: _ClassVar[int]
         EXPLAINED_TERM_IDS_FIELD_NUMBER: _ClassVar[int]
+        EXPLAINED_FEATURES_FIELD_NUMBER: _ClassVar[int]
         GENE_FACTS_FIELD_NUMBER: _ClassVar[int]
         variants: _containers.RepeatedCompositeFieldContainer[CandidateDiagnoses.Variant]
         phase: CandidateDiagnoses.CandidateDiagnosis.Phase
@@ -473,16 +474,18 @@ class CandidateDiagnoses(_message.Message):
         variant_evidence: CandidateDiagnoses.Rating
         segregation: CandidateDiagnoses.Rating
         explained_term_ids: _containers.RepeatedScalarFieldContainer[str]
+        explained_features: _containers.RepeatedScalarFieldContainer[str]
         gene_facts: CandidateDiagnoses.GeneFacts
-        def __init__(self, variants: _Optional[_Iterable[_Union[CandidateDiagnoses.Variant, _Mapping]]] = ..., phase: _Optional[_Union[CandidateDiagnoses.CandidateDiagnosis.Phase, str]] = ..., disease: _Optional[str] = ..., ontology_id: _Optional[str] = ..., inheritance: _Optional[_Union[CandidateDiagnoses.CandidateDiagnosis.Inheritance, str]] = ..., id: _Optional[str] = ..., hgnc_id: _Optional[str] = ..., variant_evidence: _Optional[_Union[CandidateDiagnoses.Rating, _Mapping]] = ..., segregation: _Optional[_Union[CandidateDiagnoses.Rating, _Mapping]] = ..., explained_term_ids: _Optional[_Iterable[str]] = ..., gene_facts: _Optional[_Union[CandidateDiagnoses.GeneFacts, _Mapping]] = ...) -> None: ...
+        def __init__(self, variants: _Optional[_Iterable[_Union[CandidateDiagnoses.Variant, _Mapping]]] = ..., phase: _Optional[_Union[CandidateDiagnoses.CandidateDiagnosis.Phase, str]] = ..., disease: _Optional[str] = ..., ontology_id: _Optional[str] = ..., inheritance: _Optional[_Union[CandidateDiagnoses.CandidateDiagnosis.Inheritance, str]] = ..., id: _Optional[str] = ..., hgnc_id: _Optional[str] = ..., variant_evidence: _Optional[_Union[CandidateDiagnoses.Rating, _Mapping]] = ..., segregation: _Optional[_Union[CandidateDiagnoses.Rating, _Mapping]] = ..., explained_term_ids: _Optional[_Iterable[str]] = ..., explained_features: _Optional[_Iterable[str]] = ..., gene_facts: _Optional[_Union[CandidateDiagnoses.GeneFacts, _Mapping]] = ...) -> None: ...
     class Entry(_message.Message):
-        __slots__ = ("verdict", "note", "id", "diagnoses", "phenotype_fit", "unexplained_term_ids", "rationale", "against", "citations")
+        __slots__ = ("verdict", "note", "id", "diagnoses", "phenotype_fit", "unexplained_term_ids", "unexplained_features", "rationale", "against", "citations")
         VERDICT_FIELD_NUMBER: _ClassVar[int]
         NOTE_FIELD_NUMBER: _ClassVar[int]
         ID_FIELD_NUMBER: _ClassVar[int]
         DIAGNOSES_FIELD_NUMBER: _ClassVar[int]
         PHENOTYPE_FIT_FIELD_NUMBER: _ClassVar[int]
         UNEXPLAINED_TERM_IDS_FIELD_NUMBER: _ClassVar[int]
+        UNEXPLAINED_FEATURES_FIELD_NUMBER: _ClassVar[int]
         RATIONALE_FIELD_NUMBER: _ClassVar[int]
         AGAINST_FIELD_NUMBER: _ClassVar[int]
         CITATIONS_FIELD_NUMBER: _ClassVar[int]
@@ -492,10 +495,11 @@ class CandidateDiagnoses(_message.Message):
         diagnoses: _containers.RepeatedCompositeFieldContainer[CandidateDiagnoses.CandidateDiagnosis]
         phenotype_fit: CandidateDiagnoses.Rating
         unexplained_term_ids: _containers.RepeatedScalarFieldContainer[str]
+        unexplained_features: _containers.RepeatedScalarFieldContainer[str]
         rationale: str
         against: str
         citations: _containers.RepeatedCompositeFieldContainer[CandidateDiagnoses.Citation]
-        def __init__(self, verdict: _Optional[_Union[CandidateDiagnoses.Verdict, str]] = ..., note: _Optional[str] = ..., id: _Optional[str] = ..., diagnoses: _Optional[_Iterable[_Union[CandidateDiagnoses.CandidateDiagnosis, _Mapping]]] = ..., phenotype_fit: _Optional[_Union[CandidateDiagnoses.Rating, _Mapping]] = ..., unexplained_term_ids: _Optional[_Iterable[str]] = ..., rationale: _Optional[str] = ..., against: _Optional[str] = ..., citations: _Optional[_Iterable[_Union[CandidateDiagnoses.Citation, _Mapping]]] = ...) -> None: ...
+        def __init__(self, verdict: _Optional[_Union[CandidateDiagnoses.Verdict, str]] = ..., note: _Optional[str] = ..., id: _Optional[str] = ..., diagnoses: _Optional[_Iterable[_Union[CandidateDiagnoses.CandidateDiagnosis, _Mapping]]] = ..., phenotype_fit: _Optional[_Union[CandidateDiagnoses.Rating, _Mapping]] = ..., unexplained_term_ids: _Optional[_Iterable[str]] = ..., unexplained_features: _Optional[_Iterable[str]] = ..., rationale: _Optional[str] = ..., against: _Optional[str] = ..., citations: _Optional[_Iterable[_Union[CandidateDiagnoses.Citation, _Mapping]]] = ...) -> None: ...
     class SetAside(_message.Message):
         __slots__ = ("candidate", "reason")
         CANDIDATE_FIELD_NUMBER: _ClassVar[int]
