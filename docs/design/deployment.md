@@ -114,15 +114,15 @@ dev                                                prod
 ───                                                ────
 operator pushes a commit to deployed/dev ─┐        merge to main (push) ──────┐
 operator dispatches deploy on main ───────┤        operator dispatches on main ┤
-                                          │                                   ├─► lint, tests, web, schema checks
-                                          │                                   │   on that same commit (all must pass)
+                                          │                                   ├─► lint, tests, web, harness, storage
+                                          │                                   │   package and schema checks on that
+                                          │                                   │   same commit (all must pass)
                                           └───────────────┬───────────────────┘
                                                           ▼
                        1. check the migration ledger against the tree
                        2. build images from the commit, push to this environment's registry
                        3. pulumi up (its plan is printed in the log before it applies)
                        4. apply pending migrations
-                       5. apply the agent declaration on the Anthropic side
 ```
 
 #### `dev` deploys on request
@@ -156,11 +156,12 @@ but each merge then sends every other open pull request back through CI, which s
 merge skips the rule anyway. A merge queue tests each pull request against the queue ahead of it without that churn, but
 it needs the Enterprise plan for a private repository. Neither guards the deploy itself.
 
-So `prod`'s deploy tests the commit it is about to deploy. It calls the lint, test, web and schema workflows as reusable
-workflows on that commit, and its deploy job depends on all of them. A broken `main` then fails before anything reaches
-`prod`, and stays undeployed until a fix merges. The cost is that those checks run twice on every merge, once on their
-own and once inside the deploy. The standalone runs stay, because they report the status of every `main` commit,
-including ones whose deploy was replaced by a later merge.
+So `prod`'s deploy tests the commit it is about to deploy. It calls the lint and test workflows, the workflows of the
+web app, the harness and the storage package, and the two schema workflows, as reusable workflows on that commit
+([`deploy.yml`](../../.github/workflows/deploy.yml)). Its deploy job depends on all of them. A broken `main` then fails
+before anything reaches `prod`, and stays undeployed until a fix merges. The cost is that those checks run twice on
+every merge, once on their own and once inside the deploy. The standalone runs stay, because they report the status of
+every `main` commit, including ones whose deploy was replaced by a later merge.
 
 Deploys of one environment run one at a time. While a `prod` deploy runs, GitHub keeps at most one more queued, and a
 newer merge replaces it. That loses nothing, because every deploy applies the whole of `main` at its commit, including
@@ -169,21 +170,29 @@ the migrations of any merge it skipped over.
 #### The order inside a deploy
 
 Every deploy first checks the database's migration ledger against the repository tree. It then builds and pushes the
-images, updates the stack, applies pending migrations, and finally applies the agent declaration on the Anthropic side
-through [`tools/agents/`](../../tools/agents/). One image needs a step before its build: the deploy copies the SpliceAI2
-model's weights out of the resources bucket and checks them
+images, updates the stack, and applies pending migrations. One image needs a step before its build: the deploy copies
+the SpliceAI2 model's weights out of the resources bucket and checks them
 ([One image carries model weights](#one-image-carries-model-weights)).
 
-The agent declaration goes last because the skill bundled with the agent is written against a specific build. The skill
-calls backend rpcs by name, such as `Splice.PredictSpliceAi2`, and imports scoring modules that ship inside the sandbox
-guest image, such as `themis.svcv4.frequency`. If the agent were updated first, a new skill would call into the previous
-services and guest image, and anything the commit added would fail until `pulumi up` finished. With the agent last, a
-session that starts in the few minutes between `pulumi up` and the agent step runs the new services under the previous
-skill. Adding an rpc is safe in one deploy, because the previous skill never calls it. Renaming or removing one takes
-two deploys: the first serves both names and moves the skill to the new name, and the second removes the old one.
+No step of a deploy calls Anthropic. The agent's definition is its system text, its tool declarations and its skills,
+and all of it is files in the sandbox job's image ([`agent-runtime.md`](agent-runtime.md)). So the definition is built
+from the deployed commit like every other image, and it reaches the environment in the stack update. The build of that
+image is also told which commit it is built from, because each session records the commit of the image it ran in
+([`agent-runtime.md`](agent-runtime.md#a-run-reads-the-definition-of-the-image-it-runs-in)).
 
-The cost of that order shows when the agent step fails after `pulumi up` and the migrations have succeeded. The new
-build then runs under the previous skill until an operator applies the declaration by hand or a later deploy succeeds.
+That placement settles one of two ways in which a skill could meet a build it was not written for. A skill imports
+scoring modules that ship in the guest's root file system, such as `themis.svcv4.frequency`. The skills and that file
+system are parts of one image, so an execution of the sandbox job always runs skills and modules from the same commit.
+
+The other way remains. A skill also calls backend rpcs by name, such as `Splice.PredictSpliceAi2`, and the services are
+revisions of their own. An execution of the job keeps the image it started with, and an execution can run for hours.
+After a deploy, the executions that were already running therefore call the new services with the previous skills, until
+each of them ends. Adding an rpc is safe in one deploy, because the previous skills never call it. Renaming or removing
+one takes two deploys: the first serves both names and moves the skills to the new name, and the second removes the old
+name once no execution from before the first deploy is still running.
+
+An Analysis outlives its executions, so a long-lived Analysis meets a deploy as well. Its next execution runs the new
+image, with the new system text and skills, and continues the stored conversation under them.
 
 #### Costs of the `dev` triggers
 
@@ -213,15 +222,25 @@ So each environment builds its images from the commit it deploys, into its own r
 one commit are not byte-identical. Base images are pinned by digest, so they match, but the sandbox worker's image
 installs operating-system packages without pinning their versions, so a rebuild can pick up a newer package.
 
+Every image is built with the repository root as its context ([`.github/images.json`](../../.github/images.json) lists
+them). The Python images install from the one Python lockfile. The TypeScript code is one Bun workspace at the
+repository root, whose members are the web app, the harness and the storage package that both use, and it has one
+lockfile as well. The web app's image and the sandbox worker's image, which builds the harness, each install from that
+lockfile and copy only the members they build, so the harness and the web tier run the same version of the storage
+package and of every dependency they share.
+
 The deploy is also the only place where an image is built. No workflow builds the images of a pull request, or of a
-`main` commit that does not deploy. Before the merge, two tests stand in for what a build would show. One walks each
-image's entry point and fails where a module that it imports, the repository's own or a third party's, is missing from
-the image as its Dockerfile assembles it ([`tests/test_image_contents.py`](../../tests/test_image_contents.py)). The
-other holds the list of images to the Dockerfiles in the tree and to the image settings that the program reads
-([`tests/test_images_manifest.py`](../../tests/test_images_manifest.py)). What only a real build shows, such as an
-instruction that fails or a base image that is gone, shows at the deploy. The deploy builds every image before it
-updates the stack, so a failed build stops it with nothing rolled out. For `prod` that happens after the merge, and the
-repair is another merge.
+`main` commit that does not deploy. Before the merge, three checks stand in for what a build would show. One test walks
+each image's entry point and fails where a module that it imports, the repository's own or a third party's, is missing
+from the image as its Dockerfile assembles it ([`tests/test_image_contents.py`](../../tests/test_image_contents.py)).
+That test follows Python imports, so it covers neither the web app's image nor the harness inside the worker's image. A
+second test holds the list of images to the Dockerfiles in the tree and to the image settings that the program reads
+([`tests/test_images_manifest.py`](../../tests/test_images_manifest.py)). The third is for the harness, which the
+worker's image holds as one compiled executable in a root file system of its own: the harness's workflow compiles that
+executable as the image's build does and starts it far enough to load everything it embeds
+([`harness.yml`](../../.github/workflows/harness.yml)). What only a real build shows, such as an instruction that fails
+or a base image that is gone, shows at the deploy. The deploy builds every image before it updates the stack, so a
+failed build stops it with nothing rolled out. For `prod` that happens after the merge, and the repair is another merge.
 
 #### One image carries model weights
 
@@ -334,20 +353,17 @@ no ad-hoc branch, and its binding admits the deploy workflow on `main` alone.
 
 The deploy account is one of the accounts that CI runs take in each project, each through its own binding:
 
-| Account               | Who may obtain it                                                    | What it can do                                                                                                |
-| :-------------------- | :------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------ |
-| `themis-deploy`       | the deploy workflow, read from a branch that deploys the environment | everything a deploy does: change the stack, read and write state, decrypt secrets, update the Anthropic agent |
-| `themis-preview`      | the preview workflow, whatever triggers it                           | read the stack's state, decrypt its secrets, and make the program's lookups; change nothing                   |
-| `themis-ci-telemetry` | any run of the repository, in a stack that opts in                   | write metric points and list the project's time series ([`cost-monitoring.md`](cost-monitoring.md))           |
+| Account               | Who may obtain it                                                    | What it can do                                                                                      |
+| :-------------------- | :------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------- |
+| `themis-deploy`       | the deploy workflow, read from a branch that deploys the environment | everything a deploy does: change the stack, read and write state, decrypt secrets                   |
+| `themis-preview`      | the preview workflow, whatever triggers it                           | read the stack's state, decrypt its secrets, and make the program's lookups; change nothing         |
+| `themis-ci-telemetry` | any run of the repository, in a stack that opts in                   | write metric points and list the project's time series ([`cost-monitoring.md`](cost-monitoring.md)) |
 
-The deploy step that applies the agent declaration signs in to Anthropic as the same deploy account, federated into its
-environment's Anthropic workspace under a rule that pins that account
-([`../runbooks/claude-api-wif.md`](../runbooks/claude-api-wif.md)). One binding therefore gates both the cloud stack and
-the agent. Each environment has a workspace of its own ([`infrastructure.md`](infrastructure.md)), and an Anthropic
-token sees only its own workspace's resources: a lookup of `dev`'s classification skill with a `prod` token returns "not
-found". The agent declaration therefore names each custom skill by its directory under `agents/skills/`, and each
-stack's config maps that directory to the skill created from it in the stack's workspace (`themis:anthropicSkillIds`),
-the way it holds the agent's id. Adding a custom skill means creating it once in every workspace.
+None of these accounts is an Anthropic identity. No Anthropic federation rule names the deploy account, and the deploy
+holds no Anthropic key, because nothing of the agent is kept at Anthropic for a deploy to update. The accounts that are
+federated into an environment's Anthropic workspace are runtime accounts: the sandbox job's and the convert worker's
+([`../runbooks/claude-api-wif.md`](../runbooks/claude-api-wif.md)). The deploy account reaches Anthropic only as it
+reaches everything else in its project, by being able to run a workload as one of those accounts.
 
 ### Previews against both stacks
 
@@ -375,9 +391,8 @@ Decrypt cannot be narrowed in the same way. Pulumi's KMS secrets provider decryp
 operation, preview included, so a preview without decrypt fails outright instead of showing a partial plan. A pull
 request also runs its own copy of the preview workflow and its own lockfile, so any code that runs in its preview job
 can decrypt the stack's secrets. That code could come from a malicious release of a dependency the pull request bumps,
-the threat §"Who may obtain the deploy account" describes. It would reach every encrypted value in the stack. The most
-powerful of them is the Anthropic environment key, which can claim sandbox work for the whole environment and so act
-inside sessions over research data.
+the threat §"Who may obtain the deploy account" describes. It would reach every encrypted value in the stack: the
+sign-in client's secret, the Slack app's bot token, the literature APIs' keys and the list of model ids.
 
 We accept that in both environments on one condition: the repository is private, forking is disabled, and every
 collaborator with write access is trusted with `prod`'s research data. The dependency release-age gate narrows the
@@ -432,8 +447,8 @@ into three views keeps each one readable:
 - Cylinders are resources: buckets, secrets, queues, keys, or project-wide APIs.
 - Solid arrows are capabilities, labelled with the capability's name.
 - Dotted `runs as` arrows connect each workload to its runtime account, so a reader can follow reach across hops. For
-  example, Anthropic's webhook calls reach the dispatcher, the dispatcher runs as its account to start a sandbox job,
-  and the sandbox job's account can call the sheaf service.
+  example, the wake-up queue's invoker account can call the dispatcher, the dispatcher runs as its account to start a
+  sandbox job, and the sandbox job's account can call the sheaf service.
 
 The deploy account is drawn as one edge in the Platform view, although it holds every role a deploy needs, among them
 the ability to rewrite any service, run as any account, read any secret and change any key's policy. Every edge in all
@@ -471,25 +486,25 @@ SQL with IAM database logins, so no database password exists, and other GCP serv
 metadata server. The sample metadata service reaches the site's sample registry with an identity token that the metadata
 server mints for the service's own account, so no credential for the registry is stored.
 
-A value that no federation path covers, such as a literature API's key or the key that signs Anthropic's webhook calls,
-is encrypted config in the stack file. Where a workload reads it at run time, Pulumi creates a Secret Manager secret,
-its version and its reader's grant together, so a fresh `pulumi up` fills Secret Manager with no manual step. Rotating
-one means changing the encrypted config and running `pulumi up`. Some encrypted values feed a deploy-time setting
-instead, such as the sign-in client's secret, which goes to IAP's settings. The ACL is the exception to all of this: the
-site creates its secret and writes it, and the stack only names the secret in its config
+A value that no federation path covers, such as a literature API's key or the Slack app's bot token, is encrypted config
+in the stack file. Where a workload reads it at run time, Pulumi creates a Secret Manager secret, its version and its
+reader's grant together, so a fresh `pulumi up` fills Secret Manager with no manual step. Rotating one means changing
+the encrypted config and running `pulumi up`. Some encrypted values feed a deploy-time setting instead, such as the
+sign-in client's secret, which goes to IAP's settings. The ACL is the exception to all of this: the site creates its
+secret and writes it, and the stack only names the secret in its config
 ([`access-control.md`](access-control.md#the-site-owns-the-acls-secret)).
 
 The exact id of a model that powers the agent is not a credential, but we treat it as confidential. Tracked files never
 name the id of a model that the agent runs. A deployment offers a list of models for its Analyses, and the list of their
-ids is encrypted stack config with two readers. The deploy passes it to the agent step, which sets the first id on the
-agent; the tracked agent declaration may not carry one. The web tier reads the list at run time from Secret Manager, as
-a workload reads a stored credential, because it offers the ids to whoever creates an Analysis and refuses an id that is
-not among them ([`agent-runtime.md`](agent-runtime.md) §"The model and effort of an Analysis"). A signed-in member of a
-Project therefore sees the ids, in the create composer and on each Analysis. The design accepts that, because a
-deployment's users are people whom its site admits, and they cannot choose a model without seeing the choices. The ids
-stay hidden from readers of the tracked files, which the mirror publishes. A deployment's own monitoring may hold them
-as well: a metric label or a trace attribute with a model's id is read by the deployment's operators and is published
-nowhere.
+ids is encrypted stack config with two readers, each of which reads it at run time from Secret Manager, as a workload
+reads a stored credential. The web tier reads it because it offers the ids to whoever creates an Analysis and refuses an
+id that is not among them ([`agent-runtime.md`](agent-runtime.md) §"The model and effort of an Analysis"). The sandbox
+job reads it because the harness checks at its start that it knows every model on the list. The agent's definition in
+the job's image is a tracked file and carries no id. A signed-in member of a Project therefore sees the ids, in the
+create composer and on each Analysis. The design accepts that, because a deployment's users are people whom its site
+admits, and they cannot choose a model without seeing the choices. The ids stay hidden from readers of the tracked
+files, which the mirror publishes. A deployment's own monitoring may hold them as well: a metric label or a trace
+attribute with a model's id is read by the deployment's operators and is published nowhere.
 
 The site's rule for naming a dataset's storage and its registry project needs no such treatment. It is two templates in
 plain stack config, like the other site values that a stack file holds, because neither is a credential and neither
@@ -579,17 +594,15 @@ version, because the auth service refuses to start without a valid ACL
 datasets to the web app's account, which reads a family's aligned reads for the reads view. That account is not among
 the three. The full `up` creates it with the web service, so the site cannot grant it anything while the bring-up waits.
 The site makes that grant in a second deploy of its own, after the bring-up, and the reads view of a new environment
-works from then on. Nothing else waits for it. Anthropic's webhook, on the other hand, does not wait for the stack. Its
-URL is the environment's hostname followed by a fixed path, known from config before any `up`, so it can be registered
-as soon as the hostname is chosen. Deliveries start once DNS and the certificate are in place.
+works from then on. Nothing else waits for it.
 
 Some config values name things only the first `up` creates. Anthropic federation rules pin GCP service accounts, and the
-web app's, the cost exporter's and the convert worker's accounts are created by the program. Only an Anthropic org admin
-can create those rules, so the org-admin requests come in two rounds. The first, before the first `up`, creates the
-environment's workspace and the rule for the deploy account, which `bootstrap.sh` has already created. The second, after
-the first `up`, creates the other rules against the new accounts. The first `up` runs with placeholders for the values
-the second round produces, and a second `up` applies the real ones. Until the deploy account's rule exists, every deploy
-fails at its last step, the agent declaration.
+sandbox job's and the convert worker's accounts are created by the program. Only an Anthropic org admin can create those
+rules, so the org-admin requests come in two rounds. The first creates the environment's workspace, whose id the stack's
+config names. The second, after the first `up`, creates the two rules against the new accounts. The first `up` runs with
+placeholders for the values the second round produces, and a second `up` applies the real ones. No deploy waits for
+either round, because a deploy does not call Anthropic. Until a rule exists, the workload it is for cannot reach the
+model, so no Analysis's agent runs before the sandbox job's rule is registered.
 
 `bootstrap.sh` requires the project it bootstraps and has no default, so an operator cannot bootstrap `dev` while
 meaning `prod`. It ignores only errors meaning "already exists" or "not found", so that re-running it is safe, and

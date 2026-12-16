@@ -166,8 +166,8 @@ once per process:
   audience URL, and the fixture seed JSON. Using image-wide variables avoids repeating identical auth settings across
   the hosted interface prefixes. When seeding fixture sessions or callers, each image reads its own seed variables and
   passes those variable names to the shared parser so validation errors cite the exact environment variable that failed.
-  The `evidence`, `sheaf`, `sample_metadata` and SpliceAI2 model data-plane servers are constructed through a
-  process-wide `AuthInterceptor` backed by the configured authorizer
+  The `evidence`, `sheaf`, `sample_metadata`, session store and SpliceAI2 model data-plane servers are constructed
+  through a process-wide `AuthInterceptor` backed by the configured authorizer
   ([`__main__.py`](../../themis/services/evidence/__main__.py), [`deps.py`](../../themis/services/evidence/deps.py)), so
   caller verification, session resolution, and `admits_caller` admission are enforced across every hosted interface
   before any handler runs (see [`rpc-authorization.md`](rpc-authorization.md); the `hello` smoke-test service instead
@@ -240,6 +240,15 @@ composes multiple sources behind the port, the selector names the operating mode
 abstraction behind the port earns its place only when something can vary behind it on its own — a second interface, a
 batch job, or a caller outside the service. Absent one of those, which sources an adapter reads is the adapter's
 business, and one port per interface keeps the servicer a thin translation layer.
+
+The session store draws its port one level lower than its rpcs. Its rules are the writer lease, the condition on a
+commit and the wake decision, and each has to behave the same on Cloud SQL and in memory, down to which of two
+concurrent calls wins. A port with one method per rpc would have each backend implement those rules, and the two copies
+could drift. So the service writes each rule once, as a function that runs inside one transaction of a storage port, and
+a backend implements only the transaction and the statements that the rules are made of
+([`session-store.md`](session-store.md#typed-operations)). The queue of wake-ups is a second port beside the storage,
+since it varies on its own: the deployed service enqueues Cloud Tasks tasks, the fixture backend drops a wake-up, and a
+test needs a queue that refuses one. The service still has one selector, which picks both.
 
 #### Fixture isolation and fail-loud seeding
 
@@ -350,7 +359,9 @@ serve two distinct caller populations:
 1. **Trusted platform services:** Services such as `auth` (called by other services to resolve session tokens) and
    `sheaf` (called by `apps/web` as `CALLER_WEB` and by the sandbox worker's file mirror as `CALLER_SANDBOX_WORKER`; see
    [`sheaf-service.md`](sheaf-service.md)) are called service-to-service and never admit `CALLER_AGENT`. The SpliceAI2
-   model service is of this kind too. Its one caller is the evidence service, as `CALLER_EVIDENCE`.
+   model service is of this kind too. Its one caller is the evidence service, as `CALLER_EVIDENCE`. The session store is
+   of this kind as well, and its rpcs are divided among the sandbox worker, the web tier and the dispatcher
+   ([`session-store.md`](session-store.md#who-may-call)).
 
 #### Outbound service-to-service calls
 
@@ -373,12 +384,12 @@ stub.
 
 #### Authorization and session resolution via `themis.clients.auth`
 
-The `evidence`, `sheaf`, `sample_metadata` and SpliceAI2 model data-plane servers are constructed through a process-wide
-`AuthInterceptor` ([`interceptor.py`](../../themis/clients/auth/interceptor.py)) backed by the configured authorizer
-(`THEMIS_AUTHORIZER_BACKEND` in [`deps.py`](../../themis/services/evidence/deps.py)), so admission on those services is
-enforced before any handler runs (see [`rpc-authorization.md`](rpc-authorization.md); the `hello` smoke-test service
-instead checks its session in-handler via `require_session`). On every inbound RPC, `AuthInterceptor` verifies the
-caller's Google OIDC ID token, decodes the caller's claim, resolves any attached session token through the `auth`
+The `evidence`, `sheaf`, `sample_metadata`, session store and SpliceAI2 model data-plane servers are constructed through
+a process-wide `AuthInterceptor` ([`interceptor.py`](../../themis/clients/auth/interceptor.py)) backed by the configured
+authorizer (`THEMIS_AUTHORIZER_BACKEND` in [`deps.py`](../../themis/services/evidence/deps.py)), so admission on those
+services is enforced before any handler runs (see [`rpc-authorization.md`](rpc-authorization.md); the `hello` smoke-test
+service instead checks its session in-handler via `require_session`). On every inbound RPC, `AuthInterceptor` verifies
+the caller's Google OIDC ID token, decodes the caller's claim, resolves any attached session token through the `auth`
 service, checks the resulting `AuthContext` against the method's `admits_caller` protobuf option, and binds
 `AuthContext` in `contextvars` for the handler's lifetime.
 

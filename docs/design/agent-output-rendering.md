@@ -16,16 +16,17 @@ A tool call arrives as a tool name and a dictionary of inputs, with no hint of h
 from well-known input keys rather than from a list of tools, so a new tool that uses familiar keys displays properly
 with no code change. That reading happens in the BFF (the web tier's backend-for-frontend server), which turns each call
 into a one-line label, a body to show on expand, and the body's language. Browser tabs stay open across deploys, and
-doing the work on the server means an old tab picks up a change on its next poll. The diff of a file edit is computed on
-the server for a related reason: every open tab then draws the same edit the same way, whichever build it runs.
+doing the work on the server means that the lines an old tab receives after a deploy follow the change. The diff of a
+file edit is computed on the server for a related reason: every open tab then draws the same edit the same way,
+whichever build it runs.
 
 During a deploy a tab can also receive an enum value its build has never seen. It draws a neutral "unknown" instead of
 failing, because a stream with one unlabelled element is more use to a curator than no stream.
 
 ## Background
 
-A run's event log records what the agent did ([`conversation-view.md`](conversation-view.md) §Background). A tool call
-appears in it as a name and an input, and later as a result:
+The transcript of a conversation records what the agent did ([`conversation-view.md`](conversation-view.md)
+§Background). A tool call appears in it as a name and an input, and later as a result:
 
 ```
 tool call    name:   edit
@@ -36,18 +37,19 @@ tool call    name:   edit
 result       output: "The file was edited."    is_error: false
 ```
 
-The input is an untyped dictionary. Its keys belong to the toolset that defines the tool, and for the prebuilt tools
-nothing on our side declares them. The custom `shell` tool has keys we chose (a `command`, and an `intent` naming what
-the command is for). Nothing in the event says how the call should be displayed.
+The input is a dictionary whose keys come from the tool's declaration in the harness
+([`tool-surface.md`](tool-surface.md)). The `shell` tool has a `command`, and an `intent` naming what the command is
+for. The file tools have the keys of the implementations that run in the guest. Nothing in the transcript says how a
+call should be displayed.
 
-The browser does not read this log. Every few seconds it polls the BFF, which reads the log and returns the whole
-conversation as a display model built fresh on each poll. That display model is called the **projection**
+The browser does not read the transcript. Every few seconds it polls the BFF, which reads the entries that are new since
+the tab's last poll and returns them as a display model. That display model is called the **projection**
 ([`conversation-view.md`](conversation-view.md) §"The four methods"). Every decision in this doc is made while building
 it, and the browser draws what it receives.
 
 ```mermaid
 flowchart LR
-  log["event log<br/>edit { file_path, old_string, new_string }"]
+  log["transcript<br/>edit { file_path, old_string, new_string }"]
   bff["BFF builds the projection<br/>on every poll"]
   tab["browser tab<br/>draws the row"]
   log --> bff
@@ -143,11 +145,11 @@ with the red and green that carry its meaning.
 ### The projection decides how a tool call looks
 
 The obvious design switches on the tool name: an `edit` row shows its file and a diff, a `shell` row its command. That
-is easy to read, and each tool can be displayed exactly as its author would like. But the toolset is defined upstream,
-by the agent platform, and it changes on its own schedule. A switch would show every new tool as unrecognised until
-someone added a case for it.
+is easy to read, and each tool can be displayed exactly as its author would like. But the tools are declared in the
+harness, which ships in the job's image, and a switch in the web tier would be a second list of them to keep in step. It
+would show every new tool as unrecognised until someone added a case for it.
 
-So the projection has no list of tools. It reads a small set of input keys that the prebuilt tools share, such as
+So the projection has no list of tools. It reads a small set of input keys that the agent's tools share, such as
 `file_path`, `content` and `command`, and a new tool that uses them displays properly with no code change. A tool that
 uses none of them still gets a readable row, as the fallbacks below show.
 
@@ -155,8 +157,9 @@ This reading happens on the server, in the BFF's projection
 ([`tool-projection.ts`](../../apps/web/src/server/tool-projection.ts)), and the browser holds no tool names or input
 keys. The BFF and the browser code ship in the same release, so this does not save a deploy. It helps a tab that is
 already open. Curators keep tabs open across deploys, and such a tab keeps running the build it loaded. When the
-projection changes, the tab picks up the change on its next poll, without a reload. The fixture backend and the live
-backend also call the same function, so the offline build and production draw calls the same way.
+projection changes, the lines of the tab's next poll follow the change, without a reload. The lines that the tab holds
+already stay as they were sent. The fixture backend and the live backend also call the same function, so the offline
+build and production draw calls the same way.
 
 The label is the `intent` the agent stated, where the tool has one. Otherwise it is the value of a well-known target
 key, such as a file path, a search pattern or a URL. Otherwise it is the tool's name. Each of these is a plain read of
@@ -186,9 +189,9 @@ Nothing is clipped. An expanded body and its result each scroll inside a fixed m
 more" control. A truncated body would hide the one thing expanding a row is for, and a second expanded state would be
 one more thing to get wrong.
 
-The cost of reading keys is that nobody promises them. Only a delivered event confirms that a prebuilt tool still uses
-`file_path` or `content`. When a key stops matching, the row degrades: the label falls back to the tool name, or the
-body falls back to the JSON dump. The poll still succeeds, and the curator can still read the call.
+The cost of reading keys is that nothing holds the projection to the tools' declarations. A declaration that renames
+`file_path` or `content` fails no check. When a key stops matching, the row degrades: the label falls back to the tool
+name, or the body falls back to the JSON dump. The poll still succeeds, and the curator can still read the call.
 
 ### A body's language is read from its text
 
@@ -239,8 +242,8 @@ schema change, not just a client change.
 ### A value the tab's build does not know draws as unknown
 
 During a deploy, an open tab keeps running the build it loaded, and it keeps polling. The server may then send it an
-enum value that did not exist when that build was made: a new status for a sub-agent thread, a new body language, or a
-new kind of diff line.
+enum value that did not exist when that build was made: a new status for a sub-agent, a new body language, or a new kind
+of diff line.
 
 The strict response would be to throw, which makes the mismatch visible at once. But the curator would lose the whole
 stream over one pill, and the tab would recover only on a reload. So each enum has a neutral rendering for a value it
@@ -253,8 +256,8 @@ body language         the text, unlit
 diff line kind        the line with no sign and no colour
 ```
 
-A new kind of line in the stream is the same mismatch one level up: a member of the event's oneof the build has never
-seen. The parse drops the unknown member, so the event arrives with no kind at all, and the stream draws it as a muted
+A new kind of line in the stream is the same mismatch one level up: a member of the line's oneof the build has never
+seen. The parse drops the unknown member, so the line arrives with no kind at all, and the stream draws it as a muted
 line saying this version cannot show it, rather than losing everything around it.
 
 Each of these enums reserves 0 for "unspecified". The projection always sets the sub-agent status and the diff line
@@ -278,7 +281,6 @@ field.
 
 ## Open questions
 
-- **A result that is not text.** The projection keeps only the text blocks of a result, so a result made of an image or
-  a structured block reaches the stream as empty output. The input side always shows something, because an input the
-  projection does not recognise falls back to the JSON dump. The result side has no such fallback, and what it should
-  show instead of an empty box is undecided.
+- **A result that holds an image.** A result is made of text blocks and image blocks. The projection keeps the text and
+  puts one line in place of each image, which gives the image's type, so a result that is only an image does not reach
+  the stream as an empty box. Whether the row should draw the image itself is undecided.

@@ -49,7 +49,7 @@ server, and the requests go to a channel that the worker serves. A request names
 The channel's server looks the name up, reads that range of the object with the sandbox account's token, and sends the
 bytes back. Nothing in a request names storage, and a name outside the map does not exist. The server parses what
 model-written code sends, so the worker runs it in a process of its own, which holds the map and that token and neither
-the session token nor the Anthropic key.
+the session token nor the credential that model requests carry.
 
 `DescribeFamily` and the files are two capabilities of the agent. Every capability is measured against the tool policy
 ([`tool-surface.md`](tool-surface.md)), and each of these joins a class that the policy already admits: the rpc joins
@@ -65,10 +65,10 @@ become unreadable until the execution ends. Nothing keeps a file's bytes between
 that is run again reads from storage again. A tool that takes a path and no address works only on a copy that the
 agent's code has fetched, and a copy lies in the job's memory. Trusted code has to parse what untrusted code sends it,
 and keeping that parser away from the worker's credentials costs every execution a second process. Every execution
-starts that process, checks the reference data and proves the channel before it takes its work, including an execution
-whose agent opens no file, and a fault in the reference data stops every start. And the channel's speed has been
-measured on one workload of ten commands and in one check of a forward read (§"What the channel costs"), so the design
-rests on how the channel reads more than on a figure for it.
+starts that process, checks the reference data and proves the channel before it starts the agent's run, including an
+execution whose agent opens no file, and a fault in the reference data stops every start. And the channel's speed has
+been measured on one workload of ten commands and in one check of a forward read (§"What the channel costs"), so the
+design rests on how the channel reads more than on a figure for it.
 
 ## Background
 
@@ -151,10 +151,11 @@ process table and a network namespace of its own, and it ends with the call. Not
 there for the next one. What lasts from one launch to the next is the Analysis's repository, which is the guest's
 working directory.
 
-An execution is one run of the sandbox job. The dispatcher starts one when a turn begins, and it ends about a minute
-after the turn's last event ([`sandbox-worker.md`](sandbox-worker.md) §"The session's release lands about a minute after
-its last turn"). A turn that begins later than that runs in a new execution, with a new worker process. A message sent
-within that minute is served by the execution that is already running.
+An execution is one run of the sandbox job. The dispatcher starts one when a message for the Analysis is waiting and no
+worker is serving it, and the execution ends when the agent has nothing left to run
+([`sandbox-worker.md`](sandbox-worker.md#the-start-and-the-shutdown-of-an-execution)). A message that arrives while an
+execution is running is served by that execution. A message that arrives after it has ended starts a new execution, with
+a new worker process.
 
 ## Non-goals
 
@@ -939,12 +940,13 @@ someone hears about it.
 
 All of these checks are made on the worker's side of the channel. If the port in the guest did not lead to the channel's
 server (§"The worker serves a port of the guest's loopback"), the first sign would come in the middle of the agent's
-work, in an execution that is no longer retried. So before the worker acknowledges the session's work, one launch of the
+work. So before the worker takes the Analysis's writer lease, which makes it the one worker that may write for the
+Analysis ([`session-store.md`](session-store.md#one-writer-per-analysis)), and starts the agent's run, one launch of the
 agent's sandbox reads the first bytes of one file of the map through the port and the server, and the worker compares
 them with its own read from storage. Every execution makes this proof, because every map holds a file. The reference
 genome is served to every session, so the map of a scope that lists no family still holds the genome's two files. Once
 the map is written, the worker refuses one without any file as a fault, so the proof always has a file to read. A failed
-proof leaves the work for a fresh spawn and says how far the read got
+proof ends the start as a fault and says how far the read got
 ([`sandbox-worker.md`](sandbox-worker.md#what-a-failure-at-the-start-leads-to)).
 
 #### The map holds single objects
@@ -1060,9 +1062,10 @@ A fault in the reference data also stops every start. The resources bucket may r
 resource, or hold no complete PanelApp snapshot. A bucket without the pinned score table lacks the files of a resource,
 so an environment's bucket has to hold the table before its worker runs the code that serves it. Its snapshots may also
 be in a state that the worker cannot choose from, with a manifest in a directory whose name is not a stamp, or with more
-snapshots than the worker lists. In each case no execution takes its work until the deployment is repaired, and that
-includes the executions of sessions that would have opened no file. The worker leaves the work of such a start for a
-fresh spawn, as it does after any fault ([`sandbox-worker.md`](sandbox-worker.md#what-a-failure-at-the-start-leads-to)).
+snapshots than the worker lists. In each case no execution gets past its start until the deployment is repaired, and
+that includes the executions of sessions that would have opened no file. The worker ends such a start as a fault and
+records the reason in the session store. The session's message stays unread, and nothing starts another execution for it
+until the curator's next message does ([`sandbox-worker.md`](sandbox-worker.md#what-a-failure-at-the-start-leads-to)).
 
 The guest image carries the tools for these reads. It has `pysam`, with which the agent's code reads a CRAM or a
 compressed VCF by region through its index, and it has the distribution's `samtools`, `bcftools` and `tabix` beside the
@@ -1093,12 +1096,12 @@ loopback interface. This doc calls that path the file channel. Like the guest's 
 can reach.
 
 The server is the sandbox worker's, and it does not run in the worker's own process. That process holds the session
-token and the Anthropic key, and the server parses requests that model-written code composed. So the worker starts a
-second process for each execution, the file channel's process, and gives it the session's map and none of those
-credentials. The process reads storage with the sandbox account's token, which it gets by itself, as any process in the
-job can. [`sandbox-worker.md`](sandbox-worker.md) §"The file channel's server runs in a process of its own" owns that
-decision, with what the separation does not cover, and it says how the process starts, stops and dies. Where this doc
-says that the worker serves the channel, the server in that process is what answers.
+token and the credential that model requests carry, and the server parses requests that model-written code composed. So
+the worker starts a second process for each execution, the file channel's process, and gives it the session's map and
+none of those credentials. The process reads storage with the sandbox account's token, which it gets by itself, as any
+process in the job can. [`sandbox-worker.md`](sandbox-worker.md) §"The file channel's server runs in a process of its
+own" owns that decision, with what the separation does not cover, and it says how the process starts, stops and dies.
+Where this doc says that the worker serves the channel, the server in that process is what answers.
 
 Follow one read of family `f-7`'s variant table by the SQL engine:
 
@@ -1209,7 +1212,7 @@ The design depends on the platform letting a process join a guest's network name
 that the guest's launcher runs as, which owns the guest's namespaces, so the worker needs no privilege for it that it
 does not already use to launch a guest. At the start of every execution, once the file channel's process serves, the
 worker runs the library's self-test on the sandbox that has the forward. The self-test's one launch opens the port and
-hands its socket over, so a worker on a platform that refuses the join stops before it takes its work
+hands its socket over, so a worker on a platform that refuses the join stops before it starts the agent's run
 ([`sandbox-worker.md`](sandbox-worker.md#the-start-and-the-shutdown-of-an-execution)).
 
 A launch of the agent's commands pays for the forward with one more short-lived process and the wait for it, before the
@@ -1224,10 +1227,8 @@ The token names the span of the session's trace under which the launch started, 
 server serves each launch on the launch's own socket, so several launches with the forward can be in progress at once.
 It counts a launch's requests on that launch's socket and records the counts as a span of that launch,
 `sandbox.file_requests`, under the span that the token names. A launch whose token names no span is served like any
-other and leaves no span. The worker's tool calls do not overlap, because the session runner of the Anthropic SDK waits
-for each call's result before it takes the next, for the calls of the agent's sub-agents as well. The channel does not
-rely on that, so tool calls that ran side by side would need no change to it
-([`sandbox-worker.md`](sandbox-worker.md#every-tool-that-touches-the-workspace-runs-in-the-guest)).
+other and leaves no span. Tool calls run side by side, with up to four guests at once, so launches with the forward
+overlap as a matter of course ([`sandbox-worker.md`](sandbox-worker.md#at-most-four-guests-run-at-once)).
 
 The token is a label and no credential. The library does not check it, and whatever can reach the control socket can
 send any token, so the control socket lies in a directory that only the worker's user can enter. A token in none of the
@@ -1236,7 +1237,7 @@ the execution ([`sandbox-worker.md`](sandbox-worker.md#a-file-channel-process-th
 
 The library lets the guest run once the socket is queued at the control socket, whether or not the server takes it there
 or takes connections from it. A server that took none would leave every read in the guest waiting, and no launch would
-fail. The read that the worker makes through a guest before it acknowledges the work is what shows that the server
+fail. The read that the worker makes through a guest before it takes the writer lease is what shows that the server
 serves (§"The worker checks every file").
 
 #### What the agent is told
@@ -1282,8 +1283,8 @@ A tool that takes a path and no address cannot read through the channel. The pip
 are a case: a pager or a text search opens a path. For such a tool, the agent's code asks the channel for the file, or
 for the part of it that the tool needs, with `curl`, which the guest image carries for this, or with an ordinary HTTP
 request from Python. It writes the bytes into the guest's own space and runs the tool on that copy. The guest's own
-space is its temporary directory and the workspace, and both are held in the job's memory, which is 4 GiB for
-everything. A file that is larger than what the job can spare, as a genome's CRAM is, cannot be copied. It can be read
+space is its temporary directory and the workspace, and both are held in the job's memory, which is 8 GiB for everything
+in the job. A file that is larger than what the job can spare, as a genome's CRAM is, cannot be copied. It can be read
 only by a tool that reads through the channel, region by region.
 
 #### What the channel costs
@@ -1315,19 +1316,21 @@ keys of the map and never interpreted. And the server reads the head of a reques
 time in total. It refuses a larger head, and it closes a connection whose head does not arrive in that time. A flaw in
 that parsing would still be worth more to an attacker than a flaw anywhere in the guest, because the code runs on the
 trusted side. The design limits what lies beside the parser there. The server runs in the file channel's process, which
-holds the session's map and the sandbox account's token, and holds neither the session token nor the Anthropic key
-([`sandbox-worker.md`](sandbox-worker.md#the-file-channels-server-runs-in-a-process-of-its-own)). That process runs as
-the worker's user, so the separation covers a flaw that discloses the process's memory and does not cover a flaw that
-runs code in it. The guest's other exits are placed differently. The hatch's rpc server reads bytes from the guest
-inside the worker's own process, and the two git services read them in processes with a scrubbed environment.
+holds the session's map and the sandbox account's token, and holds neither the session token nor the credential that
+model requests carry ([`sandbox-worker.md`](sandbox-worker.md#the-file-channels-server-runs-in-a-process-of-its-own)).
+That process runs as the worker's user, so the separation covers a flaw that discloses the process's memory and does not
+cover a flaw that runs code in it. The guest's other exits are placed differently. The hatch's rpc server reads bytes
+from the guest inside the worker's own process, and the two git services read them in processes with a scrubbed
+environment.
 
 Every byte that a tool reads crosses one more process than a read from a file system would, which is the file channel's
 process. That process shares the job's CPUs with the tool that decodes what arrives, which is the SQL engine with its
-four threads or a reader built on htslib. That sharing is why the job has two CPUs. On a job of 1 CPU, a tool that read
-through the channel waited for the CPU about half the time. This was measured on the development deployment with a fixed
-workload of ten commands, sent twice to a job of 1 CPU and twice to a job of 2 CPUs, each with 4 GiB. The tool's own CPU
-seconds, its requests and its bytes were the same on both jobs, so the tool did the same work and only its wall time
-differed. The table gives the mean wall time of eight of the ten commands, and of all ten together.
+four threads or a reader built on htslib. That sharing is why one CPU is too few for a guest's reads. On a job of 1 CPU,
+a tool that read through the channel waited for the CPU about half the time. This was measured on the development
+deployment with a fixed workload of ten commands, sent twice to a job of 1 CPU and twice to a job of 2 CPUs, each with 4
+GiB. The tool's own CPU seconds, its requests and its bytes were the same on both jobs, so the tool did the same work
+and only its wall time differed. The table gives the mean wall time of eight of the ten commands, and of all ten
+together.
 
 | Command                                        | 1 CPU  | 2 CPUs |
 | ---------------------------------------------- | ------ | ------ |
@@ -1363,12 +1366,12 @@ difference.
 
 The same session gives the first figures for what the second process costs. The worker's start of the file channel's
 process took 0.33 s, from the spawn until the process said that it served. The self-test of the sandbox with the forward
-took 0.01 s. The process states the peak of its resident memory when it exits, and it stated 82 MiB. The job's memory
-read 3.66% of its 4 GiB, against 2.35% with the server in the worker's own process, which puts the second process at
-roughly 50 MiB of the job's memory in that comparison. Each figure is from one session, so it shows the size of an
-effect and says nothing of its spread. Three range reads are also a light load for the process's memory. The SQL engine
-keeps up to 20 requests open at once (§"The SQL engine is told the job's limits"), and what the process holds then has
-not been measured.
+took 0.01 s. The process states the peak of its resident memory when it exits, and it stated 82 MiB. The job in that
+session had 4 GiB, and its memory read 3.66%, against 2.35% with the server in the worker's own process, which puts the
+second process at roughly 50 MiB of the job's memory in that comparison. Each figure is from one session, so it shows
+the size of an effect and says nothing of its spread. Three range reads are also a light load for the process's memory.
+The SQL engine keeps up to 20 requests open at once (§"The SQL engine is told the job's limits"), and what the process
+holds then has not been measured.
 
 DuckDB 2.0.0 also reads a nested column wastefully. It leaves a field of a struct column, or a list column, out of the
 ranges that it plans for a group of rows, and the first access to such a column then makes one read of 1,000,000 bytes
@@ -1441,15 +1444,17 @@ form that could hold one.
 ### The SQL engine is told the job's limits
 
 The agent queries a family's tables with an in-process SQL engine, and that engine sizes itself for the machine it sees.
-The sandbox job has 2 CPUs and 4 GiB of memory, which the worker and the guest share (§"What the channel costs" gives
-the reason for two CPUs). A process in the job does not see that machine. Measured on a job of 1 CPU and 2 GiB, a
-process saw 5 CPUs and 4 GB of memory. On a job of 1 CPU and 4 GiB the guest reported 5 CPUs and a `MemTotal` of
-4,009,944 kB. On the job of 2 CPUs and 4 GiB the guest reports 5 CPUs as well, and it finds no CPU limit in its control
-group at either CPU count. So the memory that a process saw did not follow the job's memory, and the CPU count was above
-the job's on all three jobs. A tool that sizes itself by the CPUs it sees therefore counts more than the job has.
-Whatever memory a process sees, the guest has only a share of the job's. Left to its defaults on the job of 2 GiB, the
-engine in the guest ran 5 threads, set its memory limit to 3.0 GiB, which was more than that whole job had, and put its
-spill directory inside its working directory. In the guest that directory is the Analysis's repository.
+The sandbox job has 4 CPUs and 8 GiB of memory, which the worker, the harness that runs the agent loop
+([`agent-harness.md`](agent-harness.md)), the file channel's process and up to four guests share. Both figures are
+starting points that have not been measured ([`sandbox-worker.md`](sandbox-worker.md#the-jobs-memory-and-cpus)). A
+process in the job does not see that machine. Measured on a job of 1 CPU and 2 GiB, a process saw 5 CPUs and 4 GB of
+memory. On a job of 1 CPU and 4 GiB the guest reported 5 CPUs and a `MemTotal` of 4,009,944 kB. On a job of 2 CPUs and 4
+GiB the guest reported 5 CPUs as well, and it found no CPU limit in its control group at either CPU count. So what a
+process saw followed neither the job's memory nor its CPUs on any of the three jobs. What a guest sees on a job of 4
+CPUs and 8 GiB has not been read, and the design does not depend on it. Whatever memory a process sees, a guest has only
+a share of the job's. Left to its defaults on the job of 2 GiB, the engine in the guest ran 5 threads, set its memory
+limit to 3.0 GiB, which was more than that whole job had, and put its spill directory inside its working directory. In
+the guest that directory is the Analysis's repository.
 
 So the guest gives the engine its settings explicitly. A helper in the guest's SDK, `themis.agent.sql.connect()`, opens
 the connection ([`sandbox-worker.md`](sandbox-worker.md) §"The guest's world is assembled at build time"). It sets 4
@@ -1460,26 +1465,53 @@ lock it sets `lambda_syntax` as well, because the engine refuses a lambda writte
 that setting allows it, and the engine's error suggests a `SET` that the lock would refuse.
 
 The cap is there because the guest's temporary directory is held in memory. What the engine spills therefore counts
-against the job's 4 GiB, together with what the engine holds and everything else in the job. Everything else is the
-interpreter and the guest's other processes, the worker, the file channel's process with what it holds while it passes
-bytes on, the workspace, other files in the guest's temporary directory, and the memory that the engine uses outside its
-memory limit, such as its cache of Parquet footers. A copy of a file that the agent's code fetches for a tool lies in
-the temporary directory or the workspace, so it belongs to the rest as well. The blocks of a remote file that the engine
-keeps do not, because the engine holds them under its memory limit (§"What the channel costs"). The memory limit of 2
-GB, the cap of 1 GB and an allowance of 1 GB for that rest come to 4 GB, which is inside the job's 4 GiB, or 4.3 GB. The
-allowance is a constant beside the two limits in the helper, and a test of the deployment program holds the sum of the
-three to the job's memory ([`test_sandbox_job.py`](../../infra/tests/test_sandbox_job.py)). Beyond the cap one statement
-fails with the engine's own error, where an uncapped spill would get the whole execution killed. A larger cap would only
-move the failure to the job's limit.
+against the job's memory, together with what the engine holds, the harness and everything else in the job. Everything
+else is the interpreter and the other processes of each guest that is running, the worker, the file channel's process
+with what it holds while it passes bytes on, the workspace, other files in the guests' temporary directories, and the
+memory that the engine uses outside its memory limit, such as its cache of Parquet footers. A copy of a file that the
+agent's code fetches for a tool lies in the temporary directory or the workspace, so it belongs to the rest as well. The
+blocks of a remote file that the engine keeps do not, because the engine holds them under its memory limit (§"What the
+channel costs").
+
+The job's memory is therefore spent by a budget of four lines: the engine's memory limit, the cap on its spill, an
+allowance for the harness, and an allowance for the rest.
+
+```
+the job's memory: 8 GiB, which is 8.6 GB
+
+┌───────────────────────┬────────────┬─────────────┬─────────────────┬───────────────┐
+│ engine's memory limit │ its spill  │ the harness │ everything else │    no line    │
+│         2 GB          │    1 GB    │    2 GB     │      1 GB       │    2.6 GB     │
+└───────────────────────┴────────────┴─────────────┴─────────────────┴───────────────┘
+  one engine at a time    in a guest's  an allowance  an allowance:     room for what
+  in the whole sandbox    /tmp, so in                 the worker, the   four guests
+                          memory                      file channel's    write to /tmp
+                                                      process, up to
+                                                      four guests,
+                                                      the workspace
+```
+
+The engine's two lines take 3 GB and the two allowances another 3 GB, which leaves 2.6 GB of the job's memory without a
+line. Nothing enforces an allowance, so the two are estimates until a run with the harness and four guests has been
+measured ([`sandbox-worker.md`](sandbox-worker.md#the-jobs-memory-and-cpus)). The lines are constants in code, and a
+test of the deployment program holds their sum to the job's memory
+([`test_sandbox_job.py`](../../infra/tests/test_sandbox_job.py)), so a larger limit, a larger line or a smaller job
+fails the build. Beyond the cap one statement fails with the engine's own error, where an uncapped spill would get the
+whole execution killed. A larger cap would only move the failure to the job's limit.
+
+The budget counts the engine once, although up to four guests run at the same time
+([`sandbox-worker.md`](sandbox-worker.md#at-most-four-guests-run-at-once)). That holds only because one process in the
+whole sandbox has the engine at a time (§"One process holds the engine at a time").
 
 The allowance is an estimate, and nothing holds the rest to it: the workspace, for one, has no ceiling on its size
-([`sheaf.md`](sheaf.md) §"Bounding resident memory before hydration"). The file channel adds to the rest in proportion
-to the requests that are open. The engine fetches on a pool whose documented default is four threads for each CPU that
-it sees. The guest reports 5 CPUs, which makes 20 threads, so up to that many requests are open at once, and each has
-bytes in flight in the file channel's process. The process passes on what it reads and keeps no copy. Its one reading is
-a peak of 82 MiB resident in a session of three range reads (§"What the channel costs"). How much the rest holds while a
-query runs through the channel has not been measured, and neither have the worker's own memory and the size of a
-workspace (§Open questions).
+([`sheaf.md`](sheaf.md) §"Bounding resident memory before hydration"). Each guest that runs beside the one with the
+engine adds its interpreter and its temporary files. The file channel adds to the rest in proportion to the requests
+that are open. The engine fetches on a pool whose documented default is four threads for each CPU that it sees. The
+guest reports 5 CPUs, which makes 20 threads, so up to that many requests are open at once, and each has bytes in flight
+in the file channel's process. The process passes on what it reads and keeps no copy. Its one reading is a peak of 82
+MiB resident in a session of three range reads (§"What the channel costs"). How much the rest holds while a query runs
+through the channel has not been measured, and neither have the worker's own memory and the size of a workspace (§Open
+questions).
 
 The engine at its memory limit with its spill at the cap was measured on the development deployment, on a job of 1 CPU
 and 4 GiB with the limits above and DuckDB 2.0.0. The tables were read from a file system in those runs and not through
@@ -1491,24 +1523,23 @@ of that was the spill directory. The job ended normally in both cases. None of t
 is still not measured. The sort fell between two of Cloud Monitoring's samples, so it has a figure for the process and
 none for the job, and the lookup has one sample of a run that lasted 11 to 15 s.
 
-The job has 4 GiB because that holds the budget above: the engine's memory limit, its spill and the allowance for the
-rest. With the files read through the channel, Cloud Monitoring's samples of the job's memory peaked at about 2.2 GiB
-across the measurements of §"What the channel costs". Those samples are a minute apart, like the ones above, so they can
-miss a peak. A query that needs more working room than the engine's limits give needs a job with more memory. Cloud Run
-gives a job of 2 CPUs up to 8 GiB
-([memory limits of a job](https://docs.cloud.google.com/run/docs/configuring/jobs/memory-limits)), so the job's memory
-and the engine's limits can be raised together without another CPU.
+With the files read through the channel, Cloud Monitoring's samples of the job's memory peaked at about 2.2 GiB across
+the measurements of §"What the channel costs". Those samples are a minute apart, like the ones above, so they can miss a
+peak. They were taken on a job of 4 GiB that ran one guest at a time and no harness, so they say what the engine and one
+guest take and nothing about the rest of the budget. A query that needs more working room than the engine's limits give
+needs larger limits, and the job's memory has to grow with them.
 
 The engine is DuckDB 2.0.0. From that version on, the engine issues the reads of a Parquet scan asynchronously, with
 several in flight ([release announcement](https://duckdb.org/2026/10/21/announcing-duckdb-200)), which is what lets one
 query keep many requests to the channel open. The 1.5 line, which is still supported, makes its reads synchronously.
 
-The number of threads is four, on the job's two CPUs. Over HTTP the engine's requests run on its pool for input and
-output and not on these threads ([I/O](https://duckdb.org/docs/2.0/data/io.html)). So the setting decides how many
-threads decode and how the memory limit is shared among them, and the number of requests in flight follows the pool.
-Whether four threads serve a query through the channel better than one has not been measured (§Open questions). Four
-threads share the memory limit, which comes to 0.5 GB for each. The engine's documentation gives 125 MB for each thread
-as a minimum, and it recommends 1 to 4 GB, with the upper end of that for work that is mostly joins
+The number of threads is four. The job has four CPUs, and the engine shares them with whatever else is running, which
+can be three other guests. Over HTTP the engine's requests run on its pool for input and output and not on these threads
+([I/O](https://duckdb.org/docs/2.0/data/io.html)). So the setting decides how many threads decode and how the memory
+limit is shared among them, and the number of requests in flight follows the pool. Whether four threads serve a query
+through the channel better than one has not been measured (§Open questions). Four threads share the memory limit, which
+comes to 0.5 GB for each. The engine's documentation gives 125 MB for each thread as a minimum, and it recommends 1 to 4
+GB, with the upper end of that for work that is mostly joins
 ([environment](https://duckdb.org/docs/2.0/guides/performance/environment.html)). So 0.5 GB for each thread is above the
 minimum and below the recommendation. A statement that joins two large tables therefore has less memory than the
 recommendation asks for. What it cannot hold it spills, and it fails if its spill reaches the cap.
@@ -1520,13 +1551,8 @@ these settings. That is also why the helper turns the cache of footers on itself
 execution, so with the cache a later query of a file does not read its footer again. The cache holds the footer of every
 file that a process opens, for the life of that process, and this memory is outside the engine's memory limit.
 
-The limits belong to a database, so they bound the guest only while the guest has one database. A process has one, and
-every call of the helper hands out a connection to it. Across processes, one process at a time holds the engine. The
-process that opens the database takes a lock on the workspace directory, which every launch of an execution shares, and
-the helper fails at once in any other process until the holder has exited. A second process would otherwise open a
-database with a budget of its own, and two budgets together exceed the job's memory. A forked child inherits its
-parent's database and cannot use it, so the helper refuses a forked child too. The spill directory lies in the guest's
-temporary directory, which is new at every launch, so the spill directory and its cap are one launch's.
+The limits belong to a database, so all of this bounds the engine only while the sandbox has one database. The helper
+sees to that as well (§"One process holds the engine at a time").
 
 The helper is the one place that holds these settings, and it ships in the guest image with the engine. An agent that
 opens a connection of its own gets the engine's defaults, so the skill that guides the agent through a case names the
@@ -1583,6 +1609,77 @@ row groups. The score table adds three footers to that, of the gene intervals' f
 view, which the engine reads for the columns. It reads the footer of another score file when a query scans that file.
 The files have small row groups so that a lookup at one position reads little, and what a lookup costs through the
 channel has not been measured either.
+
+#### One process holds the engine at a time
+
+The limits belong to a database, so they keep the engine inside its two lines of the budget only while the sandbox has
+one database. Where a second one could come from depends on what a tool call, a launch and a process are:
+
+- A tool call is one request of the model: one `shell` command or one file operation.
+- A launch is what the worker does with a tool call. It starts a fresh guest, with a process tree and a temporary
+  directory of its own, and everything in the guest is gone when the call ends. Every tool call is one launch.
+- A process is what runs inside a launch, and a launch has several: the sandbox library's init, the shim that runs the
+  command, the shell, and whatever the command starts, such as the Python script that calls `sql.connect()`.
+
+A sub-agent is none of these. It is a conversation inside the agent's harness, and each of its tool calls becomes a
+launch, as each of the coordinating agent's does ([`agent-runtime.md`](agent-runtime.md)). Launches share two things:
+the workspace directory, which every launch binds, and the file channel.
+
+Within one process the helper has an easy job. Every call of `connect` in a process hands out a connection to the same
+database, so all of them share one set of limits. A forked child inherits its parent's database and cannot use it, so
+the helper refuses a forked child.
+
+A second process is the case that needs a decision. It would open a database with limits of its own, and two engines at
+their limits take 6 GB where the budget gives the engine 3. The second process can be in the same launch, when one
+command starts two scripts. It can also be in another launch, because up to four guests run at once
+([`sandbox-worker.md`](sandbox-worker.md#at-most-four-guests-run-at-once)): the coordinating agent and a sub-agent can
+each have a query under way at the same moment.
+
+The obvious guard is a lock that the worker hands out, since the worker sees every launch. That would take a new call
+from the guest into the worker, for a helper that is otherwise a Python module in the guest's image and nothing more: it
+runs inside the process that imports it, and no part of it runs outside the launch. The kernel already has a lock that
+every launch can see, so the helper takes that one:
+
+- `connect` opens the directory `/workspace` and asks the kernel for an exclusive lock on it (`flock`), in the form that
+  returns at once when the lock is taken.
+- The kernel keeps that lock with the directory itself. Every launch of an execution binds the same host directory as
+  its `/workspace`, so every launch asks about the same lock, whichever guest it runs in. A guest's separate process and
+  mount namespaces do not give it file locks of its own.
+- The kernel releases the lock when the process that holds it ends, however it ends. Nothing has to clean up after a
+  call that was killed.
+
+The process that calls `connect` holds the lock until it exits, which in practice is until its tool call ends. A
+`connect` in any other process fails at once, with an error that says that another process holds the engine and that the
+query can be run again once that process has exited. The spill directory lies in the guest's temporary directory, which
+is new at every launch, so the spill directory and its cap are one launch's.
+
+Such a lock is advisory, which means that it binds only code that asks for it. A script that calls the engine's own
+`connect` gets the engine's defaults and no lock, which is why the skill tells the agent to use the helper. The lock and
+the limits keep callers that cooperate inside the job's memory. They are no boundary against the agent, and they do not
+have to be one, because the guest's isolation does not rest on them ([`sandbox-worker.md`](sandbox-worker.md)).
+
+Guests that run side by side decide how often the lock is met. If tool calls ran one at a time, a launch would always
+find the lock free, and only a command that started two scripts could meet it. With up to four launches at once, a
+sub-agent's query can arrive while another query holds the engine:
+
+```
+sub-agent A's call       ├────── holds the engine ──────┤
+sub-agent B's call              ├ error ┤
+sub-agent B's next call                                    ├────── holds the engine ──────┤
+
+                         ──────────────────────────────────────────────────────────────────▶ time
+```
+
+Each bar is one tool call, which is one launch. B's first call asks for the engine while A's call holds it, and the
+error is the result of B's tool call. B's model reads the error and has to make a new tool call later, and nothing tells
+it when A's call has ended.
+
+The decision is to keep the lock as it is: one process holds the engine at a time, and a second `connect` fails at once.
+Two sub-agents rarely need the tables at the same moment, so running their queries side by side would gain little. One
+engine with one budget is also a model that a maintainer can hold in mind, and the budget above can be checked by a test
+because it has one engine in it. The cost is a failed tool call whenever two queries do collide, and an agent that has
+to wait and try again in a loop of its own, without knowing how long. §Alternatives considered weighs waiting inside the
+helper, a budget for each launch, one engine for the whole session, and a memory bound from the kernel.
 
 ### The design under the tool policy
 
@@ -1653,6 +1750,7 @@ included: the channel has no request, such as a listing of a directory, that sto
   the agent would need a first call about the family anyway. A file made from several samples also has no one sample to
   sit under. Offered by sample, a trio's structural-variant calls would appear at three paths, and the agent would have
   to work out that they are one file.
+
 - **A file map that the agent adds to during the turn.** The agent would discover file sets through `DescribeFamily` and
   ask the worker to admit some of them by id, each granted only if every sample it was made from lies within the data
   scope. It is one mechanism for every scope, it admits only what the agent asks for, and its calls are a record of what
@@ -1664,28 +1762,34 @@ included: the channel has no request, such as a listing of a directory, that sto
   custodian, than one that follows from the session. It stays possible beside this design, because the worker consults
   the map at every request, but nothing foreseeable needs it: a map that is fixed at the start could also serve a scope
   that covers a whole Project, if one is designed (§Open questions).
+
 - **The worker reads the registry itself.** Weighed in §"One service reads the registry". It saves a service and a call.
   It lost because the Project and scope checks would exist twice, and a registry grant would sit on the account of the
   process that launches model-written code.
+
 - **A directory of the storage as one entry of the map.** Weighed in §"The map holds single objects". It needs one entry
   per family where the files lie together, and no request to storage for each file at the start. It lost because nothing
   about a directory says what else it holds, now or after the next upload.
+
 - **A service that answers queries over the annotation tables**, with the tables staying outside the sandbox. The agent
   would call an rpc such as "the rare variants of this family in this gene", no table would reach the sandbox, and the
   service could log exactly what each Analysis read. It lost because an rpc fixes the questions in advance, and the
   agent is meant to run its own analyses over the data in the sandbox ([`../PRODUCT.md`](../PRODUCT.md) §6). A question
   that no rpc anticipated, such as a join across the small-variant and structural-variant tables with a filter the agent
   thought of, would wait for a new rpc.
+
 - **Finding a family's tables by a metadata key on the record.** A site's pipeline can write the family's id into the
   record's metadata, and one lookup by that key then finds the tables without walking from the family to its members,
   their samples and the records made from them. It lost because the key is one pipeline's convention at one site. It
   would work for one kind at one site, and it would trust a free-form value for a decision about scope, where the
   record's sample list is what the registry itself maintains.
+
 - **A description that says a superseded record exists.** A record made partly from an archived sequencing group is left
   out of a family's description (§"At a site running Metamist"). The description could say that such a record exists,
   and the agent could then report the true situation, where it now reports on the case as if the family had no tables.
   It lost because it would put a statement into the description for this one case, and the description reports a
   family's file sets and nothing about records that are not among them (§"What crosses to the agent").
+
 - **A storage token in the guest, with a route from the guest to storage.** The engine and the genomics tools can read
   Cloud Storage themselves, given a token and a network path. That needs no mount and no channel, and each tool would
   read over its own connections to storage. It lost on the test for an exfiltration channel
@@ -1695,12 +1799,14 @@ included: the channel has no request, such as a listing of a directory, that sto
   that content. A route to storage is a route to a place where bytes can be left for someone else, whatever the guest's
   own token allows. The token would also be a credential inside the guest, good for everything that its account can
   read, unless it were narrowed for each session.
+
 - **A proxy that intercepts the guest's requests to storage.** The guest would have a route to one proxy on the trusted
   side. The proxy would end the guest's encrypted connection with a certificate authority of its own, let through the
   reads of the session's objects, and attach the token. The tools would use storage's own addresses. It lost because it
   needs a route out of the guest's network namespace, where the channel needs none. It also has to filter someone else's
   whole interface: every method and parameter of storage's API, as it is and as it changes, has to be sorted into a read
   of the session's objects or something else. The channel's request form is Themis's own, and it has one read in it.
+
 - **A relay inside the guest.** The channel's server would listen on a Unix socket, and the worker would put that socket
   into each launch, as it does for the guest's other exits. The SQL engine and htslib cannot use a Unix socket, so each
   launch would start a relay before the agent's command: a process in the guest that listens on the channel's port and
@@ -1714,14 +1820,40 @@ included: the channel has no request, such as a listing of a directory, that sto
   on the port, with no sign outside the guest of why. Each of its connections takes threads from the limit on the
   guest's processes. And every launch would reach the server over the same socket, so the server could tell one launch's
   requests from another's only by when they arrived.
+
 - **One network namespace that every launch of an execution joins.** The worker would prepare the namespace once, the
   channel's server would listen in it, and no launch would need a port opened for it. It lost because those launches
   could then reach each other over loopback, where each launch has a namespace of its own.
+
 - **The storage and the registry project in each ACL entry.** A Project's entry in the ACL would state where its
   dataset's storage is and what the registry calls it. That holds a dataset whose names break the site's rule, which a
   template cannot. It lost on what it changes: a new format for the ACL, a new field in the grant that the auth service
   answers with, and a rollout that coordinates the ACL's writer with its reader. It would also put the locations of
   research data inside the access record.
+
+- **Waiting for the engine inside the helper.** A `connect` that found the engine taken would wait for the lock and not
+  fail, so no agent would ever see the error (§"One process holds the engine at a time"). It lost because the wait would
+  be hidden inside a tool call and would count against that call's time limit. An agent that sees the error can decide
+  what to do with the time, and a command that waited silently could be killed at its limit without having run its
+  query.
+
+- **A budget for each launch, handed out by the worker.** Each guest that queries would get an engine with limits of its
+  own, so two sub-agents' queries would run side by side. It lost because the job would need memory for as many engines
+  as guests may run at once, or each engine would get less. A smaller limit would also apply when only one guest is
+  querying, which is the usual case.
+
+- **One engine for the whole session, in a guest that stays up.** The engine would run in one long-lived guest, and
+  every query would go to it. That gives one budget, concurrency inside the engine, and table footers that are read once
+  where every call reads them again. It lost because that guest would outlive tool calls, which the worker's design
+  avoids ([`sandbox-worker.md`](sandbox-worker.md#every-tool-that-touches-the-workspace-runs-in-the-guest)). The check
+  before each launch could then not end a revoked session's access at the next call, because the guest with the open
+  files would already be running. The agent would also reach the engine through a client of ours, in place of the
+  engine's own interface, which the model knows.
+
+- **A memory bound for each guest from the kernel.** With each guest in a control group of its own, a guest that
+  exceeded its bound would die alone and leave the rest of the execution running. Whether Cloud Run lets a job delegate
+  control groups is open ([`sandbox-worker.md`](sandbox-worker.md) §Open questions). The bound would complement the lock
+  and not replace it, because two engines inside their bounds would still need twice the engine's memory.
 
 ### A mount of the storage, with each file bound into the guest
 
@@ -1737,7 +1869,8 @@ MB/s. It treats a file that is not read in order as randomly read. It then answe
 storage of at least 1 MiB, most of which it drops
 ([gcsfuse 3.13.0, `range_reader.go`](https://github.com/GoogleCloudPlatform/gcsfuse/blob/v3.13.0/internal/gcsx/client_readers/range_reader.go#L298-L336)),
 and it serves one request at a time for an open file. In one cold run of the filter the engine asked for 207 MB in 527
-reads. The default reader fetched 2,059 MB for them and took 65.2 s of the 110 s that one command gets.
+reads. The default reader fetched 2,059 MB for them and took 65.2 s of the 110 s that one command had in that
+measurement.
 
 The tool's other reader, which it calls the kernel reader, turns each operation of the kernel into one request for
 exactly its bytes, with several in flight
@@ -1759,7 +1892,7 @@ against 2.1 s under the default reader. A forward read of a dataset's file ran a
 Each reader thus suits one way of reading, and a mount has one reader. The reference genome can have a mount of its own
 with the default reader. A dataset's files are read both ways, tables in scattered ranges and CRAMs forward, and their
 mount has to take the kernel reader for the queries. Every figure here is from the development deployment, with gcsfuse
-3.13.0 and DuckDB 2.0.0 on a job of 1 CPU, where the sandbox job has 2. Each cold figure is one execution, so it shows
+3.13.0 and DuckDB 2.0.0 on a job of 1 CPU, where the sandbox job has 4. Each cold figure is one execution, so it shows
 the size of an effect and says nothing of its spread.
 
 The mount did not lose a comparison of two figures. It lost because its forward reads cannot be made faster on the
@@ -1819,14 +1952,15 @@ cold turn of six statements on a job volume was stopped at the command limit.
     handing-over of the socket. The one reading is of the self-test's trivial launch (§"The worker serves a port of the
     guest's loopback"). Unmeasured too is how long a launch waits to start while another launch of the same execution is
     starting.
-  - What the channel carries on the job's two CPUs. A turn's first queries over a family's tables have to finish within
-    the 110 seconds that one command gets ([`tool.py`](../../themis/services/sandbox_worker/tool.py)), with every byte
+  - What the channel carries on the job's CPUs. A turn's first queries over a family's tables should finish within the
+    120 seconds that a command gets unless the agent asks for more
+    ([`sandbox-worker.md`](sandbox-worker.md#a-shell-call-has-a-time-limit-and-streams-its-output)), with every byte
     passing through the file channel's process beside the engine that decodes it. The same holds for region reads of a
     CRAM with its reference, and for a forward read of a whole file. The workload of §"What the channel costs" is a
     first reading, taken on a heavier path than the design's: on 2 CPUs its slowest command, a join, took 7.6 s, and its
     forward read covered 1 GiB. The design's own path has one check of a forward read and nothing else. The same
-    workload on the design's path would show what the channel costs there, and whether the job still gains from its
-    second CPU.
+    workload on the design's path would show what the channel costs there, and what a guest's reads gain from each CPU
+    when other guests run beside it.
   - What a repeated query costs, given that nothing keeps a file's bytes between two commands, and whether that cost
     calls for a cache in the file channel's process (§"What the channel costs").
   - Which version of htslib each genomics tool in the guest image runs. The distribution's `samtools`, `bcftools` and
@@ -1845,7 +1979,9 @@ cold turn of six statements on a job volume was stopped at the command limit.
   Unmeasured are what that process holds while the engine keeps its pool of requests open, what the engine's cache of
   remote blocks does to a statement that is already at the memory limit, and the job's peak. Family `f-7` has two sets
   of tables, and whether a turn that queries both stays inside the job's memory has not been measured either. If it does
-  not, the levers are the job's memory and the engine's memory limit.
+  not, the levers are the job's memory and the engine's memory limit. Every reading here is of a job that ran one guest
+  at a time and no harness. What the harness and four guests take is unmeasured as well
+  ([`sandbox-worker.md`](sandbox-worker.md#the-jobs-memory-and-cpus)).
 
 - **Larger row groups in the tables.** Over HTTP, each range that the engine plans for a group of rows is at least one
   request. One family's variant table has 90 row groups of 100,000 rows. In a rewrite with a million rows to a group,

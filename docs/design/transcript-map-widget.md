@@ -86,8 +86,8 @@ and genomic span already worked out. Its input types are shaped by what it draws
   to compare it with a source. gene-glyph ships a data source that queries ClinVar from the browser, and the widget does
   not use it. The web app establishes no fact about a case ([`analysis-scenarios.md`](analysis-scenarios.md) §"What
   stays in the web app"). Whether a map is right is a question about the draft that embeds it, and a copy of the
-  coordinator with a fresh context window reviews the draft against its evidence ([`agent-runtime.md`](agent-runtime.md)
-  §"Mapping classification roles onto the coordinator and its copies").
+  coordinator, started as a sub-agent with a fresh context, reviews the draft against its evidence
+  ([`agent-runtime.md`](agent-runtime.md) §"Mapping classification roles onto the coordinator and its copies").
 
 ## Design
 

@@ -6,7 +6,8 @@
 stub generation), [`evidence-fulltext.md`](evidence-fulltext.md) (the paper-conversion spend that `MaybeIngestPapers`
 gates), [`literature-evidence-layer.md`](literature-evidence-layer.md) (the literature interface and shared corpus),
 [`sheaf-service.md`](sheaf-service.md) (the workspace repository service that gates streaming RPCs with this
-interceptor)
+interceptor), [`session-store.md`](session-store.md) (the service in front of an Analysis's transcript, which the
+sandbox worker, the web tier and the dispatcher call)
 
 ## Overview
 
@@ -35,12 +36,13 @@ an immutable `AuthContext` and checks that context against an admission rule dec
 A server-wide gRPC interceptor builds `AuthContext` before any handler runs and checks it against the principals
 declared on the method's contract in [`sandbox_options.proto`](../../schema/proto/themis/rpc/sandbox_options.proto) via
 the repeated `admits_caller` method option. Each principal in the `Caller` enum binds a service account ID to a required
-`CallingAs` mode (`CALLER_WEB`, `CALLER_CLU`, `CALLER_AGENT`, `CALLER_SANDBOX_WORKER`, `CALLER_EVIDENCE`). The
-sandbox-job service account (`themis-sandbox-job`) has no principal that calls as `CALLING_AS_SELF`; both of its
-principals (`CALLER_AGENT` and `CALLER_SANDBOX_WORKER`) require a session token that resolves through the auth service,
-so a sandbox process that drops its session token cannot satisfy any RPC's admission rule. Any RPC that declares no
-admitted principals is denied by default, except to the developer identity `CALLER_CLU`, which is implicitly admitted to
-every RPC so engineers can call any method during debugging (see [`rules.py`](../../themis/clients/auth/rules.py)).
+`CallingAs` mode (`CALLER_WEB`, `CALLER_CLU`, `CALLER_AGENT`, `CALLER_SANDBOX_WORKER`, `CALLER_EVIDENCE`,
+`CALLER_DISPATCHER`). The sandbox-job service account (`themis-sandbox-job`) has no principal that calls as
+`CALLING_AS_SELF`; both of its principals (`CALLER_AGENT` and `CALLER_SANDBOX_WORKER`) require a session token that
+resolves through the auth service, so a sandbox process that drops its session token cannot satisfy any RPC's admission
+rule. Any RPC that declares no admitted principals is denied by default, except to the developer identity `CALLER_CLU`,
+which is implicitly admitted to every RPC so engineers can call any method during debugging (see
+[`rules.py`](../../themis/clients/auth/rules.py)).
 
 To prevent authorization from growing into a per-user access-control system across the data plane, **what a call may see
 is selected only by the Analysis it is scoped to, never by the person driving it.** A person's institutional entitlement
@@ -61,9 +63,11 @@ A **session** is a short-lived bearer token that the auth service resolves to an
 scope and ClinVar mask the Analysis was created with ([`security.md`](security.md); session client at
 [`themis/clients/auth/session.py`](../../themis/clients/auth/session.py)). A resolved session identifies an Analysis
 scope rather than a specific caller: any first-party service account granted KMS signing permission on the session-token
-key can **derive** a bearer token for any session ID. The web tier derives session tokens when creating sessions, the
-dispatcher derives one when launching a sandbox, and the maintainer automation account (`themis-clu`) can be configured
-to derive them in development stacks.
+key can **derive** a bearer token for any session ID. The web tier derives session tokens when creating sessions. The
+dispatcher derives one when it has to decide whether a session needs a worker, which is when a wake-up arrives for the
+session or a sweep lists it: it presents the token to the session store to ask whether the Analysis needs a worker, and
+it hands the same token to the sandbox it starts ([`session-store.md`](session-store.md#waking-a-worker)). The
+maintainer automation account (`themis-clu`) can be configured to derive them in development stacks.
 
 The **sandbox agent** (untrusted model-driven code running inside a network-isolated `bubblewrap` guest managed by
 `postern`) reaches internal gRPC services only through the sandbox worker's **hatch**
@@ -113,10 +117,10 @@ RPC's protobuf options, and a server-wide gRPC interceptor (`AuthInterceptor`) t
 the rule.
 
 ```
-Caller (Web / Worker / Hatch / CLU)
+Caller (Web / Worker / Hatch / Dispatcher / CLU)
   │
   │  Authorization: Bearer <Google ID token>
-  │  x-themis-claim-bin: CallerClaim(calling_as, session_token)
+  │  x-themis-claim-bin: CallerClaim(calling_as, session_token, lease_epoch)
   ▼
 ┌─────────────────────────────────────────────────────────────────────────┐
 │ AuthInterceptor (themis/clients/auth/interceptor.py)                    │
@@ -124,7 +128,7 @@ Caller (Web / Worker / Hatch / CLU)
 │  1. Verify ID token against service URL audience ──► caller email       │
 │  2. Decode CallerClaim & check account consistency ──► calling_as       │
 │  3. If session_token present, ResolveSession ────────► SessionContext   │
-│  4. Build frozen AuthContext(caller, calling_as, session)               │
+│  4. Build frozen AuthContext(caller, calling_as, session, lease_epoch)  │
 │  5. Evaluate RPC Rule derived from proto options (admits_caller)        │
 └─────────────────────────────────────────────────────────────────────────┘
   │
@@ -145,6 +149,9 @@ For every inbound RPC (except the two exempt paths below), `AuthInterceptor` bui
 - `session: SessionContext | None` — the resolved Project and Analysis binding returned by `ResolveSession` when
   `CallerClaim` includes a session token, or `None` when the call is unscoped.
 
+The context has a fourth field, `lease_epoch`, for the epoch of the writer lease that a claim can carry. Only the
+session store's writer-side rpcs read it ([below](#the-session-store)).
+
 Why does the caller send a `calling_as` claim in addition to its verified service-account identity? If every service
 account acted in only one role, the verified email from the ID token would suffice. That breaks for
 `themis-sandbox-job`: a single sandbox container runs both the worker's own workspace synchronization (which reads and
@@ -154,10 +161,17 @@ authenticate to Cloud Run as `themis-sandbox-job`, yet the guest must not be all
 `CALLING_AS_WORKER_SESSION` on its own client) lets the interceptor distinguish the two principals sharing that service
 account.
 
+The split that the claim encodes is between the agent's guest and everything else in the job. The worker forwards calls
+from one other sandbox: the harness, which runs the agent loop and reaches the session store through a hatch of its own
+([`agent-harness.md`](agent-harness.md#the-harnesss-hatch)). The worker claims `CALLING_AS_WORKER_SESSION` for those
+calls. The harness is the worker's own confined child, model-written code does not run in it, and its hatch is a
+different socket with a different allowlist from the one the agent's guest holds. A call that arrives with the agent's
+claim therefore means that the guest asked for it, and nothing else in the job produces that claim.
+
 The claim is trusted rather than verified, because the account is trusted to make it; what is checked is only that the
 verified account has a member in the `Caller` enum for what it claims (`account_id` + `calling_as`). A call that omits
 the `x-themis-claim-bin` header defaults to `CALLING_AS_SELF` with no session. The person identity will join
-`AuthContext` as a fourth field once the approval flow defines its resolved message.
+`AuthContext` as a further field once the approval flow defines its resolved message.
 
 ### What the context guarantees at construction
 
@@ -179,8 +193,7 @@ to the rule evaluator to fail with `PERMISSION_DENIED`:
 That `themis-sandbox-job` is never admitted by identity alone follows directly from the `Caller` enum definition: both
 principals bound to `themis-sandbox-job` (`CALLER_AGENT` and `CALLER_SANDBOX_WORKER`) require a session claim, and a
 session-claiming principal is satisfied only when its session token resolves. A test verifies that every `account_id` in
-the `Caller` enum matches a service account declared in the Terraform infrastructure, preventing typos or stale account
-names.
+the `Caller` enum matches a service account declared in the Pulumi program, preventing typos or stale account names.
 
 `AuthInterceptor` is the sole reader of authorization metadata. A test over the servicer modules asserts that no
 servicer reads gRPC invocation metadata directly, ensuring that headers carrying identity or entitlement cannot bypass
@@ -192,13 +205,14 @@ Which principals may call an RPC is declared in protobuf by the repeated `admits
 [`sandbox_options.proto`](../../schema/proto/themis/rpc/sandbox_options.proto). Each entry names a principal from the
 closed `Caller` enum:
 
-| `Caller` enum member    | `(account_id)` option | `(calling_as)` option       | Requires resolved session?    |
-| ----------------------- | --------------------- | --------------------------- | ----------------------------- |
-| `CALLER_WEB`            | `themis-web`          | `CALLING_AS_SELF`           | No (optional for attribution) |
-| `CALLER_CLU`            | `themis-clu`          | `CALLING_AS_SELF`           | No (optional for attribution) |
-| `CALLER_AGENT`          | `themis-sandbox-job`  | `CALLING_AS_AGENT_SESSION`  | Yes                           |
-| `CALLER_SANDBOX_WORKER` | `themis-sandbox-job`  | `CALLING_AS_WORKER_SESSION` | Yes                           |
-| `CALLER_EVIDENCE`       | `themis-evidence`     | `CALLING_AS_SELF`           | No                            |
+| `Caller` enum member    | `(account_id)` option | `(calling_as)` option       | Requires resolved session?                              |
+| ----------------------- | --------------------- | --------------------------- | ------------------------------------------------------- |
+| `CALLER_WEB`            | `themis-web`          | `CALLING_AS_SELF`           | No (optional for attribution)                           |
+| `CALLER_CLU`            | `themis-clu`          | `CALLING_AS_SELF`           | No (optional for attribution)                           |
+| `CALLER_AGENT`          | `themis-sandbox-job`  | `CALLING_AS_AGENT_SESSION`  | Yes                                                     |
+| `CALLER_SANDBOX_WORKER` | `themis-sandbox-job`  | `CALLING_AS_WORKER_SESSION` | Yes                                                     |
+| `CALLER_EVIDENCE`       | `themis-evidence`     | `CALLING_AS_SELF`           | No                                                      |
+| `CALLER_DISPATCHER`     | `themis-dispatcher`   | `CALLING_AS_SELF`           | No (it presents one where a call is about one Analysis) |
 
 Marking an RPC `admits_caller = CALLER_AGENT` both admits `CALLER_AGENT` at the server interceptor and drives code
 generation for the sandbox guest's stubs and hatch allowlist ([`sandbox-rpc-exposure.md`](sandbox-rpc-exposure.md)). The
@@ -230,6 +244,15 @@ VPC ([`security.md`](security.md#a-callee-in-another-region)), and a session res
 the auth service and a grant to invoke it, for sessions that the service never admits. A call that presents a session
 token to the model service is denied, because the token cannot be resolved.
 
+`CALLER_DISPATCHER` is the dispatcher's account calling as itself. The dispatcher starts sandbox jobs, and before it
+starts one it asks the session store whether the Analysis needs a worker. On a scheduled sweep it first asks which
+sessions have work and no worker ([`session-store.md`](session-store.md#waking-a-worker)). The obvious way to admit
+those calls is the one this section rejected for the model service: leave the rpcs to Cloud Run's `run.invoker` binding.
+The same objection applies, and a second one is specific to this caller. The session store also admits the web tier and
+the sandbox worker, so a binding on the whole service could not say that the dispatcher may ask those two questions and
+may read no transcript. A principal of its own lets two rpcs admit the dispatcher and every other rpc refuse it. The
+dispatcher is an HTTP service outside the data plane, so it takes part in this model only as a caller.
+
 Because service-account email addresses include the per-environment GCP project ID (for example,
 `themis-web@<project>.iam.gserviceaccount.com`), the protobuf option stores only the environment-independent
 `account_id` prefix (`themis-web`), and the verifier completes the email using the project ID of the environment the
@@ -258,6 +281,11 @@ For each call, fail-closed evaluation proceeds in two stages:
    the auth service itself is unreachable during `ResolveSession`, that RPC error propagates as an availability failure
    rather than being turned into a policy denial.
 
+   The two denials reach the caller under one status, and Cloud Run answers a caller that lacks the invoker grant with
+   the same code. A caller therefore cannot tell a session that no longer resolves, such as the session of an erased
+   Analysis, from a caller that the deployment failed to admit. The dispatcher meets both and treats neither as settled
+   ([`session-store.md`](session-store.md#waking-a-worker)).
+
    A resolve can also fail on the session's record. The auth service then finds the record that the token is bound to,
    and it cannot read the data scope or the ClinVar mask stored in that record, for example because the record holds no
    scope (the case is defined in [`sandbox-rpc-exposure.md`](sandbox-rpc-exposure.md) §"The data scope"). A denial would
@@ -284,8 +312,8 @@ paths are exempt. The first is `/grpc.health.v1.Health/Check`, which Cloud Run p
 `/themis.rpc.auth.Auth/ResolveSession`, which only the auth service serves ([`access-control.md`](access-control.md)).
 The interceptor calls it to resolve a call's session before it can derive admission, so the rpc cannot itself be gated
 on an admission rule; Cloud Run's `run.invoker` decides which data-plane service accounts reach it. The production
-data-plane servers (`evidence`, `sheaf`, `sample_metadata` and the SpliceAI2 model service) are constructed through the
-interceptor ([`interceptor.py`](../../themis/clients/auth/interceptor.py),
+data-plane servers (`evidence`, `sheaf`, `sample_metadata`, the session store and the SpliceAI2 model service) are
+constructed through the interceptor ([`interceptor.py`](../../themis/clients/auth/interceptor.py),
 [`__main__.py`](../../themis/services/evidence/__main__.py)), so admission on those services never depends on a handler
 remembering to check (the `hello` smoke-test service is the sole exception, verifying its session in-handler via
 `require_session`).
@@ -414,6 +442,65 @@ uses the same interceptor to gate its unary and streaming repository RPCs:
   admission, the interceptor resolves the attached session token so the Sheaf servicer
   ([`servicer.py`](../../themis/services/sheaf/servicer.py)) can read the target Analysis from `AuthContext.session`
   without containing any session-resolution code of its own.
+
+### The session store
+
+The session store keeps the transcript of each Analysis, the inbound messages that wait for its agent, and the writer
+lease, which says which worker may write ([`session-store.md`](session-store.md)). Its rpcs are divided among the
+sandbox worker, the web tier and the dispatcher, and [`session-store.md`](session-store.md#who-may-call) lists which rpc
+admits which.
+
+- The sandbox worker (`CALLER_SANDBOX_WORKER`) calls the reads and the write of the transcript, the rpcs that read and
+  acknowledge inbound messages, the rpcs for the lease, and the one that records why a start failed. The harness's calls
+  arrive under this principal, forwarded by the worker. Only the storage rpcs carry the `harness_hatch` mark that puts
+  an rpc on the harness's hatch, so the harness can ask for none of the lease's rpcs
+  ([`agent-harness.md`](agent-harness.md#the-harnesss-hatch)).
+- The web tier (`CALLER_WEB`) appends an inbound message, which is a curator's kickoff, steer or interrupt, looks a
+  stored message up by its request id, and reads a transcript for the workbench.
+- The dispatcher (`CALLER_DISPATCHER`) calls two rpcs: the one that answers whether an Analysis needs a worker, and the
+  one that lists the sessions with work and no worker, which the sweep starts from.
+
+No rpc of the service admits `CALLER_AGENT`. A guest that could write the transcript could rewrite what the model is
+shown as its own history, and a guest that could write a message or the lease could steer or stop a run, so none of it
+is exposed to model-written code. Because the hatch allowlist of the agent's guest is generated from the rpcs that admit
+`CALLER_AGENT` ([`sandbox-rpc-exposure.md`](sandbox-rpc-exposure.md)), a guest call to the session store is refused at
+the hatch and would be refused again at the interceptor.
+
+No request to the session store carries an Analysis id. Every call but one is scoped to the Analysis that its session
+token resolves to. For the worker that is the token of its session, which admission requires. The web tier and the
+dispatcher call as themselves, and `CALLING_AS_SELF` does not require a session for admission. Each of them derives the
+token of the Analysis it acts for and attaches it to its self claim, as the web tier does for a sheaf rpc. The
+interceptor resolves the token, and the servicer reads the Analysis from `AuthContext.session`. On each of these rpcs, a
+call that the rule admitted and that carries no session is refused by the servicer, because nothing else in the request
+could say which Analysis it is for. Presenting a token gives neither caller an authority it lacked: both hold the right
+to derive a token for any session, which is why a resolved session is read as a scope and never as proof of who is
+calling ([above](#the-binding-names-an-analysis-not-a-caller-identity)).
+
+The claim carries one more thing for this service: the epoch of the writer lease. The session store grants the lease to
+one worker at a time and counts the grants, and it refuses a write whose epoch is not the current one, which is how a
+worker that was replaced is stopped ([`session-store.md`](session-store.md#one-writer-per-analysis)). The obvious
+carrier for the epoch is a field of each writing request. The harness's storage calls pass through the worker's
+forwarder, though, and a request field is something the harness fills in. The forwarder would have to overwrite it in
+every message that has one, and an rpc added later without that overwrite would let a harness with a fault write under
+the epoch of the worker that replaced its own. So the epoch travels where the session token travels, in `CallerClaim`,
+which the worker builds and the harness cannot reach. The worker sets it on its own calls and on the calls it forwards,
+the interceptor copies it into `AuthContext`, and no request of the session store has a field for it. The session
+store's servicer ends a writer-side call that arrives without an epoch in its claim `INTERNAL`. That is the status of a
+claim that the caller's own code got wrong ([above](#what-the-context-guarantees-at-construction)), since only a defect
+of the worker can produce such a call. Every other service ignores the field.
+
+The one call that is scoped to no Analysis is the list that a sweep starts from. A wake-up can be lost, so a scheduled
+sweep has the dispatcher ask which sessions have work and no worker, and that question is about every Analysis at once.
+No session token could scope it, so the rpc admits `CALLER_DISPATCHER` calling as itself and takes no session. The
+dispatcher's verified account is the whole admission, and a session token sent along changes nothing. What keeps the rpc
+narrow is its reply. For each listed session it returns the session's id and the time since which the Analysis has had
+work without a live lease, a page of sessions at a time, and it returns nothing of a transcript or of a message.
+
+Suppose the dispatcher were compromised. It can already derive the token of any session whose id it knows, start a
+sandbox job for it, and ask whether it needs a worker. The list adds which session ids have work waiting at the moment.
+It does not let the dispatcher read a transcript, because no rpc that returns one admits `CALLER_DISPATCHER`, with or
+without a token. Every decision that follows a sweep is still made per Analysis, by the rpc that needs that Analysis's
+token.
 
 ## Alternatives considered
 

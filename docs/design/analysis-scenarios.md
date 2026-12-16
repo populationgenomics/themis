@@ -22,8 +22,8 @@ This design replaces the free-form prompt with typed **scenarios**. Creating an 
 represented on the wire and in Cloud SQL as a protobuf `oneof` (`AnalysisInputs` in
 [`workbench.proto`](../../schema/proto/themis/workbench/models/workbench.proto)). When the backend-for-frontend (BFF)
 creates an Analysis, it persists `AnalysisInputs` as a single binary protobuf column and renders the opening user turn
-for the Anthropic Managed Agents session from those inputs ([`kickoff.ts`](../../apps/web/src/server/kickoff.ts)). Every
-UI surface—the Project page's list, the Analysis page app bar, and page titles—derives its labels deterministically from
+of the Analysis's conversation from those inputs ([`kickoff.ts`](../../apps/web/src/server/kickoff.ts)). Every UI
+surface—the Project page's list, the Analysis page app bar, and page titles—derives its labels deterministically from
 the stored `AnalysisInputs` through one shared module ([`scenario.ts`](../../apps/web/src/lib/scenario.ts)).
 
 One scenario, case analysis, works on a family's case. It names the family by the id that the site's sample registry
@@ -57,9 +57,9 @@ Creating and displaying an Analysis spans the browser form and the server layer
 - The **create composer** ([`apps/web/src/app/project/`](../../apps/web/src/app/project)) is the form on the Project
   page where a curator chooses a scenario, enters its fields, and starts an Analysis.
 - The **BFF** is the Next.js server layer ([`data-plane.ts`](../../apps/web/src/server/adapters/live/data-plane.ts) and
-  [`sql.ts`](../../apps/web/src/server/adapters/live/sql.ts)) that validates the request, opens the Anthropic Managed
-  Agents session with the rendered kickoff instruction, stores the Analysis row in Cloud SQL, and renders the pages that
-  list and open Analyses.
+  [`sql.ts`](../../apps/web/src/server/adapters/live/sql.ts)) that validates the request, stores the Analysis row in
+  Cloud SQL, stores the rendered kickoff for the agent to pick up
+  ([`session-store.md`](session-store.md#inbound-messages)), and renders the pages that list and open Analyses.
 
 ## Non-goals
 
@@ -80,13 +80,13 @@ Creating and displaying an Analysis spans the browser form and the server layer
 
 A **scenario** is the platform's unit of specialization ([`PRODUCT.md`](../PRODUCT.md) §4). Every scenario runs the same
 agent with the same tool surface, so a scenario specializes an Analysis through its guiding prompt and its kickoff. The
-guiding prompt is a skill, and the agent's runtime bundle carries it beside the skills of the other scenarios
+guiding prompt is a skill, and the agent's definition carries it beside the skills of the other scenarios
 ([`agent-runtime.md`](agent-runtime.md)). The opening kickoff turn names the task and carries the working document's
 section outline (§"The kickoff text is rendered, not stored").
 
 To run one of those specialized workflows on a specific case, the curator must supply the instance data that the
 workflow operates on. A scenario therefore also defines a **template**: a fixed set of input fields that the create
-composer asks the curator to fill in, and that the guiding prompt in the runtime bundle expects to receive in the
+composer asks the curator to fill in, and that the guiding prompt in the agent's definition expects to receive in the
 opening turn.
 
 An obvious way to represent the chosen scenario and its inputs is a scenario enum alongside a flat struct of optional
@@ -112,7 +112,7 @@ BFF (data-plane.ts)
   }
         │
         ├──── kickoffText(inputs) (kickoff.ts)
-        │       └──► Anthropic Managed Agents session (opening user turn + outline)
+        │       └──► Kickoff stored for the agent (opening user turn + outline)
         │              └──► Read back as the first turn in conversation-view.md
         │
         └──── toBinary(AnalysisInputsSchema, inputs) (sql.ts)
@@ -1705,28 +1705,29 @@ counts as it works.
 These statements also need a second reader. The agent that wrote the document made the searches itself, so it reads "no
 candidate in the epilepsy genes" with search 3 in mind and does not notice what the sentence leaves out. A reader who
 did not make the searches has only the sentence and the queries, and sees where the two differ. So the agent has a
-sub-agent thread check the working document against its queries. A sub-agent thread is a copy of the agent that starts
-with the same skills and tools and none of the agent's context ([`agent-runtime.md`](agent-runtime.md) §"Every delegate
-is a copy of the coordinator"). The check comes when every section of the document is written, and the closing step of
-the run follows it (§"How a run ends"). The scenario's skill states the check. The kickoff does not mention it, because
-the kickoff carries the document's outline and the skill carries the rules of the work (§"The kickoff text is rendered,
-not stored").
+sub-agent check the working document against its queries. A sub-agent is a copy of the agent that starts with the same
+skills and tools and none of the agent's context ([`agent-runtime.md`](agent-runtime.md) §"Every delegate is a copy of
+the coordinator"). The check comes when every section of the document is written, and the closing step of the run
+follows it (§"How a run ends"). The scenario's skill states the check. The kickoff does not mention it, because the
+kickoff carries the document's outline and the skill carries the rules of the work (§"The kickoff text is rendered, not
+stored").
 
-The agent gives the sub-agent thread the document's path and the directory of the snippets that it ran, which hold its
-queries. The sub-agent thread checks every statement that something is absent, every count, and every statement that all
-of something was looked at. It writes nothing to the document. The working document has one writer, the thread that the
-request came to, and that thread corrects what the check finds.
+The agent gives the sub-agent the document's path and the directory of the snippets that it ran, which hold its queries.
+The sub-agent checks every statement that something is absent, every count, and every statement that all of something
+was looked at. It writes nothing to the document. The working document has one writer, the agent that the request came
+to, and that agent corrects what the check finds.
 
-The check has limits. The sub-agent thread runs the same model as the agent, so it can miss a statement, and it can
-report a difference where there is none. Its return message is therefore a claim, which the thread that the request came
-to checks against its own queries before it changes the document ([`agent-runtime.md`](agent-runtime.md) §"Mapping
-classification roles onto the coordinator and its copies"). The snippets hold only the queries that the agent saved as
-files, and no snippet holds the number of rows that the agent read. The directory of snippets also lasts for one run
-only. At the closing step of a later run of the same Analysis the earlier run's snippets are gone, and for the
-statements that rest on them the check can only run again what the document describes.
+The check has limits. The sub-agent runs the same model as the agent, so it can miss a statement, and it can report a
+difference where there is none. Its answer is therefore a claim, which the agent that the request came to checks against
+its own queries before it changes the document ([`agent-runtime.md`](agent-runtime.md) §"Mapping classification roles
+onto the coordinator and its copies"). The snippets hold only the queries that the agent saved as files, and no snippet
+holds the number of rows that the agent read. The directory of snippets is also no part of the repository, so it lasts
+only for the execution of the sandbox job that wrote it. A later run of the same Analysis usually has an execution of
+its own, where the earlier run's snippets are gone, and for the statements that rest on them the check can only run
+again what the document describes.
 
-The cost is one more sub-agent thread's work before every closing step. Every run takes longer and uses more of the
-model for it, and a run whose document has nothing to correct pays the same.
+The cost is one more sub-agent's work before every closing step. Every run takes longer and uses more of the model for
+it, and a run whose document has nothing to correct pays the same.
 
 #### How a run ends
 
@@ -1740,12 +1741,12 @@ widget helper validates each record and writes it, to `assets/case.binpb` and to
 embeds the two files under the title, runs the document linter, and commits and pushes. It rewrites the candidates
 record in the same way whenever the ranking changes, and once more in the closing step, which is the last step of a run.
 In the closing step the agent writes the record for the last time, which is where the record is final, and the title's
-notice stops saying that the ranking is not final. The check of the document by a sub-agent thread comes before that
-step, with every section written, so what the agent corrects after the check is in the document and in the record that
-the closing step leaves (§"The search behind each statement").
+notice stops saying that the ranking is not final. The check of the document by a sub-agent comes before that step, with
+every section written, so what the agent corrects after the check is in the document and in the record that the closing
+step leaves (§"The search behind each statement").
 
-Each of those commits matters because the worker's teardown publishes only committed work. When a session ends, the
-worker pushes the commits that the agent left unpushed and nothing else from the workspace
+Each of those commits matters because the worker's teardown publishes only committed work. When an execution of the
+sandbox job ends, the worker pushes the commits that the agent left unpushed and nothing else from the workspace
 ([`sandbox-worker.md`](sandbox-worker.md) §"The workspace is a repository, and the agent's git is the only git in it").
 A ranking that was written and never committed is gone with the sandbox. So a run that is interrupted leaves the ranking
 that it last committed, and a run that ends before it had any ranking leaves no candidates record. No record is a
@@ -1823,8 +1824,8 @@ interface or migration PR can carry alongside the contract" describes for a unio
 
 Beside its inputs, a create request can state two settings of the run. One is the model that the Analysis runs on, which
 is one of the models that the deployment offers. The other is the effort level, which is how much reasoning the model
-spends on a turn. A request that states neither runs on the deployment's default model at the level that the agent
-declares. How the web tier applies a choice to the session, what it refuses and what it records are decided in
+spends on a turn. A request that states neither runs on the deployment's default model at the deployment's default
+level. How a choice reaches the agent, what the web tier refuses and what it records are decided in
 [`agent-runtime.md`](agent-runtime.md) §"The model and effort of an Analysis". This section decides where the two
 settings sit in the request and on the workbench's surfaces.
 
@@ -1854,20 +1855,21 @@ picked when the creator selects another scenario:
 
 The model picker lists the ids that the deployment offers, with the default first and marked as the default. The effort
 picker lists "Default" and the provider's five levels. A picker left on its default option sends nothing, so that
-setting is left to the deployment. The effort picker does not say which level the default is. That level is declared on
-the agent, so showing it would cost a read of the agent at the provider each time a Project page is drawn.
+setting is left to the deployment.
 
 The list of ids reaches the browser with the Project page, which is served to members of the Project only, and no rpc
 returns it. A tool has no use for the list, because it states an id and the BFF checks that id against the list.
 
-An Analysis's row on the Project page shows the model and the effort level that the Analysis ran on. Those are the
-values that the provider reported for its session (§Storage), so a row shows them also where the creator picked nothing.
+An Analysis's row on the Project page shows the model and the effort level that the Analysis was created with. Those are
+the values that the BFF stored for it (§Storage), with the deployment's defaults filled in, so a row shows them also
+where the creator picked nothing. They state what the Analysis asks for. Where another model answered a reply, the
+transcript says so ([`agent-runtime.md`](agent-runtime.md) §"The model that answered").
 
 A tool that creates Analyses without the browser states the two settings in the same fields of the request, as the
 composer does. The run-review harness takes them as options of the command that runs a case analysis and records them
 with the attempt, so that a resumed attempt is held to the same model and level. The create reply states the model and
-the level that the new session runs on. A deployment that does not know the two fields drops them without an error, so
-the harness refuses a reply that does not state the model and the level that it asked for.
+the level that the new Analysis asks for. A deployment that does not know the two fields drops them without an error, so
+the run-review harness refuses a reply that does not state the model and the level that it asked for.
 
 ### Presence and size validation at the boundary
 
@@ -1966,18 +1968,20 @@ JSON payloads are keyed by field name and reject or drop unknown `oneof` members
 ### The kickoff text is rendered, not stored
 
 When `createAnalysis` runs in [`data-plane.ts`](../../apps/web/src/server/adapters/live/data-plane.ts), the BFF passes
-`AnalysisInputs` to [`kickoffText`](../../apps/web/src/server/kickoff.ts) to render the opening user turn for the
-Anthropic Managed Agents session, and stores only `AnalysisInputs` in Cloud SQL.
+`AnalysisInputs` to [`kickoffText`](../../apps/web/src/server/kickoff.ts) to render the opening user turn of the
+Analysis's conversation. The Analysis row stores only `AnalysisInputs`. The rendered text is handed to the session store
+as the kickoff for the agent ([`session-store.md`](session-store.md#inbound-messages)), and it becomes the first entry
+of the Analysis's transcript.
 
 The rendered kickoff text specifies the case instance to work on and, for scenarios that produce a working document,
 closes with the working document's outline (the required `##` sections and a one-line summary of what each section
-holds). This divides responsibility with the runtime bundle ([`agent-runtime.md`](agent-runtime.md)):
+holds). This divides responsibility with the agent's definition ([`agent-runtime.md`](agent-runtime.md)):
 
 - The **kickoff turn** ([`kickoff.ts`](../../apps/web/src/server/kickoff.ts)) supplies the per-run inputs (`transcript`,
   `hgvs_c`, `clinical_context`) and the working document's section list. The curator reads this turn at the top of the
   conversation stream ([`conversation-view.md`](conversation-view.md)).
-- The **guiding prompt** (the skill document in the runtime bundle) supplies the detailed domain rules for each section,
-  such as notice wording and evidence derivation formatting.
+- The **guiding prompt** (the skill document in the agent's definition) supplies the detailed domain rules for each
+  section, such as notice wording and evidence derivation formatting.
 
 Each structured scenario's kickoff template is tailored to the clinical task it starts:
 
@@ -2008,20 +2012,18 @@ Each structured scenario's kickoff template is tailored to the clinical task it 
   and is stored with them, and the rendered kickoff is still not stored.
 
 Rendering the kickoff on the server ensures that every run labeled `variant_classification` received the server's
-classification instruction, which is what makes two runs of the same scenario comparable. Because the conversation view
-already reads sent turns back from the Anthropic session event log ([`conversation-view.md`](conversation-view.md)), the
-kickoff turn is recorded there; keeping a separate durable copy in Cloud SQL belongs to general session-mirroring work
-for the entire conversation log.
+classification instruction, which is what makes two runs of the same scenario comparable. The rendered kickoff is the
+first entry of the Analysis's transcript, which is where the conversation view reads it
+([`conversation-view.md`](conversation-view.md)). A second copy beside the inputs would be a column that nothing reads.
 
 Rendering the kickoff on the fly shapes how runs are compared, trusted, and validated:
 
-- **Comparability holds within a single BFF kickoff version, and the rendered kickoff is recorded by the session rather
-  than alongside the inputs.** Both the kickoff prose and the working document outline are versioned with the BFF code
-  in [`kickoff.ts`](../../apps/web/src/server/kickoff.ts). Editing `kickoff.ts` changes what future runs are asked
-  without altering what earlier runs were asked. What was sent to an earlier run is the first user event in the Managed
-  Agents session; today that sits in Anthropic's store until session mirroring lands
-  ([`agent-runtime.md`](agent-runtime.md)). Closing that gap is the session-mirroring work, not a version field beside
-  the inputs.
+- **Comparability holds within a single BFF kickoff version, and the rendered kickoff is recorded in the transcript
+  rather than alongside the inputs.** Both the kickoff prose and the working document outline are versioned with the BFF
+  code in [`kickoff.ts`](../../apps/web/src/server/kickoff.ts). Editing `kickoff.ts` changes what future runs are asked
+  without altering what earlier runs were asked. What was sent to an earlier run is the first entry of that Analysis's
+  transcript ([`agent-runtime.md`](agent-runtime.md) §"Sessions, conversations, runs and rounds"), so the inputs need no
+  version field beside them.
 - **This is not a security boundary.** A curator filling in a scenario is expressing intent, just as they do when
   steering a running session, and `free_form` exists so they can ask for work no template covers. Prompt injection is
   *outside* content redirecting a run away from what its user asked for; a user's own inputs are not that.
@@ -2042,10 +2044,11 @@ queryability.
 
 The row also holds the model and the effort level that the Analysis's session runs on, in two columns of their own
 beside `inputs`, because they are no part of `AnalysisInputs` (§"Choosing the model and the effort"). The BFF writes
-both in the insert that creates the row, with the values that the provider reported for the session. Nothing changes
-them afterwards: a session's model and level are fixed, and the BFF's database login can insert into `analyses` and
-cannot update it. `Analysis` carries the two values to the browser. Both columns are empty in a row that is older than
-the columns. They are also empty in the row that a harness driving its own agent loop writes for a run that the platform
+both in the insert that creates the row, with the values of the request and the deployment's default for whichever the
+request left out ([`agent-runtime.md`](agent-runtime.md) §"The model and effort of an Analysis"). Nothing changes them
+afterwards: an Analysis's model and level are fixed, and the BFF's database login can insert into `analyses` and cannot
+update it. `Analysis` carries the two values to the browser. Both columns are empty in a row that is older than the
+columns. They are also empty in the row that a harness driving its own agent loop writes for a run that the platform
 does not hold ([`run-review-loop.md`](run-review-loop.md) §"A run is created as a curator's would be"). Nothing recorded
 what those runs ran on, so no value is filled in for them, and their rows show no model.
 
@@ -2093,8 +2096,7 @@ a fresh prod before it holds any data, where it changes nothing. Its effects on 
   free-form prompt into a short title for a fraction of a cent per Analysis. However, generating a title puts an extra
   LLM network round trip on `CreateAnalysis`, requires falling back to a truncated prompt excerpt whenever the call
   fails, and produces a guessed title that curators may need to edit—which in turn requires a rename RPC, a mutable
-  `title` column, and rename UI. (Anthropic's Managed Agents API provides no automatic session titling; session titles
-  are caller-supplied strings.) Deriving the title deterministically from typed scenario inputs avoids all of those
+  `title` column, and rename UI. Deriving the title deterministically from typed scenario inputs avoids all of those
   failure modes and extra surfaces.
 - **Removing free-form altogether.** Requiring a structured scenario for every Analysis would guarantee structured
   identifiers on every Analysis. However, structured scenarios cover one kind of work today, so removing `free_form`

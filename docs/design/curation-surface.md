@@ -125,10 +125,9 @@ workflow open, the evaluation loop knows that workflow is an open clinical call.
 
 The obvious way to host curation in the web app would be to model each worksheet as an `Analysis` inside a `Project` and
 reuse the workbench's data plane ([`workspace-model.md`](workspace-model.md)). That model does not fit what a curation
-does. An `Analysis` owns an Anthropic Managed Agents session, a conversation event log, and a git-backed working
-document. A curation worksheet has none of them, and its access rules must enforce inter-curator blindness rather than
-shared Project visibility. What the two share is the Project: a variant under curation belongs to one, as an Analysis
-does.
+does. An `Analysis` owns an agent session, the transcript of its conversation, and a git-backed working document. A
+curation worksheet has none of them, and its access rules must enforce inter-curator blindness rather than shared
+Project visibility. What the two share is the Project: a variant under curation belongs to one, as an Analysis does.
 
 The curation surface is therefore isolated in [`apps/web/src/curation/`](../../apps/web/src/curation), with page routes
 under [`apps/web/src/app/project/[projectId]/curation/`](../../apps/web/src/app/project/%5BprojectId%5D/curation), JSON

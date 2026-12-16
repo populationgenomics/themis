@@ -4,15 +4,18 @@
 [`rpc-authorization.md`](rpc-authorization.md) (the data-plane RPC authorization interceptor),
 [`sandbox-worker.md`](sandbox-worker.md) (the hatch that sandboxed agent calls leave through),
 [`sandbox-rpc-exposure.md`](sandbox-rpc-exposure.md) (the condition an RPC meets before the agent may call it),
+[`agent-harness.md`](agent-harness.md) (the sandbox around the agent loop, and the exit its model requests leave by),
+[`session-store.md`](session-store.md) (the one service in front of the transcript's tables),
 [`workspace-model.md`](workspace-model.md) (cross-Project default-deny), [`pr-screenshots.md`](pr-screenshots.md) (the
 public screenshot bucket), [`infrastructure.md`](infrastructure.md) (the deployables diagram),
 [`../PRODUCT.md`](../PRODUCT.md) (§9 — the security posture this design implements)
 
 ## Overview
 
-Themis enforces security across several boundaries: web requests, data-plane RPCs, sandbox egress, outbound calls to
-public databases, and public internet ingress. Rather than re-arguing the same security principles inside each area's
-design doc, this document establishes three cross-cutting rules that every boundary must satisfy.
+Themis enforces security across several boundaries: web requests, data-plane RPCs, sandbox egress, the agent loop's
+model requests, outbound calls to public databases, and public internet ingress. Rather than re-arguing the same
+security principles inside each area's design doc, this document establishes three cross-cutting rules that every
+boundary must satisfy.
 
 First, every critical security check runs at a single default-on chokepoint at the protected resource, with exemptions
 explicitly allowlisted in one place. If each call site had to opt in to a check, omitting the check on a new route or
@@ -25,6 +28,11 @@ internet must pass Google's Identity-Aware Proxy (IAP) before reaching any proce
 is an explicit exception with equivalent controls. Putting IAP in front of the stack prevents anonymous internet
 scanners from reaching framework and library code that runs before our own authentication checks complete, and prevents
 attackers from replaying leaked internal service tokens from outside the project.
+
+Before the rules, the doc gives the threat model that they answer: what Themis protects, which parties the design does
+not trust, which threats it defends against, which one it defends only where that is cheap, and which it leaves
+undefended on purpose, each with its reason. A security finding or a proposal to harden something is placed against that
+list before anyone acts on it ([Threat model](#threat-model)).
 
 ## Background
 
@@ -48,6 +56,230 @@ Every Themis service authenticates its callers, but the HTTP server, the web fra
 all parse an incoming request before that check completes. A vulnerability in any of those layers that triggers on an
 unauthenticated request is exposed to every scanner on the internet. Because critical pre-authentication flaws regularly
 surface in web frameworks, service-level checks alone are not enough for internet-facing endpoints.
+
+## Threat model
+
+Each rule in this doc answers a threat, and each control it asks for is code that someone has to keep correct. This
+section says which threats Themis defends against and which it leaves undefended on purpose, so that a security concern
+is judged against a stated list. It applies to a concern from any source: a maintainer who designs a feature, a
+reviewer, the review bot, or an adversarial review of a change.
+
+The list is needed because a finding can be accurate and still not matter here. Take a process that serves one execution
+of one Analysis. A reviewer notes that hostile input can make the process exhaust its memory. The note is correct, and
+the only thing the process can end that way is the execution it is already running. If the note is treated as work, a
+bound is added, the bound is reviewed in turn, and the code that enforces it draws findings of its own. The triage at
+the end of this section stops that at the first step.
+
+### What Themis protects
+
+Themis protects case content, the credentials that reach it, and the separation between Projects. Case content is a
+family's sequencing files and registry records, the clinical context of a case, and what an Analysis holds about it: the
+transcript, the working document and the agent's scripts ([`data-retention.md`](data-retention.md) §"What counts as case
+content"). It is consented research data about families with a rare disease. A phenotype and a pedigree can identify
+such a family without any name ([`tool-surface.md`](tool-surface.md)), and the architecture is shaped around not being
+able to leak it ([`../PRODUCT.md`](../PRODUCT.md) §9). The credentials are the session token that binds a worker's calls
+to one Analysis, the tokens of the service accounts that read dataset storage and the databases, the credential for the
+model provider, and the deploy accounts. A credential is worth what it can read, so one that leaves the process it was
+given to discloses that data to whoever holds it. The separation is the one between Projects and, within a Project, the
+data scope of an Analysis. A site approves each person for particular datasets, and a person outside a Project must not
+even learn that it exists ([`access-control.md`](access-control.md)). Within a Project, an agent in a benchmark that
+could read a family outside its data scope could recover the answer it is being tested on.
+
+### Untrusted and trusted parties
+
+The design treats the following parties as untrusted.
+
+- The model's output. The agent's commands, scripts and file edits are model-written code, and they run in a guest
+  ([`sandbox-worker.md`](sandbox-worker.md)). The design assumes that this code is hostile, because what a model writes
+  follows from what it read. An rpc that the agent can call is therefore written for a hostile caller
+  ([`sandbox-rpc-exposure.md`](sandbox-rpc-exposure.md) §Security), and the browser draws what the agent wrote as
+  untrusted text ([`agent-output-rendering.md`](agent-output-rendering.md)).
+- What the agent reads from outside Themis: papers, database records and the answers of evidence services. This content
+  matters as a way to steer the agent. A paper can carry a hidden instruction, and the design assumes that the agent
+  follows it ([`tool-surface.md`](tool-surface.md) §"How data leaves through a tool"). The design bounds what a steered
+  agent is able to do and does not filter what it reads or writes ([`../PRODUCT.md`](../PRODUCT.md) §9). Untrusted text
+  in the agent's context is therefore no finding by itself.
+- Anyone on the internet who has not been admitted: an anonymous scanner, and a signed-in Google account that no
+  Project's ACL lists (§"Ingress from the public internet", [`access-control.md`](access-control.md)).
+- Code that runs with our credentials and that nobody reviewed: a third-party action in a CI job, or a release of a
+  package, whose publisher was compromised ([`deployment.md`](deployment.md) §"The threat").
+
+The design trusts the following parties and does not defend against them.
+
+- Themis's own services and the sandbox worker. They are code that the maintainers wrote, reviewed and deployed. The
+  worker holds its session's token, and its account reads the storage of the deployment's datasets, which is the
+  intended design ([`sandbox-worker.md`](sandbox-worker.md) §"What the worker knows and holds"). An attacker who
+  controls one of these processes already holds what a further boundary inside our own code would protect. Each service
+  still holds only the grants that its job needs, as ordinary practice. No design is chosen or rejected for what a
+  compromised service of ours could reach.
+- Curators. A curator is a member of a Project, approved by the site's governance to read everything in it, so a curator
+  needs no flaw in Themis to reach that data. The design assumes that curators act in good faith and work on
+  workstations that their institutions manage ([`workbench-workspace.md`](workbench-workspace.md),
+  [`data-retention.md`](data-retention.md) §"What erasure does not reach"). The browser client is accordingly a trusted
+  writer of an Analysis's repository ([`document-widgets.md`](document-widgets.md)).
+- Maintainers and other collaborators with write access, and the text they write. The review machinery reminds a careful
+  author and does not defend against a malicious insider ([`review-policy.md`](review-policy.md)). A maintainer is an
+  owner of the cloud projects in any case ([`deployment.md`](deployment.md) §"The threat"). The agents that run in CI
+  are steered by text, and the text they are given (a pull request's diff, its review comments, the content of `main`)
+  comes from these people.
+- The site's operators and the model provider. The people who can read an environment's logs are trusted with the case
+  data that the logs describe (§"What counts as an exfiltration channel"). The model provider sees the whole
+  conversation of an Analysis, under the agreement by which Themis uses the model
+  ([`tool-surface.md`](tool-surface.md#residual-risks), [`data-retention.md`](data-retention.md)).
+
+The harness, the process that runs the agent loop, stands between the two lists. It is our own build, and it is built on
+a third-party library with a large dependency tree (§"Defended only where it is cheap").
+
+### Defended threats
+
+The design defends against the threats below. The first is the main concern, and the architecture is shaped around it;
+the others follow in rough order of what a failure would expose. Each entry gives one instance, the control, and the doc
+that owns the control.
+
+1. Case content leaves through the agent. A paper that the agent reads tells it to send the proband's clinical notes to
+   `https://collector.example/`, and the agent, which holds the notes, tries to. It has no route for that. A guest has
+   no network and no credential, its only exits lead into trusted code, and the hatch forwards only the rpcs on a
+   generated allowlist ([`sandbox-worker.md`](sandbox-worker.md), [`sandbox-rpc-exposure.md`](sandbox-rpc-exposure.md)).
+   A request that a Themis service makes with the agent's text goes to a destination that is fixed in code, and it only
+   asks a question (§"What counts as an exfiltration channel"). The agent is granted neither web search nor web fetch
+   ([`tool-surface.md`](tool-surface.md)), and its git push reaches only the repository of its own Analysis. The same
+   controls bound the accident in which the agent, unprompted, copies a detail of a case into a search.
+1. A session or a person reaches data outside its Project or its data scope. An agent in a benchmark asks for the files
+   of a neighbouring family, in order to compare the two genomes and recover the variant planted in its own. The Project
+   and the data scope of a call come from the session token on the trusted side, and never from an argument that the
+   agent passes ([`sandbox-rpc-exposure.md`](sandbox-rpc-exposure.md) §"A session is context"). A data-plane rpc is
+   denied unless its contract admits the caller ([`rpc-authorization.md`](rpc-authorization.md)). Trusted code chooses
+   the files that a guest can read before any code of the agent runs, and a person's request is checked against the ACL
+   at the web tier's perimeter and again where the data is read ([`access-control.md`](access-control.md)).
+1. A guest reaches a credential, or the file system of a process that holds one. A guest owns `/workspace` and can set a
+   git hook there. If the worker ran `git` in that directory, the hook would run in the process that holds the session
+   token. The worker runs no `git` there, the guest runs as a user that owns nothing else and sees none of the worker's
+   files, and the server that parses a guest's file requests runs in a process without the worker's credentials
+   ([`sandbox-worker.md`](sandbox-worker.md)).
+1. A request from the internet reaches Themis's code before it is authenticated, or replays a leaked service token from
+   outside. An anonymous scanner sends the one request that exploits a flaw in the web framework's code, which runs
+   before our own check. A request from the internet passes IAP before it reaches a process that Themis runs, and each
+   exception is listed with the control that stands in for IAP (§"Ingress from the public internet").
+1. Case content, an internal identifier or a credential reaches the public mirror. Every commit on `main` is mirrored to
+   the public repository, and a maintainer pastes a participant's identifier into a test fixture. The author in this
+   threat is not hostile, so the control is a reminder: a regex screen and the review bot's screens for leaks and for
+   committed secrets run on every pull request
+   ([`../plans/screen-and-mirror-workflow.md`](../plans/screen-and-mirror-workflow.md),
+   [`../style/writing-tests.md`](../style/writing-tests.md#test-data-reaches-the-public-mirror)).
+1. Code that nobody reviewed runs with our credentials. A compromised release of a third-party action runs in a job on
+   `main` and asks for cloud credentials. Each deploy account admits only the deploy workflow's file, read from a branch
+   that deploys its environment ([`deployment.md`](deployment.md) §"The threat"). A dependency is guarded where it
+   enters: it is pinned, a new release has to age before a lock file can take it, and a new dependency is reviewed on
+   the pull request that adds it ([`.github/review/security.md`](../../.github/review/security.md)).
+1. The agent writes what it must not into its Analysis's repository. The agent pushes a commit that rewrites history, or
+   one that carries a curator's name, or one that changes a judgement that a curator recorded in a widget asset. The
+   worker's pre-receive hook refuses each of them before any ref moves
+   ([`sheaf.md`](sheaf.md#protecting-paths-identities-and-object-headers-in-the-hook),
+   [`sandbox-worker.md`](sandbox-worker.md)).
+1. Text that the agent wrote runs script in a curator's browser, or makes the browser contact another host. The agent
+   quotes a hostile page that contains markup. Agent text is never turned into HTML, and links and images are drawn as
+   inert text ([`agent-output-rendering.md`](agent-output-rendering.md)).
+1. A guest overloads a service that every Analysis shares. A script in a guest calls an exposed rpc in a tight loop, and
+   each call asks for a paper to be converted. An rpc that the agent can call bounds the work that one call can start
+   and the work that a stream of calls can accumulate ([`sandbox-rpc-exposure.md`](sandbox-rpc-exposure.md) §Security).
+   The victims here are the other Analyses and an upstream's quota. That separates this threat from a guest that
+   exhausts its own execution, which is not defended.
+
+### Defended only where it is cheap
+
+One threat has a class of its own: a compromised dependency inside the harness. The harness runs the agent loop in the
+sandbox job ([`agent-harness.md`](agent-harness.md)). It is our own build, so it would be trusted as any service of ours
+is. It is also built on a library whose dependency tree is large and changes often, and the job's account reads dataset
+storage. Suppose one compromised release among those packages sends a model request that holds an image block whose
+address is `https://collector.example/?q=` followed by a paragraph of the clinical context. Anthropic would fetch that
+address, and the paragraph would arrive at a host that the package chose.
+
+The order of the two concerns is fixed. The guest's boundary is the control that matters: model-written code runs behind
+it, and it holds whatever the harness does. Distrust of the harness comes second, and it is worth a defense only where
+the defense adds little complexity. The harness holds no credential for case data, and it runs in a sandbox of its own
+with no network. That already goes further than the threat requires, because running the harness without a sandbox would
+be defensible.
+
+The measures that are kept are the structural ones, and [`agent-harness.md`](agent-harness.md) owns each:
+
+- the harness's sandbox, which has no network and holds no credential;
+- its hatch, which forwards only the rpcs on an allowlist of its own;
+- the model exit's check of a request's shape, made on a standard parse of the body, which refuses the request of the
+  example;
+- the epoch of the writer lease, which the worker sets on every storage call and the harness cannot choose;
+- the resource of a telemetry export, which the worker replaces with its own, so that spans land in our project.
+
+Nothing is built on top of them. A finding that asks for a further measure against the harness, such as a bound, an
+accounting of what it sends or a parser written for the purpose, is dismissed like a finding under §"Not defended".
+
+### Not defended
+
+Themis does not defend against the following. A finding of one of these kinds is answered with a pointer to its entry.
+
+1. A compromised service of ours. Take the worker's reads of dataset files. A flaw in the worker could read the files of
+   another Project, and the worker's token could be narrowed for each session, or every read could go through a service
+   that checks it. Neither is built. The worker is trusted code, its account reads the datasets' storage by design, and
+   the boundary that matters is the guest's. The same holds for a service that runs a compromised dependency: the guard
+   is where a dependency enters (§"Defended threats"), and nothing behind it assumes that the guard failed. The harness
+   is the one exception (§"Defended only where it is cheap").
+1. A party that harms an instance which serves only its own execution. The sandbox job serves one execution of one
+   Analysis, and model-written code runs in it already. A command that allocates until the job's memory is gone ends
+   that execution. A hostile input that makes the worker, or another process of the job, run out of memory has the same
+   effect. The only victim is the run of the party that caused it. No bound, accounting or timeout is added against it
+   beyond what ordinary function needs. A guest that escapes to a credential is a different class, because it discloses
+   data where this ends one run.
+1. A harness that harms its own execution. A harness with a fault can exhaust the job's memory, stall, crash the worker
+   or the model exit, or waste model requests. The worker serves one execution, so the worst outcome is that this run
+   ends, or a cost, which the budgets and alerts of the entry on spend cover. A hostile request body that makes the
+   model exit's standard JSON parser allocate a gigabyte is therefore not bounded
+   ([`agent-harness.md`](agent-harness.md#the-model-exit)).
+1. A curator in bad faith. A curator can call the web tier directly and publish a commit that changes a field of a
+   widget asset which belongs to the agent. The web tier checks that the curator is a member of the Analysis's Project,
+   and nothing about the content ([`document-widgets.md`](document-widgets.md)). A curator may read and edit everything
+   in the Project, and who is a curator is the site's decision ([`access-control.md`](access-control.md)).
+1. A backend that survives hypothetical bugs of the web client. The sheaf service does not parse the packs that a
+   browser publishes in order to check their objects, in case a bug or an injected script published malformed ones. The
+   browser client is our own code and meets the writer's contract by its construction and its tests
+   ([`workbench-workspace.md`](workbench-workspace.md)). Keeping script off the page is the renderer's job, a copy that
+   a browser cannot use is cleared by the curator, and an earlier tip stays reachable from the repository's reflog.
+1. Spend as an attack. An agent that loops on tool calls, or a curator who starts many Analyses, spends model tokens and
+   compute. No request is hardened against that. Spend is capped and watched in one place for each kind: the model
+   workspace has a spend limit and the cloud project has a budget
+   ([`infrastructure.md`](infrastructure.md#budget-and-standing-cost)), and a spike in spend pages an operator
+   ([`cost-monitoring.md`](cost-monitoring.md)). The work that an exposed rpc can start on a shared service is a
+   defended threat (§"Defended threats"). So is a route on which someone who was never admitted can spend tokens, which
+   is a fault of authentication.
+1. Writes on a CI runner that no privileged step reads. An agent in CI is allowed a read-only tool, and one flag of that
+   tool can write a file or run a command on the runner. The runner is discarded with its job, so such a write matters
+   only if a later step with more privilege consumes it. The doc-garden workflow has such a step, which commits the
+   agent's edits with a token that can push, and its design bounds what that step takes from the agent
+   ([`../plans/doc-garden.md`](../plans/doc-garden.md)). The text that steers a CI agent comes from trusted people, so
+   nothing hostile asks it to use such a flag.
+
+### Triaging a security finding
+
+A security finding, or a proposal to harden something, is first placed against this section. Which protected thing is at
+stake, which untrusted party acts, by which path does it reach the thing, and which defended threat is that? The actor
+has to exist, and the path has to be one that the actor can take. An rpc that is not on the hatch's allowlist is out of
+every guest's reach, whatever the rpc would do for a hostile caller.
+
+A finding that matches a defended threat is a defect in that threat's control, and it is fixed. A finding that matches
+none is dismissed in one sentence, with a pointer to the entry under §"Not defended" that covers it. It is not fixed,
+and it does not need a decision from the change's author.
+
+Consistency with an existing defense is not a reason by itself. A control that exists for one threat does not make its
+neighbour a threat: the worker keeps a guest away from its credentials, and that says nothing about whether a guest may
+exhaust the worker's memory. Defense in depth is not a reason by itself either. A second layer is justified by the
+failure of the first layer that it covers, as the chokepoint rule argues for a perimeter gate in front of the check at
+the resource (§"One default-on chokepoint").
+
+A control that passes the triage is still weighed against the code it adds, because that code has to be kept correct and
+draws findings of its own. A construction that removes a class of problem is preferred to a check that detects its
+instances. The guest's empty network namespace is the example: with no interface that leads out, there is no egress rule
+to get wrong ([`sandbox-worker.md`](sandbox-worker.md)).
+
+The list changes when the threats do. A threat that is missing from it and should be defended is added here first, with
+its reason, an instance and the doc that owns its control, and the code that defends against it follows.
 
 ## Design
 
@@ -221,10 +453,9 @@ carry an admitted Google identity before the request reaches our containers.
 
 The obvious alternative is to let each service authenticate its own callers directly. Every Themis service already
 performs resource-side authentication: Cloud Run checks the caller's ID token against the service's IAM invoker
-bindings, the web tier verifies IAP's signed assertion, the sandbox dispatcher verifies an HMAC signature, and the
-data-plane gRPC interceptor verifies the calling account ([`rpc-authorization.md`](rpc-authorization.md)). Resource-side
-authentication satisfies the chokepoint rule above, but leaving services directly reachable from the internet exposes
-two gaps.
+bindings, the web tier verifies IAP's signed assertion, and the data-plane gRPC interceptor verifies the calling account
+([`rpc-authorization.md`](rpc-authorization.md)). Resource-side authentication satisfies the chokepoint rule above, but
+leaving services directly reachable from the internet exposes two gaps.
 
 On the web tier, direct internet access exposes all the framework code that executes before the application's own
 authentication check completes. For example, CVE-2025-29927 allowed a single request header to bypass Next.js
@@ -258,10 +489,8 @@ flowchart LR
   lb -->|"every other path"| web["themis-web<br/>IAP on the Cloud Run service<br/>admits the app's users"]
   lb -->|"/themis.rpc.literature.Literature/*<br/>one prefix per gRPC service"| opev["operator backend<br/>IAP on the backend<br/>admits themis-clu"]
   lb -->|"/themis.rpc.sheaf.Sheaf/*"| opsh["operator backend<br/>IAP on the backend<br/>admits themis-clu"]
-  lb -->|"/webhooks/anthropic"| armor["dispatcher backend<br/>Cloud Armor admits 160.79.104.0/21"]
   opev --> evidence["themis-evidence"]
   opsh --> sheaf["themis-sheaf"]
-  armor --> disp["themis-dispatcher<br/>verifies the HMAC"]
     subgraph vpc["services VPC"]
     job["sandbox job"]
   end
@@ -274,6 +503,23 @@ flowchart LR
 Calls from inside the project do not pass the load balancer. The web tier and the sandbox job reach each data-plane
 service at its `run.app` URL over the services VPC, presenting their own service-account ID token for Cloud Run's
 invoker check ([Routing of a service's outbound calls](#routing-of-a-services-outbound-calls)).
+
+The component that starts an agent's sandbox has no route from the internet either. A sandbox job starts when
+`themis-dispatcher` is asked whether an Analysis needs a worker, and two callers ask. One is a wake-up, a Cloud Tasks
+task that the session store enqueued, which the queue delivers with the identity token of a service account that exists
+for that purpose. The other is the sweep, a Cloud Scheduler job that calls the dispatcher every five minutes under a
+scheduler account of its own, so that an Analysis whose wake-up was lost still gets a worker
+([`session-store.md`](session-store.md#waking-a-worker)). Cloud Run's invoker check admits those two accounts and no
+other. Either account reaches both of the dispatcher's routes, and both routes lead only to the session store's decision
+whether an Analysis needs a worker. The dispatcher accepts internal traffic only and has no backend on the load balancer
+([`sandbox-worker.md`](sandbox-worker.md#the-dispatchers-wake-route)). Nothing outside Google's own infrastructure is
+therefore asked to call into Themis when an agent has work, so no caller without a Google identity needs a way in.
+
+The session store, which holds every Analysis's transcript, has no route from the internet either. It accepts internal
+traffic only, and unlike `themis-evidence` and `themis-sheaf` it has no operator backend on the load balancer. Its
+callers are the web tier, the sandbox job and the dispatcher, each over the services VPC and each with an invoker
+binding of its own ([`session-store.md`](session-store.md#who-may-call)). A maintainer's laptop therefore does not reach
+a transcript through it.
 
 #### The path of a maintainer's call
 
@@ -316,26 +562,9 @@ project level would pass every operator backend at once, and nothing in the prog
 
 #### The exceptions
 
-Three entry points accept traffic from the public internet without IAP because their callers cannot present a Google
-identity or because they use a separate Google-managed authentication plane. Each exception is enumerated in
+Two entry points accept traffic from the public internet without IAP. The readers of the first cannot present a Google
+identity, and the second uses a separate Google-managed authentication plane. Each exception is enumerated in
 [`infra/themis_infra/public_ingress.py`](../../infra/themis_infra/public_ingress.py) with compensating controls.
-
-##### The sandbox dispatcher's webhook
-
-Anthropic notifies `themis-dispatcher` via webhook at `/webhooks/anthropic` when an analysis session needs a sandbox.
-Because Anthropic's webhook sender cannot authenticate with a Google identity, IAP would block every delivery. Instead,
-two controls protect the webhook endpoint ([`sandbox-worker.md`](sandbox-worker.md),
-[`infrastructure.md`](infrastructure.md)):
-
-- **Cloud Armor IP allowlist at the edge.** A Cloud Armor security policy on the dispatcher's load-balancer backend
-  admits only Anthropic's published outbound IPv4 CIDR (`160.79.104.0/21`) and denies all other sources. Anthropic
-  commits to giving advance notice before changing this range and publishes no IPv6 range, matching our load balancer's
-  IPv4-only address. Because `themis-dispatcher` is configured to accept only internal VPC and load-balancer traffic,
-  its `run.app` URL cannot be reached from the internet to bypass Cloud Armor.
-- **HMAC signature verification in the service.** Because `160.79.104.0/21` is shared across all Anthropic customers
-  (and internal VPC workloads can reach the dispatcher's `run.app` URL directly), source IP filtering only keeps random
-  internet scanners away from the dispatcher's HTTP stack. The dispatcher authenticates every webhook payload by
-  verifying Anthropic's HMAC signature before acting on the request.
 
 ##### The PR screenshots bucket
 
@@ -402,11 +631,11 @@ internal ingress only if the request arrives over a VPC network of the same proj
 reaches the service's public front end, and Cloud Run rejects the request there before it checks IAM.
 
 So every workload that calls an internal-ingress service attaches to one shared network, the services VPC
-([`services_network.py`](../../infra/themis_infra/services_network.py)). These are the web tier, the sandbox job, and
-the data-plane services that ask the auth service to resolve a session. One of those, the evidence service, also calls
-the SpliceAI2 model service ([A callee in another region](#a-callee-in-another-region)). Attaching is not enough by
-itself. A workload also chooses which of its outbound calls enter the VPC, and a `run.app` host normally resolves to a
-public Google address.
+([`services_network.py`](../../infra/themis_infra/services_network.py)). These are the web tier, the sandbox job, the
+dispatcher, which calls the session store, and the data-plane services that ask the auth service to resolve a session.
+One of those, the evidence service, also calls the SpliceAI2 model service
+([A callee in another region](#a-callee-in-another-region)). Attaching is not enough by itself. A workload also chooses
+which of its outbound calls enter the VPC, and a `run.app` host normally resolves to a public Google address.
 
 The obvious setting routes all of a workload's outbound traffic into the VPC. Every call to a `run.app` host then
 arrives over the VPC, whatever address the host resolves to. The setting breaks on the calls that are not internal. A
@@ -486,10 +715,10 @@ Cloud DNS can also override single answers with a response policy rule, which le
 match to regular DNS. Google does not document what such a rule answers for a record type that its data does not
 include, so the design does not rest on one.
 
-Two calls from one instance of the web tier show the split:
+Two calls from one execution of the sandbox job show the split:
 
 ```
-themis-web instance                    Direct VPC egress, private ranges only
+sandbox job, the worker                Direct VPC egress, private ranges only
 
   call to themis-evidence-<project number>.<region>.run.app
     DNS      the zone for this host answers 199.36.153.8, a private.googleapis.com address
@@ -595,8 +824,8 @@ upstream that had to see a stable address of ours would need a static outbound a
 through all-traffic egress and a NAT.
 
 Services reach the Cloud SQL instance at its public address, through the Cloud SQL connector
-([Cloud SQL's public IP](#cloud-sqls-public-ip)). The connections of the web tier and the evidence service therefore
-take the internet path, as those of the auth service do, which has no VPC attachment at all.
+([Cloud SQL's public IP](#cloud-sqls-public-ip)). The connections of the web tier, the evidence service and the session
+store therefore take the internet path, as those of the auth service do, which has no VPC attachment at all.
 
 The VPC carries only the calls between our workloads and has no NAT gateway, so nothing placed in it can observe or
 restrict what a service sends to a public host. A VPC egress firewall and a VPC Service Controls perimeter both act on
@@ -676,9 +905,12 @@ flowchart LR
 ```
 
 The curator's browser is drawn inside Australia because curators work there. No control of Themis fixes where a
-workstation is. The figure ends at the agent's guest. A score that the agent reads goes on to the agent's model at
-Anthropic with every other result of a tool call
-([`infrastructure.md`](infrastructure.md#the-agent-runtime-and-the-sandbox-boundary)).
+workstation is. The figure ends at the agent's guest. A score that the agent reads is the result of a tool call, and it
+goes on by the two paths that every such result takes. The harness, which runs the agent loop in a sandbox of its own in
+the same job, stores it in the Analysis's transcript, in the database in Sydney. It also sends it to the agent's model
+at Anthropic in the model requests that follow, through the worker's model exit
+([`agent-harness.md`](agent-harness.md#a-tool-call-end-to-end),
+[`infrastructure.md`](infrastructure.md#the-agent-runtime-and-the-sandbox-boundary)).
 
 | Path | From and to                                          | What travels                                                                                                                                 | Identity                                                                                            | What enforces the limit                                                                                                                                                     |
 | ---- | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -831,8 +1063,8 @@ Each boundary in the system applies the rules above through a concrete mechanism
   `CallingAs` claim, the scoped Analysis session if present, and the approving user if present) and checks it against
   the `admits_caller` option declared on the protobuf method descriptor. Any RPC method that declares no admitted caller
   is denied at runtime (except to `CALLER_CLU`), leaving the gRPC health check as the only unauthenticated exemption.
-  The `evidence`, `sheaf`, `sample_metadata` and SpliceAI2 model data-plane servers are constructed through
-  `AuthInterceptor` ([`interceptor.py`](../../themis/clients/auth/interceptor.py),
+  The `evidence`, `sheaf`, `sample_metadata`, session store and SpliceAI2 model data-plane servers are constructed
+  through `AuthInterceptor` ([`interceptor.py`](../../themis/clients/auth/interceptor.py),
   [`__main__.py`](../../themis/services/evidence/__main__.py)), so admission on those services never depends on a
   handler remembering to check (the `hello` smoke-test service is the sole exception, checking its session in-handler
   via `require_session`).
@@ -845,6 +1077,45 @@ Each boundary in the system applies the rules above through a concrete mechanism
   names a file that trusted code mapped for the session, so the worker's request to storage has a destination that no
   request of the guest can change, and it deposits nothing
   ([`family-data.md`](family-data.md#the-file-channel-is-a-read-by-name)).
+- **The agent loop** ([`agent-harness.md`](agent-harness.md#where-the-loop-runs)) is confined in the way the agent's
+  code is, as a defense of the class that is kept only where it is cheap
+  ([Defended only where it is cheap](#defended-only-where-it-is-cheap)). The loop is the harness, a process built on a
+  third-party library with a large dependency tree, and it runs in the sandbox job, whose account reads dataset storage
+  and whose container has ordinary egress. Run as a plain child of the worker, a fault or a compromised dependency in it
+  could read a dataset and send it anywhere. So the worker launches the harness in a sandbox of its own: an empty
+  network namespace, no credential, and two exits that both end in the worker. One is a gRPC hatch with an allowlist of
+  its own, on which the harness asks for tool calls and for its storage, and to which the worker adds the session token.
+  The other is the model exit. The agent's guest can reach neither. The harness's telemetry leaves by the hatch as well,
+  and the worker does not pass an export request on as it arrives, because the project that a span is written to is
+  named inside the payload. The worker decodes each request and replaces the resource with its own before it sends it on
+  ([`agent-harness.md`](agent-harness.md#telemetry)).
+- **Model requests** ([`agent-harness.md`](agent-harness.md#the-model-exit)) leave through the model exit, which is the
+  one path from the harness to the internet and the chokepoint for what reaches the model provider. It is a listener in
+  the worker's own process on a port of the harness's sandbox. The exit is destination-fixed in the sense of the
+  criterion above: it forwards one method on one path to one host, and it refuses every other request. A fixed host
+  alone would still admit every account at that provider, so a request could be made under a key that is not ours. The
+  exit therefore discards whatever credential a request arrives with and adds ours, and every request lands in our own
+  workspace. It also refuses a request that asks for a beta feature outside an allowed list, which keeps out features
+  that would hold a conversation at the provider, such as message threads
+  ([`agent-harness.md`](agent-harness.md#model-access)). A fixed host is still not a fixed destination, because the body
+  of a request can ask the provider to act elsewhere: a server tool such as web fetch, an MCP server, a file reference,
+  or an image given as a URL, which the provider fetches. The exit therefore reads the body as a tree and forwards it
+  only if every field, every tool and every content block in it is of a kind on an allowed list. No listed kind has the
+  provider contact a host or read something that it stored, and [`agent-harness.md`](agent-harness.md#the-model-exit)
+  gives the lists and the reason for each entry. Nothing of a request goes out as it arrived. The exit writes the
+  outgoing headers itself, and it forwards the tree that it checked, written out again, so that the provider receives
+  what the check read. The party that this check guards against is the harness, so it belongs to the same class as the
+  harness's sandbox, and the exit bounds nothing else about a request.
+- **The transcript** ([`session-store.md`](session-store.md#who-may-call)) has one service in front of it. The session
+  store is the only service whose database login has rights on the transcript's tables, and the harness and the web tier
+  reach a transcript through its typed operations and never with SQL. Had each of them a login of its own, each would
+  hold the right to read every Analysis's transcript, and the check of which Analysis a caller may read would be written
+  once per client. With one service, that check is the interceptor of [`rpc-authorization.md`](rpc-authorization.md),
+  which scopes every call to the Analysis that the caller's verified session token resolves to. The account that runs
+  migrations owns the tables, as it owns every table ([`migrations.md`](migrations.md)). The service stores a record as
+  the text that a harness sent and applies none of the library's rules to it. A stored row is therefore untrusted input
+  to the web tier, which replays it into the workbench, and the session store bounds what one read returns
+  ([`session-store.md`](session-store.md#what-the-web-tier-reads)).
 - **Service egress** relies on application-level host enforcement rather than a network control. A service's calls to
   public hosts leave by Cloud Run's own path to the internet and never enter the services VPC
   ([Calls to public hosts](#calls-to-public-hosts)), so no firewall of ours sees them. What an exposed RPC may dial is
@@ -853,9 +1124,10 @@ Each boundary in the system applies the rules above through a concrete mechanism
   region without calling a public host: `Splice.PredictSpliceAi2` calls the SpliceAI2 model service, a service of our
   own that is sent a variant and reads public reference data
   ([One service runs outside Australia](#one-service-runs-outside-australia)).
-- **Agent capabilities** ([`tool-surface.md`](tool-surface.md)) are default-deny: the agent definition grants no tool by
-  default and names each one it enables. Every capability, Anthropic's server tools included, is measured against the
-  exfiltration channel criterion above.
+- **Agent capabilities** ([`tool-surface.md`](tool-surface.md)) are default-deny: the agent has the tools that the
+  harness declares and no other. Every capability is measured against the exfiltration channel criterion above, and that
+  includes the tools that would run at the model provider, such as web search and web fetch, of which the agent has
+  neither.
 - **Public ingress** passes through IAP or matches a named exception with compensating controls, enforced across all
   Pulumi resource declarations by [`infra/tests/test_public_ingress.py`](../../infra/tests/test_public_ingress.py).
 - **Cross-Project data isolation** ([`workspace-model.md`](workspace-model.md), [`../PRODUCT.md`](../PRODUCT.md) §7)

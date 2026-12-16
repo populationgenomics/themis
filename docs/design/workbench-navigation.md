@@ -336,12 +336,13 @@ Project or Analysis.
 Its app bar carries a back link to `/project/<projectId>`, the Analysis's scenario-derived identity (the scenario label
 and creation time above the one-line identifying title, with the full clinical context or prompt in a hover tooltip; see
 [`analysis-scenarios.md`](analysis-scenarios.md)), and the conversation-dock control. Beside the title, a menu copies
-the Analysis ID and, for a run whose session the agent platform holds, the session ID. A maintainer debugging a run
-needs the session ID to find the run in the platform's own tooling. Showing it to a Project member is safe because it is
-not a credential: a session's bearer token is a KMS MAC over the ID ([`rpc-authorization.md`](rpc-authorization.md)),
-and the key never leaves KMS. At the bottom of the conversation region, the steer composer
-([`conversation-view.md`](conversation-view.md)) provides the page's only two mutations: appending a curator turn
-(`Steer`) and halting the agent's current step (`Interrupt`).
+the Analysis ID and, for an Analysis whose conversation is in session storage, the session ID
+([`conversation-view.md`](conversation-view.md#an-analysis-without-session-storage)). A maintainer debugging a run needs
+the session ID, because the Analysis's session storage and the refs of its workspace repository are kept under it.
+Showing it to a Project member is safe because it is not a credential: a session's bearer token is a KMS MAC over the ID
+([`rpc-authorization.md`](rpc-authorization.md)), and the key never leaves KMS. At the bottom of the conversation
+region, the steer composer ([`conversation-view.md`](conversation-view.md)) provides the page's only two mutations:
+appending a curator turn (`Steer`) and halting the agent's current step (`Interrupt`).
 
 ### Shared chrome (`AppBar`)
 
@@ -539,9 +540,9 @@ Putting window teardown in that effect's cleanup imposes two invariants on `useW
   the view would fall back to the chronological list that this design replaces.
 - **Order groups by last activity.** A family whose Analysis a curator steered this morning would come first, which is
   closer to "what I worked on last" than the time of creation is. An Analysis records no such time. Recording one means
-  a write on every steer and every turn of the agent, to a row that is written once today, and the agent's turns arrive
-  at the platform and not at the web tier. The time of creation costs nothing and is right for the common case, in which
-  an Analysis is started, runs and is read.
+  a write on every steer and every turn of the agent, to a row that is written once today, and the agent's turns are
+  written by the agent loop and do not pass through the web tier. The time of creation costs nothing and is right for
+  the common case, in which an Analysis is started, runs and is read.
 - **Groups that open and close.** Each group would be one line until a curator opens it, and a Project's families would
   fit on one screen. It lost because the rows are what a curator came for, and a closed group puts every Analysis two
   clicks away. Rows of one line each keep a group of six Analyses to seven lines, and a longer group is cut to its

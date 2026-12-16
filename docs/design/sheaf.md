@@ -545,10 +545,10 @@ download, but it does not yet cap the total bytes written to disk. Every pack li
 
 On a developer machine or VM, `objects/pack/` sits on a disk volume, and an unusually large repository only slows down
 hydration. In a Cloud Run Gen2 job (`themis/services/sandbox_worker/`), however, container writes land on an in-memory
-`tmpfs` backed by the job's 4 GiB memory limit (`infra/themis_infra/sandbox.py`), shared with the Python worker, `git`,
-and the command's own processes. Compaction bounds how many packfiles a repository's history is spread across, but it
-does not bound the total byte size of that history. Without a pre-hydration size ceiling on the worker, a workspace with
-a large history can exhaust the Cloud Run job's memory limit and trigger an out-of-memory kill in the middle of the
+`tmpfs` backed by the job's memory limit (`infra/themis_infra/sandbox.py`), shared with the Python worker, `git`, and
+the command's own processes. Compaction bounds how many packfiles a repository's history is spread across, but it does
+not bound the total byte size of that history. Without a pre-hydration size ceiling on the worker, a workspace with a
+large history can exhaust the Cloud Run job's memory limit and trigger an out-of-memory kill in the middle of the
 agent's session. Unlike a lost compare-and-swap race — which is retryable because replaying against the winning manifest
 succeeds — a job killed for exhausting memory fails the same way on replay, because repeating the same hydration fetches
 the same bytes and crashes again.

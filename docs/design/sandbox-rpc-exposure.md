@@ -46,6 +46,13 @@ exfiltration-safe only when its destination is fixed by code constants and agent
 encoded parameter that selects a response without naming a host, a route, or content the upstream stores
 ([`security.md`](security.md#what-counts-as-an-exfiltration-channel)).
 
+The worker serves a second hatch, for the harness that runs the agent loop
+([`agent-harness.md`](agent-harness.md#the-harnesss-hatch)). That hatch has an allowlist of its own, and `regen` derives
+nothing of it from `CALLER_AGENT`. It holds the harness's calls to the worker, among them the one that asks for a tool
+call and the ones that reach its storage, and no launch of the agent's guest binds its socket. Marking an RPC for
+`CALLER_AGENT` therefore never widens what the harness can call, and nothing on the harness's allowlist is callable from
+the guest. Wherever this document says "the hatch" or "the allowlist", it means the agent's.
+
 Two callers reach Themis's data-plane services, and they sit on opposite sides of the trust boundary:
 
 ```

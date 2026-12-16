@@ -451,8 +451,8 @@ its data scope, and the agent's session carries the token, never the curator. Th
 sandboxed process with no credential and no network that leads anywhere, launched afresh for every tool call. Its ways
 out are sockets into the sandbox worker. Through one, the hatch, the worker forwards an allowlisted set of calls.
 Through another, the file channel, a second process that the worker starts for each execution answers the guest's reads
-of files. That process holds the sandbox account's token and neither the session token nor the Anthropic key
-([`sandbox-worker.md`](sandbox-worker.md)).
+of files. That process holds the sandbox account's token and is handed neither the session token nor the worker's access
+token for model requests ([`sandbox-worker.md`](sandbox-worker.md)).
 
 ![At CPG: a family's records and files reach an Analysis's sandbox](access-control/data-path-at-cpg.svg)
 

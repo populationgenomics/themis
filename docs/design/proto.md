@@ -4,9 +4,9 @@
 [`services.md`](services.md) (the internal gRPC service pattern built on the RPC protos),
 [`litcache-manifest.md`](litcache-manifest.md) (the literature cache manifest and bibliographic record),
 [`evidence-fulltext.md`](evidence-fulltext.md) (the literature cache worker and job log),
-[`migrations.md`](migrations.md) (how schema and database transitions run),
-[`analysis-scenarios.md`](analysis-scenarios.md) and [`curation-surface.md`](curation-surface.md) (inline binary protos
-in Cloud SQL).
+[`migrations.md`](migrations.md) (how schema and database transitions run), [`session-store.md`](session-store.md) (the
+contract whose records are the agent library's JSON), [`analysis-scenarios.md`](analysis-scenarios.md) and
+[`curation-surface.md`](curation-surface.md) (inline binary protos in Cloud SQL).
 
 ## Overview
 
@@ -20,7 +20,9 @@ Internal services and at-rest artifacts serialize messages as binary protobuf so
 added by a newer writer without dropping them. The browser and the Next.js backend-for-frontend (BFF) exchange those
 same messages as JSON over the Connect protocol, using the `protobuf-es` codec on both ends so neither side writes REST
 route boilerplate or separate validation schemas. Raw JSON payloads cached from external upstreams are stored as text
-and read through a narrow subset view rather than round-tripped through a lossy typed write.
+and read through a narrow subset view rather than round-tripped through a lossy typed write. One store holds shapes that
+no `.proto` defines: an Analysis's session storage keeps the records of the agent library, which are JSON in a form that
+the library defines ([Session storage holds the agent library's JSON](#session-storage-holds-the-agent-librarys-json)).
 
 `buf` drives the schema toolchain: `buf lint` checks structure and naming, `buf breaking` blocks incompatible changes in
 CI, and `buf export` feeds local code generators (`grpcio-tools` for Python and `protoc-gen-es` for TypeScript). The
@@ -42,16 +44,18 @@ them back out when the message is serialized again. In proto3-JSON, by contrast,
 names, and a parser that decodes JSON into a typed message and re-serializes it cannot retain fields it does not know.
 
 The repository organizes all hand-authored schemas and copies of upstream schemas under
-[`schema/proto/`](../../schema/proto), configured by [`buf.yaml`](../../buf.yaml) and
-[`apps/web/buf.gen.yaml`](../../apps/web/buf.gen.yaml):
+[`schema/proto/`](../../schema/proto), configured by [`buf.yaml`](../../buf.yaml) and one `buf.gen.yaml` for each
+TypeScript project that generated code is written into:
 
 ```
 schema/proto/                     # hand-authored .proto — the source of truth
-  themis/rpc/                     # internal gRPC service contracts (auth, hello, sheaf, the evidence interfaces)
+  themis/rpc/                     # internal gRPC service contracts (auth, hello, sheaf, the session store,
+                                  # the evidence interfaces)
   themis/evidence/models/         # the value types and routing vocabularies the interfaces share
   themis/svcv4/models/            # the framework's own output vocabulary (the class ladder)
   themis/workbench/models/        # the browser↔BFF view model + its request/reply envelopes
   themis/workbench/rpc/           # the browser-facing Connect service (Workbench)
+  themis/harness/rpc/             # what the sandbox worker serves to the harness of the agent loop (HarnessHost)
   themis/litcache/models/         # at-rest domain contracts (manifest, bibliographic record, job log, worker request)
   themis/curation/models/         # what a curator records on one worksheet
   themis/sheaf/models/            # at-rest: the sheaf ref document
@@ -60,14 +64,17 @@ schema/proto/                     # hand-authored .proto — the source of truth
   grus/models/                    # copy of grus's pedigree schema
 buf.yaml                          # module, lint rules, buf breaking config, deps
 buf.lock                          # pinned buf deps (protovalidate)
-apps/web/buf.gen.yaml             # protobuf-es (local protoc-gen-es plugin)
+apps/web/buf.gen.yaml             # protobuf-es (local protoc-gen-es plugin) for the web tier
+packages/session-storage/buf.gen.yaml   # protobuf-es for the session store's contract
+apps/harness/buf.gen.yaml         # protobuf-es for HarnessHost
 ```
 
 A `.proto` file's path under `schema/proto/` matches its Python import path, so `schema/proto/themis/rpc/auth.proto`
 generates `themis.rpc.auth_pb2`. Python consumers import those generated modules directly and enforce field constraints
 at read and write boundaries with `protovalidate.validate(msg)`. TypeScript consumers import committed `protobuf-es`
-stubs from `apps/web/src/gen/`, which provide message types (with tagged unions for each `oneof`) and `GenService`
-descriptors for Connect services.
+stubs, which provide message types (with tagged unions for each `oneof`) and `GenService` descriptors for Connect
+services. The web tier's stubs are in `apps/web/src/gen/`. Two contracts have their stubs elsewhere, each beside the
+code that is built from it ([Local code generation and committed stubs](#local-code-generation-and-committed-stubs)).
 
 ## Design
 
@@ -251,6 +258,18 @@ codegen pass still emits a `_pb2_grpc.py` file for it because the generator sele
 `service` rather than carrying a special-case exclusion list, matching the TypeScript pass that emits `protobuf-es`
 stubs for internal protos the browser never calls.
 
+A third service tree, `schema/proto/themis/harness/rpc/`, holds one contract:
+[`harness_host.proto`](../../schema/proto/themis/harness/rpc/harness_host.proto), the service that the sandbox worker
+serves to the harness on a Unix socket inside the sandbox job
+([`agent-harness.md`](agent-harness.md#the-harnesss-hatch)). The obvious home for it is `themis/rpc/`, beside the other
+contracts that the worker's code implements or calls. It sits outside for what `themis/rpc/` promises about its members.
+Every rpc there belongs to a data-plane service, whose interceptor verifies the caller's account and admits it by the
+rpc's `admits_caller` option, and a test over that package fails an rpc that admits nobody
+([`rpc-authorization.md`](rpc-authorization.md)). `HarnessHost` has no account to verify and no interceptor. Its one
+caller is the harness that the worker started, which reaches it through a socket that is bound into no other sandbox, so
+its rpcs declare no `admits_caller`. Inside `themis/rpc/` each of them would read as an rpc that someone forgot to gate,
+and the test would have to carry an exemption for a whole service.
+
 ### External JSON and upstream schemas
 
 External data from third-party APIs enters Themis in three ways depending on whether the upstream payload is cached
@@ -359,6 +378,35 @@ TypeScript client straight from the gRPC project's module on the Buf Schema Regi
 `protobuf-es` template as every other contract. The Python services need no generated code for it, because the
 `grpcio-health-checking` wheel ships the stubs they register.
 
+### Session storage holds the agent library's JSON
+
+The agent loop runs on the Pi Durable library, which keeps the state of an Analysis's conversations as records of five
+kinds: conversations, entries, tasks, submissions and documents
+([`session-store.md`](session-store.md#session-storage)). The library defines the shape of each record as JSON, and a
+release of the library can change it. The session store's contract
+([`session_store.proto`](../../schema/proto/themis/rpc/session_store.proto)) is a hand-authored proto like any other,
+and the records cross it inside `string` fields.
+
+The obvious contract would model each record as a message. The service would then translate between the library's JSON
+and that message in both directions, for shapes of which it reads nothing, and the translation would have to follow each
+release of the library. So a record travels as the JSON text that its writer produced. The service stores that text,
+returns it unchanged and never parses it. What the service filters or orders by, such as a record's id or its sequence
+number, travels beside the text in typed fields, which the writer fills from the record. This is the shape that
+`litcache` uses for an upstream's bibliographic record ([above](#upstream-json-held-as-text-inside-an-authored-proto)),
+with one difference: the service that stores the text has no reader of it. The text is written, and read for the
+workbench, by the TypeScript storage package ([`session-store.md`](session-store.md#the-storage-package)).
+
+Themis keeps a few shapes of its own inside those records. The harness writes a document that lists a conversation's
+sub-agents, an entry that carries a sub-agent's answer, and a document that records the builds of the job's image that
+opened the session, and the web tier reads all three ([`agent-runtime.md`](agent-runtime.md)). A proto message is the
+obvious home for a shape that two of our processes share. These values are JSON because the library stores a document or
+an entry's data as a JSON value and replays a document's changes on that value, so a proto would have to be converted to
+JSON before the library could hold it. Both processes are TypeScript and import the storage package, so each shape is
+defined once there, as a type with the reader that checks a stored value against it
+([`subagents.ts`](../../packages/session-storage/src/subagents.ts),
+[`provenance.ts`](../../packages/session-storage/src/provenance.ts)). The cost is that `buf breaking` does not guard
+these shapes. What guards them is the reader, which refuses a stored value of another shape.
+
 ### Local code generation and committed stubs
 
 The obvious way to run `buf` code generation is through `buf generate` using remote plugins on the Buf Schema Registry
@@ -375,7 +423,7 @@ installed in the workspace (`uv run --group codegen python -m tools.schema.regen
 | Python messages | `grpcio-tools` `protoc` (`--python` / `--pyi`)           | `themis/**/*_pb2.py` + `.pyi`, `buf/validate/validate_pb2.py`                                                                   |
 | gRPC stubs      | `grpcio-tools` `protoc` (`--grpc_python`)                | `*_pb2_grpc.py` (service protos only)                                                                                           |
 | gRPC stub types | `mypy-protobuf`'s `protoc-gen-mypy_grpc`                 | `*_pb2_grpc.pyi` (service protos only)                                                                                          |
-| TypeScript      | Local `protoc-gen-es` via `buf generate`                 | `apps/web/src/gen/**/*_pb.ts`                                                                                                   |
+| TypeScript      | Local `protoc-gen-es` via `buf generate`                 | `apps/web/src/gen/**/*_pb.ts`, `packages/session-storage/src/gen/**/*_pb.ts`, `apps/harness/src/gen/**/*_pb.ts`                 |
 
 `regen.py` first runs `buf export` to materialize our `.proto` files alongside the `buf.lock`-pinned `buf/validate`
 dependency into a temporary directory (using a cached module fetch rather than a remote plugin call). It then runs the
@@ -385,6 +433,18 @@ emits `buf/validate/validate_pb2.py` into the repository, while standard `google
 from `grpcio-tools`'s bundled includes at runtime. On the TypeScript side, `buf generate` runs the local
 `@bufbuild/protoc-gen-es` plugin configured in [`apps/web/buf.gen.yaml`](../../apps/web/buf.gen.yaml); Connect-ES v2
 uses the `GenService` descriptors that `protoc-gen-es` emits directly, requiring no separate Connect codegen plugin.
+
+The web tier is one of three TypeScript projects that hold generated code. Two contracts are generated outside it, each
+into the project whose code is built from it. The session store's TypeScript client is the storage package, which the
+web tier and the harness both import ([`session-store.md`](session-store.md#the-storage-package)). `regen.py` therefore
+generates `session_store.proto` once, into
+[`packages/session-storage/src/gen/`](../../packages/session-storage/src/gen), with the plugin of that package
+([`buf.gen.yaml`](../../packages/session-storage/buf.gen.yaml)). The web pass leaves that proto out, so the repository
+holds one TypeScript copy of the contract, and the web tier and the harness take its types from the package.
+`HarnessHost` has one TypeScript client, the harness, and `regen.py` generates it into
+[`apps/harness/src/gen/`](../../apps/harness/src/gen) with the harness's own plugin
+([`buf.gen.yaml`](../../apps/harness/buf.gen.yaml)). The web pass covers that proto as it covers every proto that no
+package owns, so the web tier also holds a copy of it, which no code imports.
 
 Two upstream wheels install the same `buf/validate` stubs into `site-packages`: grus, whose schema imports
 `buf/validate`, and hgvs-weaver-data. Python loads one module under that name, and which copy it is depends on the
@@ -515,12 +575,12 @@ Different stores handle the rewrite step according to their mutability:
 While protobuf provides `reserved` for field numbers and names, it has no syntax to reserve a deleted `rpc` name or a
 deleted `message` name. Enabling `buf breaking`'s RPC, message, and file deletion rules on service protos would
 therefore block every RPC retirement unconditionally. Instead, [`buf.yaml`](../../buf.yaml) ignores those deletion rules
-under the service directories (`schema/proto/themis/rpc/` and `schema/proto/themis/workbench/rpc/`), where request and
-reply messages belong to a single RPC and are deleted with it (or when an entire service file is removed). The enum
-deletion rule is ignored there as well: an enum name cannot be reserved either, and an enum that only an RPC's messages
-use is deleted with them. An enum of a service tree that a stored model uses, such as `GateLevel` in the SVCv4
-classification record, stays protected without the rule, because the model's `.proto` imports it and no longer builds
-once it is gone.
+under the service directories (`schema/proto/themis/rpc/`, `schema/proto/themis/workbench/rpc/` and
+`schema/proto/themis/harness/rpc/`), where request and reply messages belong to a single RPC and are deleted with it (or
+when an entire service file is removed). The enum deletion rule is ignored there as well: an enum name cannot be
+reserved either, and an enum that only an RPC's messages use is deleted with them. An enum of a service tree that a
+stored model uses, such as `GateLevel` in the SVCv4 classification record, stays protected without the rule, because the
+model's `.proto` imports it and no longer builds once it is gone.
 
 Under the service trees, static type checkers enforce safety by catching any implementation or caller that outlives a
 deleted RPC declaration:

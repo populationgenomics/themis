@@ -104,6 +104,12 @@ inquiry can be archived to hide it from the default view, but it is never delete
 Branching stays inside the same Analysis, matching Claude.ai's conversation branching semantics. Seeding an independent
 Analysis from an existing one ("forking" or duplicating the Analysis) is a separate workspace action if needed.
 
+The way a conversation is stored fits this model. A conversation is a sequence of immutable entries, and the library
+that runs the agent loop can fork a conversation at any entry: the fork shares every entry up to that point with the
+conversation it came from and continues on its own ([`agent-runtime.md`](agent-runtime.md) §"Sessions, conversations,
+runs and rounds"). A branch from an earlier turn corresponds to such a fork. How the workbench offers branching is not
+designed here.
+
 #### Working documents and Project-level Reports
 
 An obvious simplification would be to treat the Analysis's output document directly as the Project's record for the
@@ -291,7 +297,7 @@ come from one copy of the ACL, so a change to it reaches people and agents at th
 
 - **Up-front planning with the human** — refining the question and goals before heavy execution.
 - **High-level async steering, not turn-by-turn micromanagement** — sub-agents work asynchronously; the human steers at
-  the coordinator level and can drill down into sub-agent threads when they want to
+  the coordinator level and can drill down into a sub-agent's conversation when they want to
   ([`conversation-view.md`](conversation-view.md)).
 - **Bidirectional intervention** — the agent proactively asks the human when it hits roadblocks, ambiguities, or
   prioritization choices; the human can steer or interrupt at any point.

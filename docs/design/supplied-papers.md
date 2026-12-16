@@ -150,9 +150,9 @@ without relying on the agent's memory. The agent can also edit the file directly
 paper it no longer relies on, which makes the list more useful to the curator.
 
 Because the file orders what the curator sees rather than auditing what the agent read, letting the agent edit it costs
-nothing. The session's event log already records every RPC call the agent made, and the working document's citations
-record what the run's conclusions rest on independently of this file. A confused or hostile agent can at worst list
-papers the run did not need, which it can already ask for in prose.
+nothing. The session's trace already records every RPC call the agent made, and the working document's citations record
+what the run's conclusions rest on independently of this file. A confused or hostile agent can at worst list papers the
+run did not need, which it can already ask for in prose.
 
 Because the file comes from the untrusted sandbox, the host treats it as untrusted output. The Analysis repository's
 pre-receive check rejects any push containing a malformed literature list, just as it rejects a malformed widget asset
@@ -500,8 +500,8 @@ corpus must preserve uploaded papers rather than wiping and re-seeding their dir
   be added alongside the tab later.
 - **Record access host-side, in the sandbox worker's hatch.** Because every literature RPC from the guest passes through
   the hatch, a host-side recorder would be complete and tamper-proof. It lost because the literature list orders papers
-  by relevance for the curator while the session event log already provides the tamper-proof audit trail. Having the
-  host write to the Analysis repository would also introduce a second git writer racing the agent's pushes and adding
+  by relevance for the curator while the session's trace already provides the tamper-proof audit trail. Having the host
+  write to the Analysis repository would also introduce a second git writer racing the agent's pushes and adding
   host-generated commits to the Analysis history.
 - **Claim the identifiers the PDF carries.** Trusting the DOI inside the PDF requires no index lookup and no curator
   confirmation, and for a well-formed publisher PDF it produces the right answer. It lost because its failures are

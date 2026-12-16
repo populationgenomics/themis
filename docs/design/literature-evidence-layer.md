@@ -412,7 +412,7 @@ Even though `ResolveContent` already returns a paper's storage coordinates, the 
    derivation, and `TextProvenance` derivation; having the sandbox guest read bucket objects directly would duplicate
    that logic inside the guest where it could drift.
 1. **Auditability at the hatch.** Every `ReadMarkdown` call crosses the sandbox hatch and is recorded in the session's
-   event log, providing a complete audit trail of which papers and rendering hashes a run read.
+   trace, providing a complete audit trail of which papers and rendering hashes a run read.
 1. **No storage credentials in the sandbox.** The sandboxed guest has no network route and no cloud storage credentials,
    so a bucket/object coordinate returned by `ResolveContent` cannot be dereferenced from inside the sandbox.
 
@@ -557,7 +557,7 @@ for any paper.
      mount requested by a tool could only take effect on the *next* command and would add mutable mount state to the
      session definition.
   1. Across multi-turn sessions that resume on a new sandbox worker job after workspace git restore
-     ([`sandbox-worker.md`](sandbox-worker.md#the-work-item-is-acked-once-restore-proves)), previously bound paper
+     ([`sandbox-worker.md`](sandbox-worker.md#the-start-and-the-shutdown-of-an-execution)), previously bound paper
      directories would disappear unless re-bound from session state, whereas files written into the workspace or scratch
      by `ReadMarkdown` follow ordinary file semantics.
   1. It saves neither a tool call (the agent makes one call either way) nor meaningful memory: in our corpus, the

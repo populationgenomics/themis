@@ -34,9 +34,10 @@ manages nothing inside Postgres. Schemas, tables, indexes, and the table-level `
 service account its read/write split all arrive through SQL migrations.
 
 Several consumers share this single database: the auth service reads `session_context`, the literature cache writes and
-reads `litcache.crosswalk`, and the web application reads and writes the curation tables. Hand-written SQL is the source
-of truth for their DDL. Protobuf definitions ([`proto.md`](proto.md)) author wire and at-rest messages; they have no DDL
-surface and no migration mechanism of their own.
+reads `litcache.crosswalk`, the web application reads and writes the curation tables, and the session store reads and
+writes the tables of each Analysis's transcript. Hand-written SQL is the source of truth for their DDL. Protobuf
+definitions ([`proto.md`](proto.md)) author wire and at-rest messages; they have no DDL surface and no migration
+mechanism of their own.
 
 ## Non-goals
 
@@ -68,8 +69,9 @@ file.
 
 Database objects live in `public` unless a domain owns a group of tables that are created, owned, and granted together.
 When a domain benefits from stating ownership and schema-level `USAGE` grants once for the domain rather than table by
-table, its first migration creates a dedicated schema: the literature cache's crosswalk lives in `litcache` and the
-curation worksheet's tables ([`curation-surface.md`](curation-surface.md)) live in `curation`.
+table, its first migration creates a dedicated schema: the literature cache's crosswalk lives in `litcache`, the
+curation worksheet's tables ([`curation-surface.md`](curation-surface.md)) live in `curation`, and the session store's
+tables ([`session-store.md`](session-store.md#session-storage)) live in `session_store`.
 
 To keep tests fast and free of cloud or container dependencies where possible,
 [`themis/migrate/`](../../themis/migrate/) separates pure migration logic from the live database adapter. Pure

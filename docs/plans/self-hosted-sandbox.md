@@ -6,11 +6,14 @@
 > Analysis repository ([`../design/sheaf.md`](../design/sheaf.md),
 > [`../design/workbench-workspace.md`](../design/workbench-workspace.md)): the store service, its two buckets and the
 > `workspace put`/`get` sync (§9) are gone, and the §12 rows and questions about them describe that superseded design.
-> The why (§1–§2), the dispatcher (§5), the credential model (§7), and the operations framing still stand.
+> **Agent loop superseded** by [`../design/agent-harness.md`](../design/agent-harness.md) and
+> [`../design/session-store.md`](../design/session-store.md): the loop runs in the sandbox job, so the contract with
+> Managed Agents (§1–§2), the webhook dispatcher (§5) and the environment key (§7) are gone as well. Of this plan, the
+> derivation of a session's bearer with a use-only KMS key (§7) still stands.
 
 This plan decides the **self-hosted execution sandbox**: where the agent's tool execution runs, and how the credentials
 involved stay out of the agent's reach. It is the **execution model the wiring builds on**
-([`../design/managed-agents.md`](../design/managed-agents.md)) — self-hosted from the first synthetic scenarios, not a
+([`../design/agent-harness.md`](../design/agent-harness.md)) — self-hosted from the first synthetic scenarios, not a
 later replacement for Anthropic's cloud sandboxes. "Self-hosted" is about *where execution runs*; it is orthogonal to
 *what data* runs through it — synthetic scenarios first, non-synthetic data a later gate on top.
 

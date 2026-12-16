@@ -3,7 +3,8 @@
 **Related:** [`infrastructure.md`](infrastructure.md) (IAP, Cloud Run, and the environments),
 [`deployment.md`](deployment.md) (secrets and confidential configuration), [`access-control.md`](access-control.md) (who
 may reach the app, and what they may see), [`workspace-model.md`](workspace-model.md) (Project, Analysis, working
-document, and Report entities), [`agent-runtime.md`](agent-runtime.md) (Managed Agents coordinator and trace writers),
+document, and Report entities), [`agent-runtime.md`](agent-runtime.md) (the coordinator, its sub-agents and the trace
+writers), [`session-store.md`](session-store.md) (session storage and the service the web tier reads it through),
 [`conversation-view.md`](conversation-view.md) (conversation thread rendering and curator turns),
 [`workbench-navigation.md`](workbench-navigation.md) (routes and server-component page reads), [`proto.md`](proto.md)
 (Connect RPC serialization and boundary validation), [`security.md`](security.md) (default-on request authentication).
@@ -25,41 +26,42 @@ the browser UI and the BFF in [`apps/web/`](../../apps/web) — as a single full
 
 The web tier runs as a stateless request/response Cloud Run service with no standing background worker and no held
 streaming connections. To observe a live agent run, the browser polls the BFF every 2 to 3 seconds through the
-[`Workbench`](../../schema/proto/themis/workbench/rpc/workbench.proto) Connect service, and the BFF reads and projects
-Anthropic's persisted event log on each tick. Durable trace data reaches Cloud SQL through two non-standing paths
-outside the web tier: internal services write structured records during the run, and a session-end webhook (planned;
-which component performs the projection is an open question) triggers a one-shot backfill of stream telemetry.
+[`Workbench`](../../schema/proto/themis/workbench/rpc/workbench.proto) Connect service. Each poll carries the browser's
+cursor, and the BFF reads what the agent loop has stored since then and projects it for display. The durable record of a
+run is written to Cloud SQL outside the web tier, as the run proceeds: the agent loop commits the transcript, and
+internal services write structured records.
 
 ## Background
 
 When a curator opens an Analysis in the workbench, three runtime tiers participate in the session:
 
-1. **Anthropic Managed Agents** hosts the agent loop and stores the canonical session transcript in a replayable event
-   log (`events.list`).
+1. **The sandbox job** runs the agent loop, in a program called the harness ([`agent-harness.md`](agent-harness.md)).
+   The harness commits every step of the loop to the Analysis's session storage in Cloud SQL, through the session store
+   service ([`session-store.md`](session-store.md)). That storage is the canonical transcript.
 1. **The agent-facing tool tier** runs Python services that mediate access to genomics data stores and execute code
    inside the self-hosted sandbox ([`agent-runtime.md`](agent-runtime.md),
    [`infrastructure.md`](infrastructure.md#the-agent-runtime-and-the-sandbox-boundary)). Only the sandbox reaches these
    Python services; the browser never calls them directly.
 1. **The web tier** ([`apps/web/`](../../apps/web)) serves the curator UI and its BFF behind Google Cloud IAP. The BFF
    verifies the curator's IAP assertion, asks the auth service which Projects the curator may reach, reads and writes
-   stored entities, and relays live session state between the browser and Anthropic.
+   stored entities, reads the conversation from the session store, and stores the curator's messages there as inbound
+   messages for the agent loop to pick up.
 
 ```
                         IAP JWT cookie / assertion
   Curator Browser  ────────────────────────────────────►  Web Tier (Next.js BFF, Cloud Run)
                    ◄────────────────────────────────────    - verifies IAP at perimeter + data seam
                      HTML (Server Components) +             - serves Workbench Connect RPCs (POST)
-                     Workbench Connect RPCs                 - no held connections, no webhooks
+                     Workbench Connect RPCs                 - no held connections, no model credential
                                                             │                  │
-                                     reads/writes           │                  │ creates session, Steer,
-                                     typed rows             ▼                  ▼ Interrupt, events.list
-                                                       Cloud SQL          Anthropic Managed Agents
-                                                            ▲                  │
-                                                            │                  │ session.status_* webhook
-                                     record_claim /         │                  ▼ (HMAC-verified; planned)
-                                     gap / verdict          │             Session-end projection (owner open)
-                                     during run             │                  │
-                                                Internal Python Services       └──► one-shot trace backfill
+                                     reads/writes           │                  │ reads the transcript,
+                                     typed rows             ▼                  ▼ appends inbound messages
+                                                       Cloud SQL  ◄────  Session store service
+                                                            ▲                  ▲
+                                     record_claim /         │                  │ commits each step
+                                     gap / verdict          │                  │ of the agent loop
+                                     during run             │                  │ during the run
+                                                Internal Python Services   Sandbox job
 ```
 
 ## Non-goals
@@ -87,8 +89,8 @@ to maintain hand-rolled JavaScript bridges, turning the growth into the workbenc
 We place the language boundary at the agent's data plane rather than at the browser. Python stays confined to the
 internal agent-facing services, whose implementation language is invisible to the web app. The web tier in
 [`apps/web/`](../../apps/web) uses Next.js in full-stack TypeScript for both the React UI and the BFF. Because the BFF
-contains no genomics domain logic — it only authorizes requests, reads and writes typed database rows, and projects
-session events — nothing pulls it toward Python, and keeping the browser-to-BFF seam in one language speeds up iteration
+contains no genomics domain logic — it only authorizes requests, reads and writes typed database rows, and projects the
+transcript — nothing pulls it toward Python, and keeping the browser-to-BFF seam in one language speeds up iteration
 during curator dog-fooding.
 
 For UI primitives, the web tier uses `shadcn/ui` ([`apps/web/src/components/ui/`](../../apps/web/src/components/ui),
@@ -114,58 +116,84 @@ checks every second and the server loads its cloud SDKs once per process rather 
 
 ### Session observation
 
-When an agent run takes several minutes, the standard way to show live progress is to hold an HTTP streaming (SSE) or
+When an agent run takes minutes or hours, the standard way to show live progress is to hold an HTTP streaming (SSE) or
 WebSocket connection open between the browser, the BFF, and the agent runtime. Held connections complicate Cloud Run
 scaling, require connection-lifecycle recovery across proxy timeouts, and couple the web tier to the duration of the
 agent run.
 
-Because Anthropic Managed Agents runs the agent loop and persists every turn and tool event to its own log
-([`agent-runtime.md`](agent-runtime.md)), the web tier never holds a connection open for a run:
+The web tier has nothing to hold a connection to. The agent loop runs in the sandbox job and commits every step to
+session storage before it acts on it ([`session-store.md`](session-store.md)). The library that runs the loop notifies
+only its own process of those commits, so a second process learns what happened by reading storage. Everything the web
+tier does for a run is therefore an ordinary request and response:
 
-- **Kickoff:** The BFF creates the Managed Agents session and sends the case input as a `user.message` in a standard
-  request/response call.
-- **Live conversation thread:** While a session is active, the browser polls the BFF every 2 to 3 seconds via the `Poll`
-  RPC. On each tick, the BFF reads Anthropic's persisted event log (`events.list`), checks the caller that IAP asserted
-  against Project membership, projects the raw events into the workbench display model, and returns the entire projected
-  stream. The browser replaces its local stream state by item ID rather than appending deltas. The BFF holds the
-  Anthropic API key and acts as the authorization and projection boundary; the browser never contacts Anthropic
-  directly, and the BFF relays Anthropic's log without copying it into Cloud SQL during the run.
-- **Steering and interruption:** When a curator interjects during a run, the browser calls `Steer`, which posts the
-  curator's message as a `user.message` on the Analysis's existing session while `Poll` remains the single authority on
-  the conversation state ([`conversation-view.md`](conversation-view.md)). Calling `Interrupt` halts the active run on
-  that session.
+- **Kickoff:** `CreateAnalysis` mints the Analysis's session id, writes the Analysis's rows and stores the rendered
+  kickoff as the Analysis's first inbound message, through the session store. The session store enqueues the wake-up
+  that starts a worker ([`session-store.md`](session-store.md#waking-a-worker)). The BFF does not wait for the worker.
+- **Live conversation thread:** While an Analysis page is open, the browser polls the BFF every 2 to 3 seconds via the
+  `Poll` RPC, sending the cursor of the last transcript entry it holds. The BFF checks the caller that IAP asserted
+  against Project membership, reads the entries after the cursor and the run's live state through the session store,
+  projects them into the workbench display model, and returns them. Transcript entries are immutable, so the browser
+  appends what it receives, and the size of a poll does not grow with the length of the run. The BFF is the
+  authorization and projection boundary: the browser never contacts the session store, and no poll depends on what an
+  earlier poll left in the BFF.
+- **Steering and interruption:** When a curator interjects during a run, the browser calls `Steer`, which stores the
+  curator's message as an inbound message for the agent loop, while `Poll` remains the single authority on the
+  conversation state ([`conversation-view.md`](conversation-view.md)). Calling `Interrupt` stores an interrupt the same
+  way, and the harness aborts the root conversation and every running sub-agent when it reads it.
 
-Polling every 2 to 3 seconds trades sub-second token streaming for a completely stateless request/response web tier.
-Because coordinator synthesis and sub-agent tool blocks arrive in coarse chunks over several seconds, seconds-level
-liveness fits the progressive-disclosure workflow ([`PRODUCT.md`](../PRODUCT.md) §7).
+The web tier holds no client for Anthropic and no model credential. Model requests leave from the sandbox job alone
+([`agent-harness.md`](agent-harness.md#model-access)), and the conversation is read from our own database.
+
+Session storage is written in the library's formats, and one of them needs code to read: a document such as the run's
+live state is stored as a base value plus deltas. The BFF turns it into a value with the TypeScript storage package it
+shares with the harness ([`session-store.md`](session-store.md#the-storage-package)), so those rules exist once. This is
+a second place where a single language across the web tier and its neighbour pays off.
+
+The deltas are also the one thing that an instance of the web tier keeps between two polls. During a long tool call the
+live state's newest base can be half an hour old with a delta for every second since, and a BFF that held nothing would
+fetch and replay that whole chain on every poll. So each instance keeps, in memory, the documents it has replayed, and
+its next read asks the session store only for the revisions after them
+([`session-store.md`](session-store.md#a-document-is-read-from-what-the-reader-holds)). What an instance keeps is a
+cache and no state of the service. It holds the sessions that were read most recently, up to a fixed number, and drops
+the one read longest ago ([`session-store.ts`](../../apps/web/src/server/adapters/live/session-store.ts)). A poll that
+reaches an instance which holds nothing of the session, because the instance is new, the session was dropped or the last
+poll went to another instance, reads each document from its newest base and gets the same answer in a larger reply. The
+service therefore still scales to zero and needs no session affinity. No entry of the transcript is kept, since the
+browser's cursor already makes those reads small.
+
+Polling every 2 to 3 seconds trades sub-second token streaming for a completely stateless request/response web tier. A
+poll carries the answer as far as the model has streamed it and the output of the tools that are running, so a curator
+sees both grow in steps of a few seconds. That fits the progressive-disclosure workflow ([`PRODUCT.md`](../PRODUCT.md)
+§7).
 
 ### Durable trace
 
-Although the BFF relays live conversation events directly from Anthropic's `events.list` without storing them on each
-poll tick, relying solely on Anthropic's event log for historical traces fails three requirements:
+A trace of a run has to outlive the run and has to be ours to query. Three requirements follow:
 
-1. **Retention independence:** Curation traces must remain reproducible regardless of a beta API's log retention window.
-1. **Cross-session SQL analytics:** The token-cost dashboard and cross-case gap or verdict queries require relational
-   aggregation that `events.list` cannot serve ([`cost-monitoring.md`](cost-monitoring.md)).
+1. **Retention independence:** Curation traces must remain reproducible for as long as the Analysis exists, whatever any
+   provider's API retains.
+1. **Cross-session SQL analytics:** Cross-case gap or verdict queries require aggregation across Analyses. The spend
+   dashboard does not, because it reads metrics ([`cost-monitoring.md`](cost-monitoring.md)).
 1. **Entity joins:** Trace items must join directly against our own Cloud SQL tables, linking claims to tool calls,
    database versions, comment anchors, and deep links.
 
-To populate Cloud SQL without adding a background stream consumer to the web tier, two event-driven writers record the
-trace:
+Two writers record the trace in Cloud SQL while the run proceeds, and the web tier is in neither path:
 
 - **Internal services during the run:** As the agent invokes `record_claim`, `record_gap`, and `record_verdict`, the
   internal Python services write claims, gaps, verdicts, and tool-call provenance directly to Cloud SQL
-  ([`agent-runtime.md`](agent-runtime.md)). The web tier is not in this path.
-- **One-shot backfill at session end (planned):** Because Anthropic's event log is replayable, trace telemetry that
-  exists only in the event stream (per-agent token and cache usage, thinking blocks, and sub-agent thread structure)
-  only needs to be read once when the run stops. When Anthropic emits a `session.status_idle` or
-  `session.status_terminated` webhook, a single `events.list` read is planned to project that telemetry into Cloud SQL.
-  Because Anthropic cannot present a Google Cloud IAP credential, webhook delivery lands on the dispatcher's
-  HMAC-verified endpoint ([`sandbox-worker.md`](sandbox-worker.md), [`infrastructure.md`](infrastructure.md#topology)).
-  The web tier exposes no webhook route.
+  ([`agent-runtime.md`](agent-runtime.md)).
+- **The agent loop itself:** Everything else a trace needs is in the transcript that the harness commits to session
+  storage: each model response with its token and cache usage and the model that answered, the thinking blocks, each
+  tool call with its result, and one conversation per sub-agent. It is stored when it happens, and it is kept until the
+  Analysis is erased ([`data-retention.md`](data-retention.md)).
 
-In the UI, the trace renders as a virtualized, live-appending tree and timeline (coordinator → sub-agent threads → tool
-calls → emitted claims and gaps), with claims and verdicts cross-linked to the working document and ACMG grid cells.
+The transcript satisfies the first requirement as it stands. For the other two it is in the right database but in the
+wrong shape: session storage keeps each record as a JSON payload, and only the session store service can read its
+tables. Which component turns those records into rows that a query across Analyses or a join can use is an open question
+below.
+
+In the UI, the trace renders as a virtualized, live-appending tree and timeline (coordinator → sub-agents → tool calls →
+emitted claims and gaps), with claims and verdicts cross-linked to the working document and ACMG grid cells.
 [`trace-dag`](https://github.com/populationgenomics/trace-dag) — the React and SVG layered-DAG viewer extracted from
 `pubmedifier` — is a candidate renderer, with the final viewer choice deferred to `trace-schema.md`.
 
@@ -344,8 +372,7 @@ stay in Cloud SQL or live in the workspace Git repository is an open question in
 - **Live-narration latency:** Whether 2 to 3 second stateless polling (`Poll`) remains sufficient once curators use the
   workbench daily, or whether we should add an SSE pass-through (sub-second latency over a held connection subject to
   Cloud Run's 60-minute request cap with `EventSource` auto-reconnect, hosted on Cloud Run or GCE/GKE).
-- **`events.list` incremental cursor:** Whether the Managed Agents `events.list` endpoint supports a clean `since` or
-  `starting_after` cursor parameter, or whether the BFF should fetch the newest page and deduplicate by event `id`.
 - **Working-document editor choice:** Whether to build the editable working document on ProseMirror, Lexical, or Tiptap.
-- **Session-end trace projection runner:** Which component executes the one-shot `events.list` trace projection into
-  Cloud SQL once the dispatcher receives the `session.status_idled` or `session.status_terminated` webhook.
+- **Trace projection:** Which component projects the transcript in session storage into relational rows for
+  cross-session analytics and entity joins, and when. The trace tree of one Analysis could instead read session storage
+  through the session store on demand, as the conversation view does, and need no projection.

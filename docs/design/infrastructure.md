@@ -33,8 +33,8 @@ the session-token key go into the program for both stacks, since dev loses nothi
 Real data adds controls that dev could do without. Every log entry is stored in Australia, in a regional log bucket the
 program creates. Audit logs record who read a secret, an object or a database row, including the values each query
 carried. Operational alerts report a failing job before a curator notices stale data. And the site lists a CaRDinal
-dataset in prod's ACL only while a short set of conditions holds, among them a decision by CPG's data governance on
-where Anthropic stores session content.
+dataset in prod's ACL only while a short set of conditions holds, among them a decision by CPG's data governance on the
+model requests that leave Australia.
 
 This doc covers the cloud resources around the services: the environments, the topology, the per-environment settings,
 logs and audit, backups, alerting, budgets and local development. How a stack is deployed is in
@@ -49,10 +49,12 @@ lives in one Cloud SQL for PostgreSQL instance per environment, and durable blob
 data) live in GCS buckets. The web app runs behind Identity-Aware Proxy (IAP), a Google-run proxy that admits a request
 only once its sender has signed in with a Google account.
 
-The agent loop runs at Anthropic, through Managed Agents ([`managed-agents.md`](managed-agents.md)). The agent's tool
-calls run inside our own project, in a sandbox worker job that Cloud Run starts for each session. The data-plane
-services ([`services.md`](services.md)) are the gRPC services that the web app and the sandbox call to read and write
-evidence, working documents and access decisions.
+The agent loop runs inside our own project. A sandbox worker job, which Cloud Run starts for an Analysis when it has
+work, runs the agent's tool calls and the harness, which is the program that runs the loop
+([`agent-harness.md`](agent-harness.md), [`sandbox-worker.md`](sandbox-worker.md)). Only the model requests go to
+Anthropic. The data-plane services ([`services.md`](services.md)) are the gRPC services that the web app and the sandbox
+call to read and write evidence, working documents, transcripts and access decisions. One of them, the session store,
+keeps the transcript of each Analysis in Cloud SQL ([`session-store.md`](session-store.md)).
 
 A Pulumi *program* is the code that declares the resources, and a *stack* is one instance of it, with its own state and
 its own config file. [`deployment.md`](deployment.md) explains how a stack is bootstrapped and deployed, why committed
@@ -103,7 +105,7 @@ another project. Each environment owns one of each of the following:
 | GCP project                          | IAM, logs, budget and blast radius stay per environment                                  |
 | Pulumi state bucket and KMS key      | a credential for one stack's state cannot decrypt the other's secrets                    |
 | ACL secret                           | the site writes each environment's Projects and people separately                        |
-| Anthropic workspace                  | separate spend limits, Managed Agents resources and spend accounting (below)             |
+| Anthropic workspace                  | separate spend limits and federation rules (below)                                       |
 | Slack app, spend and alerts channels | a post shows which environment sent it, and dev's token cannot post into prod's channels |
 
 Some things are shared because they sit above the environments. The Anthropic organization holds both workspaces. The
@@ -111,17 +113,19 @@ site's deploy account, one account at CPG, creates and writes each environment's
 decides who may impersonate each project's operator account, `themis-clu`, which
 [`access-control.md`](access-control.md) argues.
 
-The Anthropic workspace (`themis-dev`, `themis-prod`) holds the environment's agent, skills, self-hosted environment and
-sessions, and carries the environment's spend limit. Sharing one workspace between dev and prod would break the cost
-monitor ([`cost-monitoring.md`](cost-monitoring.md)), because each environment's cost exporter reads spend scoped by the
-workspace its token belongs to. If prod's sessions ran in `themis-dev`, dev's exporter would count them as dev spend,
-and prod's exporter would count dev's demos as prod spend. Prod's workspace leaves inference geography at the workspace
-default; what that means for where session content is processed is in [`data-retention.md`](data-retention.md).
+The Anthropic workspace (`themis-dev`, `themis-prod`) is where the environment's model requests are made. It holds the
+federation rules of the environment's accounts and carries the environment's spend limit. With one workspace shared
+between dev and prod, both would draw on one limit, so a runaway run in dev could use up what prod's curators need, and
+a dev account's token could make requests that count as prod's. Spend accounting does not depend on the workspace: each
+caller of the model counts its own usage into its own project's metrics ([`cost-monitoring.md`](cost-monitoring.md)).
+Prod's workspace leaves inference geography at the workspace default; what that means for where a model request is
+processed is in [`data-retention.md`](data-retention.md#model-requests-leave-australia).
 
-Each workspace federates a set of the environment's GCP service accounts into Anthropic, and only an org admin can
-register them. Some of those accounts exist only after the first `up`, so a new environment needs org-admin requests
-before and after its first deploy; [`deployment.md`](deployment.md#bringing-up-a-fresh-environment) owns that sequence,
-and [`../runbooks/claude-api-wif.md`](../runbooks/claude-api-wif.md) has the names and the procedure.
+Each workspace federates the environment's GCP service accounts that call the Messages API: the sandbox job's, for the
+agent's model requests, and the convert worker's. Only an org admin can register a federation rule, and both accounts
+exist only after the first `up`, so a new environment needs org-admin requests before and after its first deploy;
+[`deployment.md`](deployment.md#bringing-up-a-fresh-environment) owns that sequence, and
+[`../runbooks/claude-api-wif.md`](../runbooks/claude-api-wif.md) has the names and the procedure.
 
 Prod sits directly under the organization, as dev does, rather than in a folder with stricter org policies (see
 Alternatives considered). The organization does not enforce Domain Restricted Sharing on prod's project, the org policy
@@ -153,9 +157,16 @@ So those settings become stack config, and dev's file holds the values dev runs 
   ([A ping keeps the web app and the auth service in memory](#a-ping-keeps-the-web-app-and-the-auth-service-in-memory)).
   The setting is there for a stack that wants the guarantee a minimum gives and a ping does not.
 - **Maximum instances on the services that hold database connections.** Each service caps its own instance count, and
-  each instance keeps a pool of connections. The tier admits a fixed number of connections, so the caps have to be sized
-  against it. The shared-core tier admits 25, and the auth service and the web app at their caps claim most of those.
-  The caps live in each stack's config beside its tier, so a larger tier and the caps it allows change together.
+  each instance keeps a pool of connections. The tier admits a fixed number of connections, so the caps have to be read
+  against it. The session store is one of the holders: every read and commit of every running Analysis passes through
+  it, so its cap enters the same sum, while the sandbox jobs themselves hold no connection. The caps live in each
+  stack's config beside its tier, so a larger tier and the caps it allows change together. The caps that both stacks
+  start with do not fit the tier. As an example with those values, three instances of the auth service, two of the web
+  app and two of the session store pool 30 connections between them, the evidence service's connections come on top, and
+  the shared-core tier admits 25. The instance therefore has room only while the services are not all at their caps at
+  once, and a service that scales out beyond that is refused its next connection. The alert on the instance's
+  connections ([Alerting](#alerting)) reports when the count comes near the limit. Whether the tier or the caps change
+  is open ([`session-store.md`](session-store.md#open-questions)).
 - **The trace sample ratio**, which is per stack. Prod starts by tracing every request, as dev does, while its traffic
   is small.
 - **The settings of the data path.** Each stack reads one tier of the site's datasets, so each states the two naming
@@ -173,9 +184,9 @@ sweep, which finds papers the conversion queue lost, stays unscheduled in both s
 Where dev loses nothing by a setting, the program changes for both stacks. The load balancer's HTTPS proxy gets an SSL
 policy with a TLS 1.2 minimum: without one, it gets GCP's default policy, which still admits TLS 1.0. The session-token
 KMS key gets deletion protection. A session's bearer token is derived from the session's id with this key when the
-session starts, and derived again each time the dispatcher starts a worker for it. A replacement key derives a different
-bearer, which no longer matches the one recorded when the session started, so every live session would be locked out of
-the data plane.
+session starts, and the dispatcher derives it again each time it asks whether the session needs a worker. A replacement
+key derives a different bearer, which no longer matches the one recorded when the session started, so every live session
+would be locked out of the data plane.
 
 ### Topology
 
@@ -187,14 +198,15 @@ flowchart TB
   browser["Curator browser"]
   operator["Maintainer laptop<br/>as themis-clu"]
   scheduler["Cloud Scheduler<br/>as the ping account"]
-  ma["Anthropic<br/>(Managed Agents, Messages API)"]
+  ma["Anthropic<br/>(Messages API)"]
   slack["Slack"]
   registry["The site's sample registry"]
   datasets[("The site's dataset storage")]
   subgraph gcp["GCP project cpg-themis-dev or cpg-themis-prod"]
     lb["External HTTPS load balancer<br/>themis-dev / themis .populationgenomics.org.au"]
     web["web app<br/>(IAP on the service)"]
-    disp["dispatcher"]
+    store["session store<br/>(internal only)"]
+    disp["dispatcher<br/>(internal only)"]
     auth["auth service<br/>(internal only)"]
     evid["evidence service"]
     sheaf["sheaf service"]
@@ -202,11 +214,13 @@ flowchart TB
     hello["hello test service<br/>(internal only)"]
     conv["convert worker<br/>(internal only)"]
     sai["SpliceAI2 model service<br/>(internal only, in asia-southeast1)"]
-    tasks["Cloud Tasks queues"]
-    sandbox["sandbox worker job<br/>one execution per session"]
+    tasks["Cloud Tasks queues<br/>(conversion)"]
+    wake["Cloud Tasks queue<br/>(wake-ups)"]
+    sweep["Cloud Scheduler job<br/>(the sweep, every five minutes)"]
+    sandbox["sandbox worker job<br/>one execution per Analysis with work"]
     refresh["gene-disease refresh job"]
     refbuild["reference build job"]
-    cost["cost exporter and<br/>cost report jobs"]
+    cost["cost report job"]
     ingest["literature ingest<br/>(Dataflow, launched by hand)"]
     sql[("Cloud SQL")]
     fulltext[("full-text bucket")]
@@ -215,17 +229,19 @@ flowchart TB
     mon["Cloud Monitoring"]
   end
   browser -->|"/"| lb
-  ma -->|"/webhooks/anthropic<br/>Cloud Armor: Anthropic's range only"| lb
   operator -->|"operator routes, IAP admits themis-clu"| lb
   scheduler -->|"the ping, every five minutes"| lb
   lb --> web
-  lb --> disp
   lb --> evid
   lb --> sheaf
-  web -->|"sessions, events"| ma
-  disp -->|"claims work with the environment key"| ma
+  web -->|"a curator's messages,<br/>reads of the transcript"| store
+  store -->|"enqueues a wake-up"| wake
+  wake -->|"delivers it as the invoker account"| disp
+  sweep -->|"calls as its scheduler account"| disp
+  disp -->|"which Analyses have work and no worker?<br/>does this one need a worker?"| store
   disp -->|"starts one execution"| sandbox
-  sandbox <-->|"the session's tool calls and results"| ma
+  sandbox -->|"the transcript's reads and commits"| store
+  sandbox -->|"the agent's model requests"| ma
   web --> auth
   web --> evid
   web --> sheaf
@@ -242,11 +258,13 @@ flowchart TB
   evid --> auth
   sheaf --> auth
   smd --> auth
+  store --> auth
   smd -->|"a family's records"| registry
   smd -->|"phenotype term table"| resources
   auth --> sql
   web --> sql
   evid --> sql
+  store --> sql
   web --> fulltext
   sheaf --> sheafgcs
   evid --> fulltext
@@ -260,8 +278,10 @@ flowchart TB
   conv -->|"reference stores"| resources
   refresh -->|"weekly dumps"| resources
   refbuild -->|"stores, genomes and the phenotype term table,<br/>built from the mirror"| resources
-  cost --> ma
-  cost --> mon
+  sandbox -->|"token usage"| mon
+  disp -->|"Analyses with work and no worker"| mon
+  conv -->|"token usage"| mon
+  cost -->|"reads the spend metrics"| mon
   cost --> slack
   ingest --> sql
   ingest --> fulltext
@@ -274,14 +294,28 @@ Every public route reaches a Cloud Run service through the load balancer:
   ([`access-control.md`](access-control.md)).
 - Cloud Scheduler sends a ping to the web app every five minutes, on the path a curator's browser takes
   ([A ping keeps the web app and the auth service in memory](#a-ping-keeps-the-web-app-and-the-auth-service-in-memory)).
-- Anthropic delivers its "run started" webhook to the dispatcher at `/webhooks/anthropic`. Anthropic cannot present a
-  Google credential, so this route has no IAP. A Cloud Armor policy admits only Anthropic's published outbound range,
-  and the dispatcher checks each delivery's signature. The dispatcher accepts traffic only from the load balancer and
-  from inside the project, so its own `run.app` URL cannot be used from the internet to bypass the policy.
 - Maintainers reach the evidence and sheaf services on operator routes, where IAP admits only the `themis-clu` operator
   account ([`../runbooks/hand-driving-a-service.md`](../runbooks/hand-driving-a-service.md)). The auth service has no
   route on the load balancer at all; only callers inside the project reach it. The same holds for the sample metadata
-  service and for the SpliceAI2 model service.
+  service, the session store, the dispatcher and the SpliceAI2 model service.
+
+Nothing outside the project calls into the agent's run. A sandbox worker starts because the dispatcher asked the session
+store whether its Analysis needs one, and two callers make the dispatcher ask
+([`session-store.md`](session-store.md#waking-a-worker)). The first is a wake-up. The session store puts each wake-up on
+a Cloud Tasks queue of its own, and it is the only account that may. Cloud Tasks delivers the task to the dispatcher
+with an identity token of a single-purpose invoker account. A delivery that the dispatcher answers with an error is
+tried again a few times with a growing delay, and then Cloud Tasks deletes the task
+([`infra/themis_infra/wake.py`](../../infra/themis_infra/wake.py) holds the queue, the schedule and both accounts). The
+second is the sweep, which exists because a wake-up can be lost, a deleted task included. A Cloud Scheduler job calls
+the dispatcher every five minutes, and the dispatcher then asks about every Analysis that has work and no worker. A
+sweep that fails is not delivered again, because the next one follows an interval later. A sweep that finds nothing
+waiting is billed as two short requests, because the dispatcher and the session store run with a minimum of zero
+instances and request-based billing ([`session-store.md`](session-store.md#the-sweep)). The job calls with the identity
+token of a scheduler account that exists for it alone, so its grant can be changed without touching the queue's. Those
+two accounts are the only ones that may invoke the dispatcher. Cloud Run's IAM check on the token is the dispatcher's
+whole check of its caller, as it is for the convert worker and its queues. The check admits an account to the service
+and not to one route, so each account could call the other's route, and it would gain nothing: both routes lead only to
+the session store's decision ([`sandbox-worker.md`](sandbox-worker.md#the-dispatchers-wake-route)).
 
 The rules for what may be public at all, and the exceptions, are in
 [`security.md`](security.md#ingress-from-the-public-internet). The list of services and what each serves is in
@@ -299,15 +333,17 @@ What a request carries across the border, and what the service can reach, is arg
 both sides of the Australian border, which the figure above leaves out
 ([`security.md`](security.md#the-paths-of-a-splice-score)).
 
-The jobs run to completion and nobody calls them over HTTP. The dispatcher claims each new session's work from Anthropic
-and starts one sandbox worker execution for it, handing the worker the credentials it needs to receive the session's
-tool calls. Cloud Scheduler starts the gene-disease refresh, which writes the dumps the evidence service loads and the
-PanelApp Australia snapshot that the sandbox worker serves, and the cost exporter and cost report, which read
-Anthropic's usage and post to Slack. The reference build job starts after a prod deploy that changed the reference
-mirror's manifest, or by hand, and builds the reference stores, the genomes and the phenotype term table from the
-mirror. The convert worker is a service, but nothing calls it except the Cloud Tasks queues the evidence service fills.
-It reads the reference stores straight from the resources bucket when it validates a paper's variants. Literature
-ingestion runs as a Dataflow pipeline that an operator launches by hand.
+The jobs run to completion and nobody calls them over HTTP. The dispatcher asks the session store about each wake-up it
+receives and about each Analysis that a sweep lists, and where the answer is to start a worker, it starts one sandbox
+worker execution and hands it the session's token. Cloud Scheduler starts the gene-disease refresh, which writes the
+dumps the evidence service loads and the PanelApp Australia snapshot that the sandbox worker serves, and the cost
+report, which reads the spend metrics from Cloud Monitoring and posts to Slack. The program also declares a service
+account named `themis-cost-exporter`, which nothing runs as and which holds no grant;
+[`cost-monitoring.md`](cost-monitoring.md) says why it stays declared. The reference build job starts after a prod
+deploy that changed the reference mirror's manifest, or by hand, and builds the reference stores, the genomes and the
+phenotype term table from the mirror. The convert worker is a service, but nothing calls it except the Cloud Tasks
+queues the evidence service fills. It reads the reference stores straight from the resources bucket when it validates a
+paper's variants. Literature ingestion runs as a Dataflow pipeline that an operator launches by hand.
 
 The family data path reaches the site's sample registry and the site's dataset storage, which both lie outside the
 project ([`family-data.md`](family-data.md)). The sample metadata service reads a family's records from the registry,
@@ -495,9 +531,19 @@ logged without what was searched for.
 
 Logging the values has a consequence: every value a statement carries is copied into the logs. That includes the
 clinical context, the prompts and the rationales a curator enters, since the web app writes each of them with an
-`INSERT`. [`data-retention.md`](data-retention.md) lists the logs among the copies an erasure does not reach. The volume
-is small at Themis's traffic, about the same order as the request logs the load balancer and Cloud Run already write.
-Running the module in dev as well means it is exercised before prod depends on it.
+`INSERT`. It also includes every transcript, since the session store writes each part of a transcript in the same way
+and its login is audited like every other ([`session-store.md`](session-store.md#the-audit-log)).
+[`data-retention.md`](data-retention.md#what-erasure-does-not-reach) lists the logs among the copies an erasure does not
+reach.
+
+The transcript decides the volume of the audit log. What curators type is small, about the same order as the request
+logs the load balancer and Cloud Run already write. A transcript is not. The log receives every model reply and every
+tool result as the session store writes it. While a reply streams or a command prints, the harness also stores its
+progress about once a second for each running conversation, and each of those writes is a statement with its values. So
+the audit log grows with what the agents read and write, and holds roughly a second copy of every transcript for as long
+as logs are kept. Reads add entries of the other kind: a poll of a transcript is logged as a statement with the ids it
+asked for, without the rows it returned. Neither the volume nor its cost has been measured
+([Open questions](#open-questions)). Running the module in dev as well means it is exercised before prod depends on it.
 
 The upstream-call log stays in the same bucket as every other log, readable by the project's log viewers; the reasoning
 for accepting that in prod is in [`security.md`](security.md).
@@ -538,8 +584,29 @@ So the program adds Cloud Monitoring alert policies, in both stacks, for the fai
 first. Every policy reads a metric, never a log line: a log-match alert depends on the exact wording and severity a
 process happens to print, which nothing tests.
 
-- A failed run of a Cloud Run job, the sandbox worker and the gene-disease refresh among them. The cost exporter is the
-  one exception, for the reason given under [When an incident closes](#when-an-incident-closes).
+- A failed run of a Cloud Run job, the sandbox worker and the gene-disease refresh among them.
+- An Analysis that has work and no worker. An Analysis has work when a curator's message is unread, when a run was cut
+  off, or when a timer of the run is due, and a worker holds a writer lease on its Analysis for as long as it runs. The
+  policy opens when an Analysis has had work and no live lease for longer than a threshold. The dispatcher reports the
+  metric from each sweep: how many Analyses are in that state, and how long the oldest has been. As an example with the
+  values the program starts with, the threshold is 15 minutes
+  ([`infra/themis_infra/alerts.py`](../../infra/themis_infra/alerts.py)). A healthy restart after a worker's death takes
+  at most one lease, one sweep interval and one start, which is eleven minutes with the session store's starting values,
+  so 15 minutes leaves room for one failed start to be tried again before anyone is paged.
+  [`session-store.md`](session-store.md#what-happens-when-a-step-fails) owns the condition on an Analysis.
+- A sweep that reports nothing. A sweep that has stopped reports no metric, and the policy above reads a missing metric
+  as nothing waiting. A policy of its own therefore opens when the metric has not been reported for several sweep
+  intervals. The two cannot share one policy, because Cloud Monitoring refuses a policy that holds a PromQL condition
+  beside another condition, and a test of the program holds every policy to that. With the values the program starts
+  with, the silence is 25 minutes, which is five sweep intervals: the condition looks back over three, and it has to
+  hold for two more, because the metric of a new environment is absent until its first sweep and would otherwise open
+  the policy at the first deploy.
+- A fault of the deployment that a sandbox execution outlives. An execution that cannot get an access token for its
+  model requests, or whose token Anthropic refuses, ends with a run that failed and an exit status of 0. So does one
+  that could not push its workspace when its run ended. The failed-run policy above sees none of them. The worker counts
+  each such failure by kind, and the policy pages on these three kinds. A model request that fails for another reason,
+  such as a rate limit, fails the run for its curator and pages nobody
+  ([`sandbox-worker.md`](sandbox-worker.md#failures-that-an-execution-outlives-are-counted)).
 - Server errors from each service a curator's request or an agent's session passes through. For an HTTP service that is
   its 5xx count, which Cloud Run records. A gRPC service reports an application error as a status inside an HTTP 200, so
   Cloud Run sees only transport failures there. The gRPC services therefore record the standard OpenTelemetry RPC
@@ -569,9 +636,9 @@ still needs someone's attention.
 For a condition over a rate, such as a service answering 5xx or a saturated database, a close means that: the incident
 closes once the rate falls back. A job's failure is different, because it is an event rather than a rate. The obvious
 condition counts failed runs over a window, an hour say, and opens while the count is above zero. The incident then
-closes when the hour has passed, whatever happened since. On 4 November the cost exporter failed once at 18:00 UTC, its
-next run at 18:05 succeeded, and the incident stayed open until 19:06. A message on that close would have said only that
-an hour had gone by.
+closes when the hour has passed, whatever happened since. On 4 November a job that ran every five minutes in prod failed
+once at 18:00 UTC, its next run at 18:05 succeeded, and the incident stayed open until 19:06. A message on that close
+would have said only that an hour had gone by.
 
 So for a job that runs on a schedule, the condition is "the latest run failed": the policy compares the time of the
 job's last failed run with the time of its last successful one. The incident opens at a failure and closes after the
@@ -585,22 +652,18 @@ stay inside the 5-minute band, so an incident opens within five minutes of the f
 closes it the larger of 270 seconds and two evaluation intervals after the condition last held, so about ten minutes
 after the run that resolves it.
 
-The cost exporter is the one scheduled job with no policy on its runs. It runs every five minutes, and its next run
-repairs a single failure before anyone could act on a page. On 9 November one export to the Telemetry API failed in prod
-at 22:20 UTC and the run at 22:25 succeeded. The policy the exporter then had on its runs posted the failure and, ten
-minutes later, its close, and those two messages were the only effect. An exporter whose every run fails stops writing
-its heartbeat, and the spend monitor's freshness alert pages on that about half an hour after the last heartbeat
-([`cost-monitoring.md`](cost-monitoring.md)). That page goes to the spend channel, because the policy is the spend
-monitor's. An exporter that fails only some of its runs is not paged for. Its gauges are running totals and every read
-of them takes the newest sample inside the freshness window, so the dashboard and the spend alerts keep working, and the
-failed runs show on the job's executions page.
-
-A job that runs on demand has no next run that repairs a failure. The sandbox worker runs once per agent session, so a
-later session's success says nothing about the session that lost its sandbox. Its policy keeps the event form, with a
-window just long enough for Monitoring to see the failure, and posts when it opens only. Failures of one job within
-about ten minutes share an incident, and the incident's text says how to list them. The work sweep, the job that reads
-the literature store and queues the papers still to convert for the convert worker, has its schedule paused in both
-stacks, so it runs only by hand and takes the same policy.
+A job that runs on demand has no next run that repairs a failure. A sandbox worker execution serves one Analysis, so the
+success of a later execution, which may serve another Analysis, says nothing about the one that lost its worker. Its
+policy keeps the event form, with a window just long enough for Monitoring to see the failure, and posts when it opens
+only. The run usually recovers without anyone. A worker that dies while it runs leaves its lease to expire, and the
+first sweep after the expiry starts another execution ([`session-store.md`](session-store.md#waking-a-worker)). An
+execution that fails at its start has not taken the lease, and the sweep has the start tried again a few minutes later.
+The session store gives up on an Analysis whose starts keep failing, and that Analysis then stays with work and no
+worker, which is the alert above ([`session-store.md`](session-store.md#what-happens-when-a-step-fails)). An operator
+who sees a failed-job incident for the sandbox worker therefore checks whether the alert above has opened as well.
+Failures of one job within about ten minutes share an incident, and the incident's text says how to list them. The work
+sweep, the job that reads the literature store and queues the papers still to convert for the convert worker, has its
+schedule paused in both stacks, so it runs only by hand and takes the same policy.
 
 A deploy and an ACL load take the "latest" form too. Every deploy records its outcome, so a failed deploy's incident
 closes when a later deploy succeeds. With the same seven-and-a-half-day look back, a failed deploy that no later deploy
@@ -611,10 +674,10 @@ condition no longer holding. Times survive an instance that has stopped, so the 
 with the latest successful load across all instances.
 
 Cloud Run records two counts per job. The count of finished executions, which looks like the natural one, records only a
-few of them: over eight days in prod it saw 14 of the cost exporter's 351 successful runs. The count of finished task
-attempts records every attempt, so the policies read that. Every job runs a single task, so an attempt is a run. That
-has one consequence for a job that retries: the gene-disease refresh may retry once, so a failed first attempt opens an
-incident that its successful retry closes.
+few of them: over eight days in prod it saw 14 of the 351 successful runs of a job on a five-minute schedule. The count
+of finished task attempts records every attempt, so the policies read that. Every job runs a single task, so an attempt
+is a run. That has one consequence for a job that retries: the gene-disease refresh may retry once, so a failed first
+attempt opens an incident that its successful retry closes.
 
 ### Data prod starts with
 
@@ -668,9 +731,11 @@ The site decides which datasets an environment serves, by listing them in that e
 ([`access-control.md`](access-control.md)). The site lists a CaRDinal dataset in prod's ACL only while each of the
 following holds. Each condition is owned by the doc linked from it.
 
-- **CPG's data governance accepts where Anthropic keeps session content.** Session transcripts are stored in the US
-  ([`data-retention.md`](data-retention.md#session-transcripts-are-stored-in-the-us), which owns the decision), so a
-  dataset whose consent or ethics approval does not allow that cannot be listed.
+- **CPG's data governance accepts that model requests leave Australia.** Every store is in Australia, the transcript
+  included, but each model request carries case content to Anthropic, where it is processed outside Australia and kept
+  for as long as the retention agreement in force allows
+  ([`data-retention.md`](data-retention.md#model-requests-leave-australia), which owns the decision). A dataset whose
+  consent or ethics approval does not allow that cannot be listed.
 - **The agent can reach case data only through the designed data path.** In that path, the sample metadata service
   answers the agent from its own Project's registry records, and the trusted sandbox worker serves to its guest,
   read-only, only the files of families within the Analysis's data scope
@@ -704,30 +769,53 @@ following holds. Each condition is owned by the doc linked from it.
 
 ### The agent runtime and the sandbox boundary
 
-The agent loop runs at Anthropic, and the web app is a thin client of it ([`agent-runtime.md`](agent-runtime.md),
-[`managed-agents.md`](managed-agents.md)). The agent's tools run in the sandbox worker job in our project, inside an
-isolated guest with no network and no credential for private data ([`sandbox-worker.md`](sandbox-worker.md)). The guest
-reaches the data plane only through Unix-socket hatches that inject the session's token
-([`sandbox-rpc-exposure.md`](sandbox-rpc-exposure.md)).
+The agent loop runs in the sandbox worker job, in our project ([`agent-harness.md`](agent-harness.md),
+[`agent-runtime.md`](agent-runtime.md)). An execution of the job serves one Analysis for as long as the Analysis has
+work. The worker is the trusted process in it, and it alone holds credentials. The harness runs the loop: it is a
+TypeScript program that Bun compiles into one executable, confined to a sandbox with no network and no credential, and
+its model requests and its storage calls pass through the worker. The agent's tools run in guests, one isolated guest
+per tool call and up to four at once, each with no network and no credential for private data
+([`sandbox-worker.md`](sandbox-worker.md)). A guest reaches the data plane only through Unix-socket hatches that inject
+the session's token ([`sandbox-rpc-exposure.md`](sandbox-rpc-exposure.md)).
+
+The job is sized for all of them at once: the worker, the harness, four guests, and the SQL engine that one guest may
+hold. The starting point is 4 vCPUs and 8 GiB, and it has not been measured;
+[`sandbox-worker.md`](sandbox-worker.md#the-jobs-memory-and-cpus) owns the memory budget. Cloud Run retries no execution
+of the job. The sweep starts another execution for an Analysis that still has work, and the session store counts those
+starts ([`session-store.md`](session-store.md#starts-that-keep-failing)). The job's image carries three things beside
+the Python worker: the guest's root file system, a root file system for the harness that holds the harness's executable
+with the shared libraries it loads, and the agent's skills. The agent's definition ships in the image
+([`deployment.md`](deployment.md#the-order-inside-a-deploy)).
+
+The job reaches Anthropic in one way. Its account is federated into the environment's workspace under a rule with the
+inference scope, and the worker uses that rule to forward the harness's model requests to the Messages API
+([`agent-harness.md`](agent-harness.md#model-access)). An org admin registers the rule against the job's account, and
+the stack's config holds the rule's identifiers, with a placeholder in their place until then. A stack with the
+placeholder deploys, and its agents fail at their first model request. The rule pins the account's unique id, which
+Google never issues a second time, so the program refuses to delete or replace the account. The web app holds no
+Anthropic identity. It stores a curator's messages in the session store and reads the transcript from it
+([`session-store.md`](session-store.md)).
 
 At the IAM boundary, write permissions are split by who authored the data. The data-plane services are the only writers
 of agent-authored content, and they bind every write to its Analysis through the session's token. The web app writes
-only the rows it owns: Analyses, per-session grants, and the curator's own uploads. In the designed data path, the
+only the rows it owns: Analyses, per-session grants, and the curator's own uploads. The session store is the only
+service with a database login for the transcript's tables, so the worker and the web app reach a transcript through its
+typed calls and never through SQL ([`session-store.md`](session-store.md#who-may-call)). In the designed data path, the
 sample metadata service and the trusted worker, not the guest, hold the grants to read a Project's dataset
 ([`access-control.md`](access-control.md)).
 
 ### Local development and tests
 
-Running the whole system on a laptop would mean emulating Anthropic's agent loop and seeding local copies of the
-literature and reference data. That emulation would need maintaining and would add little, because the agent's behaviour
-is only meaningful against real tools and data. Pull-request CI, on the other hand, has no cloud access at all, so every
-test it runs has to be hermetic.
+Running the whole system on a laptop would mean standing up the sandbox job's Linux sandboxes, a credential for model
+requests, and local copies of the literature and reference data. That setup would need maintaining and would add little,
+because the agent's behaviour is only meaningful against real tools and data. Pull-request CI, on the other hand, has no
+cloud access at all, so every test it runs has to be hermetic.
 
 So the web app, the agent and the tests are each developed against a different backend:
 
 - The web app runs locally against the fixture backend, which serves seeded example data from memory, so a UI change
   needs no cloud access ([`apps/web/README.md`](../../apps/web/README.md)).
-- The agent and its tools are iterated against dev: a developer deploys their branch to dev, runs a session there, and
+- The agent and its tools are iterated against dev: a developer deploys their branch to dev, runs an Analysis there, and
   reads the trace.
 - Tests run with no cloud access. Every service has a fixture backend that runs in-process
   ([`services.md`](services.md#fixture-isolation-and-fail-loud-seeding)), so the unit-test loop runs even on a machine
@@ -753,8 +841,7 @@ partial isolation inside one project. Schema migrations stay forward-only and re
 - **A Cloud Armor policy in front of the web app.** IAP admits any Google account, so a signed-in account that is on no
   Project in the ACL still reaches the web app. The auth service refuses it at its first call, so it reaches no data,
   but it can still send requests. Rate-based Cloud Armor rules would bound a flood of such requests before it reaches
-  Themis code. It lost because what such a flood costs is compute, which the services' instance caps already bound, and
-  the one route without IAP, the dispatcher's webhook, has a source-range policy of its own.
+  Themis code. It lost because what such a flood costs is compute, which the services' instance caps already bound.
 - **Copying dev's images into prod instead of rebuilding them.** [`deployment.md`](deployment.md) argues this one.
 
 ## Open questions
@@ -767,13 +854,18 @@ partial isolation inside one project. Schema migrations stay forward-only and re
 - Whether the organization enables some Data Access audit logs above the project. Dev's project has no audit config of
   its own, and only an org admin can check the organization's. The audit module is needed either way, so that the
   project's coverage does not depend on a setting outside it.
-- How to detect Anthropic auto-disabling the webhook. Anthropic disables a webhook endpoint after a run of failed
-  deliveries, and the queue-depth alert designed to catch it
-  ([`../plans/self-hosted-sandbox.md`](../plans/self-hosted-sandbox.md)) reads queue statistics with an org API key.
-  That conflicts with the spend monitor's rule of holding no identity with admin reach
-  ([`cost-monitoring.md`](cost-monitoring.md)), so it needs a design of its own. Until one exists, a disabled webhook
-  shows up as sessions that never start.
-- Whether separate workspaces isolate rate limits. The per-environment workspace assumes they do, but Anthropic's
-  reference documents some Managed Agents request limits per organization, which would let a busy dev throttle the start
-  of prod's sessions.
+- What the transcript adds to the audit log. Every write of a transcript is logged with its values
+  ([Audit logging](#audit-logging)), and the volume, the ingestion cost and the storage over 400 days are unmeasured. It
+  is also not known how pgAudit and Cloud Logging treat a statement whose values run to megabytes, as a tool result with
+  an image does, given that Cloud Logging limits the size of an entry.
+- Whether Cloud Scheduler reaches the dispatcher. The dispatcher takes internal traffic only, and Google counts a Cloud
+  Scheduler job and a Cloud Tasks queue of the service's own project as internal. For Cloud Tasks the convert worker
+  already depends on that. The sweep's call has not run against a deployed stack.
+- What a wake-up for an erased Analysis does to the dispatcher's server-error alert. The dispatcher answers each
+  delivery of such a wake-up with an error until the queue gives the task up
+  ([`session-store.md`](session-store.md#open-questions)). With the values the program starts with, those are five
+  errors within about two and a half minutes, and the alert opens above five in five minutes. One such wake-up therefore
+  opens no incident, and it leaves the alert one error of the dispatcher short of opening.
+- Whether separate workspaces isolate rate limits. The per-environment workspace assumes they do. If Anthropic applies a
+  limit per organization, a busy dev could throttle prod's model requests.
 - Whether the `hello` test service ships to prod. It holds no data, but the sandbox job can reach it.

@@ -1,166 +1,176 @@
 # Cost monitoring
 
-**Related:** [Claude API WIF runbook](../runbooks/claude-api-wif.md) (how workloads exchange GCP identities for
-Anthropic tokens), [Deployment](deployment.md) (GitHub-to-GCP Workload Identity Federation and deploy service account
-reach), [Agent runtime](agent-runtime.md) (how the CLI drives Managed Agents sessions and writes session traces),
-[Evidence full-text](evidence-fulltext.md) (the PDF convert worker that calls the Messages API directly),
+**Related:** [Agent harness](agent-harness.md) (where the agent's model requests are made, and the model exit that every
+one of them passes), [Session store](session-store.md) (session storage, which holds each Analysis's own usage),
+[Agent runtime](agent-runtime.md) (the models and effort an Analysis can run on),
+[Evidence full-text](evidence-fulltext.md) (the PDF convert worker, the other caller of the Messages API),
+[Claude API WIF runbook](../runbooks/claude-api-wif.md) (how workloads exchange GCP identities for Anthropic tokens),
+[Deployment](deployment.md) (the CI accounts, and why a model's id may appear in monitoring),
 [PR screenshots](pr-screenshots.md) (why Pulumi grants use predefined IAM roles rather than custom roles)
 
 ## Overview
 
-Themis spends money on Anthropic in three places: Managed Agents sessions for the research agents, synthesizer, and
-critic; the PDF convert worker, which calls the Messages API (`messages.stream`) directly for page OCR; and Claude Code
-workflows in GitHub Actions for the review bot, the doc garden, and merge follow-ups. Without client-side cost
-telemetry, only the monthly invoice sees all three together. Anthropic's server-side usage and cost report endpoints
-cannot fill this gap for an automated service, because they require an organization-admin key (`sk-ant-admin...`) that
-spans every workspace in the organization and cannot be minted through Workload Identity Federation.
+Themis spends money on Anthropic in three places. The agent's model requests are made by the sandbox job, which runs the
+agent loop for one Analysis per execution ([`agent-harness.md`](agent-harness.md)). The PDF convert worker calls the
+Messages API for page transcription and for the steps that read a paper's variants, figures and pedigrees. Claude Code
+runs in GitHub Actions for the review bot, the doc garden and merge follow-ups. Without telemetry of our own, only the
+monthly invoice sees all three together. Anthropic's usage and cost endpoints do not fill the gap for an automated
+service, because the credential that reads them has administrative reach over every workspace in the organization.
 
-Each producer therefore exports its own usage to Cloud Monitoring in the environment's GCP project through OpenTelemetry
-(`OTLPMetricExporter` targeting Google Cloud's OTLP endpoint `https://telemetry.googleapis.com:443`, which writes
-`prometheus.googleapis.com/<name>/gauge` and `prometheus.googleapis.com/<name>/counter` series). Where a producer's
-surface reports list-price dollars directly—Managed Agents on each `Session.usage.list_cost` field and Claude Code in
-its built-in OpenTelemetry cost counter—we export those dollar figures as the headline spend, because neither can be
-reconstructed from aggregate token counts alone. A session's cost includes container runtime and web searches alongside
-tokens, and a Claude Code turn's cost depends on which model served that individual request and, for a model priced by
-prompt length, on how long that request's prompt was. Only the convert worker lacks a provider dollar figure, so it
-exports a request-token counter and the Pulumi program
-([`infra/themis_infra/cost_prices.py`](../../infra/themis_infra/cost_prices.py) and
-[`infra/themis_infra/cost_promql.py`](../../infra/themis_infra/cost_promql.py)) multiplies those token counts by a
-static price table when rendering PromQL queries.
+So each producer counts its own usage in the process that incurs it, and exports it to Cloud Monitoring in the
+environment's GCP project through OpenTelemetry. The sandbox worker and the convert worker each see every model response
+of their producer as it arrives, with the tokens of each attempt and the model that ran it. In the sandbox job the
+worker sees them at the model exit, through which it forwards every model request of the agent
+([`agent-harness.md`](agent-harness.md#the-model-exit)). Both add those tokens to one counter,
+`themis_anthropic_request_tokens`. A response carries no price, so the Pulumi program multiplies the token counts by a
+static price table when it renders its queries
+([`infra/themis_infra/cost_prices.py`](../../infra/themis_infra/cost_prices.py),
+[`infra/themis_infra/cost_promql.py`](../../infra/themis_infra/cost_promql.py)). The two producers write the same metric
+name, and the queries tell them apart by the `job` label that Cloud Monitoring puts on every series, so conversion spend
+and agent spend stay separate figures. Claude Code is the exception to pricing by table: it reports list-price dollars
+in a counter of its own, and that figure cannot be rebuilt from its token totals, so we export it as it is.
 
-From those Cloud Monitoring series, the Pulumi program
-([`infra/themis_infra/cost.py`](../../infra/themis_infra/cost.py)) builds three operator surfaces: a 12-column Cloud
-Monitoring dashboard ([`infra/themis_infra/cost_dashboard.py`](../../infra/themis_infra/cost_dashboard.py)) covering all
-three producers, four alert policies ([`infra/themis_infra/cost_alerts.py`](../../infra/themis_infra/cost_alerts.py))
-that page Slack on a spend spike, a silent session exporter, unpriced convert-worker usage, or a failed morning report
-job, and a scheduled daily Cloud Run Job
-([`infra/themis_infra/cost_report.py`](../../infra/themis_infra/cost_report.py)) that posts a 24-hour hourly spend chart
-and summary to Slack whenever the workspace spent money in the prior 24 hours.
+A counter in a job has one weakness that a counter in a service does not show as often. A job execution that is killed
+before its last export loses what it counted since the export before, which for the sandbox job is about a minute of one
+Analysis's requests. [What a counter in a job loses](#what-a-counter-in-a-job-loses) puts a size on that. The exact
+record of what one Analysis used is elsewhere: the library that runs the loop stores every response's usage in the
+Analysis's session storage, and [Cost per Analysis](#cost-per-analysis) reads it from there.
+
+From the Cloud Monitoring series, the Pulumi program ([`infra/themis_infra/cost.py`](../../infra/themis_infra/cost.py))
+builds three operator surfaces. A dashboard
+([`infra/themis_infra/cost_dashboard.py`](../../infra/themis_infra/cost_dashboard.py)) covers all three producers. Three
+alert policies ([`infra/themis_infra/cost_alerts.py`](../../infra/themis_infra/cost_alerts.py)) page Slack on a spend
+spike, on token usage that no row of the price table prices, and on a failed morning report. A daily Cloud Run job
+([`infra/themis_infra/cost_report.py`](../../infra/themis_infra/cost_report.py)) posts a chart and a summary of the last
+24 hours to Slack whenever the workspace spent money in them.
 
 ## Background
 
-### Why we cannot read Anthropic's billing API
+### Why Themis does not read Anthropic's billing API
 
-Anthropic exposes organization-level usage and cost endpoints (`/v1/organizations/usage_report/messages` and
-`/v1/organizations/cost_report`), but both sit behind an organization-admin key (`sk-ant-admin...`). That key has
-administrative reach across every workspace in the organization and cannot be minted short-lived through Workload
-Identity Federation (see the [Claude API WIF runbook](../runbooks/claude-api-wif.md)).
+Anthropic's Admin API has usage and cost endpoints for a whole organization. The current ones are its analytics usage
+and cost endpoints, and the older usage and cost report endpoints are legacy. They accept two credentials. One is an
+organization-admin key (`sk-ant-admin...`), which is a long-lived secret. The other is an OAuth token with the
+`org:admin` scope, and that token can be short-lived: an organization admin creates a federation rule in the Console
+that targets an admin service account, and a workload then exchanges its GCP identity for a token, as Themis's workloads
+do for inference ([Claude API WIF runbook](../runbooks/claude-api-wif.md)). So reading the endpoints does not require a
+stored secret.
 
-Workloads in Themis instead authenticate to Anthropic by exchanging a GCP service account identity for a short-lived
-workspace token (`workspace:developer` or `workspace:inference`). Workspace tokens can run models and list resources
-inside a single workspace, but cannot read organization billing reports. Observing spend without holding a long-lived
-org-admin secret therefore requires reading usage from the workspace's own API surfaces and callers.
+What rules them out is the reach of the credential. In either form it acts for the whole organization, with
+administrative reach across every workspace. A Themis environment is one workspace. A service of that environment that
+could mint an `org:admin` token would hold that reach in order to read its own spend.
+
+Workloads in Themis authenticate to Anthropic by exchanging a GCP service account identity for a short-lived workspace
+token with the `workspace:inference` scope. Such a token can run models inside one workspace and cannot read the
+organization's reports. Observing spend without giving a workload reach over the organization therefore means counting
+usage in the callers themselves.
 
 ### The three Anthropic spenders
 
-Themis makes billable Anthropic calls across three execution surfaces:
+Themis makes billable Anthropic calls from three places:
 
-1. **Managed Agents sessions** ([`agent-runtime.md`](agent-runtime.md)): Workloads create and drive sessions on the
-   Managed Agents service (`v1/sessions`). While a session runs and after it finishes,
-   `beta.sessions.list(include_archived=True)` returns typed `Session` objects with `session.agent.name` and cumulative
-   `session.usage`. The typed `usage` object carries `list_cost` (whole-cent USD `BetaManagedAgentsCost`),
-   `active_seconds`, `server_tool_use.web_search_requests`, `input_tokens`, `output_tokens`, `cache_read_input_tokens`,
-   and `cache_creation` split into `ephemeral_1h_input_tokens` and `ephemeral_5m_input_tokens`.
-1. **The literature cache's workers** ([`evidence-fulltext.md`](evidence-fulltext.md)): they are the only callers of the
-   Messages API directly (`client.messages.stream(...)`), outside any Managed Agents session. The PDF convert worker's
-   page OCR is [`themis/litcache/anthropic_ocr.py`](../../themis/litcache/anthropic_ocr.py); the spending steps that
-   read a paper's variants ([`variant-extraction.md`](variant-extraction.md)), figures
+1. **The agent, in the sandbox job** ([`agent-harness.md`](agent-harness.md)). One execution of the job runs the agent
+   loop for one Analysis: a harness process sends one request to the Messages API per round of tool calls, through the
+   worker's model exit, for the coordinating agent and for each of its sub-agents. Anthropic bills the agent for tokens
+   and for nothing else. No hosted container runs for it at Anthropic, because the loop and the tools run in our own
+   Cloud Run job, whose compute is on the GCP bill. The agent also has no server-side tool, such as web search, that
+   Anthropic would bill per use ([`tool-surface.md`](tool-surface.md#web-search-and-web-fetch)).
+1. **The literature cache's workers** ([`evidence-fulltext.md`](evidence-fulltext.md)). The PDF convert worker's page
+   transcription is [`themis/litcache/anthropic_ocr.py`](../../themis/litcache/anthropic_ocr.py); the spending steps
+   that read a paper's variants ([`variant-extraction.md`](variant-extraction.md)), figures
    ([`figure-annotation.md`](figure-annotation.md)) and pedigrees ([`pedigree-extraction.md`](pedigree-extraction.md))
-   are the others. Each completed stream yields a final message carrying `usage` (`input_tokens`, `output_tokens`,
-   `cache_read_input_tokens`, and `cache_creation_input_tokens`), `model`, and `stop_reason` (while a stream interrupted
-   mid-flight records tokens seen so far under `stop_reason='unfinished'`).
-1. **Claude Code in GitHub Actions**: Outside the Python codebase,
+   are the others. Each calls `client.messages.stream(...)`.
+1. **Claude Code in GitHub Actions**. Outside the Python codebase,
    [`.github/workflows/internal-review.yml`](../../.github/workflows/internal-review.yml) and companion workflows run
    Claude Code in GitHub Actions. Claude Code ships with built-in OpenTelemetry support that emits two cumulative
-   counters per process—`claude_code.token.usage` (labelled by `model` and `type`) and `claude_code.cost.usage`
-   (labelled by `model`, in USD)—configured so resource attributes such as the workflow namespace stay on
-   `prometheus_target` rather than being duplicated onto metric labels.
+   counters per process, `claude_code.token.usage` (labelled by `model` and `type`) and `claude_code.cost.usage`
+   (labelled by `model`, in USD). They are configured so that resource attributes such as the workflow namespace stay on
+   `prometheus_target` and are not duplicated onto metric labels.
 
-### How a Managed Agents session is priced
+### What a model response reports
 
-Calling `beta.sessions.list(include_archived=True)` returns all `Session` objects in the workspace—including archived
-sessions—regardless of which machine started them or whether a caller crashed mid-run. Every session created by Themis
-carries `session.agent.name` inline, and `session.usage` exposes `list_cost` (cumulative list-price cost in whole USD
-cents), `active_seconds`, and `server_tool_use.web_search_requests` directly on the typed SDK model
-(`anthropic>=0.96.0`).
+The first two spenders see the same thing at the end of each request: a final message with `usage` (`input_tokens`,
+`output_tokens`, `cache_read_input_tokens` and `cache_creation_input_tokens`), a `stop_reason`, and the id of the model
+that wrote the reply. A stream that is interrupted partway has no final message. The producer then records the tokens it
+saw so far under a stop reason of its own, `unfinished`.
 
-A session's `list_cost` is the sum of three distinct charges:
+A cache write is priced by how long the cache keeps it. A request asks for five minutes or for an hour, and Anthropic
+bills a write that it keeps an hour at twice the input price, where a write that it keeps five minutes costs 1.25 times
+the input price. The agent's requests use both lifetimes
+([`agent-harness.md`](agent-harness.md#how-long-the-prompt-cache-lives)). `cache_creation_input_tokens` is the writes of
+both lifetimes together, and `usage` has a second member, `cache_creation`, that says how many of them are kept five
+minutes and how many an hour. A streamed response states that split in its first event alone.
 
-- **Container runtime**: `usage.active_seconds` billed at `$0.08` per session-hour (`8¢/h`, or
-  `active_seconds / 3600 * 8` cents).
-- **Web searches**: `usage.server_tool_use.web_search_requests` billed at `$10` per 1,000 searches (`1¢` per search).
-- **Tokens**: `Session.usage` reports session-wide token totals across the whole run. It does not break tokens down by
-  model when a session switches models or spawns subagents on a cheaper model, and it does not record the prompt length
-  of individual turns, which the list price of Claude Haiku 5.5 depends on. Subtracting the runtime and web-search
-  charges from `list_cost` in PromQL (`infra/themis_infra/cost_promql.py`) isolates the residual token spend.
+The model that wrote the reply is not always the model the request asked for, and one response can stand for more than
+one billed attempt. The agent's requests leave server-side fallback switched on
+([`agent-harness.md`](agent-harness.md#model-access)). With it, a request that the requested model's safety classifier
+declines is answered by another model from a list the request names. Nothing else triggers a fallback: a rate limit, an
+overload or a server error comes back as it is.
 
-The sessions of one agent need not run on one model. An Analysis can run on any model that its deployment offers
-([`agent-runtime.md`](agent-runtime.md) §"The model and effort of an Analysis"), and the provider prices each session's
-tokens at the list price of the model that served them. That price is already inside the session's `list_cost`. The
-session carries the agent's name whichever model it runs on, so a total by agent sums the sessions of every offered
-model.
+Suppose an Analysis runs on model A, and A's fallback is model B. A's classifier declines one request after A has
+streamed 300 output tokens, and B answers it. Anthropic bills each attempt at the rates of the model that ran it, and it
+can bill a declined attempt too, which it does for a decline in mid-stream. The response reports B as its model, and its
+top-level `usage` covers B's attempt alone. The record of both attempts is `usage.iterations`, which has an entry for
+A's and an entry for B's. For about an hour afterwards Anthropic sends the run's later requests straight to B, and each
+of those is an ordinary response from B with one attempt. Anthropic's documentation says that this routing does not
+apply under zero data retention.
 
 ### Cloud Monitoring's ingestion constraints
 
 All three producers write to Cloud Monitoring through Google Cloud's OTLP endpoint
 (`https://telemetry.googleapis.com:443` in [`themis/telemetry`](../../themis/telemetry/__init__.py)), which maps each
-OpenTelemetry instrument onto `prometheus.googleapis.com/<metric_name>/gauge` or
-`prometheus.googleapis.com/<metric_name>/counter` and attaches the `prometheus_target` monitored resource (`project_id`,
-`location`, `cluster`, `namespace`, `job`, and `instance`, populated from `GoogleCloudResourceDetector` and
-`service.instance.id`).
+OpenTelemetry counter onto `prometheus.googleapis.com/<metric_name>/counter` and attaches the `prometheus_target`
+monitored resource. That resource carries `project_id`, `location`, `cluster`, `namespace`, `job` and `instance`. The
+`job` label is the producer's service name, and `instance` identifies one process of it.
 
-Cloud Monitoring enforces two limits per time series (a unique combination of metric labels and resource labels):
+Cloud Monitoring enforces two limits per time series, where a series is one combination of metric labels and resource
+labels:
 
 1. **Minimum 5-second sampling period**: Writing two points to the same time series less than 5 seconds apart fails with
    `INVALID_ARGUMENT`, and the exporter drops the entire metric batch containing the offending point.
-1. **25,000-series cardinality ceiling per metric name**: Minting a fresh random `instance` UUID on every short-lived
-   job execution or CI step leaves a dead time series behind after each exit, steadily consuming the metric's
-   cardinality budget.
+1. **25,000-series cardinality ceiling per metric name**: A fresh `instance` value for every short-lived process leaves
+   a dead time series behind after each exit, which consumes the metric's cardinality budget.
 
 ## Non-goals
 
 - **Exact reconciliation with the Anthropic invoice**: Metrics reflect list prices and ignore enterprise discounts,
-  credits, and tax. The goal is catching runaway loops and tracking relative spend across agents, workers, and CI
+  credits, and tax. The goal is catching runaway loops and tracking relative spend across the agent, the workers, and CI
   workflows within a few percent.
-- **Automated budget cutoffs**: Alerts page Slack when spend spikes. Terminating an active session or disabling a
+- **Automated budget cutoffs**: Alerts page Slack when spend spikes. Interrupting a running Analysis or disabling a
   workflow is an operator decision.
 - **GCP infrastructure billing**: Cloud Run, Artifact Registry, Secret Manager, and Cloud Storage costs sit on the GCP
-  billing account (covered by standard GCP billing budgets) and amount to a few dollars a month next to LLM spend.
-- **Per-session or per-analysis cost attribution**: Attributing spend to an individual session or clinical analysis
-  belongs to trace storage ([`agent-runtime.md`](agent-runtime.md))—which records each turn's token usage for
-  engineering analytics on analysis runs, though only for sessions that produce a trace and without spans that can be
-  summed to a session's total cost—whereas this design covers workspace-wide operational spend aggregated by agent,
-  worker model, and CI workflow. Operators who need to inspect individual sessions during an incident use the CLI
-  drill-down in the [Appendix](#appendix-per-session-drill-down).
-- **Session spend split by model**: The session series are labelled by agent, and every Analysis runs the one agent,
-  whichever of the deployment's models it runs on. The dashboard therefore shows one total for the agent's sessions. The
-  series carry no `model` label. Confidentiality does not forbid one: a model's id is kept out of tracked files, and a
-  deployment's own monitoring may hold it ([`deployment.md`](deployment.md) §"State, secrets and confidential
-  configuration"). An operator who needs the spend of one model lists the sessions with the drill-down in the
-  [Appendix](#appendix-per-session-drill-down), where each session's record states the model it ran on.
-- **Per-session runaway alerting**: The platform-enforced session budget set at creation guards against a single looping
-  session, and the morning report is the human backstop. Per-session metric series would introduce unbounded label
-  cardinality, so the monitor does not carry them.
+  billing account (covered by standard GCP billing budgets). That includes the compute of the sandbox job, which is
+  where the agent loop runs.
+- **A series per Analysis**: A label that names the Analysis would add a set of series for every Analysis ever run, with
+  no bound. The monitor carries workspace-wide spend by producer and model. What one Analysis used is read from its
+  session storage ([Cost per Analysis](#cost-per-analysis)).
+- **Runaway alerting per Analysis**: One looping run shows in the workspace's spend spike alert and in the morning
+  report. The job's task timeout does not stop such a run, because an execution that reaches it is followed by another
+  that continues the run ([`agent-harness.md`](agent-harness.md#what-a-crash-does-to-a-run)). An interrupt stops it: a
+  curator sends one from the workbench, and the run-review loop sends one to each of its runs at a deadline
+  ([`run-review-loop.md`](run-review-loop.md)). The workspace's spend limit at Anthropic caps the total
+  ([`infrastructure.md`](infrastructure.md#budget-and-standing-cost)).
 - **Cross-workspace aggregation**: Workspaces are per environment
   ([`../runbooks/claude-api-wif.md`](../runbooks/claude-api-wif.md)), and so is the Pulumi program; each environment's
-  stack monitors its own workspace.
+  stack monitors its own project.
 
 ## Design
 
 ```mermaid
 flowchart LR
   subgraph Producers
-    MA["Managed Agents API\nbeta.sessions.list(include_archived=True)"] -->|"Cloud Scheduler\nevery 5 minutes"| CE["Cloud Run Job:\nthemis-cost-exporter"]
+    SJ["Cloud Run job:\nthemis-sandbox\n(one execution per running Analysis)"]
     CW["Cloud Run:\nthemis-convert-worker,\nthemis-convert-bulk-worker"]
     CI["GitHub Actions:\nClaude Code workflows"]
   end
 
-  CE -->|"gauges:\nlist_cost_cents, tokens,\nactive_seconds, web_search_requests,\nlast_success_timestamp_seconds"| CM[("Cloud Monitoring OTLP\nprometheus.googleapis.com/*")]
-  CW -->|"counter:\nthemis_anthropic_request_tokens"| CM
+  SJ -->|"counter:\nthemis_anthropic_request_tokens\njob = the sandbox job"| CM[("Cloud Monitoring OTLP\nprometheus.googleapis.com/*")]
+  CW -->|"counter:\nthemis_anthropic_request_tokens\njob = a convert worker"| CM
   CI -->|"counters:\nclaude_code.cost.usage\nclaude_code.token.usage"| CM
+  SJ -.->|"each reply's usage,\ncommitted with the transcript"| SS[("Session storage\n(Cloud SQL)")]
 
   CM -->|"PromQL"| DB["Spend dashboard\n(Cloud Monitoring)"]
-  CM -->|"PromQL + Job execution filter"| AL["Alert policies\n(spend spike, exporter freshness,\nunpriced usage, report failed)"]
+  CM -->|"PromQL + Job execution filter"| AL["Alert policies\n(spend spike, unpriced usage,\nreport failed)"]
   CM -->|"PromQL HTTP API\ndaily morning run"| CR["Cloud Run Job:\nthemis-cost-report"]
   AL -->|"page"| SL["Slack"]
   CR -->|"24h summary + PNG chart"| SL
@@ -168,76 +178,118 @@ flowchart LR
 
 ### Observing each producer
 
-The obvious way to record Managed Agents spend would be to emit OpenTelemetry metrics from a local caller when a session
-finishes, or to sum token counts across trace files written to Cloud Storage. That approach fails in three ways: a
-developer laptop does not hold GCP credentials to write metrics to the project, a caller killed mid-run (`SIGKILL` or a
-lost laptop connection) never writes a final trace even though the session kept billing on Anthropic's servers, and
-trace spans do not record container runtime or web-search charges.
+The obvious place to read spend is the party that bills it. Anthropic's billing endpoints are ruled out for the reason
+given in the Background, so each producer is observed where its usage is incurred:
 
-Instead, each producer is observed where its state actually lives:
-
-- **Managed Agents sessions via a scheduled Cloud Run Job**: A Cloud Run Job, `themis-cost-exporter`
-  ([`themis/services/cost_exporter/`](../../themis/services/cost_exporter/), provisioned in
-  [`infra/themis_infra/cost.py`](../../infra/themis_infra/cost.py)), is triggered every 5 minutes by Cloud Scheduler.
-  Each execution pages through `beta.sessions.list(include_archived=True)` using a workspace-scoped Anthropic token,
-  sums cumulative usage across all sessions by `agent` (`session.agent.name`), and flushes a single gauge batch per run
-  under a stable workspace-scoped `instance` identity
-  ([`__main__.py`](../../themis/services/cost_exporter/__main__.py)). Because `sessions.list(include_archived=True)` is
-  workspace-wide and includes archived sessions, every session in the workspace is counted regardless of how it was
-  started or whether it has since been archived.
-- **Convert worker via in-process counters**: The PDF convert worker
-  ([`themis/litcache/anthropic_ocr.py`](../../themis/litcache/anthropic_ocr.py)) calls `client.messages.stream(...)`
-  directly, which leaves no server-side session listing to poll. Because the worker already runs on Cloud Run under a
-  GCP service account, it increments an in-process OpenTelemetry counter
-  ([`themis/telemetry/request_tokens.py`](../../themis/telemetry/request_tokens.py)) after every stream—recording
-  `stop_reason` from the final message on completion or `stop_reason='unfinished'` if the stream fails partway through.
-  It also records whether the request's prompt was over 100,000 tokens, because one model's list price depends on that
-  (see [pricing by prompt length](#pricing-a-model-by-prompt-length)).
-- **Claude Code via built-in OpenTelemetry in CI**: Each Claude Code workflow in GitHub Actions
+- **The agent, by a counter in the sandbox worker**. Every model request of the agent leaves the job through the model
+  exit, a port that the worker serves and forwards to Anthropic ([`agent-harness.md`](agent-harness.md#the-model-exit)).
+  The worker reads the usage out of each response while it streams the response back to the harness, and adds it to the
+  request-token counter ([`themis/telemetry/request_tokens.py`](../../themis/telemetry/request_tokens.py)). It counts
+  per attempt: the five token types, the stop reason, the model that ran the attempt, and whether the attempt's prompt
+  was over 100,000 tokens. For a response with one attempt that is the top-level `usage`. Where a fallback answered, it
+  is each entry of `usage.iterations`, and the attempt that the classifier declined is counted under the stop reason
+  `refusal`. A stream that ends without its final message, because the harness aborted the request or the connection
+  dropped, is counted under `unfinished` with the tokens that the stream had reported by then. A stream reports its
+  prompt's tokens when it starts and its output tokens in its last event, so an unfinished response is counted with its
+  whole prompt and almost none of its output.
+- **The convert worker, by the same counter**. The worker
+  ([`themis/litcache/anthropic_ocr.py`](../../themis/litcache/anthropic_ocr.py)) increments the counter after every
+  stream. It records `stop_reason` from the final message on completion, or `stop_reason='unfinished'` if the stream
+  fails partway through. It also records whether the request's prompt was over 100,000 tokens, because one model's list
+  price depends on that (see [pricing by prompt length](#pricing-a-model-by-prompt-length)).
+- **Claude Code, by its built-in OpenTelemetry in CI**. Each Claude Code workflow in GitHub Actions
   ([`.github/workflows/internal-review.yml`](../../.github/workflows/internal-review.yml)) authenticates to GCP via
   Workload Identity Federation (`google-github-actions/auth`) and configures Claude Code's native OTLP exporter to send
   `claude_code.cost.usage` and `claude_code.token.usage` directly to Cloud Monitoring on its default export cadence,
   attaching the workflow name as `service.namespace` and the workflow run attempt as `service.instance.id`.
 
-### Decomposing provider dollars and pricing tokens
+For the agent, the obvious place to count is the harness, which receives every response and whose library keeps usage
+already ([Cost per Analysis](#cost-per-analysis)). The worker counts because of what the count is then worth. The
+harness is confined as code that may be faulty ([`agent-harness.md`](agent-harness.md#where-the-loop-runs)), and a count
+that it reported would be a number that such a fault could misstate. The worker reads Anthropic's own response on the
+trusted side of that boundary, so the count does not depend on anything the harness says. It also includes a response
+whose harness died before it stored the reply, which session storage never holds.
+
+That independence covers the agent's figure, which reads only the series that the sandbox worker wrote
+([One counter, two producers](#one-counter-two-producers)). The workspace total is built differently, because it reads
+the counter's series of every producer. The harness exports metrics of its own through the worker, and the worker sends
+them on under a service name that belongs to the harness ([`agent-harness.md`](agent-harness.md#telemetry)). A faulty
+harness that exported a metric with the counter's name would therefore add series of the counter under the harness's
+`job` value, and the workspace total and the spend spike alert would include them. Such series can only add to the
+total, since the total is a sum of increases. A fault of this kind could raise a spike alert for spend that did not
+happen, and it could not hide spend that did. The design accepts that and adds no filter on the metric names a harness
+may export.
+
+The counter's `model` label is the model that ran the attempt. Take the declined request from the Background, in an
+Analysis that runs on model A with fallback B. The worker counts A's attempt under A, with its prompt and its 300 output
+tokens, and B's attempt under B. A counter that read the top-level `usage` alone would miss A's attempt, which Anthropic
+billed. A counter that labelled every response with the requested model would price B's reply at A's rates. The requests
+of the following hour, which B answers, are counted under B, so the dashboard shows that B served part of the run. The
+convert worker labels in the same way: it records the id that the response reports.
+
+### One counter, two producers
+
+The sandbox job and the convert worker write the same metric name with the same labels. A second metric name for the
+agent would be the obvious way to keep the two apart, and it would work. It would also double the vocabulary: the names
+in [`themis/telemetry/names.py`](../../themis/telemetry/names.py), their copy in the Pulumi program, the price queries
+and the unpriced-usage alert would each exist twice for what is the same measurement, tokens of one Messages API
+response.
+
+Cloud Monitoring already records who wrote a series. Every series of the counter carries the `job` label of its
+`prometheus_target` resource, which is the service name the producer exports under. So the queries distinguish producers
+by `job`:
+
+- The agent's spend is the counter's priced increase over the series of the sandbox job.
+- Conversion spend is the priced increase over the series of the two convert workers.
+- The workspace total takes the counter's priced increase over every `job`. A producer that starts writing the counter
+  before any section of the dashboard names it still counts towards the total and the spend spike alert.
+
+The cost is that a producer's identity in the queries is the name it exports under. Renaming a service changes its `job`
+value, so the rename and the query's matcher have to change in one deploy, or the producer's figure reads as zero while
+the workspace total stays right.
+
+### Pricing tokens, and using provider dollars where they exist
 
 A uniform pricing model would multiply every producer's token series by a static model price table in PromQL. That works
-for the convert worker, because the worker counts each request itself. It records the model ID returned on
-`response.model` ([`themis/litcache/anthropic_ocr.py`](../../themis/litcache/anthropic_ocr.py)), and whether the
-request's prompt was over 100,000 tokens. A list price depends on the model and, for one model, on that prompt length. A
-static table misprices the other two producers:
+for the two producers of the request-token counter, because each counts every request itself. It records the id of the
+model that ran each attempt and whether the attempt's prompt was over 100,000 tokens. A list price depends on the model
+and, for one model, on that prompt length.
 
-- For **Managed Agents**, `Session.usage` reports only session-wide token totals. It does not record which model served
-  which turn when subagents use different models, or how long each turn's prompt was. The token series of an agent also
-  sums sessions that ran on different models, so no single row of a table prices it.
-- For **Claude Code**, `claude_code.token.usage` aggregates tokens by model across the process lifetime without
-  recording the prompt length of individual turns, whereas `claude_code.cost.usage` computes each turn's dollar cost at
-  the moment the turn finishes and sums the resulting dollars.
+The counter has a token type for each kind of token that has a price of its own: uncached input, output, cache reads,
+cache writes that are kept five minutes, and cache writes that are kept an hour. A producer takes the hour-long writes
+from the response's split and counts the rest of `cache_creation_input_tokens` as five-minute writes. Take a response
+that reports 300 tokens written to the cache, 220 of them kept an hour. The counter gains 220 under the hour-long type
+and 80 under the five-minute type, and every rate card has a price for each.
 
-We therefore use provider-reported dollars whenever the provider supplies them (`usage.list_cost` for Managed Agents
-sessions; `claude_code.cost.usage` for Claude Code) and apply our static price table only to the convert worker's token
-counter when the Pulumi program renders PromQL
-([`infra/themis_infra/cost_promql.py`](../../infra/themis_infra/cost_promql.py)). Baking the convert worker's prices
+A response can report cache writes without the split, which the API allows. All its writes are then counted as
+five-minute writes, because five minutes is the lifetime of a write whose request asks for none. If such writes were in
+fact kept an hour, the dashboard would show five eighths of their price. The sandbox worker logs a warning for each such
+response and forwards it like any other, since a model request never fails over its accounting.
+
+A static table misprices Claude Code. `claude_code.token.usage` aggregates tokens by model across the process lifetime
+without recording the prompt length of individual turns, whereas `claude_code.cost.usage` computes each turn's dollar
+cost at the moment the turn finishes and sums the resulting dollars.
+
+We therefore use Claude Code's own dollar figure (`claude_code.cost.usage`), and apply our static price table to the
+request-token counter when the Pulumi program renders PromQL
+([`infra/themis_infra/cost_promql.py`](../../infra/themis_infra/cost_promql.py)). Baking the prices
 ([`infra/themis_infra/cost_prices.py`](../../infra/themis_infra/cost_prices.py)) into the rendered PromQL rather than
-into the worker container means a price update or new model entry in `cost_prices.py` takes effect on `pulumi up`
-without redeploying the worker, and reprices the full historical token series on the dashboard. A model that only
-sessions run on needs no row in the table, so offering a further model to Analyses changes nothing in the price table or
-in the queries.
+into a producer's container means a price update or a new model row in `cost_prices.py` takes effect on `pulumi up`
+without redeploying a producer, and reprices the full historical token series on the dashboard.
 
-To show *why* Managed Agents sessions cost what they do—separating idle container time, web searches, and token
-spend—the session poller
-([`themis/services/cost_exporter/sessions.py`](../../themis/services/cost_exporter/sessions.py)) exports the raw typed
-fields from `Session.usage` (`list_cost` in cents, `active_seconds`, and `server_tool_use.web_search_requests`) and
-[`infra/themis_infra/cost_promql.py`](../../infra/themis_infra/cost_promql.py) decomposes `list_cost` in PromQL into
-three additive shares:
+The table needs a row for every model that can answer a request: each model a deployment offers for its Analyses, each
+model on their fallback lists, and each model the convert worker calls. The table is a tracked file, and tracked files
+never name the id of a model that the agent runs
+([`deployment.md`](deployment.md#state-secrets-and-confidential-configuration)). The table stays inside that rule
+because it names no model as the agent's. Each row is a line of Anthropic's public price list under the id that the API
+reports, and neither the table nor anything beside it says which caller a row is for. So a row that is added because a
+deployment offers a new model carries no comment that says so, and neither does the commit that adds it.
 
-1. **Container runtime**: computed in PromQL from `themis_anthropic_session_active_seconds` at `$0.08/h`
-   (`active_seconds / 3600 * 8` cents).
-1. **Web search**: computed in PromQL from `themis_anthropic_session_web_search_requests` at `$0.01/search`
-   (`1¢/search`).
-1. **Tokens (remainder)**: computed in PromQL by subtracting the runtime and web-search cent rises from the
-   `themis_anthropic_session_list_cost_cents` rise (`session_cents - session_runtime_cents - session_search_cents`), so
-   the three shares sum to the exact provider-billed `list_cost`.
+Nothing checks at deploy that every model a deployment offers has a row. The unpriced-usage alert is what catches a
+missing row: the model's tokens raise it, and the alert's incident carries the model's id, which a deployment's own
+monitoring may hold. The alert can fire only once the model has answered a request. From then until a deploy adds the
+row, the dashboard prices that model's tokens at nothing and the spend spike alert does not see them. Whether a check at
+deploy should close that window is an [open question](#open-questions).
 
 #### Pricing a model by prompt length
 
@@ -250,17 +302,18 @@ A counter that only sums tokens cannot recover which price applied. Suppose the 
 Haiku 5.5 in an hour. Four requests of 50,000 tokens cost 2 cents at list price. One request of 200,000 tokens costs 10
 cents. The sum is the same in both cases, so the query has nothing to tell them apart.
 
-The worker therefore says which side of the boundary each request fell on. It reads the three prompt counts off the same
-`usage` it already counts, and writes the request's tokens under a `prompt_length` label of `upTo100k` or `over100k`.
-The worker applies this to every model, because it does not know which models are priced this way. The price table holds
-that knowledge. A model with one list price keeps one row, and its queries sum the tokens of both lengths. A model
-priced by prompt length has one rate card per label value, and each card prices only the tokens counted under its value.
+Each producer therefore says which side of the boundary each request fell on. It reads the three prompt counts off the
+same `usage` it already counts, and writes the request's tokens under a `prompt_length` label of `upTo100k` or
+`over100k`. A producer applies this to every model, because it does not know which models are priced this way. The price
+table holds that knowledge. A model with one list price keeps one row, and its queries sum the tokens of both lengths. A
+model priced by prompt length has one rate card per label value, and each card prices only the tokens counted under its
+value.
 
-The response does not report which price it was billed at, so the worker holds the 100,000-token boundary as a constant
-of its own. That is the only prompt-length boundary on Anthropic's price list, which is why the label has two values. If
-Anthropic prices another model at a different boundary, the label needs a further value.
+The response does not report which price it was billed at, so the counter's code holds the 100,000-token boundary as a
+constant of its own. That is the only prompt-length boundary on Anthropic's price list, which is why the label has two
+values. If Anthropic prices another model at a different boundary, the label needs a further value.
 
-Tokens that carry no `prompt_length` cannot be assigned to either card afterwards. A worker that does not write the
+Tokens that carry no `prompt_length` cannot be assigned to either card afterwards. A producer that does not write the
 label produces them. For a model priced by prompt length those tokens count as unpriced usage, and the alert below
 reports them, instead of being priced at one card by default.
 
@@ -271,125 +324,129 @@ The custom metric names and label schemas are defined in [`themis/telemetry/name
 Claude Code's built-in OTLP counter names in
 [`infra/themis_infra/claude_code_metrics.py`](../../infra/themis_infra/claude_code_metrics.py)) and queried in
 [`infra/themis_infra/cost_promql.py`](../../infra/themis_infra/cost_promql.py). Our custom instruments encode their unit
-suffix directly in the instrument name (`_cents`, `_seconds`) and pass no OpenTelemetry `unit=` argument so Cloud
-Monitoring's OTLP mapper does not append a duplicate suffix.
+suffix directly in the instrument name and pass no OpenTelemetry `unit=` argument so Cloud Monitoring's OTLP mapper does
+not append a duplicate suffix.
 
-The choice of OpenTelemetry instrument type and attribution labels follows how each producer observes state:
+Every instrument is a cumulative counter. Each producer accumulates events inside one process, where a total only
+increases until the process exits. Recording that as a cumulative counter lets PromQL's `increase()` sum the growth of
+each process's series, across process restarts and across processes that run at the same time.
 
-- **Polled workspace totals are gauges**: `themis-cost-exporter` runs as a periodic Cloud Run Job that observes the
-  workspace-wide sum across `beta.sessions.list(include_archived=True)`. Because each job invocation is a fresh process,
-  emitting a cumulative counter from a stateless job would reset on every run, whereas emitting gauges (`list_cost`,
-  `active_seconds`, `web_search_requests` labelled by `agent`, and `tokens` labelled by `agent` and `type`) with a
-  stable workspace-scoped `service.instance.id` extends a single continuous time series per `agent`. After a complete
-  pagination sweep succeeds, the job writes the current Unix epoch seconds to an unlabelled heartbeat gauge
-  (`themis_anthropic_exporter_last_success_timestamp_seconds`).
-- **In-process event totals are cumulative counters**: Both the convert worker (request tokens labelled by `model`,
-  `type`, `stop_reason`, and `prompt_length`) and Claude Code (built-in USD cost and token counters labelled by `model`,
-  `type`, and workflow `namespace` on `prometheus_target`) accumulate events inside a single process where totals only
-  increase until the process exits. Recording them as cumulative counters lets PromQL's `increase()` sum deltas cleanly
-  across process restarts and concurrent instances.
+To satisfy Cloud Monitoring's 5-second sampling floor and its cardinality ceiling, each producer sets the `instance`
+label of its series to match the life of its process:
 
-To satisfy Cloud Monitoring's 5-second sampling floor and 25,000-series cardinality limit, each producer configures its
-`prometheus_target` resource labels (`job`, `namespace`, and `instance`) to match its process lifecycle:
+| Producer                                              | Process lifecycle                                                              | `instance` strategy                                                         | Export cadence                                                                                                             | Why this avoids collisions                                                                                                                                                                   |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The sandbox job                                       | One Cloud Run job execution per running Analysis, several at once, up to hours | The execution's own id                                                      | Every 60 seconds while the execution runs, and once more in its teardown                                                   | Two executions that run at the same time write distinct series, and one execution's exports are a minute apart. A shared, stable `instance` would have several processes writing one series. |
+| `themis-convert-worker`, `themis-convert-bulk-worker` | Autoscaled Cloud Run services (`max > 1`)                                      | Process-unique replica ID from `GoogleCloudResourceDetector`                | Buffered by `PeriodicExportingMetricReader` to every 60 seconds ([`themis/telemetry`](../../themis/telemetry/__init__.py)) | Concurrent replicas write to distinct `instance` series so they never collide, and the 60-second buffer prevents rapid back-to-back calls inside one replica from writing within 5 seconds.  |
+| Claude Code in GitHub Actions                         | Ephemeral CI runner per job                                                    | `<github.run_id>-<github.run_attempt>` (with `namespace=<github.workflow>`) | Default 60-second periodic export plus `PeriodicExportingMetricReader.onForceFlush` on `process.exit`                      | Two concurrent PR reviews have distinct `run_id` values so their exports never collide.                                                                                                      |
 
-| Producer                                              | Process lifecycle                         | `instance` strategy                                                         | Export cadence                                                                                                             | Why this avoids collisions and cardinality blow-up                                                                                                                                              |
-| ----------------------------------------------------- | ----------------------------------------- | --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `themis-cost-exporter`                                | Cloud Run Job triggered every 5 minutes   | Static workspace ID (`service.instance.id`)                                 | Single flush at the end of each 5-minute job execution                                                                     | Every job execution writes to the same workspace-scoped `instance` series per `agent`, and consecutive runs are 5 minutes apart, well above the 5-second floor.                                 |
-| `themis-convert-worker`, `themis-convert-bulk-worker` | Autoscaled Cloud Run services (`max > 1`) | Process-unique replica ID from `GoogleCloudResourceDetector`                | Buffered by `PeriodicExportingMetricReader` to every 60 seconds ([`themis/telemetry`](../../themis/telemetry/__init__.py)) | Concurrent replicas write to distinct `instance` series so they never collide, and the 60-second buffer prevents rapid back-to-back OCR calls inside one replica from writing within 5 seconds. |
-| Claude Code in GitHub Actions                         | Ephemeral CI runner per job               | `<github.run_id>-<github.run_attempt>` (with `namespace=<github.workflow>`) | Default 60-second periodic export plus `PeriodicExportingMetricReader.onForceFlush` on `process.exit`                      | Two concurrent PR reviews have distinct `run_id` values so their exports never collide, and total series grow only by one per workflow run, well under the 25,000 limit.                        |
+A Cloud Run job sets none of the markers from which the GCP resource detector reads a region and an instance, so the
+sandbox job states both itself ([`themis/telemetry/metrics.py`](../../themis/telemetry/metrics.py)).
 
-### Querying gauges and counters in PromQL
+An `instance` per execution costs series. One execution writes a series for each combination of model, token type, stop
+reason and prompt length that it meets, which is a few dozen, and those series stop when the execution ends. A CI run
+leaves its series behind in the same way. How such ended series count against the 25,000 ceiling decides how many
+executions the counter can take, and that is an [open question](#open-questions). In return the series of one execution
+are the spend of one stretch of work on one Analysis, which is what the drill-down in the
+[Appendix](#appendix-drill-down-by-execution) reads.
+
+### Querying counters in PromQL
 
 All PromQL expressions for the dashboard, alerts, and daily report are generated by
 [`infra/themis_infra/cost_promql.py`](../../infra/themis_infra/cost_promql.py).
 
-For the convert worker and Claude Code counters, each process writes its own cumulative series identified by `instance`.
-PromQL therefore evaluates `increase(metric[W])` per series first—which handles counter creation and process restarts
-per worker replica or CI run—and then `sum`s across `instance`.
+Each process writes its own cumulative series, identified by `instance`. PromQL therefore evaluates
+`increase(metric[W])` per series first, which handles a series that appears or ends inside the window, and then `sum`s
+across `instance`. A short-lived series is the normal case here, because every execution of the sandbox job starts one.
+The first point of a new series must count in full, although no earlier point exists to subtract from it. It does on
+this backend: a cumulative counter's points carry the time the counter started, so `increase()` measures the first point
+against zero at that start time.
 
-For the session exporter's gauges, measuring how much spend rose over a window `W` requires more care. The obvious
-PromQL function for a gauge change is `delta(metric[W])`, but `delta()` breaks on a polled step gauge for two reasons:
+### What a counter in a job loses
 
-1. **Extrapolation sawtooth**: `delta(metric[W])` takes the difference between the first and last sample in `W` and
-   scales it by `W / (t_last - t_first)`. On a 5-minute poll, the first and last samples in a 1-hour window sit 55
-   minutes apart. When a session spends `$1.00` in the final 5 minutes after 50 minutes of silence, `delta(metric[1h])`
-   scales `$1.00` by `60 / 55` to `$1.09`, then drops back on the next poll—drawing a sawtooth across every step change.
-1. **Single-sample blindness**: `delta()` requires at least two samples inside `W`. When a new `agent` series is first
-   seen or only one poll has landed inside `W`, `delta(metric[W])` returns no data.
+A counter lives in its process's memory between exports. The convert worker is a service whose instances the platform
+stops in order, and a stopping instance exports what its last interval recorded. An execution of the sandbox job also
+ends in order in the normal case: the worker's teardown exports once more, so an execution that ran to its end has
+exported everything it counted.
 
-Instead of `delta()`, `rise()` in [`infra/themis_infra/cost_promql.py`](../../infra/themis_infra/cost_promql.py)
-measures a gauge's rise over window `W` by direct subtraction with a freshness lookback `F` (`freshness_minutes`,
-configured via `themis:costFreshnessMinutes` in [`infra/Pulumi.dev.yaml`](../../infra/Pulumi.dev.yaml)) and a
-`min_over_time(m[W])` fallback for series younger than `W`:
+An execution that is killed has not. The platform kills an execution that exceeds the job's memory, and it kills one
+that is still running when the grace period after a termination signal ends. Neither reaches the teardown. Cloud
+Monitoring is then missing:
 
-```promql
-(last_over_time(m[F]) - last_over_time(m[F] offset W))
-  or (last_over_time(m[F]) - min_over_time(m[W]))
-```
+- Responses that ended after the last periodic export. They were counted in memory and never exported.
+- Responses that were still streaming. A response is counted when it ends, so a response cut off by the kill is never
+  counted. The design assumes that Anthropic bills the tokens it had produced by then. Its documentation says so only
+  for a response that a classifier declines in mid-stream.
 
-```
-Case 1 — established series (samples exist at or before t - W):
+Both are bounded. The first is at most one export interval of one Analysis's requests, which is 60 seconds. The second
+is at most one response for each conversation that was running. To put a size on it, take a model priced at 50 cents per
+million cache-read tokens and 2,500 cents per million output tokens, and a request late in a long run that reads 400,000
+prompt tokens from the cache and writes 4,000 output tokens. That request costs 30 cents: 20 for the prompt and 10 for
+the output. A coordinating agent that finished two such requests in its last minute and had a third in flight loses up
+to 90 cents. The worst case has the coordinating agent and eight sub-agents, the most that run at once, each in that
+position: 27 requests, or about $8. Sub-agents start with empty contexts, so their requests are smaller than this, and a
+typical loss is under a dollar.
 
-  gauge ($)
-   $12.00 |                                    o---o  <-- last_over_time(m[F]) = $12.00
-    $8.00 |        o---o---o---o---o---o---o---'
-          +--------+---------------------------+----> time
-                 t - W                        now
-              |<-- F -->|                 |<-- F -->|
-               \
-                last_over_time(m[F] offset W) = $8.00
-                rise(W) = $12.00 - $8.00 = $4.00
+This is accepted, for reasons that add up:
 
-Case 2 — young series born inside W (no sample in [t - W - F, t - W]):
+- A killed execution is a failed run of the sandbox job, which pages on its own
+  ([`infrastructure.md`](infrastructure.md#alerting)). Each loss is therefore a visible event that can be counted, and a
+  job that is killed often is a fault to fix whatever it does to the spend figures.
+- The loss makes the monitor read low by an amount inside its stated tolerance. The monitor exists to catch runaway
+  spend, and a run that is killed has stopped spending.
+- The record of what the Analysis used is kept elsewhere and does not depend on an export
+  ([Cost per Analysis](#cost-per-analysis)).
 
-  gauge ($)
-    $5.00 |                                    o---o  <-- last_over_time(m[F]) = $5.00
-    $3.00 |                            o---o---'      <-- min_over_time(m[W])  = $3.00
-          +--------+-------------------+-------+----> time
-                 t - W              first     now
-              |<-- F -->|            poll
-               (empty)            |<------ W ------>|
-                rise(W) = $5.00 - $3.00 = $2.00
-```
+A smaller loss of the same kind can occur at an orderly end. If the teardown's export lands within 5 seconds of the last
+periodic export, Cloud Monitoring rejects it, and what the execution counted in those seconds is missing. At teardown
+the harness has reported that nothing is running, so those seconds normally hold no response.
 
-Three properties of `rise()` are load-bearing:
+A harness that dies while the worker lives costs the counter nothing. The worker has counted every response that it
+forwarded, and it ends the execution in order, with the teardown's export.
 
-- **Coupled lookback `F` and the `W > F` precondition**: `rise()` uses the exact same staleness window `F` as the
-  `themis-cost-exporter-freshness` alert. Any exporter hiccup shorter than `F` is bridged by `last_over_time(m[F])`,
-  while any outage of `F` or longer pages Slack before `last_over_time(m[F])` ages out. Conversely, `W` must strictly
-  exceed `F` (`rise()` in [`cost_promql.py`](../../infra/themis_infra/cost_promql.py) and `check_tuning()` in
-  [`cost_alerts.py`](../../infra/themis_infra/cost_alerts.py) raise `ValueError` when `W <= F`): if `W <= F`, the `[F]`
-  lookback at `now` and the `[F] offset W` lookback at `t - W` overlap and both ends can read the same sample.
-- **Why `min_over_time(m[W])` is the young-series baseline**: When a brand-new `agent` series is first polled inside `W`
-  (Case 2 above), `last_over_time(m[F] offset W)` is empty and `min_over_time(m[W])` evaluates to that first observed
-  poll value (`$3.00`). Spend accumulated by that new agent *before* its first 5-minute poll is therefore not counted in
-  `rise(W)`. We accept that one-time first-poll undercount on a newly introduced `agent` name because the alternative
-  (`0 * last_over_time(m[F])`, i.e. a `$0` fallback baseline) would treat any missing `offset W` sample on an existing
-  series—such as after an exporter outage longer than `F`—as a baseline of `$0` and re-count the agent's entire
-  historical lifetime spend as fresh spend across every window until `offset W` refills.
-- **Why `rise()` is not clamped with `clamp_min(..., 0)`**: Because Themis deletes a session only when an erasure
-  removes its Analysis ([`data-retention.md`](data-retention.md)), each `agent`'s workspace total is monotonically
-  non-decreasing in normal operation. If an erasure deletes an old session and a new one starts, the workspace gauge
-  steps down and then rises again. Wrapping `rise()` in `clamp_min(..., 0)` would hide the downward step (clamping it to
-  `$0`) while counting the replacement session's upward step in full, double-counting spend across sliding windows.
-  Leaving the subtraction unclamped on established series lets a deletion show honestly as a downward step for one
-  window `W` until the deletion ages past `offset W` (whereas on a young series inside its first window `W`,
-  `last_over_time(m[F]) - min_over_time(m[W])` is inherently non-negative because the minimum in `W` cannot exceed the
-  latest sample).
+### Cost per Analysis
+
+The monitor answers what the workspace spends and which producer and model drive it. It cannot say what one Analysis
+cost, because it carries no series per Analysis ([Non-goals](#non-goals)). That figure is read from the Analysis's
+session storage, which the session store service keeps in Cloud SQL
+([`session-store.md`](session-store.md#session-storage)).
+
+The library that runs the loop, Pi Durable, keeps a usage document for each conversation and adds the usage of every
+model request to it, including requests that failed or were aborted. An Analysis has one conversation for the
+coordinating agent and one for each sub-agent, so the Analysis's usage is the sum of those documents. Suppose the
+coordinating agent made 40 requests and three sub-agents made 25 between them. Four documents then hold the tokens of 65
+requests, and their sum is what the Analysis used, whichever job executions those requests ran in.
+
+The usage document groups tokens by the model that was requested. Where a fallback model answered, the reply's own
+record in the transcript holds the answering model beside that reply's usage. A split by answering model therefore reads
+the replies in the transcript, and the documents give the total.
+
+This record is unlike the monitor's counter. It is complete for every response that the harness stored, because the
+library commits a reply and its usage to storage together, with no export in between. Two things can be in the counter
+and missing here. One is a response whose harness died before the commit. The other is a declined attempt that Anthropic
+billed: the library records one usage for each reply, and whether it reads the per-attempt record of a reply that a
+fallback model wrote has not been checked. It lasts as long as the Analysis does, and an erasure deletes it with the
+transcript ([`data-retention.md`](data-retention.md)), which leaves the monitor's counters untouched. And its dollar
+figure has another source: the library's model client, pi-ai, prices each reply from its own catalogue of list prices,
+while the monitor uses the Pulumi price table, so the two can show different dollars for the same tokens. pi-ai reads
+the same split of the cache writes and prices an hour-long write at twice the input rate, as the Pulumi table does. The
+tokens are the record. A reader who needs dollars that agree with the dashboard prices the stored tokens with the Pulumi
+table.
+
+Nothing sums session storage across Analyses on a schedule ([Alternatives considered](#alternatives-considered)), and
+which caller reads one Analysis's usage is an [open question](#open-questions).
 
 ### Identity and failure posture
 
 Each producer authenticates with the narrowest identity that its platform and target API allow:
 
-- **Session exporter (`themis-cost-exporter`)**: Runs under its own GCP service account with `grants.TelemetryWriter`,
-  and exchanges its GCP OIDC token for a short-lived Anthropic token via Workload Identity Federation
-  ([Claude API WIF runbook](../runbooks/claude-api-wif.md)). Because Anthropic's `workspace:inference` scope excludes
-  `v1/sessions` and Anthropic provides no read-only workspace scope, the exporter's federation rule uses
-  `workspace:developer` on its own dedicated Anthropic service account (`themis-cost-exporter-<env>`), separate from the
-  application runtime's identity so its audit trail and revocation remain isolated.
+- **The sandbox job**: Runs as the sandbox job's service account, which holds the grant to write metric points beside
+  its grant to write trace spans ([`infra/themis_infra/grants.py`](../../infra/themis_infra/grants.py)). The same
+  account reaches Anthropic through a federation rule with the `workspace:inference` scope
+  ([`agent-harness.md`](agent-harness.md#model-access)). The monitor adds no Anthropic identity: counting a response
+  needs nothing beyond the response.
 - **Convert worker (`themis-convert-worker` and `themis-convert-bulk-worker`)**: Both services run as the worker's
-  existing Cloud Run service account, which already holds `grants.ServiceTelemetry`
-  ([`infra/themis_infra/grants.py`](../../infra/themis_infra/grants.py)).
+  existing Cloud Run service account, which already holds `grants.ServiceTelemetry`.
 - **Claude Code in GitHub Actions**: Authenticates to GCP through the repository's GitHub Workload Identity Pool as a
   dedicated CI telemetry service account
   ([`infra/themis_infra/ci_telemetry.py`](../../infra/themis_infra/ci_telemetry.py)). Unlike the Pulumi deploy service
@@ -402,96 +459,85 @@ Each producer authenticates with the narrowest identity that its platform and ta
     and write points to `prometheus.googleapis.com/*` metrics in the project. It cannot read secrets, buckets, or
     artifacts, and cannot modify infrastructure.
 
-Across all three producers, telemetry failures are isolated so they neither fail workloads nor manufacture false spend
-numbers:
+Every producer fails open on a telemetry error, so that a monitoring fault never fails the work it measures. In the
+sandbox job and the convert worker, the periodic export runs off the request path and logs a Cloud Monitoring error
+without raising into the caller, so a run or a conversion continues. In GitHub Actions, the `google-github-actions/auth`
+step for telemetry sets `continue-on-error: true`, so a GCP WIF outage skips metric export for that run without failing
+the pull request check.
 
-- **Workloads fail open on telemetry errors**: In the convert worker, `PeriodicExportingMetricReader` exports on a
-  background daemon thread that logs Cloud Monitoring errors to stderr without raising into the OCR caller. In GitHub
-  Actions, the `google-github-actions/auth` step for telemetry sets `continue-on-error: true`, so a GCP WIF outage skips
-  metric export for that run without failing the pull request check.
-- **The session exporter fails closed on partial or malformed reads**: During a poll cycle, any page failure from
-  `GET /v1/sessions` (such as a 401/403 from a broken WIF rule, a 429 rate limit, or a 5xx error) or any session that
-  violates [`sessions.py`](../../themis/services/cost_exporter/sessions.py)'s schema preconditions (an unnamed
-  `session.agent.name`, a non-`USD` or fractional-cent `list_cost`, or a missing required usage field; only
-  `cache_creation` may be `None`) raises `SessionRecordError` and aborts the job run before flushing metrics
-  ([`export.py`](../../themis/services/cost_exporter/export.py)). Writing a partial sum when a page failed or skipping a
-  malformed session would dip the gauge and manufacture a false rebound on the next poll; writing nothing holds the
-  previous reading steady (including `themis_anthropic_exporter_last_success_timestamp_seconds`) until the staleness
-  window expires and the `themis-cost-exporter-freshness` alert pages. The exporter's run has a hard deadline well under
-  its 5-minute schedule interval so an invocation against a slow upstream times out before the next tick starts.
-  Scanning the full session list on every poll is deliberate: at current volume it is a handful of pages against a
-  documented per-minute request ceiling, and the run deadline is the tripwire for revisiting incremental scans
-  ([Alternatives considered](#alternatives-considered)).
+Failing open has a cost that the design does not yet cover. A producer whose exports all fail, for example because its
+account lost the metric-writing grant, spends money while its figure reads as zero, and no alert tells that apart from a
+quiet workspace. Session storage still holds the agent's usage in that case, which is what a check would compare against
+([Open questions](#open-questions)).
+
+The Pulumi program declares one more service account beside these, `themis-cost-exporter`, which no workload runs as and
+which holds no grant ([`infra/themis_infra/cost.py`](../../infra/themis_infra/cost.py)). No producer and no surface of
+the monitor uses it. It is declared because a stack's state can hold the account under Pulumi's guard against deletion,
+and Pulumi refuses any update that would delete a guarded resource. The program declares the account without the guard,
+so an update clears the guard in the stack's state and deletes nothing. The declaration can be removed once the state of
+every stack holds the account unguarded.
 
 ### Operator surfaces: dashboard, alerts, and daily Slack report
 
 #### Dashboard
 
 [`infra/themis_infra/cost_dashboard.py`](../../infra/themis_infra/cost_dashboard.py) provisions a 12-column Cloud
-Monitoring mosaic dashboard with an `agent_filter` dashboard template variable and four collapsible sections
-(`Workspace`, `Managed Agents sessions`, `Convert worker`, and `CI (Claude Code)`):
+Monitoring mosaic dashboard with four sections (`Workspace`, `Agent`, `Convert worker`, and `CI (Claude Code)`). Each
+section has a header and a short text that says what its figures are made from:
 
 ```
-+-----------------------------+-----------------------------+-----------------------------+
-| Workspace 24h Spend         | Burn Rate ($/h over 1h)     | Exporter Last Success       |
-|        [scorecard]          |        [scorecard]          |        [scorecard]          |
-+-----------------------------+--------------+--------------+-----------------------------+
-| Hourly spend by source (sessions, convert, CI)  [6 cols]  | Cumulative 24h spend        |
-+-----------------------------------------------------------+-----------------------------+
-| v Managed Agents sessions                                                               |
-|   Hourly spend by agent            [6 cols]  | Hourly spend by component (tok/run/srch) |
-|   Tokens / hour by type            [6 cols]  | Active container-hours & web searches    |
-+----------------------------------------------+------------------------------------------+
-| v Convert worker                                                                        |
-|   Hourly spend & tokens / hour by model/type | Tokens / hour by stop_reason             |
-+----------------------------------------------+------------------------------------------+
-| v CI (Claude Code)                                                                      |
-|   Hourly spend by workflow & model [6 cols]  | Tokens / hour by type           [6 cols] |
-+----------------------------------------------+------------------------------------------+
++-- Workspace ---------------------------------------------------------------------------------------+
+| Spend, last 24 h                | Spend, last 7 d                 | Spend, last 30 d               |
+|        [scorecard]              |        [scorecard]              |        [scorecard]             |
+| Spend per rolling hour, by producer (agent, convert worker, CI)                                    |
++-- Agent -------------------------------------------------------------------------------------------+
+| Spend per rolling hour, by model                 | Spend per rolling hour, by execution (top 10)   |
+| Tokens per rolling hour, by type                 | Tokens per rolling hour, by model               |
+| Tokens per rolling hour, by stop reason                                                            |
++-- Convert worker ----------------------------------------------------------------------------------+
+| Tokens per rolling hour, by type                 | Tokens per rolling hour, by model               |
+| Spend per rolling hour, by model                 | Tokens per rolling hour, by stop reason         |
++-- CI (Claude Code) --------------------------------------------------------------------------------+
+| Tokens per rolling hour, by workflow and type    | Spend per rolling hour, by workflow and model   |
++----------------------------------------------------------------------------------------------------+
 ```
 
-The top scorecards and workspace charts answer whether total workspace spend is normal and which of the three producers
-is driving it. The `Managed Agents sessions` section splits session spend by `agent` and by cost component (tokens,
-container runtime, and web searches) so an idle container leak or a runaway search loop stands out immediately from
-model token spend.
+The scorecards and the workspace chart answer whether total workspace spend is normal and which of the three producers
+is driving it. The scorecards read the workspace total, so they include a producer of the request-token counter that the
+chart below them does not draw ([One counter, two producers](#one-counter-two-producers)). The dashboard fixes no time
+range. A viewer who wants another window than the scorecards' three picks it in the console, and every chart is redrawn
+from the series.
+
+The `Agent` section splits the agent's spend by the model that ran each attempt, so a run that fell back to another
+model shows, and by execution, so one runaway run stands out from many ordinary ones. Its token charts separate cache
+reads from uncached input and output, which is where a prompt-caching fault would first show. Its chart of tokens by
+model is where a model without a price row is visible, because the spend charts draw nothing for it.
 
 #### Alerts
 
 [`infra/themis_infra/cost_alerts.py`](../../infra/themis_infra/cost_alerts.py) and
-[`infra/themis_infra/cost_report.py`](../../infra/themis_infra/cost_report.py) declare four Cloud Monitoring alert
+[`infra/themis_infra/cost_report.py`](../../infra/themis_infra/cost_report.py) declare three Cloud Monitoring alert
 policies wired to the environment's Slack notification channel:
 
-1. **Spend spike (`themis-cost-spike`)**: Sums trailing workspace spend (`workspace_cents`) across Managed Agents
-   sessions, the convert worker, and Claude Code in CI over the stack's configured spike window
-   (`themis:costSpikeWindowMinutes` in [`infra/Pulumi.dev.yaml`](../../infra/Pulumi.dev.yaml)). When combined spend
-   exceeds the stack's threshold (`themis:costSpikeAlertCents` in
-   [`infra/Pulumi.dev.yaml`](../../infra/Pulumi.dev.yaml)), the policy pages Slack.
-1. **Session exporter freshness (`themis-cost-exporter-freshness`)**: Fires when
-   `absent_over_time(themis_anthropic_exporter_last_success_timestamp_seconds[F])` (where `F` is
-   `themis:costFreshnessMinutes` in [`infra/Pulumi.dev.yaml`](../../infra/Pulumi.dev.yaml)) holds for one 5-minute poll
-   tick. We use a PromQL `absent_over_time` condition (with `disable_metric_validation=True` in
-   [`infra/themis_infra/cost_alerts.py`](../../infra/themis_infra/cost_alerts.py)) rather than Cloud Monitoring's native
-   metric-absence condition because only a PromQL condition can be declared before its metric exists—a fresh
-   environment's first `pulumi up` runs before the exporter writes its first point. For the same reason, the condition's
-   `duration` must hold for one 5-minute poll tick (`300s`) before firing: `absent_over_time` over a never-written
-   metric evaluates to `1` immediately after `pulumi up`, so a zero duration would page Slack before the exporter's
-   first scheduled run has had a chance to complete. Because a dead exporter stops advancing session gauges—which would
-   otherwise read as `$0.00` of new session spend—paging on missing heartbeats ensures exporter failures cannot
-   masquerade as a quiet workspace.
-1. **Unpriced convert usage (`themis-cost-unpriced-usage`)**: Fires when `unpriced_request_tokens('7d') > 0`—that is,
-   when `themis_anthropic_request_tokens` records positive token usage in the last 7 days under a `model` label not
-   listed in [`infra/themis_infra/cost_prices.py`](../../infra/themis_infra/cost_prices.py), ensuring a model upgrade in
-   [`themis/litcache/anthropic_ocr.py`](../../themis/litcache/anthropic_ocr.py) cannot silently omit convert-worker
-   spend from the dashboard and spike alert. It also fires in two cases for a model priced by prompt length, because no
-   rate card selects the tokens in either. In the first case the tokens carry no `prompt_length` label, which happens
-   when a worker that does not write the label counted them. The incident then has no `prompt_length` label either. In
-   the second case the tokens carry a value that the model has no rate card for, such as a later `over200k`, and the
-   incident carries that value. The price table itself has no staleness guard: this alert catches a model ID outside the
-   table, whereas a list price changed by Anthropic for an existing model ID goes unnoticed until someone edits the row
-   (accepted because Anthropic ships a new model ID at a new price rather than repricing an existing ID, and list price
-   is already an approximation of the invoice). The window is seven days so that the incident stays open until a deploy
-   adds the missing row, rather than closing an hour after the last unpriced call. Tokens counted without a prompt
-   length stay unpriced whatever is deployed later, so an incident for those closes seven days after the last such call.
+1. **Spend spike (`themis-cost-spike`)**: Sums trailing workspace spend (`workspace_cents`) across the agent, the
+   convert worker, and Claude Code in CI over the stack's configured spike window (`themis:costSpikeWindowMinutes` in
+   [`infra/Pulumi.dev.yaml`](../../infra/Pulumi.dev.yaml)). When combined spend exceeds the stack's threshold
+   (`themis:costSpikeAlertCents` in [`infra/Pulumi.dev.yaml`](../../infra/Pulumi.dev.yaml)), the policy pages Slack.
+1. **Unpriced usage (`themis-cost-unpriced-usage`)**: Fires when `unpriced_request_tokens('7d') > 0`, that is, when
+   `themis_anthropic_request_tokens` records positive token usage in the last 7 days under a `model` label not listed in
+   [`infra/themis_infra/cost_prices.py`](../../infra/themis_infra/cost_prices.py). It covers both producers of the
+   counter. A model upgrade in the convert worker, a model newly offered for Analyses, or a fallback model that answers
+   for the first time therefore cannot leave spend off the dashboard and out of the spike alert without a page. The
+   alert also fires in two cases for a model priced by prompt length, because no rate card selects the tokens in either.
+   In the first case the tokens carry no `prompt_length` label, which happens when a producer that does not write the
+   label counted them. The incident then has no `prompt_length` label either. In the second case the tokens carry a
+   value that the model has no rate card for, such as a later `over200k`, and the incident carries that value. The price
+   table itself has no staleness guard: this alert catches a model ID outside the table, whereas a list price changed by
+   Anthropic for an existing model ID goes unnoticed until someone edits the row (accepted because Anthropic ships a new
+   model ID at a new price rather than repricing an existing ID, and list price is already an approximation of the
+   invoice). The window is seven days so that the incident stays open until a deploy adds the missing row, rather than
+   closing an hour after the last unpriced call. Tokens counted without a prompt length stay unpriced whatever is
+   deployed later, so an incident for those closes seven days after the last such call.
 1. **Morning report job failure (`themis-cost-report-failed`)**: Fires when the latest run of `themis-cost-report`
    failed, and closes when a later run succeeds ([`infrastructure.md`](infrastructure.md#when-an-incident-closes)).
    Because `themis-cost-report` intentionally stays silent on days with zero spend, a missing morning Slack message
@@ -503,41 +549,38 @@ policies wired to the environment's Slack notification channel:
 triggers the `themis-cost-report` Cloud Run Job
 ([`themis/services/cost_exporter/report.py`](../../themis/services/cost_exporter/report.py)) every morning
 (`08:00 Australia/Sydney`). The job authenticates to Cloud Monitoring via ADC and posts to Slack using a bot token from
-Secret Manager (`slack-bot-token`)—the one secret the monitor holds, kept on the deployment's secret path
+Secret Manager (`slack-bot-token`). That token is the one secret the monitor holds, kept on the deployment's secret path
 ([`deployment.md`](deployment.md)). It uses a bot token rather than an incoming webhook because the chart is a file
 upload, which only the Slack Web API can perform.
 
 On each run, `report.py` queries Cloud Monitoring's PromQL HTTP API across the trailing 24 hours: an instant query over
-`24h` for total spend by producer (`sessions`—with its runtime, token, and search shares and per-agent breakdown—plus
-`convert` and `ci`) and a 1-hour step range query over `24h` for the hourly series. If no counter or gauge moved in the
-prior 24 hours (`not day.moved`), the job exits cleanly without posting so idle environments do not clutter Slack.
-Otherwise, it renders a 24-hour stacked hourly bar chart as a PNG and uploads the chart and a text breakdown in a single
-Slack `files.uploadV2` call.
+`24h` for total spend by producer (the agent, with its breakdown by model, the convert workers and CI) and a 1-hour step
+range query over `24h` for the hourly series. If no counter moved in the prior 24 hours, the job exits cleanly without
+posting so idle environments do not clutter Slack. Otherwise, it renders a 24-hour stacked hourly bar chart as a PNG and
+uploads the chart and a text breakdown in a single Slack `files.uploadV2` call.
 
 ### Trade-offs and limitations
 
-- **Exporter credential reach**: Because Anthropic offers no read-only workspace scope, `themis-cost-exporter` uses
-  `workspace:developer` to call `v1/sessions`, which also grants permission to create sessions and run models in that
-  workspace. Isolating the exporter on its own GCP and Anthropic service accounts (`themis-cost-exporter-<env>`) keeps
-  its audit log and revocation boundary separate from the application runtime. The blast radius of a compromised
-  exporter credential is bounded: the workspace's own spend and rate limits cap the damage, the short-lived token is
-  mintable only by the pinned GCP identity, disabling that identity revokes everything, and any spend such a compromise
-  created would land on the exact dashboard and alerts this design builds.
-- **Session deletion dips and first-poll undercount on new agents**: `rise()` assumes
-  `beta.sessions.list(include_archived=True)` is append-only because Themis deletes a session only through an erasure
-  ([`data-retention.md`](data-retention.md)). When an erasure deletes a session, that agent's gauge steps down and
-  `rise(W)` reports a smaller (or negative) rise for the next window `W` until the step ages past `offset W`.
-  Conversely, when a brand-new `agent` series is observed for the first time inside `W`, `min_over_time(m[W])` uses that
-  first poll's value as the baseline, so spend accumulated before the first 5-minute poll is not counted in `rise(W)`.
-- **Hand-maintained convert pricing**: `cost_prices.py` is edited by hand when a caller starts using a model. Because
-  the price multipliers are embedded in query expressions, editing a row reprices historical queries retroactively, and
-  the table has no staleness guard against Anthropic changing the list price of an existing model ID. The 100,000-token
-  boundary has no such guard either. The worker holds it as a constant, and tokens are counted under one side of it for
-  good, so a boundary that Anthropic moved would not recount earlier requests.
+- **A killed execution's last minute**: An execution of the sandbox job that is killed loses the usage it counted since
+  its last export ([What a counter in a job loses](#what-a-counter-in-a-job-loses)).
+- **A producer that cannot export reads as zero**: Telemetry fails open, and no alert yet separates a producer whose
+  exports fail from a quiet one ([Identity and failure posture](#identity-and-failure-posture)).
+- **An aborted request is counted without its output**: A response that ends before its last event is counted with its
+  prompt and almost none of its output ([Observing each producer](#observing-each-producer)). An interrupt aborts the
+  requests that are in flight, so each interrupt leaves up to one response per running conversation counted that way.
+- **Hand-maintained pricing**: `cost_prices.py` is edited by hand when a caller starts using a model, and it needs a row
+  for every model an Analysis can run on or fall back to. No check at deploy holds the table to a deployment's list of
+  models, so a missing row shows only when the unpriced-usage alert fires. Because the price multipliers are embedded in
+  query expressions, editing a row reprices historical queries retroactively, and the table has no staleness guard
+  against Anthropic changing the list price of an existing model ID. The 100,000-token boundary has no such guard
+  either. The counter's code holds it as a constant, and tokens are counted under one side of it for good, so a boundary
+  that Anthropic moved would not recount earlier requests.
+- **Two price tables**: The dollars in session storage come from pi-ai's catalogue and the dollars on the dashboard from
+  `cost_prices.py` ([Cost per Analysis](#cost-per-analysis)). Nothing holds the two to each other.
 - **CI exit-flush collision and hard-killed steps**: In GitHub Actions, Claude Code exports periodically every 60
   seconds and flushes a final batch via `onForceFlush` on `process.exit`. The chance that `process.exit` lands within 5
-  seconds of the preceding periodic export tick—causing Cloud Monitoring to reject the exit flush and drop the last
-  turn's usage—is roughly `5s / interval`: at the default 60-second cadence about 1 run in 12 loses its last turn,
+  seconds of the preceding periodic export tick, causing Cloud Monitoring to reject the exit flush and drop the last
+  turn's usage, is roughly `5s / interval`: at the default 60-second cadence about 1 run in 12 loses its last turn,
   whereas shortening the interval to 10 seconds would raise that to 1 in 2. In addition, if a runner step is hard-killed
   (`SIGKILL`) on job cancellation, turns since the last 60-second periodic export are not flushed.
 
@@ -545,49 +588,62 @@ Slack `files.uploadV2` call.
 
 ### Polling Anthropic's organization usage and cost endpoints
 
-Anthropic's `/v1/organizations/usage_report/messages` and `/v1/organizations/cost_report` return server-side bucketed
-token and dollar totals across an organization. However, both endpoints require an organization-admin key
-(`sk-ant-admin...`), which cannot be federated via WIF and has administrative control over every workspace in the
-organization. Storing a long-lived org-admin key in Secret Manager just to read dev and prod spend would violate our
-credential-isolation posture ([Claude API WIF runbook](../runbooks/claude-api-wif.md)).
+Anthropic's analytics usage and cost endpoints return token and dollar totals for an organization, bucketed on
+Anthropic's side. The figures are the biller's own, they need no price table of ours, and a killed process of ours loses
+nothing from them. The credential need not be a stored secret either, because a federation rule can mint a short-lived
+`org:admin` token. It lost on that credential's reach. Whatever holds it has administrative reach over every workspace
+in the organization, and an environment's spend monitor would hold that in order to read the spend of one workspace
+([Why Themis does not read Anthropic's billing API](#why-themis-does-not-read-anthropics-billing-api)).
 
-### Summing token usage from trace files in Cloud Storage
+### Running the loop at Anthropic and polling its session records
 
-Summing token counts from completed session traces would miss sessions that are still running, sessions whose caller
-crashed before archiving a trace, container runtime and web-search charges on sessions, and all spend from the convert
-worker and Claude Code in CI.
+With the agent loop hosted by Anthropic's Managed Agents, each session carries a cumulative list-price figure that
+Anthropic computes, and a scheduled job can list every session of the workspace and export the totals. That figure is
+the provider's own, it covers a session whatever happened to our processes, and no price table of ours is involved. It
+is not available to this design, because the loop runs in our sandbox job
+([`agent-harness.md`](agent-harness.md#alternatives-considered) argues that placement) and no session exists at
+Anthropic to list. The polling design also has costs of its own. Listing sessions needs a credential with the
+`workspace:developer` scope, which can also create sessions and run models. Polled totals are gauges, which need a
+differencing query with a staleness window and an alert on a silent poller. And a hosted session adds a runtime charge
+per session-hour to the tokens.
 
-### Recording polled session totals as monotonic counters
+### Summing session storage on a schedule
 
-We considered exporting the polled workspace session totals from `themis-cost-exporter` as OpenTelemetry cumulative
-counters so all three producers could be queried with `increase()`. Because `themis-cost-exporter` runs as a stateless
-Cloud Run Job every 5 minutes, a process-local cumulative counter would reset on every invocation, and any session
-deletion in the workspace would be misinterpreted by PromQL's `increase()` as a counter reset to zero followed by the
-entire remaining workspace total as fresh spend.
+Session storage holds every response's usage exactly, so a scheduled job could sum it across Analyses and export the
+totals, and nothing would be lost when an execution is killed. We rejected it because of what the job would be. The
+session store scopes every call to the one Analysis that the caller's session token names
+([`session-store.md`](session-store.md#who-may-call)), so a job that reads every Analysis is a new kind of caller with
+reach into every transcript. Its totals would be gauges that step down when an erasure deletes an Analysis, which needs
+the differencing and freshness machinery that counters avoid. And it would report spend minutes late, where a counter in
+the job reports it within an export interval. The in-process counter gives up exactness on a kill, and the monitor does
+not need that exactness.
 
-### Pricing Managed Agents and Claude Code from token counters
+### A separate metric for the agent's tokens
 
-We considered ignoring `Session.usage.list_cost` and `claude_code.cost.usage` and pricing every producer from its token
-series via `cost_prices.py`. For Managed Agents, `Session.usage` lacks per-model attribution when subagents use
-different models and lacks the per-turn prompt lengths that pricing by prompt length needs. For Claude Code,
+A second metric name would separate agent spend from conversion spend without relying on the `job` label. We rejected it
+because the measurement is the same, and a second name duplicates the vocabulary, the price queries and the
+unpriced-usage alert ([One counter, two producers](#one-counter-two-producers)).
+
+### Pricing Claude Code from its token counter
+
+We considered ignoring `claude_code.cost.usage` and pricing every producer from its token series via `cost_prices.py`.
 `claude_code.token.usage` aggregates across turns without recording each turn's prompt length, whereas
 `claude_code.cost.usage` prices each turn accurately before summing.
 
 ### Pricing a model with two list prices at one of them
 
 We considered giving Claude Haiku 5.5 a single row, like every other model, at either its lower or its higher list
-price. That needs no change to the worker's counter. We rejected it because the error is five-fold, and a caller can sit
-on both sides of the boundary. One that sends a whole paper in one request crosses 100,000 tokens on a long paper and
-stays under it on a short one, so a large share of its tokens falls on each side. At the lower price the spend spike
-alert would see a fifth of the cost of the long requests. At the higher price the dashboard would show five times the
-cost of the short ones.
+price. That needs no `prompt_length` label on the counter. We rejected it because the error is five-fold, and a caller
+can sit on both sides of the boundary. One that sends a whole paper in one request crosses 100,000 tokens on a long
+paper and stays under it on a short one, so a large share of its tokens falls on each side. At the lower price the spend
+spike alert would see a fifth of the cost of the long requests. At the higher price the dashboard would show five times
+the cost of the short ones.
 
 ### Writing the price table as a runtime metric series
 
-We considered having the exporter write the per-model price table as a gauge series on every run and joining it to token
+We considered having a job write the per-model price table as a gauge series on a schedule and joining it to token
 series in PromQL, which would record the rate in force at each point in time. We rejected it because it turns a static
-constant into a runtime write and couples every token-priced producer's dollar figure on the dashboard and alerts to the
-session exporter being alive.
+constant into a runtime write and couples every dollar figure on the dashboard and alerts to that job being alive.
 
 ### Log-based metrics for the convert worker
 
@@ -596,39 +652,6 @@ extract a log-based counter metric from it, avoiding a metric client in the work
 rejected it because log-based metrics are bespoke to Cloud Monitoring, produce a delta metric rather than a cumulative
 counter, add roughly ten minutes of ingestion lag on top of the alert window, and turn a log line's field layout into a
 monitoring contract.
-
-### A BigQuery store of record for session snapshots
-
-We considered appending per-session usage snapshots to a BigQuery table on each poll for indefinite retention,
-deletion-proof history, and ad-hoc breakdowns. We rejected it because Anthropic already retains the raw session records,
-duplicating them into BigQuery serves queries nothing currently asks for, and it introduces a storage dataset and a
-second dashboard surface outside Cloud Monitoring.
-
-### Incremental session scans
-
-We considered bounding the 5-minute poll by creation date or session status instead of scanning the full workspace
-session list. Bounding by creation date requires a second unbounded pass to catch older sessions that were resumed, and
-filtering by status risks silently dropping sessions if the upstream status vocabulary grows. Because a full scan at
-current volume is a handful of pages against a generous per-minute request ceiling, we scan in full and use the job's
-run deadline as the tripwire for revisiting pagination bounds.
-
-### Stamping a creator in session metadata
-
-We considered stamping the caller identity in `session.metadata` at creation time to provide a "who launched it"
-dimension if agent-name attribution ever blurs. We rejected it for now because it requires modifying every
-session-creating call path and cannot retroactively cover existing sessions.
-
-### Sharing a WIF federation rule on the web service account
-
-We considered attaching the exporter's Anthropic WIF rule to the existing web application service account instead of
-provisioning a dedicated `themis-cost-exporter` service account. Registering a WIF rule is gated by the same
-organization-admin permission as creating an Anthropic service account, saves no setup step, and would merge the
-exporter's audit attribution and revocation boundary into the web identity.
-
-### Push events instead of polling
-
-We considered driving session cost updates from webhook or streaming events rather than a 5-minute poll, but the Managed
-Agents sessions API publishes no usage-change events outside an attached session stream.
 
 ### Parsing Claude Code's execution file in a CI post-step
 
@@ -648,36 +671,50 @@ WIF-federated service account with `roles/monitoring.metricWriter`.
 ### Sending the daily report from a Cloud Monitoring notification channel
 
 Cloud Monitoring alert policies only fire when a threshold is crossed and cannot attach a rendered 24-hour PNG chart or
-format a multi-query producer breakdown. Running a lightweight daily Cloud Run Job (`themis-cost-report`) from the same
-container image as `themis-cost-exporter` keeps the query logic, chart rendering, and Slack upload testable in Python.
+format a multi-query producer breakdown. Running a lightweight daily Cloud Run Job (`themis-cost-report`) keeps the
+query logic, chart rendering, and Slack upload testable in Python.
 
 ## Open questions
 
+- **How ended series count against the cardinality ceiling**: Each execution of the sandbox job leaves a few dozen
+  series of the counter behind. If Cloud Monitoring counts ended series against the 25,000 ceiling for as long as it
+  keeps them, a deployment that starts twenty executions a day reaches the ceiling within weeks. This has to be measured
+  on dev before prod depends on the counter. If ended series do count, the counter has to be written by a process with a
+  bounded number of instances instead of by each execution.
+- **Detecting a producer that spends without exporting**: A check that compares the sandbox job's finished executions
+  with the growth of its counter, or the counter with session storage, would catch a job whose exports all fail. Neither
+  is designed.
+- **A check at deploy that every offered model has a price row**: The Pulumi program reads a deployment's list of models
+  when it deploys the stack, so it could refuse a list with a model that has no row. Such a check would not cover the
+  fallback models, which come from the library's catalogue and not from the list, and its error must not quote the id,
+  because the list is confidential. Until it is decided, the unpriced-usage alert is the only guard, and it fires after
+  the first tokens of the model are counted.
+- **What Anthropic bills for an aborted request**: The counter records almost no output for a response that the harness
+  aborted. Whether Anthropic bills the output it had produced by then is not documented, so the size of that gap is
+  unknown.
+- **Which caller reads an Analysis's usage**: The session store admits the sandbox worker, the web tier and the
+  dispatcher ([`session-store.md`](session-store.md#who-may-call)). Of these the web tier is the one that reads a
+  transcript for display, and its read does not include the usage documents. Until a reader exists, the per-Analysis
+  figure is in storage and has no surface.
 - **Claude Code exit-flush tail loss in CI**: How often `onForceFlush` on `process.exit` falls within 5 seconds of the
   prior 60-second periodic export tick in practice is measured by comparing exported `claude_code_cost_usage_USD_total`
   series against workflow runs' `execution_file` totals. If tail loss is material, we will switch the CI workflows to
   the execution-file post-step fallback described in
   [Alternatives considered](#parsing-claude-codes-execution-file-in-a-ci-post-step).
-- **Alert thresholds and evaluation windows**: The spike threshold, spike window, and exporter freshness window
-  (`themis:costSpikeAlertCents`, `themis:costSpikeWindowMinutes`, and `themis:costFreshnessMinutes` in
-  [`infra/Pulumi.dev.yaml`](../../infra/Pulumi.dev.yaml)) are operational tuning parameters refined as live workspace
-  traffic baselines settle.
+- **Alert thresholds and evaluation windows**: The spike threshold and spike window (`themis:costSpikeAlertCents` and
+  `themis:costSpikeWindowMinutes` in [`infra/Pulumi.dev.yaml`](../../infra/Pulumi.dev.yaml)) are operational tuning
+  parameters refined as live workspace traffic baselines settle.
 
-## Appendix: per-session drill-down
+## Appendix: drill-down by execution
 
-When the dashboard or `themis-cost-spike` alert shows a spike in `Managed Agents sessions`, an operator can inspect
-individual sessions in the workspace (including archived sessions) over a time window with the `ant` CLI:
+When the dashboard or the `themis-cost-spike` alert shows a spike in the `Agent` section, an operator finds the
+executions behind it from the counter itself, because each execution of the sandbox job writes its own series. This
+query lists the ten executions that used the most tokens in the last day:
 
-```sh
-ant beta:sessions list \
-  --include-archived \
-  --max-items -1 \
-  --created-at-gte 2026-04-19T00:00:00Z \
-  --created-at-lt 2026-04-20T00:00:00Z \
-  --format json \
-  | jq 'sort_by(.usage.list_cost.amount | tonumber) | reverse | .[:10]
-        | map({id, title, status, agent: .agent.name,
-               cost_usd: ((.usage.list_cost.amount | tonumber) / 100),
-               active_s: .usage.active_seconds,
-               searches: .usage.server_tool_use.web_search_requests})'
+```promql
+topk(10, sum by (instance) (increase(themis_anthropic_request_tokens{job="themis-sandbox"}[24h])))
 ```
+
+The `instance` value is the execution's id. The execution's page in the Cloud Run console links to its log and its
+trace, and both carry the session id of the Analysis it ran for. What that Analysis used in total, across all its
+executions, is in its session storage ([Cost per Analysis](#cost-per-analysis)).

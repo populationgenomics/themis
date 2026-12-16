@@ -9,7 +9,7 @@ Shared definitions so we use terms consistently (and so tooling has one source o
 - **Project** — the access/data boundary: one dataset and the users who work on it; its id is the dataset's name (≈ a
   Claude.ai project).
 - **Analysis** — a collaborative working session bound to a Project (≈ a Claude.ai "Chat", with subagents), with
-  Claude.ai-style branching.
+  Claude.ai-style branching. Its conversations are stored as its transcript.
 - **Working document** — the Analysis's evolving artifact (≈ a Claude.ai artifact: written, rewritten, versioned as the
   history of the workspace repository); the "opinion formed". *Not* the same as a Report.
 - **Report** — the validated, approved form of a working document, linked to the Project's entities; Project-private;
@@ -97,9 +97,29 @@ Shared definitions so we use terms consistently (and so tooling has one source o
 - **Lethal trifecta** — the exfiltration risk when private data × untrusted content × an external channel coincide.
 - **Reference data** — files no family or Project owns: the reference genome and a dated snapshot of PanelApp
   Australia's gene panels. The data scope does not govern them, so every Analysis's agent reads them.
-- **Self-hosted sandbox** — the Anthropic mechanism that keeps tool execution inside our network (orchestration stays on
-  Anthropic's side). **Code mode** — the agent reaches our internal services by writing code against their generated
-  stubs, rather than through chains of discrete tool calls.
+- **Self-hosted sandbox** — the job in our own network that runs an Analysis's agent: the agent loop and every tool call
+  execute there, and only its model requests go to Anthropic. **Code mode** — the agent reaches our internal services by
+  writing code against their generated stubs, rather than through chains of discrete tool calls.
+- **Sandbox worker** — the trusted process in the self-hosted sandbox. It holds the session token, runs each of the
+  agent's tool calls in a confined guest, and makes the harness's storage calls and model requests on its behalf, so
+  that neither the harness nor a guest holds a credential.
+- **Harness** — the process that runs the agent loop for one Analysis: it calls the model, decides when a tool runs,
+  schedules sub-agents and compacts a context that has grown too long. It runs in the self-hosted sandbox, confined to a
+  sandbox of its own with no network and no credential.
+- **Transcript** — the stored record of an Analysis's conversations, its sub-agents' included: every message, model
+  reply and tool call with its result, as records that never change once written. The conversation a curator sees is
+  read from it.
+- **Session store** — the data-plane service that keeps each Analysis's transcript, with the state a run resumes from,
+  in the database. It scopes every call to one Analysis, and it is where a curator's message waits until the sandbox
+  picks it up.
+- **Inbound message** — a curator's kickoff, steer or interrupt for an Analysis, which the web tier stores in the
+  session store and which waits there until the Analysis's harness takes it.
+- **Agent's turn** — everything the agent does in answer to a curator's message, its sub-agents' work included, until it
+  has nothing left to do without hearing from the curator again. A turn can outlast the agent's first answer, because a
+  sub-agent that is still at work reports later and the agent then goes on. A turn is going or has ended, and an ended
+  turn was answered, stopped by an interrupt, failed, or never started. The sandbox worker saves the workspace after the
+  turn has ended, so an ended turn does not yet mean a saved workspace
+  ([`docs/design/agent-runtime.md`](docs/design/agent-runtime.md#the-agents-turn)).
 
 ## Testing
 
