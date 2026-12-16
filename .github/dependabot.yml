@@ -18,19 +18,24 @@ updates:
         patterns: ["*"]
         update-types: ["minor", "patch"]
 
+  # The Bun workspace (package.json): one lockfile at the root for apps/* and packages/*.
   - package-ecosystem: bun
-    directory: /apps/web
+    directory: /
     schedule:
       interval: weekly
     cooldown:
       default-days: 7
     ignore:
-      # Must match the oven/bun image and setup-web's bun-version; bumped together with them.
+      # Must match the oven/bun image and setup-bun's bun-version; bumped together with them.
       - dependency-name: "@types/bun"
     groups:
       # OpenTelemetry releases as one set and moves together, majors included; first match wins.
       opentelemetry:
         patterns: ["@opentelemetry/*"]
+      # Pi's packages release as one set and pin each other exactly. An upgrade fails the storage
+      # package's format test until the format is decided (packages/session-storage/src/format.ts).
+      pi:
+        patterns: ["@earendil-works/*"]
       bun:
         patterns: ["*"]
         update-types: ["minor", "patch"]
@@ -52,7 +57,7 @@ updates:
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
       # Must match the apache-beam pin in pyproject.toml; bumped together with it.
       - dependency-name: apache/beam_python3.13_sdk
-      # Must match setup-web's bun-version and @types/bun; bumped together with them.
+      # Must match setup-bun's bun-version and @types/bun; bumped together with them.
       - dependency-name: oven/bun
     groups:
       docker:

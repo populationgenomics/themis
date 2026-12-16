@@ -1,0 +1,18 @@
+# The build context is the repository root (.github/images.json). Send only what the image is
+# built from: the workspace's manifest, lockfile and install settings, and its members' sources.
+# Dependencies and .next are rebuilt inside the image.
+*
+!package.json
+!bun.lock
+!bunfig.toml
+!apps/web
+!packages/session-storage
+**/node_modules
+**/.next
+apps/web/out
+apps/web/build
+apps/web/README.md
+apps/web/Dockerfile
+apps/web/Dockerfile.dockerignore
+**/.env*
+**/*.log

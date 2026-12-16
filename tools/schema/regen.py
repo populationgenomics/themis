@@ -31,10 +31,17 @@ Fully local — no BSR remote plugins:
    the same template covers the one contract the web tier calls that is not ours, the standard gRPC
    health service, read from the gRPC project's module on the Buf Schema Registry at a pinned commit
    (``docs/design/proto.md``, "A third-party service's client").
+6. ``packages/session-storage/buf.gen.yaml``: protobuf-es for the session store's contract, written
+   to ``packages/session-storage/src/gen/`` via that package's own plugin. The web pass leaves the
+   proto out, so the repo holds one TypeScript copy of it, which the web tier and the harness import
+   from the package.
+7. ``apps/harness/buf.gen.yaml``: protobuf-es for ``HarnessHost``, written to
+   ``apps/harness/src/gen/`` via the harness's own plugin.
 
 ``buf`` drives lint + breaking + the dep export; ``grpcio-tools`` and ``protoc-gen-es`` are the
 (local) generators. Run with ``uv run --group codegen python -m tools.schema.regen``; ``buf``
-must be on ``PATH`` and ``apps/web`` deps installed (``bun install``) for the es plugin.
+must be on ``PATH``, and the Bun workspace's deps installed (``bun install`` at the repository
+root) for the es plugins.
 
 Pure generation only — validity, ``buf lint``, ``buf breaking``, and stub-import checks live in
 the tests and CI gates, not here.
@@ -60,6 +67,16 @@ _REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 # grpcio-tools' bundled well-known-type protos (descriptor.proto, timestamp.proto, …). The
 # protoc.main() API — unlike the `python -m grpc_tools.protoc` CLI — does not add this itself.
 _WELL_KNOWN = importlib.resources.files('grpc_tools') / '_proto'
+# The protos whose TypeScript a shared package owns, by the package's buf template. The web pass
+# leaves them out, and each is generated once, into its package.
+_PACKAGE_ES_PROTOS = {
+    'packages/session-storage/buf.gen.yaml': ('schema/proto/themis/rpc/session_store.proto',),
+}
+# The protos that the harness is a client of, by the app's buf template. The web pass covers them as
+# it covers every proto that no package owns, so `apps/web/src/gen` holds a copy that no code imports.
+_HARNESS_ES_PROTOS = {
+    'apps/harness/buf.gen.yaml': ('schema/proto/themis/harness/rpc/harness_host.proto',),
+}
 # The upstream record schemas our own protos embed, module-relative. Each wheel publishes its schema
 # together with the stubs generated from it, and registers those stubs' descriptor under this path.
 _WHEEL_PROTOS = {
@@ -172,9 +189,19 @@ def main() -> int:
         harness_hatch.generate(image)
 
     print('schema/regen: protobuf-es stubs (apps/web)')
-    es = ['buf', 'generate', '--template', 'apps/web/buf.gen.yaml']
-    subprocess.run([*es, '--include-imports'], cwd=_REPO_ROOT, check=True)  # noqa: S603
-    subprocess.run([*es, _GRPC_MODULE, '--path', _HEALTH_PROTO], cwd=_REPO_ROOT, check=True)  # noqa: S603
+    web = ['buf', 'generate', '--template', 'apps/web/buf.gen.yaml']
+    es = [*web, '--include-imports']
+    for package_protos in _PACKAGE_ES_PROTOS.values():
+        for proto in package_protos:
+            es += ['--exclude-path', proto]
+    subprocess.run(es, cwd=_REPO_ROOT, check=True)  # noqa: S603
+    subprocess.run([*web, _GRPC_MODULE, '--path', _HEALTH_PROTO], cwd=_REPO_ROOT, check=True)  # noqa: S603
+    for template, member_protos in (_PACKAGE_ES_PROTOS | _HARNESS_ES_PROTOS).items():
+        print(f'schema/regen: protobuf-es stubs ({pathlib.PurePosixPath(template).parent})')
+        es = ['buf', 'generate', '--template', template, '--include-imports']
+        for proto in member_protos:
+            es += ['--path', proto]
+        subprocess.run(es, cwd=_REPO_ROOT, check=True)  # noqa: S603
     print('schema/regen: done')
     return 0
 

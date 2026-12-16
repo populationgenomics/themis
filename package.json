@@ -1,0 +1,12 @@
+{
+  "name": "themis",
+  "private": true,
+  "workspaces": [
+    "apps/harness",
+    "apps/web",
+    "packages/session-storage"
+  ],
+  "trustedDependencies": [
+    "sharp"
+  ]
+}

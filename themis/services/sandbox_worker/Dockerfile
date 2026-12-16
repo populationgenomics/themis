@@ -7,10 +7,13 @@
 # the hello/evidence-forwarding hatch and the two git hatches onto the Analysis repository's mirror.
 #
 # The stages: worker deps (uv), the SQL engine's `httpfs` extension (fetched in a stage per architecture),
-# the curated guest rootfs, then assemble. The guest rootfs is bound read-only at runtime by postern
-# (SandboxProfile(rootfs='/opt/guest-root')) — no runtime container engine; Docker builds it at *build* time.
+# the curated guest rootfs, the harness and its root file system, then assemble. The guest rootfs is bound
+# read-only at runtime by postern (SandboxProfile(rootfs='/opt/guest-root')), with no runtime container engine:
+# Docker builds it at *build* time.
 # A named stage rather than `COPY --from=<image>`: Dependabot updates images on FROM lines only.
 FROM ghcr.io/astral-sh/uv:0.13.6@sha256:af22a52f5eafef3d78e551599d405c02df61919d18028f0cea8eda93bc9986d0 AS uv
+# Same Bun as CI (.github/actions/setup-bun), apps/web/Dockerfile and each workspace member's @types/bun.
+FROM oven/bun:1.4.2@sha256:9114c058aeae42162ee16dd5084b95fe9473970bb6bcb5b232ab1630f0546895 AS bun
 FROM python:3.13.16-slim-trixie@sha256:cf50a4f6ac4f026458b08d5222023d700ac806410dff5e9ca8728fa44f2b850f AS base
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1
@@ -177,7 +180,47 @@ RUN --mount=type=bind,from=httpfs,source=/tmp/httpfs.duckdb_extension.gz,target=
 # Python would recompile what it imports; the base stage compiled the standard library.
 RUN python -m compileall -q /usr/local/lib/python3.13/site-packages
 
-# --- assemble: bubblewrap + the mirror's git + the worker venv + the themis subtrees + the guest rootfs. ---
+# --- the harness: the process that runs the agent loop (apps/harness), built as one executable from the Bun
+#     workspace at the repository root, which holds the lockfile and the install settings with the release-age
+#     gate. The install reads each member's package.json, and skips a member that is not copied, so the web
+#     app's dependencies stay out of this stage. ---
+FROM bun AS harness
+WORKDIR /repo
+COPY package.json bun.lock bunfig.toml ./
+COPY apps/harness/package.json apps/harness/package.json
+COPY packages/session-storage/package.json packages/session-storage/package.json
+RUN --mount=type=cache,target=/root/.bun/install/cache \
+    bun install --frozen-lockfile
+# Each member's sources by directory, and not the member whole: a checkout that was installed or built holds a
+# node_modules and a dist there, which would land over this stage's own.
+COPY apps/harness/tsconfig.json apps/harness/tsconfig.json
+COPY apps/harness/src apps/harness/src
+COPY apps/harness/scripts apps/harness/scripts
+COPY packages/session-storage/src packages/session-storage/src
+# What the executable carries of the agent's definition beside its own sources: the tool declarations, which the
+# harness imports from the worker's tree, the system text, and each skill's name, description and digest, which
+# the build reads from the skills' directories.
+COPY themis/services/sandbox_worker/tool_declarations.json themis/services/sandbox_worker/tool_declarations.json
+COPY agents/system agents/system
+COPY agents/skills agents/skills
+# The commit that the image is built from, which each session records with the skills' digests
+# (agent-runtime.md §"A run reads the definition of the image it runs in"). The deploy gives it
+# (.github/images.json, `commit_arg`). It is declared here, behind the install, so that a new commit rebuilds
+# the executable and nothing before it.
+ARG THEMIS_IMAGE_COMMIT
+RUN cd apps/harness && bun run build --commit "${THEMIS_IMAGE_COMMIT:?the build is given the commit of the image}"
+
+# --- the harness's root file system: ONLY what the build put under dist/root, which is the executable and the
+#     shared libraries it is linked against. This stage's whole filesystem becomes the root of the harness's
+#     sandbox, so the harness sees none of the worker's userland. The executable is run here, where nothing but
+#     that root exists: the build fails if it cannot start without a file the root lacks, or cannot load what it
+#     embeds (the image processor's WebAssembly). ---
+FROM scratch AS harness-root
+COPY --from=harness /repo/apps/harness/dist/root/ /
+RUN ["/usr/local/bin/themis-harness", "--self-check"]
+
+# --- assemble: bubblewrap + the mirror's git + the worker venv + the themis subtrees + the guest rootfs + the
+#     harness's rootfs. ---
 FROM base AS runtime
 RUN apt-get update \
     && apt-get install -y --no-install-recommends bubblewrap git \
@@ -249,4 +292,16 @@ RUN python -m themis.services.sandbox_worker.guest_links --root /opt/guest-root 
         column hexdump ps free rg patch bzip2 xz zstd zip unzip sqlite3 bedtools datamash curl \
     --files /usr/local/share/themis/ripgreprc /usr/local/share/themis/ripgreprc-grep-tool \
         /usr/local/lib/duckdb/httpfs.duckdb_extension
+# The harness's side of the image, which the worker reads from the environment (worker.py `HARNESS_ROOTFS_ENV`,
+# `HARNESS_MANIFEST_ENV`, `SKILLS_DIR_ENV`). postern binds /opt/harness-root/{usr,lib,lib64} read-only as the
+# system dirs of the harness's sandbox, and the manifest's command names the executable under /usr. The manifest
+# lies outside that root, since the worker reads it and the harness does not. The skills are the directories
+# that the worker binds into every guest of the agent, and the ones whose digests the executable carries. These
+# lines come last because the commit changes the executable with every build.
+COPY --from=harness-root / /opt/harness-root
+COPY --from=harness /repo/apps/harness/dist/manifest.json /opt/harness-manifest.json
+COPY agents/skills /opt/skills
+ENV THEMIS_HARNESS_ROOTFS=/opt/harness-root \
+    THEMIS_HARNESS_MANIFEST=/opt/harness-manifest.json \
+    THEMIS_SKILLS_DIR=/opt/skills
 CMD ["python", "-m", "themis.services.sandbox_worker"]

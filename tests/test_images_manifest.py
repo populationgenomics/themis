@@ -29,6 +29,8 @@ _SYNC_GROUP = re.compile(r'--group\s+([\w-]+)')
 _STAGE = re.compile(r'^FROM\s+\S+\s+AS\s+(\S+)', re.IGNORECASE | re.MULTILINE)
 # What a `COPY --from=` or a `RUN --mount=…,from=` names: a stage of the Dockerfile, or a named build context.
 _COPIED_FROM = re.compile(r'\bfrom=([^\s,]+)')
+# An `ARG` without a default.
+_REQUIRED_ARG = re.compile(r'^ARG\s+([A-Za-z_][A-Za-z0-9_]*)\s*$', re.MULTILINE)
 
 # `images.json` declares the *service* image set: every entry carries the Pulumi override
 # the program reads, which is what `test_declared_envs_are_the_overrides_the_program_reads`
@@ -107,6 +109,23 @@ def test_every_image_declares_the_named_build_contexts_its_dockerfile_copies_fro
     }
     assert declared == {file: _named_build_contexts(file) for file in declared}
     assert declared['themis/services/spliceai2_model/Dockerfile'] == ['weights']
+
+
+def _required_build_arguments(dockerfile: str) -> list[str]:
+    """The build arguments a Dockerfile declares without a default, which a build has to be given."""
+    return _REQUIRED_ARG.findall((_REPO_ROOT / dockerfile).read_text('utf-8'))
+
+
+def test_every_image_declares_the_commit_argument_its_dockerfile_takes() -> None:
+    # The deploy gives a build the commit only under the name an entry declares. A Dockerfile whose argument
+    # is not declared is built without it, and the worker's then fails at the step that reads the commit.
+    declared = {
+        str(pathlib.PurePosixPath(spec.context) / spec.dockerfile_in_context): spec.commit_arg
+        for spec in image_bake.parse_manifest(_declared())
+    }
+    taken = {file: _required_build_arguments(file) for file in declared}
+    assert {file: [arg] if arg is not None else [] for file, arg in declared.items()} == taken
+    assert declared['themis/services/sandbox_worker/Dockerfile'] == 'THEMIS_IMAGE_COMMIT'
 
 
 def test_every_declared_runtime_is_one_the_image_tests_know() -> None:

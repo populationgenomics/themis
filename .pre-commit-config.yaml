@@ -14,9 +14,9 @@ repos:
       # under schema/proto/ byte for byte from the wheels that publish them; a hygiene rewrite
       # would drift them from the generator and break the freshness gate.
       - id: end-of-file-fixer
-        exclude: '^(themis/rpc/|themis/litcache/models/|buf/|apps/web/src/gen/|schema/proto/clinvar_proto/|schema/proto/pubmed_proto/|schema/proto/grus/|themis/services/sandbox_worker/guest_contract/)'
+        exclude: '^(themis/rpc/|themis/litcache/models/|buf/|apps/web/src/gen/|apps/harness/src/gen/|packages/session-storage/src/gen/|schema/proto/clinvar_proto/|schema/proto/pubmed_proto/|schema/proto/grus/|themis/services/sandbox_worker/guest_contract/)'
       - id: trailing-whitespace
-        exclude: '^(themis/rpc/|themis/litcache/models/|buf/|apps/web/src/gen/|schema/proto/clinvar_proto/|schema/proto/pubmed_proto/|schema/proto/grus/|themis/services/sandbox_worker/guest_contract/)'
+        exclude: '^(themis/rpc/|themis/litcache/models/|buf/|apps/web/src/gen/|apps/harness/src/gen/|packages/session-storage/src/gen/|schema/proto/clinvar_proto/|schema/proto/pubmed_proto/|schema/proto/grus/|themis/services/sandbox_worker/guest_contract/)'
       - id: check-case-conflict
       - id: check-merge-conflict
       - id: detect-private-key
@@ -52,23 +52,49 @@ repos:
         files: \.proto$
         pass_filenames: false
 
-  # Web app checks via the project's Bun toolchain: biome (lint+format) and tsc
-  # --noEmit. Both need `bun install` in apps/web — each hook prints a hint if
-  # node_modules is missing. biome is verify-only; run `bun run format` to fix.
-  # Whole-app checks (pass_filenames: false): fine while the app is small.
+  # Checks of the Bun workspace's members (apps/web, apps/harness, packages/session-storage) via each member's
+  # own scripts: biome (lint+format) and tsc --noEmit. Both need `bun install`, run once at the
+  # repository root, and each hook prints a hint if node_modules is missing. biome is verify-only;
+  # run `bun run format` in the member to fix. Whole-member checks (pass_filenames: false): fine
+  # while they are small.
   - repo: local
     hooks:
       - id: biome
-        name: biome (apps/web; needs `bun install` in apps/web)
-        entry: "bash -c 'cd apps/web && { [ -d node_modules ] || { echo \"apps/web/node_modules missing — run: bun install --cwd apps/web\"; exit 1; }; } && bun run lint'"
+        name: biome (apps/web; needs `bun install`)
+        entry: "bash -c 'cd apps/web && { [ -d node_modules ] || { echo \"apps/web/node_modules missing; run: bun install\"; exit 1; }; } && bun run lint'"
         language: system
         files: ^apps/web/
         pass_filenames: false
       - id: typecheck-web
-        name: tsc --noEmit (apps/web; needs `bun install` in apps/web)
-        entry: "bash -c 'cd apps/web && { [ -d node_modules ] || { echo \"apps/web/node_modules missing — run: bun install --cwd apps/web\"; exit 1; }; } && bun run typecheck'"
+        name: tsc --noEmit (apps/web; needs `bun install`)
+        entry: "bash -c 'cd apps/web && { [ -d node_modules ] || { echo \"apps/web/node_modules missing; run: bun install\"; exit 1; }; } && bun run typecheck'"
         language: system
         files: ^apps/web/
+        pass_filenames: false
+      - id: biome-harness
+        name: biome (apps/harness; needs `bun install`)
+        entry: "bash -c 'cd apps/harness && { [ -d node_modules ] || { echo \"apps/harness/node_modules missing; run: bun install\"; exit 1; }; } && bun run lint'"
+        language: system
+        files: ^apps/harness/
+        pass_filenames: false
+      # The harness imports the worker's tool declarations, so a change of theirs is checked here too.
+      - id: typecheck-harness
+        name: tsc --noEmit (apps/harness; needs `bun install`)
+        entry: "bash -c 'cd apps/harness && { [ -d node_modules ] || { echo \"apps/harness/node_modules missing; run: bun install\"; exit 1; }; } && bun run typecheck'"
+        language: system
+        files: ^(apps/harness/|packages/session-storage/|themis/services/sandbox_worker/tool_declarations\.json$)
+        pass_filenames: false
+      - id: biome-session-storage
+        name: biome (packages/session-storage; needs `bun install`)
+        entry: "bash -c 'cd packages/session-storage && { [ -d node_modules ] || { echo \"packages/session-storage/node_modules missing; run: bun install\"; exit 1; }; } && bun run lint'"
+        language: system
+        files: ^packages/session-storage/
+        pass_filenames: false
+      - id: typecheck-session-storage
+        name: tsc --noEmit (packages/session-storage; needs `bun install`)
+        entry: "bash -c 'cd packages/session-storage && { [ -d node_modules ] || { echo \"packages/session-storage/node_modules missing; run: bun install\"; exit 1; }; } && bun run typecheck'"
+        language: system
+        files: ^packages/session-storage/
         pass_filenames: false
 
   # Markdown formatter (Biome can't format Markdown). mdformat is CommonMark-strict, so

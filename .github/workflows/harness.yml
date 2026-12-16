@@ -1,0 +1,33 @@
+name: harness
+
+# Test suite and build of the harness, the process that runs the agent loop (apps/harness), on the
+# Bun toolchain. Its lint and type check are pre-commit hooks, which lint.yml runs. The test of the
+# built harness in its sandbox is a Python test of the worker's suite, which tests.yml runs.
+on:
+  pull_request:
+    types: [opened, ready_for_review, synchronize]
+  push:
+    branches: [main]
+  # The deploy workflow calls this before a prod deploy, on the commit it deploys (deploy.yml).
+  workflow_call:
+
+jobs:
+  harness:
+    # Skip on the public mirror (themis), and skip draft PRs.
+    if: |
+      github.repository == 'populationgenomics/themis-internal'
+      && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/harness
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-bun
+      - run: bun test
+      # The executable as the worker's image builds it, with the shared libraries of its root file
+      # system, started far enough to load what it embeds. Nothing else builds it before the deploy.
+      - run: bun run build --commit "${GITHUB_SHA}"
+      - run: dist/root/usr/local/bin/themis-harness --self-check

@@ -46,6 +46,7 @@
     "lowlight": "^3.3.0",
     "lucide-react": "^1.61.0",
     "next": "16.4.5",
+    "pdfjs-dist": "5.4.296",
     "pg": "^8.23.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
@@ -65,6 +66,7 @@
     "@bufbuild/protoc-gen-es": "^2.16.0",
     "@tailwindcss/postcss": "^4",
     "@types/bun": "1.4.2",
+    "@types/mdast": "4.0.4",
     "@types/node": "^20",
     "@types/pg": "^8.23.1",
     "@types/react": "^19",
@@ -73,8 +75,5 @@
     "playwright-core": "1.64.1",
     "tailwindcss": "^4",
     "typescript": "^5"
-  },
-  "trustedDependencies": [
-    "sharp"
-  ]
+  }
 }

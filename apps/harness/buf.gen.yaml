@@ -1,0 +1,11 @@
+# protobuf-es (TypeScript) for the harness's side of its hatch: the message types and the service
+# descriptor of HarnessHost, from which the harness builds its client. Run via tools/schema/regen.py
+# over harness_host.proto and its imports, writing to apps/harness/src/gen/. The session store's
+# contract is not generated here: the harness imports it from packages/session-storage. The plugin
+# is the app's own @bufbuild/protoc-gen-es, at the version of the @bufbuild/protobuf runtime that
+# the app pins.
+version: v2
+plugins:
+  - local: apps/harness/node_modules/.bin/protoc-gen-es
+    out: apps/harness/src/gen
+    opt: target=ts

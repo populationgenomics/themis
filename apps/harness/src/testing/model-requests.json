@@ -1,0 +1,3600 @@
+[
+  {
+    "method": "POST",
+    "target": "/v1/messages?beta=true",
+    "version": "2023-06-01",
+    "betas": [
+      "inline-tools-2026-09-15"
+    ],
+    "headers": [
+      "accept",
+      "accept-encoding",
+      "anthropic-beta",
+      "anthropic-dangerous-direct-browser-access",
+      "anthropic-version",
+      "connection",
+      "content-length",
+      "content-type",
+      "host",
+      "user-agent",
+      "x-api-key",
+      "x-stainless-arch",
+      "x-stainless-lang",
+      "x-stainless-os",
+      "x-stainless-package-version",
+      "x-stainless-retry-count",
+      "x-stainless-runtime",
+      "x-stainless-runtime-version",
+      "x-stainless-timeout"
+    ],
+    "body": {
+      "model": "…",
+      "messages": [
+        {
+          "role": "user",
+          "content": "…"
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "thinking",
+              "thinking": "…",
+              "signature": "…"
+            },
+            {
+              "type": "text",
+              "text": "…"
+            },
+            {
+              "type": "tool_use",
+              "id": "…",
+              "name": "…",
+              "input": {}
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "tool_result",
+              "tool_use_id": "…",
+              "content": "…",
+              "is_error": false
+            },
+            {
+              "type": "tool_result",
+              "tool_use_id": "…",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "…"
+                },
+                {
+                  "type": "image",
+                  "source": {
+                    "type": "base64",
+                    "media_type": "image/png",
+                    "data": "…"
+                  }
+                }
+              ],
+              "is_error": false
+            },
+            {
+              "type": "tool_result",
+              "tool_use_id": "…",
+              "content": "…",
+              "is_error": false,
+              "cache_control": {
+                "type": "ephemeral",
+                "ttl": "1h"
+              }
+            }
+          ]
+        }
+      ],
+      "max_tokens": 0,
+      "stream": true,
+      "system": [
+        {
+          "type": "text",
+          "text": "…",
+          "cache_control": {
+            "type": "ephemeral",
+            "ttl": "1h"
+          }
+        }
+      ],
+      "tools": [
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {}
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {},
+          "cache_control": {
+            "type": "ephemeral",
+            "ttl": "1h"
+          }
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "input_schema": {},
+          "defer_loading": true
+        }
+      ],
+      "thinking": {
+        "type": "adaptive",
+        "display": "summarized"
+      },
+      "output_config": {
+        "effort": "high"
+      }
+    }
+  },
+  {
+    "method": "POST",
+    "target": "/v1/messages?beta=true",
+    "version": "2023-06-01",
+    "betas": [
+      "inline-tools-2026-09-15"
+    ],
+    "headers": [
+      "accept",
+      "accept-encoding",
+      "anthropic-beta",
+      "anthropic-dangerous-direct-browser-access",
+      "anthropic-version",
+      "connection",
+      "content-length",
+      "content-type",
+      "host",
+      "user-agent",
+      "x-api-key",
+      "x-stainless-arch",
+      "x-stainless-lang",
+      "x-stainless-os",
+      "x-stainless-package-version",
+      "x-stainless-retry-count",
+      "x-stainless-runtime",
+      "x-stainless-runtime-version",
+      "x-stainless-timeout"
+    ],
+    "body": {
+      "model": "…",
+      "messages": [
+        {
+          "role": "user",
+          "content": "…"
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "thinking",
+              "thinking": "…",
+              "signature": "…"
+            },
+            {
+              "type": "text",
+              "text": "…"
+            },
+            {
+              "type": "tool_use",
+              "id": "…",
+              "name": "…",
+              "input": {}
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "tool_result",
+              "tool_use_id": "…",
+              "content": "…",
+              "is_error": false
+            },
+            {
+              "type": "tool_result",
+              "tool_use_id": "…",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "…"
+                },
+                {
+                  "type": "image",
+                  "source": {
+                    "type": "base64",
+                    "media_type": "image/png",
+                    "data": "…"
+                  }
+                }
+              ],
+              "is_error": false
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "…"
+            }
+          ]
+        },
+        {
+          "role": "system",
+          "content": [
+            {
+              "type": "text",
+              "text": "…"
+            },
+            {
+              "type": "tool_addition",
+              "tool": {
+                "type": "tool_definition",
+                "definition": {
+                  "name": "…",
+                  "description": "…",
+                  "eager_input_streaming": true,
+                  "input_schema": {}
+                }
+              },
+              "cache_control": {
+                "type": "ephemeral",
+                "ttl": "1h"
+              }
+            }
+          ]
+        }
+      ],
+      "max_tokens": 0,
+      "stream": true,
+      "system": [
+        {
+          "type": "text",
+          "text": "…",
+          "cache_control": {
+            "type": "ephemeral",
+            "ttl": "1h"
+          }
+        }
+      ],
+      "tools": [
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {}
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {},
+          "cache_control": {
+            "type": "ephemeral",
+            "ttl": "1h"
+          }
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "input_schema": {},
+          "defer_loading": true
+        }
+      ],
+      "thinking": {
+        "type": "adaptive",
+        "display": "summarized"
+      },
+      "output_config": {
+        "effort": "high"
+      }
+    }
+  },
+  {
+    "method": "POST",
+    "target": "/v1/messages?beta=true",
+    "version": "2023-06-01",
+    "betas": [
+      "inline-tools-2026-09-15"
+    ],
+    "headers": [
+      "accept",
+      "accept-encoding",
+      "anthropic-beta",
+      "anthropic-dangerous-direct-browser-access",
+      "anthropic-version",
+      "connection",
+      "content-length",
+      "content-type",
+      "host",
+      "user-agent",
+      "x-api-key",
+      "x-stainless-arch",
+      "x-stainless-lang",
+      "x-stainless-os",
+      "x-stainless-package-version",
+      "x-stainless-retry-count",
+      "x-stainless-runtime",
+      "x-stainless-runtime-version",
+      "x-stainless-timeout"
+    ],
+    "body": {
+      "model": "…",
+      "messages": [
+        {
+          "role": "user",
+          "content": "…"
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "thinking",
+              "thinking": "…",
+              "signature": "…"
+            },
+            {
+              "type": "text",
+              "text": "…"
+            },
+            {
+              "type": "tool_use",
+              "id": "…",
+              "name": "…",
+              "input": {}
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "tool_result",
+              "tool_use_id": "…",
+              "content": "…",
+              "is_error": false
+            },
+            {
+              "type": "tool_result",
+              "tool_use_id": "…",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "…"
+                },
+                {
+                  "type": "image",
+                  "source": {
+                    "type": "base64",
+                    "media_type": "image/png",
+                    "data": "…"
+                  }
+                }
+              ],
+              "is_error": false
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "…"
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "…",
+              "cache_control": {
+                "type": "ephemeral",
+                "ttl": "1h"
+              }
+            }
+          ]
+        }
+      ],
+      "max_tokens": 0,
+      "stream": true,
+      "system": [
+        {
+          "type": "text",
+          "text": "…",
+          "cache_control": {
+            "type": "ephemeral",
+            "ttl": "1h"
+          }
+        }
+      ],
+      "tools": [
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {}
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {},
+          "cache_control": {
+            "type": "ephemeral",
+            "ttl": "1h"
+          }
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "input_schema": {},
+          "defer_loading": true
+        }
+      ],
+      "thinking": {
+        "type": "adaptive",
+        "display": "summarized"
+      },
+      "output_config": {
+        "effort": "high"
+      }
+    }
+  },
+  {
+    "method": "POST",
+    "target": "/v1/messages?beta=true",
+    "version": "2023-06-01",
+    "betas": [
+      "inline-tools-2026-09-15"
+    ],
+    "headers": [
+      "accept",
+      "accept-encoding",
+      "anthropic-beta",
+      "anthropic-dangerous-direct-browser-access",
+      "anthropic-version",
+      "connection",
+      "content-length",
+      "content-type",
+      "host",
+      "user-agent",
+      "x-api-key",
+      "x-stainless-arch",
+      "x-stainless-lang",
+      "x-stainless-os",
+      "x-stainless-package-version",
+      "x-stainless-retry-count",
+      "x-stainless-runtime",
+      "x-stainless-runtime-version",
+      "x-stainless-timeout"
+    ],
+    "body": {
+      "model": "…",
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "…",
+              "cache_control": {
+                "type": "ephemeral",
+                "ttl": "1h"
+              }
+            }
+          ]
+        }
+      ],
+      "max_tokens": 0,
+      "stream": true,
+      "system": [
+        {
+          "type": "text",
+          "text": "…",
+          "cache_control": {
+            "type": "ephemeral",
+            "ttl": "1h"
+          }
+        }
+      ],
+      "tools": [
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {}
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {},
+          "cache_control": {
+            "type": "ephemeral",
+            "ttl": "1h"
+          }
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "input_schema": {},
+          "defer_loading": true
+        }
+      ],
+      "thinking": {
+        "type": "adaptive",
+        "display": "summarized"
+      },
+      "output_config": {
+        "effort": "high"
+      }
+    }
+  },
+  {
+    "method": "POST",
+    "target": "/v1/messages?beta=true",
+    "version": "2023-06-01",
+    "betas": [
+      "inline-tools-2026-09-15"
+    ],
+    "headers": [
+      "accept",
+      "accept-encoding",
+      "anthropic-beta",
+      "anthropic-dangerous-direct-browser-access",
+      "anthropic-version",
+      "connection",
+      "content-length",
+      "content-type",
+      "host",
+      "user-agent",
+      "x-api-key",
+      "x-stainless-arch",
+      "x-stainless-lang",
+      "x-stainless-os",
+      "x-stainless-package-version",
+      "x-stainless-retry-count",
+      "x-stainless-runtime",
+      "x-stainless-runtime-version",
+      "x-stainless-timeout"
+    ],
+    "body": {
+      "model": "…",
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "…",
+              "cache_control": {
+                "type": "ephemeral"
+              }
+            }
+          ]
+        }
+      ],
+      "max_tokens": 0,
+      "stream": true,
+      "system": [
+        {
+          "type": "text",
+          "text": "…",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ],
+      "tools": [
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {}
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {},
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "input_schema": {},
+          "defer_loading": true
+        }
+      ],
+      "thinking": {
+        "type": "adaptive",
+        "display": "summarized"
+      },
+      "output_config": {
+        "effort": "high"
+      }
+    }
+  },
+  {
+    "method": "POST",
+    "target": "/v1/messages?beta=true",
+    "version": "2023-06-01",
+    "betas": [
+      "interleaved-thinking-2025-05-14"
+    ],
+    "headers": [
+      "accept",
+      "accept-encoding",
+      "anthropic-beta",
+      "anthropic-dangerous-direct-browser-access",
+      "anthropic-version",
+      "connection",
+      "content-length",
+      "content-type",
+      "host",
+      "user-agent",
+      "x-api-key",
+      "x-stainless-arch",
+      "x-stainless-lang",
+      "x-stainless-os",
+      "x-stainless-package-version",
+      "x-stainless-retry-count",
+      "x-stainless-runtime",
+      "x-stainless-runtime-version",
+      "x-stainless-timeout"
+    ],
+    "body": {
+      "model": "…",
+      "messages": [
+        {
+          "role": "user",
+          "content": "…"
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "thinking",
+              "thinking": "…",
+              "signature": "…"
+            },
+            {
+              "type": "text",
+              "text": "…"
+            },
+            {
+              "type": "tool_use",
+              "id": "…",
+              "name": "…",
+              "input": {}
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "tool_result",
+              "tool_use_id": "…",
+              "content": "…",
+              "is_error": false
+            },
+            {
+              "type": "tool_result",
+              "tool_use_id": "…",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "…"
+                },
+                {
+                  "type": "image",
+                  "source": {
+                    "type": "base64",
+                    "media_type": "image/png",
+                    "data": "…"
+                  }
+                }
+              ],
+              "is_error": false
+            },
+            {
+              "type": "tool_result",
+              "tool_use_id": "…",
+              "content": "…",
+              "is_error": false,
+              "cache_control": {
+                "type": "ephemeral",
+                "ttl": "1h"
+              }
+            }
+          ]
+        }
+      ],
+      "max_tokens": 0,
+      "stream": true,
+      "system": [
+        {
+          "type": "text",
+          "text": "…",
+          "cache_control": {
+            "type": "ephemeral",
+            "ttl": "1h"
+          }
+        }
+      ],
+      "tools": [
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {}
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {},
+          "cache_control": {
+            "type": "ephemeral",
+            "ttl": "1h"
+          }
+        }
+      ],
+      "thinking": {
+        "type": "enabled",
+        "budget_tokens": 0,
+        "display": "summarized"
+      }
+    }
+  },
+  {
+    "method": "POST",
+    "target": "/v1/messages?beta=true",
+    "version": "2023-06-01",
+    "betas": [
+      "interleaved-thinking-2025-05-14"
+    ],
+    "headers": [
+      "accept",
+      "accept-encoding",
+      "anthropic-beta",
+      "anthropic-dangerous-direct-browser-access",
+      "anthropic-version",
+      "connection",
+      "content-length",
+      "content-type",
+      "host",
+      "user-agent",
+      "x-api-key",
+      "x-stainless-arch",
+      "x-stainless-lang",
+      "x-stainless-os",
+      "x-stainless-package-version",
+      "x-stainless-retry-count",
+      "x-stainless-runtime",
+      "x-stainless-runtime-version",
+      "x-stainless-timeout"
+    ],
+    "body": {
+      "model": "…",
+      "messages": [
+        {
+          "role": "user",
+          "content": "…"
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "thinking",
+              "thinking": "…",
+              "signature": "…"
+            },
+            {
+              "type": "text",
+              "text": "…"
+            },
+            {
+              "type": "tool_use",
+              "id": "…",
+              "name": "…",
+              "input": {}
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "tool_result",
+              "tool_use_id": "…",
+              "content": "…",
+              "is_error": false
+            },
+            {
+              "type": "tool_result",
+              "tool_use_id": "…",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "…"
+                },
+                {
+                  "type": "image",
+                  "source": {
+                    "type": "base64",
+                    "media_type": "image/png",
+                    "data": "…"
+                  }
+                }
+              ],
+              "is_error": false
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "…"
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "…",
+              "cache_control": {
+                "type": "ephemeral",
+                "ttl": "1h"
+              }
+            }
+          ]
+        }
+      ],
+      "max_tokens": 0,
+      "stream": true,
+      "system": [
+        {
+          "type": "text",
+          "text": "…",
+          "cache_control": {
+            "type": "ephemeral",
+            "ttl": "1h"
+          }
+        }
+      ],
+      "tools": [
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {}
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {},
+          "cache_control": {
+            "type": "ephemeral",
+            "ttl": "1h"
+          }
+        }
+      ],
+      "thinking": {
+        "type": "enabled",
+        "budget_tokens": 0,
+        "display": "summarized"
+      }
+    }
+  },
+  {
+    "method": "POST",
+    "target": "/v1/messages?beta=true",
+    "version": "2023-06-01",
+    "betas": [
+      "interleaved-thinking-2025-05-14"
+    ],
+    "headers": [
+      "accept",
+      "accept-encoding",
+      "anthropic-beta",
+      "anthropic-dangerous-direct-browser-access",
+      "anthropic-version",
+      "connection",
+      "content-length",
+      "content-type",
+      "host",
+      "user-agent",
+      "x-api-key",
+      "x-stainless-arch",
+      "x-stainless-lang",
+      "x-stainless-os",
+      "x-stainless-package-version",
+      "x-stainless-retry-count",
+      "x-stainless-runtime",
+      "x-stainless-runtime-version",
+      "x-stainless-timeout"
+    ],
+    "body": {
+      "model": "…",
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "…",
+              "cache_control": {
+                "type": "ephemeral",
+                "ttl": "1h"
+              }
+            }
+          ]
+        }
+      ],
+      "max_tokens": 0,
+      "stream": true,
+      "system": [
+        {
+          "type": "text",
+          "text": "…",
+          "cache_control": {
+            "type": "ephemeral",
+            "ttl": "1h"
+          }
+        }
+      ],
+      "tools": [
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {}
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {},
+          "cache_control": {
+            "type": "ephemeral",
+            "ttl": "1h"
+          }
+        }
+      ],
+      "thinking": {
+        "type": "enabled",
+        "budget_tokens": 0,
+        "display": "summarized"
+      }
+    }
+  },
+  {
+    "method": "POST",
+    "target": "/v1/messages?beta=true",
+    "version": "2023-06-01",
+    "betas": [
+      "interleaved-thinking-2025-05-14"
+    ],
+    "headers": [
+      "accept",
+      "accept-encoding",
+      "anthropic-beta",
+      "anthropic-dangerous-direct-browser-access",
+      "anthropic-version",
+      "connection",
+      "content-length",
+      "content-type",
+      "host",
+      "user-agent",
+      "x-api-key",
+      "x-stainless-arch",
+      "x-stainless-lang",
+      "x-stainless-os",
+      "x-stainless-package-version",
+      "x-stainless-retry-count",
+      "x-stainless-runtime",
+      "x-stainless-runtime-version",
+      "x-stainless-timeout"
+    ],
+    "body": {
+      "model": "…",
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "…",
+              "cache_control": {
+                "type": "ephemeral"
+              }
+            }
+          ]
+        }
+      ],
+      "max_tokens": 0,
+      "stream": true,
+      "system": [
+        {
+          "type": "text",
+          "text": "…",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ],
+      "tools": [
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {}
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {},
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ],
+      "thinking": {
+        "type": "enabled",
+        "budget_tokens": 0,
+        "display": "summarized"
+      }
+    }
+  },
+  {
+    "method": "POST",
+    "target": "/v1/messages?beta=true",
+    "version": "2023-06-01",
+    "betas": [
+      "mid-conversation-output-config-2026-07-01",
+      "thinking-binding-controls-2026-08-01",
+      "inline-tools-2026-09-15"
+    ],
+    "headers": [
+      "accept",
+      "accept-encoding",
+      "anthropic-beta",
+      "anthropic-dangerous-direct-browser-access",
+      "anthropic-version",
+      "connection",
+      "content-length",
+      "content-type",
+      "host",
+      "user-agent",
+      "x-api-key",
+      "x-stainless-arch",
+      "x-stainless-lang",
+      "x-stainless-os",
+      "x-stainless-package-version",
+      "x-stainless-retry-count",
+      "x-stainless-runtime",
+      "x-stainless-runtime-version",
+      "x-stainless-timeout"
+    ],
+    "body": {
+      "model": "…",
+      "messages": [
+        {
+          "role": "user",
+          "content": "…"
+        },
+        {
+          "role": "system",
+          "content": [],
+          "output_config": {
+            "effort": "high"
+          }
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "thinking",
+              "thinking": "…",
+              "signature": "…"
+            },
+            {
+              "type": "text",
+              "text": "…"
+            },
+            {
+              "type": "tool_use",
+              "id": "…",
+              "name": "…",
+              "input": {}
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "tool_result",
+              "tool_use_id": "…",
+              "content": "…",
+              "is_error": false
+            },
+            {
+              "type": "tool_result",
+              "tool_use_id": "…",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "…"
+                },
+                {
+                  "type": "image",
+                  "source": {
+                    "type": "base64",
+                    "media_type": "image/png",
+                    "data": "…"
+                  }
+                }
+              ],
+              "is_error": false
+            },
+            {
+              "type": "tool_result",
+              "tool_use_id": "…",
+              "content": "…",
+              "is_error": false,
+              "cache_control": {
+                "type": "ephemeral",
+                "ttl": "1h"
+              }
+            }
+          ]
+        }
+      ],
+      "max_tokens": 0,
+      "stream": true,
+      "system": [
+        {
+          "type": "text",
+          "text": "…",
+          "cache_control": {
+            "type": "ephemeral",
+            "ttl": "1h"
+          }
+        }
+      ],
+      "tools": [
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {}
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {},
+          "cache_control": {
+            "type": "ephemeral",
+            "ttl": "1h"
+          }
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "input_schema": {},
+          "defer_loading": true
+        }
+      ],
+      "thinking": {
+        "type": "adaptive",
+        "display": "summarized",
+        "block_binding": {
+          "prefix_mismatch_behavior": "drop_block"
+        }
+      },
+      "output_config": {
+        "effort": "low"
+      }
+    }
+  },
+  {
+    "method": "POST",
+    "target": "/v1/messages?beta=true",
+    "version": "2023-06-01",
+    "betas": [
+      "mid-conversation-output-config-2026-07-01",
+      "thinking-binding-controls-2026-08-01",
+      "inline-tools-2026-09-15"
+    ],
+    "headers": [
+      "accept",
+      "accept-encoding",
+      "anthropic-beta",
+      "anthropic-dangerous-direct-browser-access",
+      "anthropic-version",
+      "connection",
+      "content-length",
+      "content-type",
+      "host",
+      "user-agent",
+      "x-api-key",
+      "x-stainless-arch",
+      "x-stainless-lang",
+      "x-stainless-os",
+      "x-stainless-package-version",
+      "x-stainless-retry-count",
+      "x-stainless-runtime",
+      "x-stainless-runtime-version",
+      "x-stainless-timeout"
+    ],
+    "body": {
+      "model": "…",
+      "messages": [
+        {
+          "role": "user",
+          "content": "…"
+        },
+        {
+          "role": "system",
+          "content": [],
+          "output_config": {
+            "effort": "high"
+          }
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "thinking",
+              "thinking": "…",
+              "signature": "…"
+            },
+            {
+              "type": "text",
+              "text": "…"
+            },
+            {
+              "type": "tool_use",
+              "id": "…",
+              "name": "…",
+              "input": {}
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "tool_result",
+              "tool_use_id": "…",
+              "content": "…",
+              "is_error": false
+            },
+            {
+              "type": "tool_result",
+              "tool_use_id": "…",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "…"
+                },
+                {
+                  "type": "image",
+                  "source": {
+                    "type": "base64",
+                    "media_type": "image/png",
+                    "data": "…"
+                  }
+                }
+              ],
+              "is_error": false
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "…"
+            }
+          ]
+        },
+        {
+          "role": "system",
+          "content": [
+            {
+              "type": "text",
+              "text": "…"
+            },
+            {
+              "type": "tool_addition",
+              "tool": {
+                "type": "tool_definition",
+                "definition": {
+                  "name": "…",
+                  "description": "…",
+                  "eager_input_streaming": true,
+                  "input_schema": {}
+                }
+              },
+              "cache_control": {
+                "type": "ephemeral",
+                "ttl": "1h"
+              }
+            }
+          ]
+        }
+      ],
+      "max_tokens": 0,
+      "stream": true,
+      "system": [
+        {
+          "type": "text",
+          "text": "…",
+          "cache_control": {
+            "type": "ephemeral",
+            "ttl": "1h"
+          }
+        }
+      ],
+      "tools": [
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {}
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {},
+          "cache_control": {
+            "type": "ephemeral",
+            "ttl": "1h"
+          }
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "input_schema": {},
+          "defer_loading": true
+        }
+      ],
+      "thinking": {
+        "type": "adaptive",
+        "display": "summarized",
+        "block_binding": {
+          "prefix_mismatch_behavior": "drop_block"
+        }
+      },
+      "output_config": {
+        "effort": "low"
+      }
+    }
+  },
+  {
+    "method": "POST",
+    "target": "/v1/messages?beta=true",
+    "version": "2023-06-01",
+    "betas": [
+      "mid-conversation-output-config-2026-07-01",
+      "thinking-binding-controls-2026-08-01",
+      "inline-tools-2026-09-15"
+    ],
+    "headers": [
+      "accept",
+      "accept-encoding",
+      "anthropic-beta",
+      "anthropic-dangerous-direct-browser-access",
+      "anthropic-version",
+      "connection",
+      "content-length",
+      "content-type",
+      "host",
+      "user-agent",
+      "x-api-key",
+      "x-stainless-arch",
+      "x-stainless-lang",
+      "x-stainless-os",
+      "x-stainless-package-version",
+      "x-stainless-retry-count",
+      "x-stainless-runtime",
+      "x-stainless-runtime-version",
+      "x-stainless-timeout"
+    ],
+    "body": {
+      "model": "…",
+      "messages": [
+        {
+          "role": "user",
+          "content": "…"
+        },
+        {
+          "role": "system",
+          "content": [],
+          "output_config": {
+            "effort": "high"
+          }
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "thinking",
+              "thinking": "…",
+              "signature": "…"
+            },
+            {
+              "type": "text",
+              "text": "…"
+            },
+            {
+              "type": "tool_use",
+              "id": "…",
+              "name": "…",
+              "input": {}
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "tool_result",
+              "tool_use_id": "…",
+              "content": "…",
+              "is_error": false
+            },
+            {
+              "type": "tool_result",
+              "tool_use_id": "…",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "…"
+                },
+                {
+                  "type": "image",
+                  "source": {
+                    "type": "base64",
+                    "media_type": "image/png",
+                    "data": "…"
+                  }
+                }
+              ],
+              "is_error": false
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "…"
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "…",
+              "cache_control": {
+                "type": "ephemeral",
+                "ttl": "1h"
+              }
+            }
+          ]
+        }
+      ],
+      "max_tokens": 0,
+      "stream": true,
+      "system": [
+        {
+          "type": "text",
+          "text": "…",
+          "cache_control": {
+            "type": "ephemeral",
+            "ttl": "1h"
+          }
+        }
+      ],
+      "tools": [
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {}
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {},
+          "cache_control": {
+            "type": "ephemeral",
+            "ttl": "1h"
+          }
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "input_schema": {},
+          "defer_loading": true
+        }
+      ],
+      "thinking": {
+        "type": "adaptive",
+        "display": "summarized",
+        "block_binding": {
+          "prefix_mismatch_behavior": "drop_block"
+        }
+      },
+      "output_config": {
+        "effort": "low"
+      }
+    }
+  },
+  {
+    "method": "POST",
+    "target": "/v1/messages?beta=true",
+    "version": "2023-06-01",
+    "betas": [
+      "mid-conversation-output-config-2026-07-01",
+      "thinking-binding-controls-2026-08-01",
+      "inline-tools-2026-09-15"
+    ],
+    "headers": [
+      "accept",
+      "accept-encoding",
+      "anthropic-beta",
+      "anthropic-dangerous-direct-browser-access",
+      "anthropic-version",
+      "connection",
+      "content-length",
+      "content-type",
+      "host",
+      "user-agent",
+      "x-api-key",
+      "x-stainless-arch",
+      "x-stainless-lang",
+      "x-stainless-os",
+      "x-stainless-package-version",
+      "x-stainless-retry-count",
+      "x-stainless-runtime",
+      "x-stainless-runtime-version",
+      "x-stainless-timeout"
+    ],
+    "body": {
+      "model": "…",
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "…",
+              "cache_control": {
+                "type": "ephemeral",
+                "ttl": "1h"
+              }
+            }
+          ]
+        },
+        {
+          "role": "system",
+          "content": [],
+          "output_config": {
+            "effort": "high"
+          }
+        }
+      ],
+      "max_tokens": 0,
+      "stream": true,
+      "system": [
+        {
+          "type": "text",
+          "text": "…",
+          "cache_control": {
+            "type": "ephemeral",
+            "ttl": "1h"
+          }
+        }
+      ],
+      "tools": [
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {}
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {},
+          "cache_control": {
+            "type": "ephemeral",
+            "ttl": "1h"
+          }
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "input_schema": {},
+          "defer_loading": true
+        }
+      ],
+      "thinking": {
+        "type": "adaptive",
+        "display": "summarized",
+        "block_binding": {
+          "prefix_mismatch_behavior": "drop_block"
+        }
+      },
+      "output_config": {
+        "effort": "low"
+      }
+    }
+  },
+  {
+    "method": "POST",
+    "target": "/v1/messages?beta=true",
+    "version": "2023-06-01",
+    "betas": [
+      "mid-conversation-output-config-2026-07-01",
+      "thinking-binding-controls-2026-08-01",
+      "inline-tools-2026-09-15"
+    ],
+    "headers": [
+      "accept",
+      "accept-encoding",
+      "anthropic-beta",
+      "anthropic-dangerous-direct-browser-access",
+      "anthropic-version",
+      "connection",
+      "content-length",
+      "content-type",
+      "host",
+      "user-agent",
+      "x-api-key",
+      "x-stainless-arch",
+      "x-stainless-lang",
+      "x-stainless-os",
+      "x-stainless-package-version",
+      "x-stainless-retry-count",
+      "x-stainless-runtime",
+      "x-stainless-runtime-version",
+      "x-stainless-timeout"
+    ],
+    "body": {
+      "model": "…",
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "…",
+              "cache_control": {
+                "type": "ephemeral"
+              }
+            }
+          ]
+        },
+        {
+          "role": "system",
+          "content": [],
+          "output_config": {
+            "effort": "high"
+          }
+        }
+      ],
+      "max_tokens": 0,
+      "stream": true,
+      "system": [
+        {
+          "type": "text",
+          "text": "…",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ],
+      "tools": [
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {}
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {},
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "input_schema": {},
+          "defer_loading": true
+        }
+      ],
+      "thinking": {
+        "type": "adaptive",
+        "display": "summarized",
+        "block_binding": {
+          "prefix_mismatch_behavior": "drop_block"
+        }
+      },
+      "output_config": {
+        "effort": "low"
+      }
+    }
+  },
+  {
+    "method": "POST",
+    "target": "/v1/messages?beta=true",
+    "version": "2023-06-01",
+    "betas": [
+      "server-side-fallback-2026-07-01",
+      "inline-tools-2026-09-15"
+    ],
+    "headers": [
+      "accept",
+      "accept-encoding",
+      "anthropic-beta",
+      "anthropic-dangerous-direct-browser-access",
+      "anthropic-version",
+      "connection",
+      "content-length",
+      "content-type",
+      "host",
+      "user-agent",
+      "x-api-key",
+      "x-stainless-arch",
+      "x-stainless-lang",
+      "x-stainless-os",
+      "x-stainless-package-version",
+      "x-stainless-retry-count",
+      "x-stainless-runtime",
+      "x-stainless-runtime-version",
+      "x-stainless-timeout"
+    ],
+    "body": {
+      "model": "…",
+      "messages": [
+        {
+          "role": "user",
+          "content": "…"
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "thinking",
+              "thinking": "…",
+              "signature": "…"
+            },
+            {
+              "type": "text",
+              "text": "…"
+            },
+            {
+              "type": "tool_use",
+              "id": "…",
+              "name": "…",
+              "input": {}
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "tool_result",
+              "tool_use_id": "…",
+              "content": "…",
+              "is_error": false
+            },
+            {
+              "type": "tool_result",
+              "tool_use_id": "…",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "…"
+                },
+                {
+                  "type": "image",
+                  "source": {
+                    "type": "base64",
+                    "media_type": "image/png",
+                    "data": "…"
+                  }
+                }
+              ],
+              "is_error": false
+            },
+            {
+              "type": "tool_result",
+              "tool_use_id": "…",
+              "content": "…",
+              "is_error": false,
+              "cache_control": {
+                "type": "ephemeral",
+                "ttl": "1h"
+              }
+            }
+          ]
+        }
+      ],
+      "max_tokens": 0,
+      "stream": true,
+      "system": [
+        {
+          "type": "text",
+          "text": "…",
+          "cache_control": {
+            "type": "ephemeral",
+            "ttl": "1h"
+          }
+        }
+      ],
+      "tools": [
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {}
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {},
+          "cache_control": {
+            "type": "ephemeral",
+            "ttl": "1h"
+          }
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "input_schema": {},
+          "defer_loading": true
+        }
+      ],
+      "thinking": {
+        "type": "adaptive",
+        "display": "summarized"
+      },
+      "output_config": {
+        "effort": "high"
+      },
+      "fallbacks": [
+        {
+          "model": "…"
+        }
+      ]
+    }
+  },
+  {
+    "method": "POST",
+    "target": "/v1/messages?beta=true",
+    "version": "2023-06-01",
+    "betas": [
+      "server-side-fallback-2026-07-01",
+      "inline-tools-2026-09-15"
+    ],
+    "headers": [
+      "accept",
+      "accept-encoding",
+      "anthropic-beta",
+      "anthropic-dangerous-direct-browser-access",
+      "anthropic-version",
+      "connection",
+      "content-length",
+      "content-type",
+      "host",
+      "user-agent",
+      "x-api-key",
+      "x-stainless-arch",
+      "x-stainless-lang",
+      "x-stainless-os",
+      "x-stainless-package-version",
+      "x-stainless-retry-count",
+      "x-stainless-runtime",
+      "x-stainless-runtime-version",
+      "x-stainless-timeout"
+    ],
+    "body": {
+      "model": "…",
+      "messages": [
+        {
+          "role": "user",
+          "content": "…"
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "thinking",
+              "thinking": "…",
+              "signature": "…"
+            },
+            {
+              "type": "text",
+              "text": "…"
+            },
+            {
+              "type": "tool_use",
+              "id": "…",
+              "name": "…",
+              "input": {}
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "tool_result",
+              "tool_use_id": "…",
+              "content": "…",
+              "is_error": false
+            },
+            {
+              "type": "tool_result",
+              "tool_use_id": "…",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "…"
+                },
+                {
+                  "type": "image",
+                  "source": {
+                    "type": "base64",
+                    "media_type": "image/png",
+                    "data": "…"
+                  }
+                }
+              ],
+              "is_error": false
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "…"
+            }
+          ]
+        },
+        {
+          "role": "system",
+          "content": [
+            {
+              "type": "text",
+              "text": "…"
+            },
+            {
+              "type": "tool_addition",
+              "tool": {
+                "type": "tool_definition",
+                "definition": {
+                  "name": "…",
+                  "description": "…",
+                  "eager_input_streaming": true,
+                  "input_schema": {}
+                }
+              },
+              "cache_control": {
+                "type": "ephemeral",
+                "ttl": "1h"
+              }
+            }
+          ]
+        }
+      ],
+      "max_tokens": 0,
+      "stream": true,
+      "system": [
+        {
+          "type": "text",
+          "text": "…",
+          "cache_control": {
+            "type": "ephemeral",
+            "ttl": "1h"
+          }
+        }
+      ],
+      "tools": [
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {}
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {},
+          "cache_control": {
+            "type": "ephemeral",
+            "ttl": "1h"
+          }
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "input_schema": {},
+          "defer_loading": true
+        }
+      ],
+      "thinking": {
+        "type": "adaptive",
+        "display": "summarized"
+      },
+      "output_config": {
+        "effort": "high"
+      },
+      "fallbacks": [
+        {
+          "model": "…"
+        }
+      ]
+    }
+  },
+  {
+    "method": "POST",
+    "target": "/v1/messages?beta=true",
+    "version": "2023-06-01",
+    "betas": [
+      "server-side-fallback-2026-07-01",
+      "inline-tools-2026-09-15"
+    ],
+    "headers": [
+      "accept",
+      "accept-encoding",
+      "anthropic-beta",
+      "anthropic-dangerous-direct-browser-access",
+      "anthropic-version",
+      "connection",
+      "content-length",
+      "content-type",
+      "host",
+      "user-agent",
+      "x-api-key",
+      "x-stainless-arch",
+      "x-stainless-lang",
+      "x-stainless-os",
+      "x-stainless-package-version",
+      "x-stainless-retry-count",
+      "x-stainless-runtime",
+      "x-stainless-runtime-version",
+      "x-stainless-timeout"
+    ],
+    "body": {
+      "model": "…",
+      "messages": [
+        {
+          "role": "user",
+          "content": "…"
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "thinking",
+              "thinking": "…",
+              "signature": "…"
+            },
+            {
+              "type": "text",
+              "text": "…"
+            },
+            {
+              "type": "tool_use",
+              "id": "…",
+              "name": "…",
+              "input": {}
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "tool_result",
+              "tool_use_id": "…",
+              "content": "…",
+              "is_error": false
+            },
+            {
+              "type": "tool_result",
+              "tool_use_id": "…",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "…"
+                },
+                {
+                  "type": "image",
+                  "source": {
+                    "type": "base64",
+                    "media_type": "image/png",
+                    "data": "…"
+                  }
+                }
+              ],
+              "is_error": false
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "…"
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "…",
+              "cache_control": {
+                "type": "ephemeral",
+                "ttl": "1h"
+              }
+            }
+          ]
+        }
+      ],
+      "max_tokens": 0,
+      "stream": true,
+      "system": [
+        {
+          "type": "text",
+          "text": "…",
+          "cache_control": {
+            "type": "ephemeral",
+            "ttl": "1h"
+          }
+        }
+      ],
+      "tools": [
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {}
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {},
+          "cache_control": {
+            "type": "ephemeral",
+            "ttl": "1h"
+          }
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "input_schema": {},
+          "defer_loading": true
+        }
+      ],
+      "thinking": {
+        "type": "adaptive",
+        "display": "summarized"
+      },
+      "output_config": {
+        "effort": "high"
+      },
+      "fallbacks": [
+        {
+          "model": "…"
+        }
+      ]
+    }
+  },
+  {
+    "method": "POST",
+    "target": "/v1/messages?beta=true",
+    "version": "2023-06-01",
+    "betas": [
+      "server-side-fallback-2026-07-01",
+      "inline-tools-2026-09-15"
+    ],
+    "headers": [
+      "accept",
+      "accept-encoding",
+      "anthropic-beta",
+      "anthropic-dangerous-direct-browser-access",
+      "anthropic-version",
+      "connection",
+      "content-length",
+      "content-type",
+      "host",
+      "user-agent",
+      "x-api-key",
+      "x-stainless-arch",
+      "x-stainless-lang",
+      "x-stainless-os",
+      "x-stainless-package-version",
+      "x-stainless-retry-count",
+      "x-stainless-runtime",
+      "x-stainless-runtime-version",
+      "x-stainless-timeout"
+    ],
+    "body": {
+      "model": "…",
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "…",
+              "cache_control": {
+                "type": "ephemeral",
+                "ttl": "1h"
+              }
+            }
+          ]
+        }
+      ],
+      "max_tokens": 0,
+      "stream": true,
+      "system": [
+        {
+          "type": "text",
+          "text": "…",
+          "cache_control": {
+            "type": "ephemeral",
+            "ttl": "1h"
+          }
+        }
+      ],
+      "tools": [
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {}
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {},
+          "cache_control": {
+            "type": "ephemeral",
+            "ttl": "1h"
+          }
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "input_schema": {},
+          "defer_loading": true
+        }
+      ],
+      "thinking": {
+        "type": "adaptive",
+        "display": "summarized"
+      },
+      "output_config": {
+        "effort": "high"
+      },
+      "fallbacks": [
+        {
+          "model": "…"
+        }
+      ]
+    }
+  },
+  {
+    "method": "POST",
+    "target": "/v1/messages?beta=true",
+    "version": "2023-06-01",
+    "betas": [
+      "server-side-fallback-2026-07-01",
+      "inline-tools-2026-09-15"
+    ],
+    "headers": [
+      "accept",
+      "accept-encoding",
+      "anthropic-beta",
+      "anthropic-dangerous-direct-browser-access",
+      "anthropic-version",
+      "connection",
+      "content-length",
+      "content-type",
+      "host",
+      "user-agent",
+      "x-api-key",
+      "x-stainless-arch",
+      "x-stainless-lang",
+      "x-stainless-os",
+      "x-stainless-package-version",
+      "x-stainless-retry-count",
+      "x-stainless-runtime",
+      "x-stainless-runtime-version",
+      "x-stainless-timeout"
+    ],
+    "body": {
+      "model": "…",
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "…",
+              "cache_control": {
+                "type": "ephemeral"
+              }
+            }
+          ]
+        }
+      ],
+      "max_tokens": 0,
+      "stream": true,
+      "system": [
+        {
+          "type": "text",
+          "text": "…",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ],
+      "tools": [
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {}
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {},
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "input_schema": {},
+          "defer_loading": true
+        }
+      ],
+      "thinking": {
+        "type": "adaptive",
+        "display": "summarized"
+      },
+      "output_config": {
+        "effort": "high"
+      },
+      "fallbacks": [
+        {
+          "model": "…"
+        }
+      ]
+    }
+  },
+  {
+    "method": "POST",
+    "target": "/v1/messages?beta=true",
+    "version": "2023-06-01",
+    "betas": [
+      "server-side-fallback-2026-07-01",
+      "mid-conversation-output-config-2026-07-01",
+      "thinking-binding-controls-2026-08-01",
+      "inline-tools-2026-09-15"
+    ],
+    "headers": [
+      "accept",
+      "accept-encoding",
+      "anthropic-beta",
+      "anthropic-dangerous-direct-browser-access",
+      "anthropic-version",
+      "connection",
+      "content-length",
+      "content-type",
+      "host",
+      "user-agent",
+      "x-api-key",
+      "x-stainless-arch",
+      "x-stainless-lang",
+      "x-stainless-os",
+      "x-stainless-package-version",
+      "x-stainless-retry-count",
+      "x-stainless-runtime",
+      "x-stainless-runtime-version",
+      "x-stainless-timeout"
+    ],
+    "body": {
+      "model": "…",
+      "messages": [
+        {
+          "role": "user",
+          "content": "…"
+        },
+        {
+          "role": "system",
+          "content": [],
+          "output_config": {
+            "effort": "high"
+          }
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "thinking",
+              "thinking": "…",
+              "signature": "…"
+            },
+            {
+              "type": "text",
+              "text": "…"
+            },
+            {
+              "type": "tool_use",
+              "id": "…",
+              "name": "…",
+              "input": {}
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "tool_result",
+              "tool_use_id": "…",
+              "content": "…",
+              "is_error": false
+            },
+            {
+              "type": "tool_result",
+              "tool_use_id": "…",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "…"
+                },
+                {
+                  "type": "image",
+                  "source": {
+                    "type": "base64",
+                    "media_type": "image/png",
+                    "data": "…"
+                  }
+                }
+              ],
+              "is_error": false
+            },
+            {
+              "type": "tool_result",
+              "tool_use_id": "…",
+              "content": "…",
+              "is_error": false,
+              "cache_control": {
+                "type": "ephemeral",
+                "ttl": "1h"
+              }
+            }
+          ]
+        }
+      ],
+      "max_tokens": 0,
+      "stream": true,
+      "system": [
+        {
+          "type": "text",
+          "text": "…",
+          "cache_control": {
+            "type": "ephemeral",
+            "ttl": "1h"
+          }
+        }
+      ],
+      "tools": [
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {}
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {},
+          "cache_control": {
+            "type": "ephemeral",
+            "ttl": "1h"
+          }
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "input_schema": {},
+          "defer_loading": true
+        }
+      ],
+      "thinking": {
+        "type": "adaptive",
+        "display": "summarized",
+        "block_binding": {
+          "prefix_mismatch_behavior": "drop_block"
+        }
+      },
+      "output_config": {
+        "effort": "low"
+      },
+      "fallbacks": [
+        {
+          "model": "…"
+        }
+      ]
+    }
+  },
+  {
+    "method": "POST",
+    "target": "/v1/messages?beta=true",
+    "version": "2023-06-01",
+    "betas": [
+      "server-side-fallback-2026-07-01",
+      "mid-conversation-output-config-2026-07-01",
+      "thinking-binding-controls-2026-08-01",
+      "inline-tools-2026-09-15"
+    ],
+    "headers": [
+      "accept",
+      "accept-encoding",
+      "anthropic-beta",
+      "anthropic-dangerous-direct-browser-access",
+      "anthropic-version",
+      "connection",
+      "content-length",
+      "content-type",
+      "host",
+      "user-agent",
+      "x-api-key",
+      "x-stainless-arch",
+      "x-stainless-lang",
+      "x-stainless-os",
+      "x-stainless-package-version",
+      "x-stainless-retry-count",
+      "x-stainless-runtime",
+      "x-stainless-runtime-version",
+      "x-stainless-timeout"
+    ],
+    "body": {
+      "model": "…",
+      "messages": [
+        {
+          "role": "user",
+          "content": "…"
+        },
+        {
+          "role": "system",
+          "content": [],
+          "output_config": {
+            "effort": "high"
+          }
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "thinking",
+              "thinking": "…",
+              "signature": "…"
+            },
+            {
+              "type": "text",
+              "text": "…"
+            },
+            {
+              "type": "tool_use",
+              "id": "…",
+              "name": "…",
+              "input": {}
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "tool_result",
+              "tool_use_id": "…",
+              "content": "…",
+              "is_error": false
+            },
+            {
+              "type": "tool_result",
+              "tool_use_id": "…",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "…"
+                },
+                {
+                  "type": "image",
+                  "source": {
+                    "type": "base64",
+                    "media_type": "image/png",
+                    "data": "…"
+                  }
+                }
+              ],
+              "is_error": false
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "…"
+            }
+          ]
+        },
+        {
+          "role": "system",
+          "content": [
+            {
+              "type": "text",
+              "text": "…"
+            },
+            {
+              "type": "tool_addition",
+              "tool": {
+                "type": "tool_definition",
+                "definition": {
+                  "name": "…",
+                  "description": "…",
+                  "eager_input_streaming": true,
+                  "input_schema": {}
+                }
+              },
+              "cache_control": {
+                "type": "ephemeral",
+                "ttl": "1h"
+              }
+            }
+          ]
+        }
+      ],
+      "max_tokens": 0,
+      "stream": true,
+      "system": [
+        {
+          "type": "text",
+          "text": "…",
+          "cache_control": {
+            "type": "ephemeral",
+            "ttl": "1h"
+          }
+        }
+      ],
+      "tools": [
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {}
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {},
+          "cache_control": {
+            "type": "ephemeral",
+            "ttl": "1h"
+          }
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "input_schema": {},
+          "defer_loading": true
+        }
+      ],
+      "thinking": {
+        "type": "adaptive",
+        "display": "summarized",
+        "block_binding": {
+          "prefix_mismatch_behavior": "drop_block"
+        }
+      },
+      "output_config": {
+        "effort": "low"
+      },
+      "fallbacks": [
+        {
+          "model": "…"
+        }
+      ]
+    }
+  },
+  {
+    "method": "POST",
+    "target": "/v1/messages?beta=true",
+    "version": "2023-06-01",
+    "betas": [
+      "server-side-fallback-2026-07-01",
+      "mid-conversation-output-config-2026-07-01",
+      "thinking-binding-controls-2026-08-01",
+      "inline-tools-2026-09-15"
+    ],
+    "headers": [
+      "accept",
+      "accept-encoding",
+      "anthropic-beta",
+      "anthropic-dangerous-direct-browser-access",
+      "anthropic-version",
+      "connection",
+      "content-length",
+      "content-type",
+      "host",
+      "user-agent",
+      "x-api-key",
+      "x-stainless-arch",
+      "x-stainless-lang",
+      "x-stainless-os",
+      "x-stainless-package-version",
+      "x-stainless-retry-count",
+      "x-stainless-runtime",
+      "x-stainless-runtime-version",
+      "x-stainless-timeout"
+    ],
+    "body": {
+      "model": "…",
+      "messages": [
+        {
+          "role": "user",
+          "content": "…"
+        },
+        {
+          "role": "system",
+          "content": [],
+          "output_config": {
+            "effort": "high"
+          }
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "thinking",
+              "thinking": "…",
+              "signature": "…"
+            },
+            {
+              "type": "text",
+              "text": "…"
+            },
+            {
+              "type": "tool_use",
+              "id": "…",
+              "name": "…",
+              "input": {}
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "tool_result",
+              "tool_use_id": "…",
+              "content": "…",
+              "is_error": false
+            },
+            {
+              "type": "tool_result",
+              "tool_use_id": "…",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "…"
+                },
+                {
+                  "type": "image",
+                  "source": {
+                    "type": "base64",
+                    "media_type": "image/png",
+                    "data": "…"
+                  }
+                }
+              ],
+              "is_error": false
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "…"
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "…",
+              "cache_control": {
+                "type": "ephemeral",
+                "ttl": "1h"
+              }
+            }
+          ]
+        }
+      ],
+      "max_tokens": 0,
+      "stream": true,
+      "system": [
+        {
+          "type": "text",
+          "text": "…",
+          "cache_control": {
+            "type": "ephemeral",
+            "ttl": "1h"
+          }
+        }
+      ],
+      "tools": [
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {}
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {},
+          "cache_control": {
+            "type": "ephemeral",
+            "ttl": "1h"
+          }
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "input_schema": {},
+          "defer_loading": true
+        }
+      ],
+      "thinking": {
+        "type": "adaptive",
+        "display": "summarized",
+        "block_binding": {
+          "prefix_mismatch_behavior": "drop_block"
+        }
+      },
+      "output_config": {
+        "effort": "low"
+      },
+      "fallbacks": [
+        {
+          "model": "…"
+        }
+      ]
+    }
+  },
+  {
+    "method": "POST",
+    "target": "/v1/messages?beta=true",
+    "version": "2023-06-01",
+    "betas": [
+      "server-side-fallback-2026-07-01",
+      "mid-conversation-output-config-2026-07-01",
+      "thinking-binding-controls-2026-08-01",
+      "inline-tools-2026-09-15"
+    ],
+    "headers": [
+      "accept",
+      "accept-encoding",
+      "anthropic-beta",
+      "anthropic-dangerous-direct-browser-access",
+      "anthropic-version",
+      "connection",
+      "content-length",
+      "content-type",
+      "host",
+      "user-agent",
+      "x-api-key",
+      "x-stainless-arch",
+      "x-stainless-lang",
+      "x-stainless-os",
+      "x-stainless-package-version",
+      "x-stainless-retry-count",
+      "x-stainless-runtime",
+      "x-stainless-runtime-version",
+      "x-stainless-timeout"
+    ],
+    "body": {
+      "model": "…",
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "…",
+              "cache_control": {
+                "type": "ephemeral",
+                "ttl": "1h"
+              }
+            }
+          ]
+        },
+        {
+          "role": "system",
+          "content": [],
+          "output_config": {
+            "effort": "high"
+          }
+        }
+      ],
+      "max_tokens": 0,
+      "stream": true,
+      "system": [
+        {
+          "type": "text",
+          "text": "…",
+          "cache_control": {
+            "type": "ephemeral",
+            "ttl": "1h"
+          }
+        }
+      ],
+      "tools": [
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {}
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {},
+          "cache_control": {
+            "type": "ephemeral",
+            "ttl": "1h"
+          }
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "input_schema": {},
+          "defer_loading": true
+        }
+      ],
+      "thinking": {
+        "type": "adaptive",
+        "display": "summarized",
+        "block_binding": {
+          "prefix_mismatch_behavior": "drop_block"
+        }
+      },
+      "output_config": {
+        "effort": "low"
+      },
+      "fallbacks": [
+        {
+          "model": "…"
+        }
+      ]
+    }
+  },
+  {
+    "method": "POST",
+    "target": "/v1/messages?beta=true",
+    "version": "2023-06-01",
+    "betas": [
+      "server-side-fallback-2026-07-01",
+      "mid-conversation-output-config-2026-07-01",
+      "thinking-binding-controls-2026-08-01",
+      "inline-tools-2026-09-15"
+    ],
+    "headers": [
+      "accept",
+      "accept-encoding",
+      "anthropic-beta",
+      "anthropic-dangerous-direct-browser-access",
+      "anthropic-version",
+      "connection",
+      "content-length",
+      "content-type",
+      "host",
+      "user-agent",
+      "x-api-key",
+      "x-stainless-arch",
+      "x-stainless-lang",
+      "x-stainless-os",
+      "x-stainless-package-version",
+      "x-stainless-retry-count",
+      "x-stainless-runtime",
+      "x-stainless-runtime-version",
+      "x-stainless-timeout"
+    ],
+    "body": {
+      "model": "…",
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "…",
+              "cache_control": {
+                "type": "ephemeral"
+              }
+            }
+          ]
+        },
+        {
+          "role": "system",
+          "content": [],
+          "output_config": {
+            "effort": "high"
+          }
+        }
+      ],
+      "max_tokens": 0,
+      "stream": true,
+      "system": [
+        {
+          "type": "text",
+          "text": "…",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ],
+      "tools": [
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {}
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {},
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "input_schema": {},
+          "defer_loading": true
+        }
+      ],
+      "thinking": {
+        "type": "adaptive",
+        "display": "summarized",
+        "block_binding": {
+          "prefix_mismatch_behavior": "drop_block"
+        }
+      },
+      "output_config": {
+        "effort": "low"
+      },
+      "fallbacks": [
+        {
+          "model": "…"
+        }
+      ]
+    }
+  },
+  {
+    "method": "POST",
+    "target": "/v1/messages?beta=true",
+    "version": "2023-06-01",
+    "betas": [],
+    "headers": [
+      "accept",
+      "accept-encoding",
+      "anthropic-dangerous-direct-browser-access",
+      "anthropic-version",
+      "connection",
+      "content-length",
+      "content-type",
+      "host",
+      "user-agent",
+      "x-api-key",
+      "x-stainless-arch",
+      "x-stainless-lang",
+      "x-stainless-os",
+      "x-stainless-package-version",
+      "x-stainless-retry-count",
+      "x-stainless-runtime",
+      "x-stainless-runtime-version",
+      "x-stainless-timeout"
+    ],
+    "body": {
+      "model": "…",
+      "messages": [
+        {
+          "role": "user",
+          "content": "…"
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "thinking",
+              "thinking": "…",
+              "signature": "…"
+            },
+            {
+              "type": "text",
+              "text": "…"
+            },
+            {
+              "type": "tool_use",
+              "id": "…",
+              "name": "…",
+              "input": {}
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "tool_result",
+              "tool_use_id": "…",
+              "content": "…",
+              "is_error": false
+            },
+            {
+              "type": "tool_result",
+              "tool_use_id": "…",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "…"
+                },
+                {
+                  "type": "image",
+                  "source": {
+                    "type": "base64",
+                    "media_type": "image/png",
+                    "data": "…"
+                  }
+                }
+              ],
+              "is_error": false
+            },
+            {
+              "type": "tool_result",
+              "tool_use_id": "…",
+              "content": "…",
+              "is_error": false,
+              "cache_control": {
+                "type": "ephemeral",
+                "ttl": "1h"
+              }
+            }
+          ]
+        }
+      ],
+      "max_tokens": 0,
+      "stream": true,
+      "system": [
+        {
+          "type": "text",
+          "text": "…",
+          "cache_control": {
+            "type": "ephemeral",
+            "ttl": "1h"
+          }
+        }
+      ],
+      "tools": [
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {}
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {},
+          "cache_control": {
+            "type": "ephemeral",
+            "ttl": "1h"
+          }
+        }
+      ],
+      "thinking": {
+        "type": "adaptive",
+        "display": "summarized"
+      },
+      "output_config": {
+        "effort": "high"
+      }
+    }
+  },
+  {
+    "method": "POST",
+    "target": "/v1/messages?beta=true",
+    "version": "2023-06-01",
+    "betas": [],
+    "headers": [
+      "accept",
+      "accept-encoding",
+      "anthropic-dangerous-direct-browser-access",
+      "anthropic-version",
+      "connection",
+      "content-length",
+      "content-type",
+      "host",
+      "user-agent",
+      "x-api-key",
+      "x-stainless-arch",
+      "x-stainless-lang",
+      "x-stainless-os",
+      "x-stainless-package-version",
+      "x-stainless-retry-count",
+      "x-stainless-runtime",
+      "x-stainless-runtime-version",
+      "x-stainless-timeout"
+    ],
+    "body": {
+      "model": "…",
+      "messages": [
+        {
+          "role": "user",
+          "content": "…"
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "thinking",
+              "thinking": "…",
+              "signature": "…"
+            },
+            {
+              "type": "text",
+              "text": "…"
+            },
+            {
+              "type": "tool_use",
+              "id": "…",
+              "name": "…",
+              "input": {}
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "tool_result",
+              "tool_use_id": "…",
+              "content": "…",
+              "is_error": false
+            },
+            {
+              "type": "tool_result",
+              "tool_use_id": "…",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "…"
+                },
+                {
+                  "type": "image",
+                  "source": {
+                    "type": "base64",
+                    "media_type": "image/png",
+                    "data": "…"
+                  }
+                }
+              ],
+              "is_error": false
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "…"
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "…",
+              "cache_control": {
+                "type": "ephemeral",
+                "ttl": "1h"
+              }
+            }
+          ]
+        }
+      ],
+      "max_tokens": 0,
+      "stream": true,
+      "system": [
+        {
+          "type": "text",
+          "text": "…",
+          "cache_control": {
+            "type": "ephemeral",
+            "ttl": "1h"
+          }
+        }
+      ],
+      "tools": [
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {}
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {},
+          "cache_control": {
+            "type": "ephemeral",
+            "ttl": "1h"
+          }
+        }
+      ],
+      "thinking": {
+        "type": "adaptive",
+        "display": "summarized"
+      },
+      "output_config": {
+        "effort": "high"
+      }
+    }
+  },
+  {
+    "method": "POST",
+    "target": "/v1/messages?beta=true",
+    "version": "2023-06-01",
+    "betas": [],
+    "headers": [
+      "accept",
+      "accept-encoding",
+      "anthropic-dangerous-direct-browser-access",
+      "anthropic-version",
+      "connection",
+      "content-length",
+      "content-type",
+      "host",
+      "user-agent",
+      "x-api-key",
+      "x-stainless-arch",
+      "x-stainless-lang",
+      "x-stainless-os",
+      "x-stainless-package-version",
+      "x-stainless-retry-count",
+      "x-stainless-runtime",
+      "x-stainless-runtime-version",
+      "x-stainless-timeout"
+    ],
+    "body": {
+      "model": "…",
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "…",
+              "cache_control": {
+                "type": "ephemeral",
+                "ttl": "1h"
+              }
+            }
+          ]
+        }
+      ],
+      "max_tokens": 0,
+      "stream": true,
+      "system": [
+        {
+          "type": "text",
+          "text": "…",
+          "cache_control": {
+            "type": "ephemeral",
+            "ttl": "1h"
+          }
+        }
+      ],
+      "tools": [
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {}
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {},
+          "cache_control": {
+            "type": "ephemeral",
+            "ttl": "1h"
+          }
+        }
+      ],
+      "thinking": {
+        "type": "adaptive",
+        "display": "summarized"
+      },
+      "output_config": {
+        "effort": "high"
+      }
+    }
+  },
+  {
+    "method": "POST",
+    "target": "/v1/messages?beta=true",
+    "version": "2023-06-01",
+    "betas": [],
+    "headers": [
+      "accept",
+      "accept-encoding",
+      "anthropic-dangerous-direct-browser-access",
+      "anthropic-version",
+      "connection",
+      "content-length",
+      "content-type",
+      "host",
+      "user-agent",
+      "x-api-key",
+      "x-stainless-arch",
+      "x-stainless-lang",
+      "x-stainless-os",
+      "x-stainless-package-version",
+      "x-stainless-retry-count",
+      "x-stainless-runtime",
+      "x-stainless-runtime-version",
+      "x-stainless-timeout"
+    ],
+    "body": {
+      "model": "…",
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "…",
+              "cache_control": {
+                "type": "ephemeral"
+              }
+            }
+          ]
+        }
+      ],
+      "max_tokens": 0,
+      "stream": true,
+      "system": [
+        {
+          "type": "text",
+          "text": "…",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ],
+      "tools": [
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {}
+        },
+        {
+          "name": "…",
+          "description": "…",
+          "eager_input_streaming": true,
+          "input_schema": {},
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ],
+      "thinking": {
+        "type": "adaptive",
+        "display": "summarized"
+      },
+      "output_config": {
+        "effort": "high"
+      }
+    }
+  }
+]

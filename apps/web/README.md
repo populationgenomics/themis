@@ -24,8 +24,11 @@ and [`docs/design/agent-runtime.md`](../../docs/design/agent-runtime.md) for the
 
 ## Develop
 
+The app is a member of the Bun workspace at the repository root ([`package.json`](../../package.json)), which holds the
+lockfile and the release-age gate.
+
 ```bash
-bun install
+bun install      # installs the whole workspace, from here or from the repository root
 bun dev          # http://localhost:3000
 bun run lint     # biome check
 bun run typecheck
@@ -37,5 +40,6 @@ To try a widget against example payloads locally, run the widget browser: `THEMI
 
 ## Deploy
 
-CI builds this directory into the `themis/web` image (tagged with the commit SHA) and `infra`'s Pulumi program points
-the Cloud Run service at it. The image runs the Next.js `standalone` server on Bun, listening on Cloud Run's `$PORT`.
+CI builds the `themis/web` image (tagged with the commit SHA) from [`Dockerfile`](Dockerfile), with the repository root
+as the build context, and `infra`'s Pulumi program points the Cloud Run service at it. The image runs the Next.js
+`standalone` server on Bun, listening on Cloud Run's `$PORT`.

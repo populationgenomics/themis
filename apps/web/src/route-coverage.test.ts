@@ -10,8 +10,11 @@ import * as path from "node:path";
 // unreachable, so a refusal can only come from the perimeter. Reads the last build, as
 // `rendering.test.ts` does: `bun run build` writes it, and CI builds before it tests.
 
+// The standalone output mirrors the Bun workspace from its root, so the app's server and its build
+// sit under the app's path there (`outputFileTracingRoot` in next.config.ts).
 const STANDALONE = path.join(import.meta.dir, "..", ".next", "standalone");
-const BUILD = path.join(STANDALONE, ".next");
+const SERVER = path.join("apps", "web", "server.js");
+const BUILD = path.join(STANDALONE, "apps", "web", ".next");
 const PUBLIC = path.join(import.meta.dir, "..", "public");
 const STATIC = path.join(import.meta.dir, "..", ".next", "static");
 
@@ -306,7 +309,7 @@ beforeAll(async () => {
   held = await heldPort();
   const port = held.port;
   origin = `http://127.0.0.1:${port}`;
-  server = Bun.spawn(["bun", "server.js"], {
+  server = Bun.spawn(["bun", SERVER], {
     cwd: STANDALONE,
     env: {
       PATH: process.env.PATH,

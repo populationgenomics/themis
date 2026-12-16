@@ -1,0 +1,11 @@
+# protobuf-es (TypeScript) for the session store's contract: the message types and the service
+# descriptor that a client of the store is built from. Run via tools/schema/regen.py over
+# session_store.proto and its imports, writing to packages/session-storage/src/gen/. This is the
+# repo's one TypeScript copy of the contract: apps/web's pass leaves the proto out, and a consumer
+# imports the types from the package. The plugin is the package's own @bufbuild/protoc-gen-es, at
+# the version of the @bufbuild/protobuf runtime that the package pins.
+version: v2
+plugins:
+  - local: packages/session-storage/node_modules/.bin/protoc-gen-es
+    out: packages/session-storage/src/gen
+    opt: target=ts

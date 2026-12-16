@@ -1,0 +1,17 @@
+name: setup-bun
+description: Install Bun and the dependencies of the Bun workspace from the committed lockfile.
+runs:
+  using: composite
+  steps:
+    - uses: oven-sh/setup-bun@v2
+      with:
+        # At least 1.4.1: 1.3.14's streaming extractor intermittently fails on tarballs over 2 MB
+        # (oven-sh/bun#34861), and only 1.4.1 retries a download cut short mid-body (oven-sh/bun#40063).
+        # Keep in step with the oven/bun image of apps/web/Dockerfile and of the sandbox worker's
+        # Dockerfile, and with each member's @types/bun.
+        bun-version: "1.4.2"
+    # One install at the repository root covers every member of the workspace (package.json).
+    # --frozen-lockfile fails if a package.json and bun.lock have drifted.
+    - run: bun install --frozen-lockfile
+      shell: bash
+      working-directory: ${{ github.workspace }}

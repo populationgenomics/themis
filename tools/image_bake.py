@@ -5,6 +5,9 @@ pass, reading and writing each image's BuildKit layer cache under `<image_prefix
 Keeping cache manifests in `cache-*` packages leaves application image packages (`<image_prefix>/<name>`)
 untouched by the registry's untagged-cache cleanup policy (`infra/themis_infra/baseline.py`).
 
+An image whose Dockerfile takes the commit it is built from as a build argument declares the argument's name under
+`commit_arg`, and its target is given the tag, which is that commit, under the name.
+
 An image whose Dockerfile copies from a named build context (`COPY --from=<name>`) declares the names under
 `contexts`. What a context holds is not in the repo, so its directory is given when the definition is
 generated, as `--context <name>=<absolute directory>`. A declared context without a directory fails the
@@ -31,6 +34,7 @@ _SAFE_RELPATH_RE = re.compile(r'^[A-Za-z0-9._/-]+$')
 _IMAGE_PREFIX_RE = re.compile(r'^[a-z0-9._-]+(?::[0-9]+)?(?:/[a-z0-9._-]+)+$')
 _IMAGE_TAG_RE = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$')
 _CONTEXT_NAME_RE = re.compile(r'^[a-z][a-z0-9-]*$')
+_BUILD_ARG_RE = re.compile(r'^[A-Z][A-Z0-9_]*$')
 # An absolute path of plain segments: a bake context that begins with `target:` or a URL scheme is no directory.
 _CONTEXT_DIRECTORY_RE = re.compile(r'^(?:/[A-Za-z0-9._-]+)+$')
 
@@ -45,6 +49,8 @@ class ImageSpec:
     env: str
     contexts: tuple[str, ...] = ()
     """The named build contexts its Dockerfile copies from, beside `context`."""
+    commit_arg: str | None = None
+    """The build argument in which its Dockerfile takes the commit that the image is built from, if it takes one."""
 
 
 def _require_non_empty_str(entry: collections.abc.Mapping[str, object], key: str) -> str:
@@ -110,6 +116,16 @@ def _named_contexts(entry: collections.abc.Mapping[str, object]) -> tuple[str, .
     return names
 
 
+def _commit_arg(entry: collections.abc.Mapping[str, object]) -> str | None:
+    """The build argument an entry declares under `commit_arg`: None where it has no such key."""
+    if 'commit_arg' not in entry:
+        return None
+    name = entry['commit_arg']
+    if not isinstance(name, str) or not _BUILD_ARG_RE.fullmatch(name):
+        raise ValueError(f"image entry's 'commit_arg' must be the name of a build argument: {entry!r}")
+    return name
+
+
 def parse_context_directories(pairs: collections.abc.Iterable[str]) -> dict[str, str]:
     """The directory of each named build context, from `<name>=<absolute directory>` words.
 
@@ -135,8 +151,9 @@ def parse_manifest(raw_entries: object) -> list[ImageSpec]:
 
     Raises:
         ValueError: If the manifest is empty, malformed, duplicates a name or env var, uses the
-            reserved `cache-` package prefix, places a Dockerfile outside its context, or declares
-            named build contexts that are not a list of distinct names.
+            reserved `cache-` package prefix, places a Dockerfile outside its context, declares
+            named build contexts that are not a list of distinct names, or declares a `commit_arg`
+            that is no name of a build argument.
     """
     if not isinstance(raw_entries, list) or not raw_entries:
         raise ValueError('image manifest must be a non-empty JSON array')
@@ -170,6 +187,7 @@ def parse_manifest(raw_entries: object) -> list[ImageSpec]:
                 dockerfile_in_context=dockerfile_in_context,
                 env=env,
                 contexts=_named_contexts(raw),
+                commit_arg=_commit_arg(raw),
             )
         )
     return specs
@@ -193,7 +211,8 @@ def bake_definition(
 
     Returns:
         A JSON-serializable mapping with `group.default` and one target per `ImageSpec`. A target whose
-        spec declares named build contexts carries them under `contexts`, each with its directory.
+        spec declares named build contexts carries them under `contexts`, each with its directory, and
+        one whose spec declares a `commit_arg` carries `tag` under that name in `args`.
 
     Raises:
         ValueError: If `specs` is empty, `image_prefix` / `tag` is not a valid OCI coordinate, a spec
@@ -226,6 +245,8 @@ def bake_definition(
         }
         if spec.contexts:
             targets[spec.name]['contexts'] = {name: directories[name] for name in spec.contexts}
+        if spec.commit_arg is not None:
+            targets[spec.name]['args'] = {spec.commit_arg: valid_tag}
     return {
         'group': {'default': {'targets': [spec.name for spec in specs]}},
         'target': targets,

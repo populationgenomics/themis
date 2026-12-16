@@ -37,3 +37,8 @@ node_modules/
 # Run-review rounds: they quote curators' rationales and case sections, and every tracked file is
 # mirrored to a public repository (docs/design/run-review-loop.md).
 tools/run_review/rounds/
+
+# The harness build (apps/harness/scripts/build.ts): the executable and its manifest, and what a
+# compile that was cut off leaves beside the sources.
+apps/harness/dist/
+apps/harness/.*.bun-build

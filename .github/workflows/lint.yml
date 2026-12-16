@@ -30,8 +30,8 @@ jobs:
           # No default token: the release lookup that resolves the download URL would go out
           # anonymous, against a per-IP rate limit shared across the hosted runner pool.
           github_token: ${{ github.token }}
-      # biome + tsc hooks need apps/web/node_modules.
-      - uses: ./.github/actions/setup-web
+      # The biome + tsc hooks of each member of the Bun workspace need its node_modules.
+      - uses: ./.github/actions/setup-bun
       # Pre-sync the lint env so the pyright hook's `uv run` is a no-op.
       - run: uv sync --locked --group lint --python 3.13
       - uses: actions/cache@v6

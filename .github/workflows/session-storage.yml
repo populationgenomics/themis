@@ -1,0 +1,54 @@
+name: session-storage
+
+# Test suite of the storage package that the harness and the web tier share
+# (packages/session-storage): Pi Durable's conformance suite and the package's own tests, on the
+# Bun toolchain. One job runs them over the package's in-memory fake of the session store, the
+# other over the service itself. Its lint and type check are pre-commit hooks, which lint.yml runs.
+on:
+  pull_request:
+    types: [opened, ready_for_review, synchronize]
+  push:
+    branches: [main]
+  # The deploy workflow calls this before a prod deploy, on the commit it deploys (deploy.yml).
+  workflow_call:
+
+jobs:
+  session-storage:
+    # Skip on the public mirror (themis), and skip draft PRs.
+    if: |
+      github.repository == 'populationgenomics/themis-internal'
+      && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/session-storage
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-bun
+      - run: bun test
+
+  # The conformance suite and the storage's own cases against the session store service, over a
+  # Postgres that carries the committed migrations. The service's test support serves it and mints
+  # a session for each case (themis/services/session_store/tests/storage_package_rig.py), and it
+  # fails the run when the tests asked it for no session.
+  session-storage-over-service:
+    # Skip on the public mirror (themis), and skip draft PRs.
+    if: |
+      github.repository == 'populationgenomics/themis-internal'
+      && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/session-storage
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-bun
+      - uses: astral-sh/setup-uv@v10.3.2
+        with:
+          enable-cache: true
+      - run: uv sync --locked --group test --python 3.13
+      - run: bun run test:service

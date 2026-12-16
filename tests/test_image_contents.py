@@ -1273,17 +1273,27 @@ def default_groups() -> frozenset[str]:
     return _default_groups(_PYPROJECT.read_text('utf-8'))
 
 
-@pytest.fixture(scope='module')
-def tracked_dockerfiles() -> list[str]:
-    """Every Dockerfile git tracks, by its repo-relative path."""
+def _tracked_dockerfiles(root: pathlib.Path) -> list[str]:
+    """Every Dockerfile git tracks in the repository at `root`, by its path relative to `root`.
+
+    A tracked file with `Dockerfile` in its path counts as one, so a file named like a Dockerfile
+    that the tests cannot read fails them. The exclusion file that BuildKit reads beside a Dockerfile
+    is the exception: its name is the Dockerfile's plus a suffix, and it holds patterns.
+    """
     listed = subprocess.run(
         ['git', 'ls-files', '*Dockerfile*'],  # noqa: S607
-        cwd=_REPO_ROOT,
+        cwd=root,
         capture_output=True,
         text=True,
         check=True,
     )
-    names = listed.stdout.split()
+    return [name for name in listed.stdout.split() if not name.endswith(_DOCKERIGNORE)]
+
+
+@pytest.fixture(scope='module')
+def tracked_dockerfiles() -> list[str]:
+    """Every Dockerfile git tracks, by its repo-relative path."""
+    names = _tracked_dockerfiles(_REPO_ROOT)
     assert names, 'git lists no Dockerfile'
     return names
 
@@ -1660,6 +1670,21 @@ def test_a_dockerignore_the_parser_does_not_model_raises(tmp_path: pathlib.Path,
     _write(tmp_path, {'pkg/__main__.py': '', ignore: 'pkg/a.py\n'})
     with pytest.raises(ValueError, match='would read as shipped'):
         _absent(tmp_path, 'COPY pkg ./pkg\nCMD ["python", "-m", "pkg"]\n')
+
+
+def test_a_dockerfile_s_exclusion_file_is_not_listed_as_a_dockerfile(tmp_path: pathlib.Path) -> None:
+    _write(
+        tmp_path,
+        {
+            'web/Dockerfile': 'FROM x AS a\n',
+            'web/Dockerfile.dockerignore': '*\n!web\n',
+            'jobs/build.Dockerfile': 'FROM x AS a\n',
+            'jobs/build.Dockerfile.dockerignore': '*\n!jobs\n',
+        },
+    )
+    subprocess.run(['git', 'init', '-q', str(tmp_path)], check=True)  # noqa: S603, S607 — a test fixture's git
+    subprocess.run(['git', 'add', '.'], cwd=tmp_path, check=True)  # noqa: S607
+    assert sorted(_tracked_dockerfiles(tmp_path)) == ['jobs/build.Dockerfile', 'web/Dockerfile']
 
 
 @pytest.mark.parametrize(

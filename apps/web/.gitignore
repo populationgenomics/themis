@@ -16,4 +16,4 @@ next-env.d.ts
 # Local env files
 .env*
 
-# node_modules is ignored repo-wide; bun.lock is committed.
+# node_modules is ignored repo-wide; the workspace's bun.lock at the repository root is committed.

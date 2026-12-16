@@ -8,7 +8,7 @@ run-name: deploy ${{ inputs.environment || (github.ref == 'refs/heads/main' && '
 # declaration on the Anthropic side (docs/design/deployment.md, "Deploy triggers").
 # - dev: push `deployed/dev`, or dispatch on `main`; merging to `main` is neither.
 # - prod: every push to `main` (a merge), or a dispatch on `main` to redeploy, and only once lint,
-#   tests, web and both schema checks pass on the commit it deploys (`main`'s required checks are not
+#   tests, web, session-storage, harness and both schema checks pass on the commit it deploys (`main`'s required checks are not
 #   strict, so two green PRs can merge into a red `main`). With `images_only` a dispatched run builds
 #   and pushes the images and stops, the registry-first step of a first bring-up (tools/bring_up.py);
 #   it is gated too, since the bring-up puts those images live.
@@ -89,6 +89,18 @@ jobs:
     uses: ./.github/workflows/web.yml
     permissions:
       contents: read
+  session-storage:
+    needs: environment
+    if: needs.environment.outputs.name == 'prod'
+    uses: ./.github/workflows/session-storage.yml
+    permissions:
+      contents: read
+  harness:
+    needs: environment
+    if: needs.environment.outputs.name == 'prod'
+    uses: ./.github/workflows/harness.yml
+    permissions:
+      contents: read
   schema-compat:
     needs: environment
     if: needs.environment.outputs.name == 'prod'
@@ -103,7 +115,7 @@ jobs:
       contents: read
 
   deploy:
-    needs: [environment, lint, tests, web, schema-compat, schema-freshness]
+    needs: [environment, lint, tests, web, session-storage, harness, schema-compat, schema-freshness]
     # The `environment` job refuses the public mirror and a ref its environment does not deploy from.
     # The checks run only for prod; dev's are skipped, which must not skip the deploy.
     if: |
@@ -112,6 +124,7 @@ jobs:
       && needs.environment.result == 'success'
       && (needs.environment.outputs.name != 'prod' || (
         needs.lint.result == 'success' && needs.tests.result == 'success' && needs.web.result == 'success'
+        && needs.session-storage.result == 'success' && needs.harness.result == 'success'
         && needs.schema-compat.result == 'success' && needs.schema-freshness.result == 'success'))
     runs-on: ubuntu-latest
     permissions:

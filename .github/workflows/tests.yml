@@ -77,6 +77,12 @@ jobs:
             || { sudo apt-get update && sudo apt-get install -y bubblewrap samtools bcftools tabix ripgrep; }
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
       - run: uv sync --locked --group test --python 3.13
+      # The harness as the worker's image holds it: one executable with its shared libraries, in the
+      # directory that `test_harness_in_its_sandbox.py` launches as the root file system of the
+      # harness's sandbox. `CI` is set, so that test errors rather than skips without this build.
+      - uses: ./.github/actions/setup-bun
+      - run: bun run build --commit "${GITHUB_SHA}"
+        working-directory: apps/harness
       # `-m sandbox` is the complement of the `pytest` job's expression: a test outside both is
       # collected by neither and reports green. `CI` is set, so the bubblewrap fixture errors rather
       # than skips when the step above left no bwrap on PATH. The `sandbox_root` tests (every one also

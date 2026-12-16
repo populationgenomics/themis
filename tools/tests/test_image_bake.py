@@ -246,6 +246,36 @@ def test_bake_definition_gives_a_declared_build_context_its_directory_on_that_ta
     assert [name for name, target in targets.items() if 'contexts' in target] == ['model']
 
 
+def _entries_with_a_commit_arg() -> list[dict[str, object]]:
+    return [
+        *({**entry} for entry in _sample_entries()),
+        {
+            'name': 'worker',
+            'context': '.',
+            'file': 'themis/services/worker/Dockerfile',
+            'env': 'THEMIS_WORKER_IMAGE',
+            'commit_arg': 'THEMIS_IMAGE_COMMIT',
+        },
+    ]
+
+
+def test_bake_definition_gives_the_tag_as_the_commit_argument_on_the_target_that_declares_one_alone() -> None:
+    specs = image_bake.parse_manifest(_entries_with_a_commit_arg())
+    bake = image_bake.bake_definition(specs, image_prefix=_PREFIX, tag=_SHA)
+    targets = bake['target']
+    assert isinstance(targets, dict)
+    assert targets['worker']['args'] == {'THEMIS_IMAGE_COMMIT': _SHA}
+    assert [name for name, target in targets.items() if 'args' in target] == ['worker']
+
+
+@pytest.mark.parametrize('name', ['', 'themis_commit', 'COMMIT=x', '9COMMIT', 7])
+def test_parse_manifest_refuses_a_commit_arg_that_is_no_name_of_a_build_argument(name: object) -> None:
+    entries = _entries_with_a_commit_arg()
+    entries[-1]['commit_arg'] = name
+    with pytest.raises(ValueError, match="'commit_arg' must be the name of a build argument"):
+        image_bake.parse_manifest(entries)
+
+
 def test_bake_definition_refuses_a_declared_build_context_without_a_directory() -> None:
     specs = image_bake.parse_manifest(_entries_with_a_model_image())
     with pytest.raises(ValueError, match=r"image 'model' declares build context\(s\) \['weights'\]"):
@@ -328,7 +358,8 @@ def test_cli_writes_bake_json_and_github_env_for_committed_manifest(tmp_path: pa
     declared = json.loads(manifest.read_text('utf-8'))
     bake = json.loads(bake_out.read_text('utf-8'))
     assert bake['group']['default']['targets'] == [entry['name'] for entry in declared]
-    assert bake['target']['web']['dockerfile'] == 'Dockerfile'
+    assert bake['target']['web']['context'] == '.'
+    assert bake['target']['web']['dockerfile'] == 'apps/web/Dockerfile'
     assert bake['target']['web']['cache-from'] == [
         'type=registry,ref=australia-southeast1-docker.pkg.dev/cpg-themis-dev/themis/cache-web:latest'
     ]

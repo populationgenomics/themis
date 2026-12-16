@@ -37,7 +37,7 @@ jobs:
           --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 15
     steps:
       - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup-web
+      - uses: ./.github/actions/setup-bun
       - run: bun run build
       # The transcription checks that need no capture. The verbatim ones read the calculator page and
       # the two supplements, which are not committed, and skip here (see `workflows/fidelity.test.ts`).

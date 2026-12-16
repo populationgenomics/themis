@@ -1,7 +1,14 @@
+import path from "node:path";
 import type { NextConfig } from "next";
 import { PROXY_BODY_MAX_BYTES } from "./src/server/rpc/limits";
 
+// The app is a member of the Bun workspace at the repository root, where its dependencies are
+// installed, so the root is the directory that the bundler and the file tracer may read from.
+const WORKSPACE_ROOT = path.join(__dirname, "../..");
+
 const nextConfig: NextConfig = {
+  turbopack: { root: WORKSPACE_ROOT },
+  outputFileTracingRoot: WORKSPACE_ROOT,
   // Self-contained server bundle (server.js + a traced minimal node_modules) so the
   // Cloud Run image stays small. Built and served on Bun; see ./Dockerfile.
   output: "standalone",
