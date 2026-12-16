@@ -12,6 +12,13 @@ paths by where their identity token comes from:
   requests) and the convert worker (`themis-convert-worker`, the full-text PDF transcription client).
 - **Path C, GitHub Actions on the `main` ref:** the scheduled doc-gardening agent (`internal-doc-garden.yml`).
 
+No other workload holds an Anthropic identity. The web app stores a curator's messages in the session store, and the
+agent's definition ships in the sandbox job's image, so neither the web app nor a deploy calls Anthropic. The spend
+monitor reads the usage that each producer counts for itself
+([`../design/cost-monitoring.md`](../design/cost-monitoring.md)). The stack also declares a GCP service account
+`themis-cost-exporter@<project>`, which holds no grant and which no workload runs as. No federation rule matches that
+account, so it cannot exchange a token.
+
 Registering issuers, svacs and rules needs an admin of the Anthropic org, either in the Console (**Settings → Workload
 identity**) or through the Admin API (below). This is unrelated to the GitHub→GCP federation that lets Pulumi
 authenticate to GCP, which is the pool and provider in
@@ -43,12 +50,13 @@ so a missing membership shows up as a failed exchange.
 
 The ids below are identifiers, not credentials: an exchange still needs an OIDC token that matches the rule, which
 nobody outside this repo's workflows and project's service accounts can mint. They are tracked in plaintext, inline in
-the workflows for Paths A and C and in `Pulumi.dev.yaml` for Path B.
+the workflows for Paths A and C and in each environment's stack file (`Pulumi.<stack>.yaml`) for Path B.
 
 | What                                        | ID                                     |
 | ------------------------------------------- | -------------------------------------- |
 | Organization                                | `e10fa9c3-34d4-42e7-a1ac-1d13dc023d88` |
 | Workspace `themis-dev`                      | `wrkspc_01LQBHT9sifFeFz3DQiuJKB7`      |
+| Workspace `themis-prod`                     | `wrkspc_01AXDCXV8JPE3m5J3KnEeFGh`      |
 | Workspace `themis-ci`                       | `wrkspc_01AeNbnez7whNdJhimodKZN9`      |
 | Issuer `github-actions`                     | `fdis_01Gntx6scBrAeJtcxCq5nLBx`        |
 | Issuer `gcp`                                | `fdis_0112F9BkK9icqCBXdtzDudYx`        |
@@ -59,11 +67,16 @@ the workflows for Paths A and C and in `Pulumi.dev.yaml` for Path B.
 | rule `themis-dev-sandbox-job-rule`          | `fdrl_01HH2QnuZ8GE56CkGcvYSE3E`        |
 | svac `themis-dev-convert-worker` (Path B)   | `svac_016CYiKBMujVhnR8WYnRuWDU`        |
 | rule `themis-dev-convert-worker-rule`       | `fdrl_01Xjz2ApMWww5fKrB3H83AGY`        |
+| svac `themis-prod-sandbox-job` (Path B)     | `svac_017dmv3KxDqAEie8gdiHB6PV`        |
+| rule `themis-prod-sandbox-job-rule`         | `fdrl_01VkHgMC23JJkar5Ld5LdL5t`        |
+| svac `themis-prod-convert-worker` (Path B)  | `svac_01XcUM233gL7enrV7SbNmzam`        |
+| rule `themis-prod-convert-worker-rule`      | `fdrl_01B7CPoNxK2Lqdguw5LmboAQ`        |
 
-The table has no row for a svac or a rule that an org admin has not registered. The stack keys of such a workload read
-`placeholder` in the environment's stack file, and the workload gets no token until they hold the real ids. A token
-exchange under a placeholder is refused, and the sandbox worker ends each start before it asks for one, with the reason
-that model access is not configured. The sandbox job's keys are `themis:anthropicSandboxJobServiceAccountId` and
+The table lists every svac and rule under which a Themis workload can exchange a token. It has no row for a svac or a
+rule that an org admin has not registered. The stack keys of such a workload read `placeholder` in the environment's
+stack file, and the workload gets no token until they hold the real ids. A token exchange under a placeholder is
+refused, and the sandbox worker ends each start before it asks for one, with the reason that model access is not
+configured. The sandbox job's keys are `themis:anthropicSandboxJobServiceAccountId` and
 `themis:anthropicSandboxJobFederationRuleId`.
 
 CI only ever runs against the repo, never a deploy target, so prod adds no CI counterpart. It adds a `themis-prod`
@@ -86,6 +99,14 @@ The CLI binds every token to a workspace, even this one, whose endpoints are org
 The relevant endpoints, all under `/v1/organizations/`, are `federation_issuers`, `service_accounts`,
 `service_accounts/{id}/workspaces` (membership, body `{"workspace_id", "workspace_role": "workspace_developer"}`) and
 `federation_rules`. API-created rules may only carry `workspace:developer` or `workspace:inference`.
+
+The API has no delete for a rule or a svac, so an identity is retired by archiving them. Archive the rule first and then
+its svac, under the same `org:admin` profile:
+
+```sh
+ant organization:federation:rules archive --federation-rule-id <rule id>
+ant organization:service-accounts archive --service-account-id <svac id>
+```
 
 In a rule, `match.subject_prefix` without a trailing `*` matches the token's `sub` exactly, and `match.claims` matches
 further string claims exactly. Every rule below matches exactly; a trailing `*` would turn the subject into a prefix,
@@ -212,31 +233,6 @@ no `ANTHROPIC_API_KEY` guard. Before the first conversion in a new environment, 
 the one the rule pins, because a mismatch is silent until the first exchange: the revision deploys healthy and IAM is
 correct. Compare `pulumi stack output convert_worker_sa_unique_id` with the rule's `subject_prefix`. They differ only if
 the account was replaced, which `protect` and `retain_on_delete` on its declaration exist to prevent.
-
-### Identities of workloads that no longer call the API
-
-The web app and the deploy workflow hold no Anthropic identity: the web app stores a curator's messages in the session
-store, and the agent's definition ships in the sandbox job's image, so no deploy step calls Anthropic. The spend monitor
-holds none either, because each producer counts its own usage and nothing lists sessions at Anthropic
-([`../design/cost-monitoring.md`](../design/cost-monitoring.md)). An environment that registered identities for them
-still has the three svacs and their rules. Remove each rule first and then its svac, so that none of the accounts can
-exchange a token any more:
-
-| Environment | Svac                        | Svac id                         | Rule                             | Rule id                         |
-| ----------- | --------------------------- | ------------------------------- | -------------------------------- | ------------------------------- |
-| dev         | `themis-dev-web`            | `svac_01XmjrcCbPooxthkbWn5JcKg` | `themis-dev-web-rule`            | `fdrl_019dmRVVbye6txjip13uQTaj` |
-| dev         | `themis-dev-deploy`         | `svac_01AhdNfFYgH3QoMjZWqe1YsR` | `themis-dev-deploy-rule`         | `fdrl_01JczBHeE62jFpt24KzD3oiQ` |
-| dev         | `themis-dev-cost-exporter`  | `svac_011Bznb6VLqXPL3gZWjebp5e` | `themis-dev-cost-exporter-rule`  | `fdrl_01DbotnmqhPPYMMyYSWJRnKG` |
-| prod        | `themis-prod-web`           | `svac_01PZt4ebM139BEgC6siJ3SdR` | `themis-prod-web-rule`           | `fdrl_016aq62XA92FhCzC83ZQKn74` |
-| prod        | `themis-prod-deploy`        | `svac_01StP31ShVgUcHX69cQTwXpa` | `themis-prod-deploy-rule`        | `fdrl_014LT6sFCLSrGYgaZvggdGHq` |
-| prod        | `themis-prod-cost-exporter` | `svac_019L24VAP6TDCE3ZUtXM2pTc` | `themis-prod-cost-exporter-rule` | `fdrl_01HbjqUxqUMijVmjADEY4rNr` |
-
-Remove the first two of an environment once it runs a deploy without the web app's Anthropic client and without the
-agent step, and the cost exporter's once a deploy has removed the job `themis-cost-exporter`. The cost exporter's rule
-is the one rule with the `workspace:developer` scope. Its GCP service account, `themis-cost-exporter@<project>`, is
-still declared in the stack, with no grant and with nothing running as it, so removing the rule and the svac is what
-ends its reach at Anthropic. What else an environment may still hold at Anthropic from Managed Agents is in
-[`self-hosted-sandbox.md`](self-hosted-sandbox.md#what-an-environment-no-longer-needs-at-anthropic).
 
 ## Path C: GitHub Actions on the `main` ref
 

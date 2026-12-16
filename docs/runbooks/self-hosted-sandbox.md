@@ -98,25 +98,11 @@ people, so its contents never enter this repo.
   the new list. The ids are confidential, so keep them out of tracked files, pull requests and shared logs
   ([`deployment.md`](../design/deployment.md#state-secrets-and-confidential-configuration)).
 
-## What an environment no longer needs at Anthropic
+## What an environment still holds at Anthropic
 
-An environment that ran its agent on Managed Agents holds resources in its workspace that no workload uses:
+An environment that ran its agent on Managed Agents keeps the agent, its custom skills and the self-hosted environment
+in its workspace. No workload opens a session against them. The environment has no key, and the workspace has no webhook
+endpoint, so nothing at Anthropic can call the deployment or poll for work on its behalf.
 
-- The webhook endpoint at `https://<domain>/webhooks/anthropic`. The path now reaches the web app, whose IAP refuses the
-  delivery, and Anthropic disables an endpoint after about 20 failed deliveries. Delete the endpoint in the Console.
-- The environment key (`sk-ant-oat01-…`) of the self-hosted environment. Delete it in the Console.
-- The agent, its custom skills and the self-hosted environment. Nothing opens a session against them.
-- The svacs and federation rules of the web app, of the deploy workflow and of the cost exporter, which
-  [`claude-api-wif.md`](claude-api-wif.md#identities-of-workloads-that-no-longer-call-the-api) lists with their ids.
-
-The sessions that Anthropic hosts for earlier Analyses stay in the workspace, and nothing reads them. The spend monitor
-counts the agent's tokens in the sandbox job ([`cost-monitoring.md`](../design/cost-monitoring.md)).
-
-The stack no longer reads these values, and a stack file that still holds one can drop it: `themis:anthropicAgentId`,
-`themis:anthropicSkillIds`, `themis:anthropicEnvironmentId`, `themis:anthropicEnvironmentKey`,
-`themis:anthropicWebhookSigningKey`, the web app's `themis:anthropicServiceAccountId` and
-`themis:anthropicFederationRuleId`, `themis:anthropicDeployServiceAccountId` and
-`themis:anthropicDeployFederationRuleId`, the cost exporter's `themis:anthropicCostExporterServiceAccountId` and
-`themis:anthropicCostExporterFederationRuleId`, and `themis:costFreshnessMinutes`. The secrets
-`anthropic-environment-key` and `anthropic-webhook-signing-key` leave Secret Manager with the deploy that drops them
-from the program.
+The sessions that Anthropic hosts for earlier Analyses stay in the workspace as well, and nothing reads them. The spend
+monitor counts the agent's tokens in the sandbox job ([`cost-monitoring.md`](../design/cost-monitoring.md)).
