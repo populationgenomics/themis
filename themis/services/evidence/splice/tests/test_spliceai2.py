@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import datetime
+import logging
 import pathlib
 from collections.abc import AsyncIterator, Mapping, Sequence
 
@@ -21,7 +22,9 @@ import pytest
 from weaver_data_provider.v1 import bundle_pb2
 
 from themis.common import authored_status
+from themis.reference_data import spliceai2_scores
 from themis.rpc import splice_pb2, splice_pb2_grpc
+from themis.services.evidence import reference_load
 from themis.services.evidence import release as release_mod
 from themis.services.evidence.splice import backend as splice_backend
 from themis.services.evidence.splice import score_table, spliceai2, spliceai2_model
@@ -60,7 +63,7 @@ def _no_network(request: httpx2.Request) -> httpx2.Response:
 
 @contextlib.asynccontextmanager
 async def _serving(
-    release: release_mod.Release,
+    release: release_mod.CheckedRelease,
     table: score_table.ScoreTable,
     model: spliceai2_model.SpliceAi2Model,
     *,
@@ -96,7 +99,7 @@ def _predict(
     model: spliceai2_model.SpliceAi2Model,
 ) -> splice_pb2.PredictSpliceAi2Response:
     async def run() -> splice_pb2.PredictSpliceAi2Response:
-        async with _serving(release, table, model) as stub:
+        async with _serving(reference_release.checked(release), table, model) as stub:
             return await stub.PredictSpliceAi2(splice_pb2.PredictSpliceAi2Request(variant=variant))
 
     return asyncio.run(run())
@@ -691,6 +694,189 @@ def test_any_other_failure_of_the_model_service_is_a_fault_of_ours_with_no_text_
     assert not authored_status.authored(failure)
 
 
+# ---- a file of the table that does not open ------------------------------------------------------
+
+_ROW_AT_1250 = table_files.score(
+    chrom='chr1', pos=1250, ref='T', alt='C', strand='+', donor_loss=[(0.62, -3, 0.71, 0.09)]
+)
+# The two kinds of file a look-up opens: a chromosome's scores, and the gene intervals.
+_OPENED_BY_A_LOOK_UP = [spliceai2_scores.SNVS.file_name('chr1'), spliceai2_scores.GENES_FILE_NAME]
+
+
+@pytest.mark.parametrize('missing', _OPENED_BY_A_LOOK_UP)
+def test_a_file_of_the_table_that_is_gone_fails_the_call_as_a_fault_and_never_as_a_missing_row(
+    release: release_mod.Release, tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture, missing: str
+) -> None:
+    table = _table(tmp_path, snvs={'chr1': [_ROW_AT_1250]})
+    (tmp_path / table.prefix / missing).unlink()
+    caplog.set_level(logging.ERROR, logger=reference_load.__name__)
+
+    failure = _refused(release, table, '1-1250-T-C', fake_spliceai2_model.UnusedModel())
+
+    assert failure.code() is grpc.StatusCode.UNAVAILABLE
+    assert authored_status.authored(failure)
+    details = failure.details() or ''
+    assert 'could not load a file of the SpliceAI2 score table' in details
+    assert str(tmp_path) not in details
+    assert missing not in details
+    # The log is the one place that says which file.
+    [record] = [r for r in caplog.records if r.name == reference_load.__name__]
+    assert missing in record.getMessage()
+
+
+@pytest.mark.parametrize('missing', _OPENED_BY_A_LOOK_UP)
+def test_the_call_after_a_file_of_the_table_did_not_open_opens_it_again(
+    release: release_mod.Release, tmp_path: pathlib.Path, missing: str
+) -> None:
+    table = _table(tmp_path, snvs={'chr1': [_ROW_AT_1250]})
+    file = tmp_path / table.prefix / missing
+    held = file.read_bytes()
+    request = splice_pb2.PredictSpliceAi2Request(variant='1-1250-T-C')
+
+    async def run() -> tuple[grpc.StatusCode, splice_pb2.PredictSpliceAi2Response]:
+        async with _serving(reference_release.checked(release), table, fake_spliceai2_model.UnusedModel()) as stub:
+            file.unlink()
+            with pytest.raises(grpc.aio.AioRpcError) as failed:
+                await stub.PredictSpliceAi2(request)
+            file.write_bytes(held)
+            return failed.value.code(), await stub.PredictSpliceAi2(request)
+
+    code, answer = asyncio.run(run())
+
+    assert code is grpc.StatusCode.UNAVAILABLE
+    assert [site.delta_score for site in answer.precomputed.strands[0].donor_loss] == [0.62]
+
+
+def test_rows_that_cannot_be_read_from_an_opened_file_fail_the_call_as_a_fault_until_they_can(
+    release: release_mod.Release, tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    table = _table(tmp_path, snvs={'chr1': [_ROW_AT_1250]})
+    file = tmp_path / table.prefix / spliceai2_scores.SNVS.file_name('chr1')
+    held = file.read_bytes()
+    request = splice_pb2.PredictSpliceAi2Request(variant='1-1250-T-C')
+    caplog.set_level(logging.ERROR, logger=reference_load.__name__)
+
+    async def run() -> tuple[grpc.aio.AioRpcError, splice_pb2.PredictSpliceAi2Response]:
+        async with _serving(reference_release.checked(release), table, fake_spliceai2_model.UnusedModel()) as stub:
+            # The first look-up opens the file, so the next one fails at the read of its rows.
+            await stub.PredictSpliceAi2(request)
+            file.unlink()
+            with pytest.raises(grpc.aio.AioRpcError) as failed:
+                await stub.PredictSpliceAi2(request)
+            file.write_bytes(held)
+            return failed.value, await stub.PredictSpliceAi2(request)
+
+    failure, answer = asyncio.run(run())
+
+    assert failure.code() is grpc.StatusCode.UNAVAILABLE
+    assert authored_status.authored(failure)
+    details = failure.details() or ''
+    assert 'could not read rows of the SpliceAI2 score table' in details
+    assert str(tmp_path) not in details
+    assert file.name not in details
+    assert [site.delta_score for site in answer.precomputed.strands[0].donor_loss] == [0.62]
+    # The log is the one place that says which file.
+    [record] = [r for r in caplog.records if r.name == reference_load.__name__]
+    assert spliceai2_scores.SNVS.file_name('chr1') in record.getMessage()
+
+
+# A storage fault as a read of the bucket raises one: its text holds the object's path.
+_STORAGE_FAULT = 'gs://tst-resources/reference/tst.bagz: connection reset'
+
+
+def test_a_read_of_the_genome_that_fails_ends_the_call_as_a_fault_and_never_as_a_wrong_reference_allele(
+    built: pathlib.Path, tmp_path: pathlib.Path
+) -> None:
+    table = _table(tmp_path, snvs={'chr1': [_ROW_AT_1250]})
+    unreadable = reference_release.open_with_faults(built, genome=OSError(_STORAGE_FAULT))
+
+    failure = _refused(unreadable, table, '1-1250-T-C', fake_spliceai2_model.UnusedModel())
+
+    assert failure.code() is grpc.StatusCode.UNAVAILABLE
+    assert authored_status.authored(failure)
+    details = failure.details() or ''
+    assert 'could not read the genome of the pinned RefSeq GRCh38 release' in details
+    assert 'tst-resources' not in details
+
+
+def test_a_read_of_the_store_that_fails_ends_a_computed_call_as_a_fault_and_the_model_is_not_asked(
+    built: pathlib.Path, tmp_path: pathlib.Path
+) -> None:
+    unreadable = reference_release.open_with_faults(built, store=OSError(_STORAGE_FAULT))
+
+    failure = _refused(unreadable, _table(tmp_path), '1-600-G-A', fake_spliceai2_model.UnusedModel())
+
+    assert failure.code() is grpc.StatusCode.UNAVAILABLE
+    assert authored_status.authored(failure)
+    details = failure.details() or ''
+    assert 'could not read the pinned RefSeq GRCh38 release' in details
+    assert 'tst-resources' not in details
+
+
+# ---- the store of the release -------------------------------------------------------------------
+
+
+def test_a_variant_answered_from_the_table_opens_no_store_of_the_release(
+    release: release_mod.Release, tmp_path: pathlib.Path
+) -> None:
+    table = _table(
+        tmp_path,
+        snvs={
+            'chr1': [
+                table_files.score(
+                    chrom='chr1', pos=1250, ref='T', alt='C', strand='+', donor_loss=[(0.62, -3, 0.71, 0.09)]
+                )
+            ]
+        },
+    )
+    opens = reference_release.StoreOpens(release)
+    checked = reference_release.checked(release, open_store=opens)
+
+    async def run() -> splice_pb2.PredictSpliceAi2Response:
+        async with _serving(checked, table, fake_spliceai2_model.UnusedModel()) as stub:
+            return await stub.PredictSpliceAi2(splice_pb2.PredictSpliceAi2Request(variant='1-1250-T-C'))
+
+    assert asyncio.run(run()).WhichOneof('answer') == 'precomputed'
+    assert opens.count == 0
+
+
+def test_the_first_computed_variant_opens_the_store_and_the_second_reads_it(
+    release: release_mod.Release, tmp_path: pathlib.Path
+) -> None:
+    table = _table(tmp_path)
+    opens = reference_release.StoreOpens(release)
+    checked = reference_release.checked(release, open_store=opens)
+
+    async def run() -> tuple[int, int]:
+        async with _serving(checked, table, fake_spliceai2_model.FakeModel()) as stub:
+            await stub.PredictSpliceAi2(splice_pb2.PredictSpliceAi2Request(variant='1-600-G-A'))
+            after_the_first = opens.count
+            await stub.PredictSpliceAi2(splice_pb2.PredictSpliceAi2Request(variant='1-2000-A-C'))
+            return after_the_first, opens.count
+
+    assert asyncio.run(run()) == (1, 1)
+
+
+def test_a_computed_variant_whose_store_does_not_open_is_unavailable_and_the_model_is_not_asked(
+    release: release_mod.Release, tmp_path: pathlib.Path
+) -> None:
+    table = _table(tmp_path)
+    opens = reference_release.StoreOpens(OSError('the bucket did not answer'))
+    checked = reference_release.checked(release, open_store=opens)
+
+    async def run() -> grpc.aio.AioRpcError:
+        async with _serving(checked, table, fake_spliceai2_model.UnusedModel()) as stub:
+            with pytest.raises(grpc.aio.AioRpcError) as caught:
+                await stub.PredictSpliceAi2(splice_pb2.PredictSpliceAi2Request(variant='1-600-G-A'))
+            return caught.value
+
+    failure = asyncio.run(run())
+
+    assert failure.code() is grpc.StatusCode.UNAVAILABLE
+    assert authored_status.authored(failure)
+    assert 'PredictSpliceAi2: the service could not load the pinned RefSeq GRCh38 release' in (failure.details() or '')
+
+
 # ---- one computed answer at a time --------------------------------------------------------------
 
 
@@ -703,7 +889,7 @@ def test_a_second_computed_call_waits_for_the_first_and_is_then_answered(
         let_out = asyncio.Event()
         model = fake_spliceai2_model.FakeModel(release=let_out)
         arrivals = fake_spliceai2_model.Arrivals(spliceai2_model.OneAtATime(model, turn_wait_s=20.0))
-        async with _serving(release, table, arrivals) as stub:
+        async with _serving(reference_release.checked(release), table, arrivals) as stub:
             first = asyncio.ensure_future(
                 stub.PredictSpliceAi2(splice_pb2.PredictSpliceAi2Request(variant='1-600-G-A'))
             )
@@ -732,7 +918,7 @@ def test_a_computed_call_whose_turn_does_not_come_in_time_is_unavailable_and_not
         let_out = asyncio.Event()
         model = fake_spliceai2_model.FakeModel(release=let_out)
         one_at_a_time = spliceai2_model.OneAtATime(model, turn_wait_s=0.05)
-        async with _serving(release, table, one_at_a_time) as stub:
+        async with _serving(reference_release.checked(release), table, one_at_a_time) as stub:
             first = asyncio.ensure_future(
                 stub.PredictSpliceAi2(splice_pb2.PredictSpliceAi2Request(variant='1-600-G-A'))
             )

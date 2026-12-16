@@ -433,12 +433,13 @@ async def locate(
 ) -> variant_pb2.LocateResponse:
     """Place every item of an accepted request on its target, and state each one's consequence there.
 
+    The caller has held the request to the release's build (`release.CheckedRelease.require_build`).
+
     Raises:
-        errors.NotServedError: If the request's build is not the release's, or the target is not a current
-            version on a chromosome with a protein and a closed CDS.
+        errors.NotServedError: If the target is not a current version on a chromosome with a protein and a closed
+            CDS.
         errors.UnknownVariantError: If the release does not hold the target.
     """
-    release.require_build(_RPC, request.genome_build)
     at = provenance.utcnow()
     target, placements = await asyncio.to_thread(_placements, request, release)
     placed = [p for p in placements if isinstance(p, _Placed)]

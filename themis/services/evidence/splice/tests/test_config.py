@@ -41,7 +41,7 @@ def _no_network(request: httpx2.Request) -> httpx2.Response:
 async def _deps_context(
     *,
     open_resources: Callable[[], resources_mod.Resources] = reference_release.unused_resources,
-    open_release: Callable[[], release_mod.Release] = reference_release.unused,
+    check_release: Callable[[], release_mod.CheckedRelease] = reference_release.unused,
 ) -> AsyncIterator[deps_mod.Deps]:
     async with contextlib.AsyncExitStack() as stack:
         yield deps_mod.Deps(
@@ -51,7 +51,7 @@ async def _deps_context(
             ),
             stack=stack,
             open_resources=open_resources,
-            open_release=open_release,
+            check_release=check_release,
         )
 
 
@@ -59,9 +59,9 @@ async def _deps_context(
 async def _serving(
     *,
     open_resources: Callable[[], resources_mod.Resources] = reference_release.unused_resources,
-    open_release: Callable[[], release_mod.Release] = reference_release.unused,
+    check_release: Callable[[], release_mod.CheckedRelease] = reference_release.unused,
 ) -> AsyncIterator[splice_pb2_grpc.SpliceAsyncStub]:
-    async with _deps_context(open_resources=open_resources, open_release=open_release) as deps:
+    async with _deps_context(open_resources=open_resources, check_release=check_release) as deps:
         register = functools.partial(interface.register, deps=deps)
         async with authz.gated(register) as channel:
             yield splice_pb2_grpc.SpliceStub(channel)
@@ -192,7 +192,7 @@ def test_register_denies_an_unadmitted_caller(monkeypatch: pytest.MonkeyPatch) -
 
 def _start_live_server(sources: spliceai2_sources.LiveSources) -> None:
     async def run() -> None:
-        async with _serving(open_resources=sources.open_resources, open_release=sources.open_release):
+        async with _serving(open_resources=sources.open_resources, check_release=sources.check_release):
             pass
 
     asyncio.run(run())
@@ -208,7 +208,7 @@ def test_the_live_selector_serves_spliceai2_scores_from_the_pinned_table(monkeyp
     )
 
     async def run(sources: spliceai2_sources.LiveSources) -> splice_pb2.PredictSpliceAi2Response:
-        async with _serving(open_resources=sources.open_resources, open_release=sources.open_release) as stub:
+        async with _serving(open_resources=sources.open_resources, check_release=sources.check_release) as stub:
             return await stub.PredictSpliceAi2(splice_pb2.PredictSpliceAi2Request(variant='1-1250-T-C'))
 
     with spliceai2_sources.live_sources(monkeypatch, snvs={'chr1': [row]}, genes=[gene]) as sources:
@@ -278,7 +278,7 @@ def test_a_release_whose_genome_does_not_name_its_chromosomes_fails_the_start(mo
         reference_release.temporary() as undescribed,
         pytest.raises(SystemExit, match='names no sequence as chr1, chr2'),
     ):
-        _start_live_server(dataclasses.replace(sources, open_release=lambda: undescribed))
+        _start_live_server(dataclasses.replace(sources, check_release=lambda: reference_release.checked(undescribed)))
 
 
 def test_the_live_selector_computes_through_the_model_service_at_its_url_one_call_at_a_time(
@@ -312,7 +312,7 @@ def test_the_live_selector_computes_through_the_model_service_at_its_url_one_cal
         await model_server.start()
         monkeypatch.setenv('THEMIS_SPLICEAI2_MODEL_URL', f'http://127.0.0.1:{port}')
         try:
-            async with _serving(open_resources=sources.open_resources, open_release=sources.open_release) as stub:
+            async with _serving(open_resources=sources.open_resources, check_release=sources.check_release) as stub:
                 first = asyncio.ensure_future(
                     stub.PredictSpliceAi2(splice_pb2.PredictSpliceAi2Request(variant='1-600-G-A'))
                 )

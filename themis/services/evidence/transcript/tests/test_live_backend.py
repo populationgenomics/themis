@@ -294,7 +294,7 @@ def _run[T](
                 http_client=http_client,
                 stack=stack,
                 open_resources=reference_release.unused_resources,
-                open_release=lambda: release,
+                check_release=lambda: reference_release.checked(release),
             )
             async with authz.gated(functools.partial(interface.register, deps=deps)) as channel:
                 return await call(transcript_pb2_grpc.TranscriptStub(channel))

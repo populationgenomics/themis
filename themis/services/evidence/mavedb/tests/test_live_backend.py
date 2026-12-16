@@ -68,7 +68,7 @@ def _describe_variant(
                 http_client=http_client,
                 stack=stack,
                 open_resources=reference_release.unused_resources,
-                open_release=reference_release.unused,
+                check_release=reference_release.unused,
             )
             async with authz.gated(functools.partial(interface.register, deps=deps)) as channel:
                 return await mavedb_pb2_grpc.MaveDbStub(channel).DescribeVariant(

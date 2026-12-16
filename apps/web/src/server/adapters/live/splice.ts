@@ -12,7 +12,7 @@ import {
   type SpliceAi2Outcome,
   SpliceAi2OutcomeSchema,
 } from "@/models/splice";
-import { SpliceDeadlineError, SpliceModelBusyError } from "../../errors";
+import { SpliceDeadlineError, SpliceUnavailableError } from "../../errors";
 import type { SplicePort } from "../../ports";
 import { tracingInterceptor } from "../../tracing/connect";
 import type { SpliceConfig } from "./config";
@@ -85,7 +85,7 @@ function notScored(error: unknown, signal: AbortSignal): SpliceAi2Outcome {
   }
   switch (error.code) {
     case Code.Unavailable:
-      throw new SpliceModelBusyError(error.rawMessage, { cause: error });
+      throw new SpliceUnavailableError(error.rawMessage, { cause: error });
     case Code.DeadlineExceeded:
       throw new SpliceDeadlineError(error.rawMessage, { cause: error });
     default:

@@ -107,3 +107,7 @@ class EvidenceServicer:
             # As for an upstream's outage in `within_deadline`: the abort logs nothing, so this line is the record.
             _logger.warning('%s: %s', rpc, e)
             await authored_status.abort(context, grpc.StatusCode.UNAVAILABLE, str(e))
+        except errors.ReferenceDataUnavailableError as e:
+            # The load logged its cause once; this line says which call met it.
+            _logger.warning('%s: %s', rpc, e)
+            await authored_status.abort(context, grpc.StatusCode.UNAVAILABLE, f'{rpc}: {e}.')

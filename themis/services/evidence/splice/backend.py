@@ -28,6 +28,9 @@ class SpliceBackend(abc.ABC):
             errors.NotServedError: The position is one SpliceAI2 is not served for.
             errors.UnknownVariantError: No score exists for the variant.
             errors.UnavailableError: A score has to be computed, and the model's service did not serve the call.
+            errors.ReferenceDataUnavailableError: A read of reference data failed: of the genome, of the
+                precomputed scores, or of the store of the pinned release, which names the genes at a variant that
+                has to be computed.
         """
 
     @abc.abstractmethod

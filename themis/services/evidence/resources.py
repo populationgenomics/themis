@@ -1,7 +1,8 @@
-"""The resources bucket the evidence image reads its pinned reference sets from, and the client it reads through.
+"""The resources bucket the evidence image reads its reference sets from, and the client it reads through.
 
 The pinned RefSeq release and the table of precomputed SpliceAI2 scores both lie in it
-(docs/design/reference-data.md, "Who reads it"), each under a prefix its reader pins in code.
+(docs/design/reference-data.md, "Who reads it"), each under a prefix its reader pins in code. So do the
+gene-disease reference tables, which a weekly job refreshes in place.
 """
 
 from __future__ import annotations
@@ -47,7 +48,7 @@ def opener_from_env(stack: contextlib.AsyncExitStack) -> Callable[[], Resources]
         bucket = os.environ.get(_RESOURCES_BUCKET_VAR)
         if not bucket:
             raise SystemExit(
-                f'{_RESOURCES_BUCKET_VAR} is required for a live backend that reads a pinned reference set'
+                f'{_RESOURCES_BUCKET_VAR} is required for a live backend that reads a reference set from the bucket'
             )
         client = storage.Client()
         stack.callback(client.close)

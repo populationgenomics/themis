@@ -153,7 +153,7 @@ def _structure_response(
 class LiveBackend(TranscriptBackend):
     """The deployed backend, over VariantValidator, gnomAD, GTEx and NCBI ClinVar, and the pinned RefSeq release."""
 
-    def __init__(self, http_client: httpx2.AsyncClient, release: release_mod.Release) -> None:
+    def __init__(self, http_client: httpx2.AsyncClient, release: release_mod.CheckedRelease) -> None:
         self._http_client = http_client
         self._release = release
 
@@ -170,8 +170,9 @@ class LiveBackend(TranscriptBackend):
         self, request: transcript_pb2.GetStructureRequest
     ) -> transcript_pb2.GetStructureResponse:
         self._release.require_build('GetStructureFromRelease', request.genome_build)
-        structure = await asyncio.to_thread(self._release.structure, request.transcript)
-        return _structure_response(structure, request, self._release.provenance(request.transcript))
+        release = await self._release.opened()
+        structure = await asyncio.to_thread(release.structure, request.transcript)
+        return _structure_response(structure, request, release.provenance(request.transcript))
 
     @override
     async def assess_exon_relevance(

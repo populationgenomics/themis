@@ -96,6 +96,16 @@ class UnavailableError(_TrailerSafeError):
     """
 
 
+class ReferenceDataUnavailableError(_TrailerSafeError):
+    """The service could not load, or read, reference data the rpc answers from (`reference_load`).
+
+    A fault of the service, never an answer: an rpc that read an unloaded table as an empty one would state an
+    absence nothing found, and an absence from the gene-disease tables is scored evidence. The servicer maps it to
+    gRPC ``UNAVAILABLE``: the call reached no answer, and the next call loads or reads again, so the same request
+    may still get one. The message names the data and no bucket or path; the cause is in the log.
+    """
+
+
 def first_failure(failures: BaseExceptionGroup[BaseException]) -> BaseException:
     """The first leaf of a task-group failure, so a concurrent leg's status stays its own.
 

@@ -1,7 +1,7 @@
 """The weekly gene-disease reference-refresh job.
 
 Fetches the ClinGen and GenCC downloads and writes them to the GCS bucket as the reference dumps
-the gene_disease interface loads at startup
+the gene_disease interface loads on its first call
 (``themis/services/evidence/gene_disease/backend.py``). Run as
 ``python -m themis.services.evidence.gene_disease.refresh``. The bucket layout is the parse contract
 shared with that loader: ``gencc/submissions.tsv``, ``clingen/validity.csv`` and

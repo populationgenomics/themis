@@ -1,33 +1,44 @@
 """The gene_disease interface's port and its adapters.
 
-The live adapter is the only one in the image whose build is not a constructor call: it loads the
-three gene-disease reference dumps and the HGNC complete set from the shared resources bucket once,
-at startup, so every request is an in-memory join and reaches no upstream. A missing object fails the
-build, which fails the
-startup probe; the alternative is a revision that serves "this gene is not curated" for every gene.
+The live adapter answers from the three gene-disease reference dumps and the HGNC complete set in the
+image's resources bucket, held in memory, so a request is a join and reaches no upstream. Its build
+checks that the four objects are in the bucket, and a missing one fails the build, which fails the
+startup probe. The first `DescribeGene` downloads and parses them (`reference_load`); a load that fails
+ends the call as a fault, never as "this gene is not curated".
 """
 
 from __future__ import annotations
 
 import abc
 import asyncio
-import contextlib
 import dataclasses
 import datetime
-from collections.abc import Mapping, Sequence
+import logging
+import time
+from collections.abc import Callable, Mapping, Sequence
 from typing import override
 
+from google.api_core import exceptions as api_exceptions
+from google.cloud import storage
+
+from themis.common import load_once
 from themis.evidence.models import evidence_pb2
 from themis.rpc import gene_disease_pb2
-from themis.services.evidence import errors, fixtures, provenance
+from themis.services.evidence import errors, fixtures, provenance, reference_load
+from themis.services.evidence import resources as resources_mod
 from themis.services.evidence.gene_disease import entities as gene_disease
 from themis.services.evidence.upstreams import clingen_dosage, clingen_validity, gencc, hgnc, reference_table
+
+_LOG = logging.getLogger(__name__)
 
 _SECTION = 'describe_gene'
 SECTIONS = frozenset({_SECTION})
 
+# The tables as the caller of a DescribeGene that could not load them, and the log, read them.
+_WHAT = 'the gene-disease reference tables'
+
 # The gene-disease reference dumps the weekly refresh job writes to the resources bucket; loaded once
-# at startup, keyed by HGNC id. Raw GenCC TSV + ClinGen CSVs, all under the one dataset prefix the
+# per instance, keyed by HGNC id. Raw GenCC TSV + ClinGen CSVs, all under the one dataset prefix the
 # bucket's other datasets sit beside.
 _DATASET_PREFIX = 'gene-disease'
 _GENCC_OBJECT = f'{_DATASET_PREFIX}/gencc/submissions.tsv'
@@ -100,7 +111,7 @@ def fixture_backend_from_json(raw: str | None, *, var_name: str) -> FixtureBacke
 
 @dataclasses.dataclass(frozen=True)
 class ReferenceTables:
-    """What the live adapter reads at startup, parsed once and keyed by HGNC id.
+    """What the live adapter answers from, parsed once and keyed by HGNC id.
 
     The three gene-disease dumps it joins on, and the HGNC complete set that says which gene an id
     names.
@@ -113,46 +124,51 @@ class ReferenceTables:
 
 
 class LiveBackend(GeneDiseaseBackend):
-    """The deployed backend: an in-memory join over the reference tables."""
+    """The deployed backend: an in-memory join over the reference tables, loaded by the first call."""
 
-    def __init__(self, tables: ReferenceTables) -> None:
-        self._tables = tables
-
-    @classmethod
-    async def create(cls, *, resources_bucket: str) -> LiveBackend:
-        """Load the reference tables from the bucket once.
+    def __init__(
+        self, resources: resources_mod.Resources, load: Callable[[resources_mod.Resources], ReferenceTables]
+    ) -> None:
+        """Hold the resources, and what loads the tables from them.
 
         Args:
-            resources_bucket: The shared resources bucket holding the gene-disease dataset and the
-                reference mirror.
+            resources: The image's resources bucket, which holds the gene-disease dataset and the HGNC set, and
+                the client it is read through.
+            load: Downloads and parses the tables. Blocking, for seconds: it runs on a worker thread, for the
+                first `describe_gene`.
+        """
+        self._resources = resources
+        self._tables = load_once.LoadOnce(reference_load.reported(_WHAT, load, named=_named))
+
+    @classmethod
+    async def create(cls, resources: resources_mod.Resources) -> LiveBackend:
+        """Check that the reference objects are in the bucket, for a backend that loads them on its first call.
+
+        Args:
+            resources: The image's resources bucket and the client it is read through.
 
         Raises:
             RuntimeError: If a reference object is missing from the bucket.
-            ValueError: If a reference object has an unexpected shape, or carries a gene under a
-                blank symbol.
+            ValueError: If the resources are a local directory.
         """
-        blobs = await asyncio.to_thread(_download_reference_blobs, resources_bucket)
-        return cls(
-            ReferenceTables(
-                validity=clingen_validity.ClinGenValidity.from_bytes(blobs[_VALIDITY_OBJECT]),
-                dosage=clingen_dosage.ClinGenDosage.from_bytes(blobs[_DOSAGE_OBJECT]),
-                gencc=gencc.GenCC.from_bytes(blobs[_GENCC_OBJECT]),
-                hgnc=hgnc.HgncCompleteSet.from_bytes(blobs[_HGNC_OBJECT], version=_HGNC_VERSION),
-            ),
-        )
+        started = time.monotonic()
+        await asyncio.to_thread(_require_reference_objects, resources)
+        _LOG.info('found %s in the bucket in %.3f s', _WHAT, time.monotonic() - started)
+        return cls(resources, _load_reference_tables)
 
     @override
     async def describe_gene(
         self, request: gene_disease_pb2.DescribeGeneRequest
     ) -> gene_disease_pb2.DescribeGeneResponse:
+        tables = await self._tables.get(self._resources)
         at = provenance.utcnow()
-        approved = self._tables.hgnc.lookup(request.hgnc_id)
+        approved = tables.hgnc.lookup(request.hgnc_id)
         sources = _GeneDiseaseSources(
-            validity=self._tables.validity.lookup(request.hgnc_id),
-            harmonised=self._tables.gencc.lookup(request.hgnc_id),
-            dosage=self._tables.dosage.lookup(request.hgnc_id),
+            validity=tables.validity.lookup(request.hgnc_id),
+            harmonised=tables.gencc.lookup(request.hgnc_id),
+            dosage=tables.dosage.lookup(request.hgnc_id),
         )
-        gene_symbol = self._gene_symbol(request.hgnc_id, approved, sources)
+        gene_symbol = _gene_symbol(request.hgnc_id, approved, sources, tables.hgnc.version)
         curated = gene_disease.entities(sources.validity, sources.harmonised)
         raw, stamped = sources.raw_and_provenance(at)
         if approved is not None:
@@ -169,26 +185,29 @@ class LiveBackend(GeneDiseaseBackend):
             provenance=stamped,
         )
 
-    def _gene_symbol(self, hgnc_id: str, approved: hgnc.HgncResult | None, sources: _GeneDiseaseSources) -> str:
-        """The symbol of the gene the id names: the one HGNC approves, else the one the tables record.
 
-        The three tables are refreshed weekly and the HGNC set is pinned, so a table can carry a gene
-        the set does not hold yet.
+def _gene_symbol(
+    hgnc_id: str, approved: hgnc.HgncResult | None, sources: _GeneDiseaseSources, hgnc_version: str
+) -> str:
+    """The symbol of the gene the id names: the one HGNC approves, else the one the tables record.
 
-        Raises:
-            errors.UnknownVariantError: If the id names no gene: the set approves no symbol under it
-                and no table carries it.
-        """
-        if approved is not None:
-            return approved.gene_symbol
-        recorded = sources.gene_symbol()
-        if recorded is None:
-            raise errors.UnknownVariantError(
-                f'no gene under {hgnc_id}: release {self._tables.hgnc.version} of the HGNC complete set approves '
-                'no symbol for it and no gene-disease reference table carries it. An id HGNC approved after that '
-                'release answers this way until a table carries the gene'
-            )
-        return recorded
+    The three tables are refreshed weekly and the HGNC set is pinned, so a table can carry a gene
+    the set does not hold yet.
+
+    Raises:
+        errors.UnknownVariantError: If the id names no gene: the set, at release `hgnc_version`, approves no
+            symbol under it and no table carries it.
+    """
+    if approved is not None:
+        return approved.gene_symbol
+    recorded = sources.gene_symbol()
+    if recorded is None:
+        raise errors.UnknownVariantError(
+            f'no gene under {hgnc_id}: release {hgnc_version} of the HGNC complete set approves '
+            'no symbol for it and no gene-disease reference table carries it. An id HGNC approved after that '
+            'release answers this way until a table carries the gene'
+        )
+    return recorded
 
 
 def _hgnc_gene(approved: hgnc.HgncResult) -> gene_disease_pb2.HgncGene:
@@ -270,23 +289,61 @@ class _GeneDiseaseSources:
         return gene_disease_pb2.GENE_COVERAGE_ABSENT
 
 
-def _download_reference_blobs(resources_bucket: str) -> dict[str, bytes]:
-    """Fetch the reference objects from the bucket, failing loud on a missing one.
+def _named(resources: resources_mod.Resources) -> str:
+    """The reference objects as the log names them: each object, and where they lie."""
+    return f'{", ".join(_REFERENCE_OBJECTS)} in {resources.root}'
 
-    Blocking (google-cloud-storage); the caller offloads it to a thread. The client library is
-    imported here so the fixture path never pulls it.
+
+def _bucket(resources: resources_mod.Resources) -> storage.Bucket:
+    """The bucket the reference objects lie in, read through the image's storage client.
+
+    Raises:
+        ValueError: If the resources are a local directory, which this adapter does not read.
     """
-    from google.api_core import exceptions as api_exceptions  # noqa: PLC0415 — deferred for the fixture path
-    from google.cloud import storage as gcs  # noqa: PLC0415 — deferred so the fixture path skips the library
+    if resources.storage_client is None:
+        raise ValueError(f'{resources.root} is no bucket, and the gene-disease reference objects are read from one')
+    return resources.storage_client.bucket(resources.root.removeprefix('gs://').rstrip('/'))
 
+
+def _require_reference_objects(resources: resources_mod.Resources) -> None:
+    """Check that every reference object is in the bucket, reading none of them.
+
+    Blocking (google-cloud-storage); the caller offloads it to a thread.
+
+    Raises:
+        RuntimeError: If one is missing.
+        ValueError: If the resources are a local directory.
+    """
+    bucket = _bucket(resources)
+    for name in _REFERENCE_OBJECTS:
+        if bucket.get_blob(name) is None:
+            raise RuntimeError(f'gene-disease reference object {name!r} missing from bucket {bucket.name!r}')
+
+
+def _load_reference_tables(resources: resources_mod.Resources) -> ReferenceTables:
+    """Download the reference objects and parse them into the tables.
+
+    Blocking, for seconds, and CPU-bound while it parses: it runs on a worker thread.
+
+    Raises:
+        RuntimeError: If a reference object is missing from the bucket.
+        ValueError: If a reference object has an unexpected shape, or carries a gene under a blank symbol.
+    """
+    blobs = _download_reference_blobs(_bucket(resources))
+    return ReferenceTables(
+        validity=clingen_validity.ClinGenValidity.from_bytes(blobs[_VALIDITY_OBJECT]),
+        dosage=clingen_dosage.ClinGenDosage.from_bytes(blobs[_DOSAGE_OBJECT]),
+        gencc=gencc.GenCC.from_bytes(blobs[_GENCC_OBJECT]),
+        hgnc=hgnc.HgncCompleteSet.from_bytes(blobs[_HGNC_OBJECT], version=_HGNC_VERSION),
+    )
+
+
+def _download_reference_blobs(bucket: storage.Bucket) -> dict[str, bytes]:
+    """Fetch the reference objects from the bucket, failing loud on a missing one. Blocking (google-cloud-storage)."""
     blobs: dict[str, bytes] = {}
-    with contextlib.closing(gcs.Client()) as client:
-        bucket = client.bucket(resources_bucket)
-        for name in _REFERENCE_OBJECTS:
-            try:
-                blobs[name] = bucket.blob(name).download_as_bytes()
-            except api_exceptions.NotFound as e:
-                raise RuntimeError(
-                    f'gene-disease reference object {name!r} missing from bucket {resources_bucket!r}'
-                ) from e
+    for name in _REFERENCE_OBJECTS:
+        try:
+            blobs[name] = bucket.blob(name).download_as_bytes()
+        except api_exceptions.NotFound as e:
+            raise RuntimeError(f'gene-disease reference object {name!r} missing from bucket {bucket.name!r}') from e
     return blobs

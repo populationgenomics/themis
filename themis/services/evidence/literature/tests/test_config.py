@@ -104,7 +104,7 @@ async def _serving(
             http_client=http_client,
             stack=active_stack,
             open_resources=reference_release.unused_resources,
-            open_release=reference_release.unused,
+            check_release=reference_release.unused,
         )
         async with in_process_grpc.serving(
             functools.partial(interface.register, deps=deps),

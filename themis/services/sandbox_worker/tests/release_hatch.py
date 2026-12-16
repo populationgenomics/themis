@@ -28,7 +28,7 @@ from themis.services.evidence.variant import backend as variant_backend
 from themis.services.evidence.variant import servicer as variant_servicer
 from themis.services.sandbox_worker import hatch
 from themis.testing import auth as auth_fixture
-from themis.testing import fake_vep, in_process_grpc
+from themis.testing import fake_vep, in_process_grpc, reference_release
 
 
 def _no_network(request: httpx2.Request) -> httpx2.Response:
@@ -48,10 +48,12 @@ def serving(release: release_mod.Release, vep: fake_vep.FakeVep) -> Iterator[str
         to_vep = httpx2.AsyncClient(transport=httpx2.MockTransport(vep.answer))
         clients.extend((offline, to_vep))
         transcript_pb2_grpc.add_TranscriptServicer_to_server(
-            transcript_servicer.Servicer(transcript_backend.LiveBackend(offline, release)), server
+            transcript_servicer.Servicer(transcript_backend.LiveBackend(offline, reference_release.checked(release))),
+            server,
         )
         variant_pb2_grpc.add_VariantServicer_to_server(
-            variant_servicer.Servicer(variant_backend.LiveBackend(to_vep, release)), server
+            variant_servicer.Servicer(variant_backend.LiveBackend(to_vep, reference_release.checked(release))),
+            server,
         )
 
     # The hatch's forward leg presents no ID token over a plain channel, so the gate presumes the sandbox job's.

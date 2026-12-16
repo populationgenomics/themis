@@ -25,10 +25,12 @@ import dataclasses
 import gzip
 import pathlib
 import tempfile
+import threading
 import typing
 from collections.abc import Callable, Iterator, Sequence
 from typing import override
 
+from weaver_data_provider import genome as genome_mod
 from weaver_data_provider import store as store_mod
 from weaver_data_provider.build import genome as genome_build
 from weaver_data_provider.build import refseq
@@ -96,8 +98,63 @@ def build(root: pathlib.Path) -> pathlib.Path:
 
 
 def open_built(root: pathlib.Path) -> release_mod.Release:
-    """The release `build` wrote under `root`, opened as the evidence service opens the pinned one."""
-    return release_mod.open_release(str(root), BUILDS, storage_client=None)
+    """The release `build` wrote under `root`, checked and opened as the evidence service does the pinned one."""
+    found = release_mod.check_release(str(root), BUILDS, storage_client=None)
+    return release_mod.open_store(BUILDS, root=str(root), genome=found.genome, storage_client=None)
+
+
+def checked(
+    release: release_mod.Release, *, open_store: Callable[[stores.Builds], release_mod.Release] | None = None
+) -> release_mod.CheckedRelease:
+    """An opened release as a live adapter is handed one: checked, with its store left to the first rpc that reads it.
+
+    Args:
+        release: The release whose genome the checked one holds, and which that first rpc is answered.
+        open_store: What that rpc opens the store with instead, where a test watches the open or fails it.
+    """
+    genome = release.opened.genome
+    return release_mod.CheckedRelease(
+        genome,
+        genome_build=release.genome_build,
+        chromosomes=release_mod.chromosome_accessions(genome_mod.read_catalogue(genome.root)),
+        builds=BUILDS,
+        open_store=open_store if open_store is not None else lambda _builds: release,
+    )
+
+
+class StoreOpens:
+    """What a test has `checked` open the store with: every open counted, and held where the test holds it.
+
+    Attributes:
+        count: How many opens have begun.
+        let_through: A held open returns once the test sets this.
+    """
+
+    # How long a held open waits for the test; reached only by a test that never lets it through.
+    _STALLED_S = 30.0
+
+    def __init__(self, opened: release_mod.Release | Exception, *, held: bool = False) -> None:
+        """Script the opens.
+
+        Args:
+            opened: What every open answers, or raises.
+            held: Whether an open waits for `let_through`.
+        """
+        self._opened = opened
+        self._lock = threading.Lock()
+        self.count = 0
+        self.let_through = threading.Event()
+        if not held:
+            self.let_through.set()
+
+    def __call__(self, _builds: stores.Builds) -> release_mod.Release:
+        with self._lock:
+            self.count += 1
+        if not self.let_through.wait(self._STALLED_S):
+            raise AssertionError('the test never let the open of the store through')
+        if isinstance(self._opened, Exception):
+            raise self._opened
+        return self._opened
 
 
 class _EditedStore(store_mod.BundleStore):
@@ -116,6 +173,55 @@ class _EditedStore(store_mod.BundleStore):
         return bundles
 
 
+class _UnreadableStore(store_mod.BundleStore):
+    """A built store that opens, and whose every read of a bundle then fails."""
+
+    def __init__(self, root: str, fault: Exception) -> None:
+        super().__init__(root)
+        self._fault = fault
+
+    @override
+    def bundles(self, records: Sequence[int]) -> list[bundle_pb2.GeneBundle]:
+        raise self._fault
+
+
+class _UnreadableGenome(genome_mod.Genome):
+    """A built genome that opens, and whose every read of bases then fails."""
+
+    def __init__(self, root: str, fault: Exception) -> None:
+        super().__init__(root)
+        self._fault = fault
+
+    @override
+    def fetch_many(self, name: str, ranges: Sequence[tuple[int, int | None]]) -> list[str]:
+        raise self._fault
+
+
+def open_with_faults(
+    root: pathlib.Path, *, store: Exception | None = None, genome: Exception | None = None
+) -> release_mod.Release:
+    """The release `build` wrote under `root`, opened, whose reads after the open then fail.
+
+    For a storage fault that a call meets: the open has read the store's tables and the genome's catalogue, and
+    each later read of a bundle or of bases raises. Only the release's own reads fail: weaver's mapper reads the
+    store and the genome as built.
+
+    Args:
+        root: Where `build` wrote.
+        store: What every read of a bundle raises. Unstated, the store reads as built.
+        genome: What every read of the genome's bases raises. Unstated, the genome reads as built.
+    """
+    opened = open_built(root)
+    parts = opened.opened
+    if store is not None:
+        parts = dataclasses.replace(parts, store=_UnreadableStore(str(root / BUILDS.refseq38), store))
+    if genome is not None:
+        parts = dataclasses.replace(parts, genome=_UnreadableGenome(str(root / BUILDS.genome38), genome))
+    return release_mod.Release(
+        parts, genome_build=opened.genome_build, store_path=BUILDS.refseq38, genome_path=BUILDS.genome38
+    )
+
+
 def open_edited(root: pathlib.Path, edit: Callable[[bundle_pb2.Transcript], None]) -> release_mod.Release:
     """The release `build` wrote under `root`, with each transcript record it reads passed through `edit` first.
 
@@ -129,7 +235,6 @@ def open_edited(root: pathlib.Path, edit: Callable[[bundle_pb2.Transcript], None
         genome_build=opened.genome_build,
         store_path=BUILDS.refseq38,
         genome_path=BUILDS.genome38,
-        chromosomes=opened.chromosomes,
     )
 
 
@@ -141,8 +246,8 @@ def temporary() -> Iterator[release_mod.Release]:
 
 
 def unused() -> typing.NoReturn:
-    """Stands in for `Deps.open_release` where nothing should open the release."""
-    raise AssertionError('the pinned release was opened by an interface that should not read it')
+    """Stands in for `Deps.check_release` where nothing should read the release."""
+    raise AssertionError('the pinned release was asked for by an interface that should not read it')
 
 
 def unused_resources() -> typing.NoReturn:

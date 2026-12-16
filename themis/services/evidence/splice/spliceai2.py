@@ -74,7 +74,7 @@ class SpliceAi2:
 
     def __init__(
         self,
-        release: release_mod.Release,
+        release: release_mod.CheckedRelease,
         table: score_table.ScoreTable,
         model: spliceai2_model.SpliceAi2Model,
         *,
@@ -83,7 +83,8 @@ class SpliceAi2:
         """Hold the two sources and the release the preconditions and the strands are read from.
 
         Args:
-            release: The pinned GRCh38 release: its genome for the reference allele, its store for the genes.
+            release: The pinned GRCh38 release: its genome for the reference allele, and its store for the genes
+                at a variant that has to be computed. The first such variant opens the store.
             table: The copy of the table of precomputed scores.
             model: The model service.
             computed_within_s: How long after a call began its computed answer has to be there. The model
@@ -116,6 +117,8 @@ class SpliceAi2:
                 reference holds no sequence there.
             errors.UnknownVariantError: The table lacks the variant and the model has no score for it.
             errors.UnavailableError: The model service could not take the call or finish it in time.
+            errors.ReferenceDataUnavailableError: A read of reference data failed: of the genome, of the table,
+                or of the store of the release, which a variant that has to be computed opens.
         """
         began = asyncio.get_running_loop().time()
         variant = requests.require_spliceai2_variant(_RPC, 'variant', request.variant)
@@ -133,15 +136,14 @@ class SpliceAi2:
 
     def _require_reference_allele(self, variant: requests.SpliceAi2Variant, accession: str) -> None:
         """Hold the variant's reference allele to the genome's bases at its position. Blocking: reads the genome."""
-        genome = self._release.opened.genome
-        length = genome.length(accession)
+        length = self._release.genome.length(accession)
         last = variant.pos - 1 + len(variant.ref)
         if variant.pos < 1 or last > length:
             raise errors.InvalidRequestError(
                 f'{_RPC}: {variant.chromosome} has the positions 1 to {length:,} on {self._release.genome_build}, '
                 f'and the reference allele of the variant covers {variant.pos} to {last}'
             )
-        held = genome.fetch(accession, variant.pos - 1, last)
+        held = self._release.bases(accession, variant.pos - 1, last)
         if held != variant.ref:
             raise errors.InvalidRequestError(
                 f'{_RPC}: the variant states the reference allele {_echoed(variant.ref)} at '
@@ -200,8 +202,9 @@ class SpliceAi2:
     async def _computed(
         self, variant: requests.SpliceAi2Variant, accession: str, began: float
     ) -> splice_pb2.PredictSpliceAi2Response:
-        genes = await asyncio.to_thread(self._refseq_genes, accession, variant.pos)
-        gene_source = self._release.provenance(f'genes at {variant.chromosome}:{variant.pos}')
+        release = await self._release.opened()
+        genes = await asyncio.to_thread(_refseq_genes, release, accession, variant.pos)
+        gene_source = release.provenance(f'genes at {variant.chromosome}:{variant.pos}')
         gene_source.retrieved_at.CopyFrom(provenance.timestamp(provenance.utcnow()))
         # Both strands where no gene lies: the variant is scored wherever it is.
         strands = sorted(genes, reverse=True) or [1, -1]
@@ -260,32 +263,33 @@ class SpliceAi2:
             ],
         )
 
-    def _refseq_genes(self, accession: str, pos: int) -> dict[int, list[splice_pb2.SpliceAi2Gene]]:
-        """The genes whose current transcripts span `pos`, introns included, by strand. Blocking: reads the store.
 
-        A version the release holds as replaced or suppressed places no gene: a historical shard keeps where
-        retired versions lay.
-        """
-        found: dict[int, dict[tuple[str, str, str], None]] = {}
-        for bundle in self._release.opened.store.overlapping(accession, pos - 1):
-            gene = (bundle.gene.symbol, bundle.gene.hgnc_id, bundle.gene.ensembl_gene_id.partition('.')[0])
-            for transcript in bundle.transcripts:
-                if transcript.status != bundle_pb2.TRANSCRIPT_STATUS_CURRENT:
-                    continue
-                for alignment in transcript.alignments:
-                    if (
-                        alignment.chromosome == accession
-                        and min(exon.genome_start for exon in alignment.exons) <= pos - 1
-                        and max(exon.genome_end_inclusive for exon in alignment.exons) >= pos - 1
-                    ):
-                        found.setdefault(_STRANDS[alignment.strand], {})[gene] = None
-        return {
-            strand: [
-                splice_pb2.SpliceAi2Gene(symbol=symbol, hgnc_id=hgnc_id, ensembl_gene_id=ensembl_gene_id)
-                for symbol, hgnc_id, ensembl_gene_id in sorted(genes)
-            ]
-            for strand, genes in found.items()
-        }
+def _refseq_genes(release: release_mod.Release, accession: str, pos: int) -> dict[int, list[splice_pb2.SpliceAi2Gene]]:
+    """The genes whose current transcripts span `pos`, introns included, by strand. Blocking: reads the store.
+
+    A version the release holds as replaced or suppressed places no gene: a historical shard keeps where
+    retired versions lay.
+    """
+    found: dict[int, dict[tuple[str, str, str], None]] = {}
+    for bundle in release.overlapping(accession, pos - 1):
+        gene = (bundle.gene.symbol, bundle.gene.hgnc_id, bundle.gene.ensembl_gene_id.partition('.')[0])
+        for transcript in bundle.transcripts:
+            if transcript.status != bundle_pb2.TRANSCRIPT_STATUS_CURRENT:
+                continue
+            for alignment in transcript.alignments:
+                if (
+                    alignment.chromosome == accession
+                    and min(exon.genome_start for exon in alignment.exons) <= pos - 1
+                    and max(exon.genome_end_inclusive for exon in alignment.exons) >= pos - 1
+                ):
+                    found.setdefault(_STRANDS[alignment.strand], {})[gene] = None
+    return {
+        strand: [
+            splice_pb2.SpliceAi2Gene(symbol=symbol, hgnc_id=hgnc_id, ensembl_gene_id=ensembl_gene_id)
+            for symbol, hgnc_id, ensembl_gene_id in sorted(genes)
+        ]
+        for strand, genes in found.items()
+    }
 
 
 def _require_outside_pseudoautosomal_chry(variant: requests.SpliceAi2Variant) -> None:

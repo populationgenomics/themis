@@ -60,7 +60,7 @@ const NOT_SCORED_TITLE: Record<SpliceAi2NotScored_Reason, string> = {
 function failureText(error: unknown): string {
   if (error instanceof ConnectError) {
     if (error.code === Code.Unavailable) {
-      return "The SpliceAI2 model is busy with other variants, or Themis could not reach the SpliceAI2 service. Ask again in a moment.";
+      return "The SpliceAI2 model is busy with other variants, or the SpliceAI2 service could not answer just now. Ask again in a moment.";
     }
     if (error.code === Code.DeadlineExceeded) {
       return "SpliceAI2 did not answer in time, which happens while the model starts up after a pause. Ask again.";

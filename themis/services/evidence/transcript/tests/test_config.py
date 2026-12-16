@@ -49,7 +49,7 @@ async def _deps_context(http_client: httpx2.AsyncClient | None = None) -> AsyncI
             http_client=client,
             stack=stack,
             open_resources=reference_release.unused_resources,
-            open_release=lambda: release,
+            check_release=lambda: reference_release.checked(release),
         )
 
 

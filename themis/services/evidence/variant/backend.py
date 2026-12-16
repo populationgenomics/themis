@@ -83,13 +83,14 @@ class LiveBackend(VariantBackend):
     shape change fails `Normalize` loudly rather than only the rpcs that read the transcripts.
     """
 
-    def __init__(self, http_client: httpx2.AsyncClient, release: release_mod.Release) -> None:
+    def __init__(self, http_client: httpx2.AsyncClient, release: release_mod.CheckedRelease) -> None:
         self._http_client = http_client
         self._release = release
 
     @override
     async def locate(self, request: variant_pb2.LocateRequest) -> variant_pb2.LocateResponse:
-        return await locate_mod.locate(request, self._release, self._http_client)
+        self._release.require_build('Locate', request.genome_build)
+        return await locate_mod.locate(request, await self._release.opened(), self._http_client)
 
     @override
     async def normalize(self, request: variant_pb2.NormalizeRequest) -> variant_pb2.NormalizeResponse:

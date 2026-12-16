@@ -18,6 +18,7 @@ from google.cloud import storage
 from themis.common import authored_status
 from themis.rpc import gene_disease_pb2, gene_disease_pb2_grpc
 from themis.services.evidence import deps as deps_mod
+from themis.services.evidence import resources as resources_mod
 from themis.services.evidence.gene_disease import backend as gene_disease_backend
 from themis.services.evidence.gene_disease import interface
 from themis.services.evidence.tests import authz
@@ -57,8 +58,8 @@ async def _deps_context(http_client: httpx2.AsyncClient | None = None) -> AsyncI
             authorizer=authz.authorizer(),
             http_client=client,
             stack=stack,
-            open_resources=reference_release.unused_resources,
-            open_release=reference_release.unused,
+            open_resources=resources_mod.opener_from_env(stack),
+            check_release=reference_release.unused,
         )
 
 

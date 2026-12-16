@@ -87,8 +87,9 @@ _UPSTREAM_REQUEST = httpx2.Request('GET', 'https://gnomad.broadinstitute.org/api
 
 # Each taxonomy error, with the status it has to reach a caller under. Two share
 # FAILED_PRECONDITION: a request the sources settle inconsistently and one the service's data cannot
-# answer as asked are both well-formed questions whose answer no reissue changes. Two share UNAVAILABLE:
-# a public upstream's transient failure, and a service of ours that could not take the call in time.
+# answer as asked are both well-formed questions whose answer no reissue changes. Three share UNAVAILABLE:
+# a public upstream's transient failure, a service of ours that could not take the call in time, and
+# reference data that did not load. Each is a call that reached no answer and that a reissue may get one for.
 _TAXONOMY: list[tuple[Exception, grpc.StatusCode]] = [
     (errors.UnknownVariantError('gnomAD holds no record of 1-100-A-T'), grpc.StatusCode.NOT_FOUND),
     (errors.InvalidRequestError('gnomAD rejected 1-100-A-T (400)'), grpc.StatusCode.INVALID_ARGUMENT),
@@ -96,7 +97,7 @@ _TAXONOMY: list[tuple[Exception, grpc.StatusCode]] = [
         errors.InconsistentSourcesError("ClinVar holds no record under accession 'VCV000704508'"),
         grpc.StatusCode.FAILED_PRECONDITION,
     ),
-    (errors.NotServedError('no release on GRCh37 is open'), grpc.StatusCode.FAILED_PRECONDITION),
+    (errors.NotServedError('this deployment serves no release on GRCh37'), grpc.StatusCode.FAILED_PRECONDITION),
     (
         errors.UpstreamStatusError(
             "gnomAD returned 503 for '1-100-A-T': busy",
@@ -108,6 +109,10 @@ _TAXONOMY: list[tuple[Exception, grpc.StatusCode]] = [
     ),
     (
         errors.UnavailableError('the SpliceAI2 model service did not answer within 45 s'),
+        grpc.StatusCode.UNAVAILABLE,
+    ),
+    (
+        errors.ReferenceDataUnavailableError('the service could not load the gene-disease reference tables'),
         grpc.StatusCode.UNAVAILABLE,
     ),
 ]

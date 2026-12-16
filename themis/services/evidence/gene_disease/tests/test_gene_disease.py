@@ -6,7 +6,9 @@ import asyncio
 import contextlib
 import dataclasses
 import json
+import threading
 from collections.abc import AsyncIterator, Callable, Mapping
+from typing import override
 
 import grpc
 import grpc.aio
@@ -14,6 +16,7 @@ import pytest
 
 from themis.common import authored_status
 from themis.rpc import gene_disease_pb2, gene_disease_pb2_grpc
+from themis.services.evidence import resources as resources_mod
 from themis.services.evidence.gene_disease import backend as gene_disease_backend
 from themis.services.evidence.gene_disease import servicer as servicer_mod
 from themis.services.evidence.tests import authz
@@ -27,6 +30,8 @@ def _backend(
 
 
 _FIXTURE_VAR = 'THEMIS_GENE_DISEASE_FIXTURE'
+# What a live adapter is built on here. No test reads a bucket: each gives the adapter what loads its tables.
+_RESOURCES = resources_mod.Resources(root='gs://tst-resources', storage_client=None)
 _HGNC_RELEASE = '2026-01-01'
 # What a seeded answer states of the three reference tables, as every answer of the rpc does.
 _TABLE_RELEASES = [
@@ -43,9 +48,9 @@ def _seeded_with_one_gene() -> gene_disease_backend.GeneDiseaseBackend:
     return gene_disease_backend.fixture_backend_from_json(json.dumps(seed), var_name=_FIXTURE_VAR)
 
 
-def _live_with_one_gene() -> gene_disease_backend.GeneDiseaseBackend:
-    """The live adapter over an HGNC set naming one gene, which no reference table curates."""
-    tables = gene_disease_backend.ReferenceTables(
+def _tables_with_one_gene() -> gene_disease_backend.ReferenceTables:
+    """An HGNC set naming one gene, which no reference table curates."""
+    return gene_disease_backend.ReferenceTables(
         validity=clingen_validity.ClinGenValidity({}, '2026-01-01'),
         dosage=clingen_dosage.ClinGenDosage({}, '2026-01-01'),
         gencc=gencc.GenCC({}, '2026-01-01'),
@@ -64,7 +69,12 @@ def _live_with_one_gene() -> gene_disease_backend.GeneDiseaseBackend:
             _HGNC_RELEASE,
         ),
     )
-    return gene_disease_backend.LiveBackend(tables)
+
+
+def _live_with_one_gene() -> gene_disease_backend.GeneDiseaseBackend:
+    """The live adapter over those tables, on resources that nothing reads."""
+    tables = _tables_with_one_gene()
+    return gene_disease_backend.LiveBackend(_RESOURCES, lambda _resources: tables)
 
 
 @contextlib.asynccontextmanager
@@ -242,3 +252,73 @@ def test_gene_disease_requires_the_hgnc_id_the_tables_key_on(hgnc_id: str) -> No
     assert caught.value.code() == grpc.StatusCode.INVALID_ARGUMENT
     assert authored_status.authored(caught.value)
     assert '"HGNC:" and digits' in (caught.value.details() or '')
+
+
+_APPROVED1 = gene_disease_pb2.DescribeGeneRequest(hgnc_id='HGNC:1100')
+
+
+def test_the_live_tables_are_loaded_by_the_first_call_and_not_again_by_the_second() -> None:
+    tables = _tables_with_one_gene()
+    loads: list[resources_mod.Resources] = []
+
+    def load(resources: resources_mod.Resources) -> gene_disease_backend.ReferenceTables:
+        loads.append(resources)
+        return tables
+
+    async def run() -> tuple[int, int, int]:
+        async with _serving(gene_disease_backend.LiveBackend(_RESOURCES, load)) as stub:
+            before = len(loads)
+            await stub.DescribeGene(_APPROVED1)
+            after_the_first = len(loads)
+            await stub.DescribeGene(_APPROVED1)
+            return before, after_the_first, len(loads)
+
+    assert asyncio.run(run()) == (0, 1, 1)
+    assert loads == [_RESOURCES]
+
+
+class _Arrivals(gene_disease_backend.LiveBackend):
+    """The live backend, telling a test when two `DescribeGene` calls have reached it."""
+
+    def __init__(
+        self,
+        resources: resources_mod.Resources,
+        load: Callable[[resources_mod.Resources], gene_disease_backend.ReferenceTables],
+    ) -> None:
+        super().__init__(resources, load)
+        self._arrived = 0
+        self.two_arrived = asyncio.Event()
+
+    @override
+    async def describe_gene(
+        self, request: gene_disease_pb2.DescribeGeneRequest
+    ) -> gene_disease_pb2.DescribeGeneResponse:
+        self._arrived += 1
+        if self._arrived == 2:
+            self.two_arrived.set()
+        return await super().describe_gene(request)
+
+
+def test_two_first_calls_at_once_wait_for_one_load_of_the_live_tables() -> None:
+    tables = _tables_with_one_gene()
+    loads: list[resources_mod.Resources] = []
+    let_through = threading.Event()
+
+    def load(resources: resources_mod.Resources) -> gene_disease_backend.ReferenceTables:
+        loads.append(resources)
+        if not let_through.wait(timeout=30):
+            raise AssertionError('the test never let the load through')
+        return tables
+
+    async def run() -> list[str]:
+        backend = _Arrivals(_RESOURCES, load)
+        async with _serving(backend) as stub:
+            first = asyncio.ensure_future(stub.DescribeGene(_APPROVED1))
+            second = asyncio.ensure_future(stub.DescribeGene(_APPROVED1))
+            # Both calls are waiting for the tables before their load may finish.
+            await backend.two_arrived.wait()
+            let_through.set()
+            return [(await first).gene_symbol, (await second).gene_symbol]
+
+    assert asyncio.run(run()) == ['APPROVED1', 'APPROVED1']
+    assert loads == [_RESOURCES]

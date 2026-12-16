@@ -4,7 +4,9 @@
 seeded from `THEMIS_SPLICE_FIXTURE`) or `live`. The live adapter reaches VariantValidator and NCBI Nucleotide
 over the image's shared HTTP client. For SpliceAI2 it reads the pinned RefSeq release and the
 pinned table of precomputed scores from the image's resources bucket (`THEMIS_RESOURCES_BUCKET`), and calls the
-SpliceAI2 model service at `THEMIS_SPLICEAI2_MODEL_URL`.
+SpliceAI2 model service at `THEMIS_SPLICEAI2_MODEL_URL`. Building it checks that the release is whole in the bucket
+and reads the table's manifest. The release's store and the table's files are opened by the first rpc that reads
+them.
 """
 
 from __future__ import annotations
@@ -53,6 +55,6 @@ def _spliceai2_from_env(deps: deps_mod.Deps) -> spliceai2.SpliceAi2:
     except (FileNotFoundError, ValueError) as e:
         raise SystemExit(f'{resources.root} lacks the pinned table of precomputed SpliceAI2 scores: {e}') from e
     try:
-        return spliceai2.SpliceAi2(deps.open_release(), table, model, computed_within_s=spliceai2.COMPUTED_WITHIN_S)
+        return spliceai2.SpliceAi2(deps.check_release(), table, model, computed_within_s=spliceai2.COMPUTED_WITHIN_S)
     except ValueError as e:
         raise SystemExit(f'the pinned RefSeq release cannot serve SpliceAI2: {e}') from e

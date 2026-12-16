@@ -1,9 +1,10 @@
 """The pinned RefSeq release the evidence service holds, and the exon table it states for a transcript.
 
 `Variant.Locate`, `Transcript.GetStructureFromRelease` and `Splice.PredictSpliceAi2` read one assembly's RefSeq store
-and its genome (docs/design/reference-data.md, "Who reads it"), opened once at startup from the resources bucket at
-the builds `stores.BUILDS` pins. Every answer from it rests on that pinned build, so it never changes for a given
-release.
+and its genome (docs/design/reference-data.md, "Who reads it"), from the resources bucket at the builds
+`stores.BUILDS` pins. The service checks at its start that both are whole there and opens the genome
+(`check_release`), and it opens the store on the first rpc that reads it (`CheckedRelease.opened`). Every answer
+from it rests on that pinned build, so it never changes for a given release.
 
 Reads run on worker threads and share the store's one mapper, as the litcache variant steps share theirs: the store
 and genome lock their own caches.
@@ -25,16 +26,21 @@ from google.protobuf import json_format
 from weaver_data_provider import genome as genome_mod
 from weaver_data_provider.v1 import bundle_pb2, genome_pb2
 
+from themis.common import load_once
 from themis.evidence.models import evidence_pb2
-from themis.reference import stores
+from themis.reference import store_check, stores
 from themis.rpc import transcript_pb2
-from themis.services.evidence import errors
+from themis.services.evidence import errors, reference_load
 from themis.services.evidence import resources as resources_mod
 from themis.services.evidence.upstreams import transcript_structure
 
 _LOG = logging.getLogger(__name__)
 
 _SOURCE = 'hgvs-weaver-data RefSeq store'
+_GENOME_BUILD = 'GRCh38'
+# The release as the caller of an rpc that could not load it or read it, and the log, read it.
+_WHAT = f'the pinned RefSeq {_GENOME_BUILD} release'
+_GENOME = f'the genome of {_WHAT}'
 _STRANDS = {bundle_pb2.STRAND_PLUS: 1, bundle_pb2.STRAND_MINUS: -1}
 _CHROMOSOME_PREFIX = 'NC_'  # RefSeq's chromosome accessions; a scaffold or patch is NT_ or NW_
 _CIGAR_OP = re.compile(r'(\d+)([=XID])')
@@ -138,15 +144,7 @@ def chromosome_accessions(catalogue: genome_pb2.SequenceCatalogue) -> dict[str, 
 class Release:
     """One assembly's RefSeq store and genome, as the evidence rpcs read them."""
 
-    def __init__(
-        self,
-        opened: stores.OpenedStore,
-        *,
-        genome_build: str,
-        store_path: str,
-        genome_path: str,
-        chromosomes: Mapping[str, str],
-    ) -> None:
+    def __init__(self, opened: stores.OpenedStore, *, genome_build: str, store_path: str, genome_path: str) -> None:
         """Hold an opened store.
 
         Args:
@@ -154,11 +152,10 @@ class Release:
             genome_build: The build the store is on, as a request names it ("GRCh38").
             store_path: Where the store was opened from, for provenance.
             genome_path: Where the genome was opened from, for provenance.
-            chromosomes: The accession of each chromosome the genome holds, by its name (`chromosome_accessions`).
         """
         self.opened = opened
         self.genome_build = genome_build
-        self.chromosomes = chromosomes
+        self._store_path = store_path
         self._dataset_versions = (
             f'RefSeq {opened.release}',
             store_path,
@@ -174,18 +171,6 @@ class Release:
         """
         return evidence_pb2.Provenance(source=_SOURCE, dataset_versions=self._dataset_versions, query=query)
 
-    def require_build(self, rpc: str, genome_build: str) -> None:
-        """Hold a request to the one build this release is on.
-
-        Raises:
-            errors.NotServedError: If it names another.
-        """
-        if genome_build != self.genome_build:
-            raise errors.NotServedError(
-                f'{rpc} answers from the pinned RefSeq release on {self.genome_build} only; '
-                f'no release on {genome_build} is open'
-            )
-
     def transcript(self, accession: str) -> tuple[bundle_pb2.GeneBundle, bundle_pb2.Transcript]:
         """The gene bundle and transcript record of one versioned accession, from the newest shard holding it.
 
@@ -193,10 +178,11 @@ class Release:
 
         Raises:
             errors.UnknownVariantError: If the release holds no record of that version.
+            errors.ReferenceDataUnavailableError: If the read of the store failed.
         """
         base, _, version = accession.partition('.')
         # Shards run oldest release first, so the newest holding this version is last.
-        for bundle in reversed(self.opened.store.by_accession(accession)):
+        for bundle in reversed(self._by_accession(accession)):
             for record in bundle.transcripts:
                 if record.accession == base and str(record.version) == version:
                     return bundle, record
@@ -240,11 +226,33 @@ class Release:
             )
         return chromosomal[0]
 
+    def _by_accession(self, accession: str) -> list[bundle_pb2.GeneBundle]:
+        """The bundles holding a transcript of this accession, versioned or not. Blocking: reads the store.
+
+        An accession the store does not hold has no bundle, whatever its form, so nothing here judges the request.
+
+        Raises:
+            errors.ReferenceDataUnavailableError: If the read failed.
+        """
+        with reference_load.reading(_WHAT, f'the bundles of {accession} in {self._store_path}'):
+            return self.opened.store.by_accession(accession)
+
+    def overlapping(self, chromosome: str, position: int) -> list[bundle_pb2.GeneBundle]:
+        """The bundles with a transcript placed over a 0-based position of a chromosome. Blocking: reads the store.
+
+        A chromosome with no placements has none.
+
+        Raises:
+            errors.ReferenceDataUnavailableError: If the read failed.
+        """
+        with reference_load.reading(_WHAT, f'the bundles at {chromosome}:{position} in {self._store_path}'):
+            return self.opened.store.overlapping(chromosome, position)
+
     def _statuses(self, base: str) -> dict[int, bundle_pb2.TranscriptStatus.ValueType]:
         """Each version of an unversioned accession the release holds, to its status in the newest shard holding it."""
         statuses: dict[int, bundle_pb2.TranscriptStatus.ValueType] = {}
         # Shards run oldest release first, so a later one's status overwrites an earlier one's.
-        for bundle in self.opened.store.by_accession(base):
+        for bundle in self._by_accession(base):
             for record in bundle.transcripts:
                 if record.accession == base:
                     statuses[record.version] = record.status
@@ -376,54 +384,155 @@ def _sequence(bundle: bundle_pb2.GeneBundle, record: bundle_pb2.Transcript) -> b
     raise ValueError(f'{bundle.gene.symbol}: the bundle cites sequence {record.sequence_digest} it does not carry')
 
 
-def open_release(root: str, builds: stores.Builds, *, storage_client: storage.Client | None) -> Release:
-    """Open the RefSeq GRCh38 store and genome under `root`, logging how long it took.
+class CheckedRelease:
+    """The pinned release, found whole where it lies: its genome open, and its store opened by the first rpc to read it.
+
+    The interfaces that read the release share one of these, so they share the one open of the store.
+
+    Attributes:
+        genome: The opened genome. A read of its bases is a ranged read of one file and loads nothing.
+        genome_build: The build the release is on, as a request names it ("GRCh38").
+        chromosomes: The accession of each chromosome the genome holds, by its name (`chromosome_accessions`).
+    """
+
+    def __init__(
+        self,
+        genome: genome_mod.Genome,
+        *,
+        genome_build: str,
+        chromosomes: Mapping[str, str],
+        builds: stores.Builds,
+        open_store: Callable[[stores.Builds], Release],
+    ) -> None:
+        """Hold the genome, and what opens the store.
+
+        Args:
+            genome: The opened genome.
+            genome_build: The build the release is on.
+            chromosomes: The accession of each chromosome the genome holds, by its name.
+            builds: Which build of the store and genome the release is.
+            open_store: Opens the store of those builds over the genome (`open_store`). Blocking, for seconds: it
+                runs on a worker thread, for the first rpc that reads the store.
+        """
+        self.genome = genome
+        self.genome_build = genome_build
+        self.chromosomes = chromosomes
+        self._builds = builds
+        self._opened = load_once.LoadOnce(reference_load.reported(_WHAT, open_store, named=_named))
+
+    def require_build(self, rpc: str, genome_build: str) -> None:
+        """Hold a request to the one build this release is on. Reads no store, so it runs before one is open.
+
+        Raises:
+            errors.NotServedError: If it names another.
+        """
+        if genome_build != self.genome_build:
+            raise errors.NotServedError(
+                f'{rpc} answers from the pinned RefSeq release on {self.genome_build} only; '
+                f'this deployment serves no release on {genome_build}'
+            )
+
+    def bases(self, accession: str, start: int, end: int) -> str:
+        """The genome's bases of one sequence over a 0-based half-open range. Blocking: one ranged read.
+
+        Raises:
+            KeyError: If the genome holds no sequence of that accession.
+            errors.ReferenceDataUnavailableError: If the read failed.
+        """
+        if accession not in self.genome:
+            raise KeyError(accession)
+        with reference_load.reading(_GENOME, f'{accession}:{start}-{end} in {self.genome.root}'):
+            return self.genome.fetch(accession, start, end)
+
+    async def opened(self) -> Release:
+        """The release with its store open, opened now if no earlier call opened it.
+
+        Callers that arrive while the store opens wait for that one open.
+
+        Raises:
+            errors.ReferenceDataUnavailableError: If the store did not open. The next call opens it again.
+        """
+        return await self._opened.get(self._builds)
+
+
+def _named(builds: stores.Builds) -> str:
+    """The release as the log names it: the build of its store and of its genome."""
+    return f'{builds.refseq38} over {builds.genome38}'
+
+
+def open_store(
+    builds: stores.Builds, *, root: str, genome: genome_mod.Genome, storage_client: storage.Client | None
+) -> Release:
+    """Open the store of a checked release over its genome, which loads the store's key and interval tables.
+
+    Blocking, for seconds.
 
     Args:
+        builds: Which build of the store and genome the release is.
         root: A resources bucket as `gs://<bucket>`, or a local directory laid out as one.
-        builds: Which build of the store and genome to open; `stores.BUILDS` is the one Themis pins.
+        genome: The release's opened genome.
         storage_client: The client a `gs://` root reads its files' checksums through; a local root reads none.
 
     Raises:
-        ValueError: If the store or genome is missing from a `gs://` root, or the genome describes two of its
-            sequences as one chromosome.
-        FileNotFoundError: If either is missing from a local root.
+        FileNotFoundError: If a file of the store has gone missing since the check.
+        ValueError: If the store fails a check the package makes while it loads the tables, or a file has changed
+            since the check.
     """
-    genome_build = 'GRCh38'
+    opened = stores.open_store('refseq-grch38', posixpath.join(root, builds.refseq38), genome, storage_client)
+    return Release(opened, genome_build=_GENOME_BUILD, store_path=builds.refseq38, genome_path=builds.genome38)
+
+
+def check_release(root: str, builds: stores.Builds, *, storage_client: storage.Client | None) -> CheckedRelease:
+    """Check that the RefSeq GRCh38 store and genome are whole under `root`, logging how long the check took.
+
+    Opens the genome, which reads its catalogue and holds its blocks file to the catalogue's checksum, and holds the
+    store's files to its manifest (`store_check.check_store`). Reads no sequence and loads no table.
+
+    Args:
+        root: A resources bucket as `gs://<bucket>`, or a local directory laid out as one.
+        builds: Which build of the store and genome to check; `stores.BUILDS` is the one Themis pins.
+        storage_client: The client a `gs://` root reads its files' checksums through; a local root reads none.
+
+    Raises:
+        ValueError: If the store's manifest or the genome's catalogue is missing from a `gs://` root, either fails a
+            check, or the genome describes two of its sequences as one chromosome.
+        FileNotFoundError: If either is missing from a local root, or a file that one of them names is missing.
+    """
     started = time.monotonic()
     genome_path = posixpath.join(root, builds.genome38)
     store_path = posixpath.join(root, builds.refseq38)
     genome = stores.open_genome(genome_path, storage_client)
-    opened = stores.open_store('refseq-grch38', store_path, genome, storage_client)
+    store_check.check_store(store_path, genome, storage_client)
     chromosomes = chromosome_accessions(genome_mod.read_catalogue(genome_path))
-    _LOG.info('opened the RefSeq %s release at %s in %.3f s', genome_build, store_path, time.monotonic() - started)
-    return Release(
-        opened,
-        genome_build=genome_build,
-        store_path=builds.refseq38,
-        genome_path=builds.genome38,
+    _LOG.info('checked the RefSeq %s release at %s in %.3f s', _GENOME_BUILD, store_path, time.monotonic() - started)
+    return CheckedRelease(
+        genome,
+        genome_build=_GENOME_BUILD,
         chromosomes=chromosomes,
+        builds=builds,
+        open_store=functools.partial(open_store, root=root, genome=genome, storage_client=storage_client),
     )
 
 
-def opener(open_resources: Callable[[], resources_mod.Resources]) -> Callable[[], Release]:
-    """What opens the pinned release from the image's resources on first call, and answers it after.
+def checker(open_resources: Callable[[], resources_mod.Resources]) -> Callable[[], CheckedRelease]:
+    """What checks the pinned release in the image's resources on its first call, and answers the same one after.
 
-    Only an interface whose live adapter reads the release calls it, so a fixture deployment needs no bucket.
+    Only an interface whose live adapter reads the release calls it, at registration, so a fixture deployment needs
+    no bucket. What it answers opens the release's store on the first rpc that reads it.
 
     Args:
         open_resources: Names the resources bucket and the client it is read through (`resources.opener_from_env`).
 
     Returns:
-        A callable raising `SystemExit` when the bucket is unset or lacks the pinned builds.
+        A callable raising `SystemExit` when the bucket is unset or does not hold the pinned builds whole.
     """
 
     @functools.cache
-    def opened() -> Release:
+    def checked() -> CheckedRelease:
         resources = open_resources()
         try:
-            return open_release(resources.root, stores.BUILDS, storage_client=resources.storage_client)
+            return check_release(resources.root, stores.BUILDS, storage_client=resources.storage_client)
         except (FileNotFoundError, ValueError) as e:
             raise SystemExit(f'{resources.root} lacks the pinned RefSeq release: {e}') from e
 
-    return opened
+    return checked

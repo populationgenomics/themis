@@ -24,7 +24,7 @@ def _deps() -> deps_mod.Deps:
         http_client=httpx2.AsyncClient(),
         stack=contextlib.AsyncExitStack(),
         open_resources=reference_release.unused_resources,
-        open_release=reference_release.unused,
+        check_release=reference_release.unused,
     )
 
 

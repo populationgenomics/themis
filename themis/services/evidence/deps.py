@@ -8,8 +8,9 @@ interface reads it. And the nine database-backed interfaces reach public HTTP up
 `literature` — its discovery half, and the ingest path that resolves an unknown id against PubMed
 or Crossref — so they share one `httpx2.AsyncClient`: a client each would be ten connection pools
 against overlapping hosts. The resources bucket is the third: the pinned RefSeq release lies in it, which the
-variant, transcript and splice interfaces read and one opened copy serves, and so does the table of precomputed
-SpliceAI2 scores, which the splice interface reads through the same storage client.
+variant, transcript and splice interfaces read and one check at the start and one opened copy serve, and so does the
+table of precomputed SpliceAI2 scores and the gene-disease reference tables, which the splice and gene_disease
+interfaces read through the same storage client.
 
 Everything else stays the interface's own — which adapter its port builds, and the vars that
 configure it (`services.md`, "One deployment, several interfaces").
@@ -52,16 +53,17 @@ class Deps:
         open_resources: Names the resources bucket and builds the client it is read through on first call, and
             answers the same ones after (`resources.opener_from_env`), raising `SystemExit` when the bucket is
             unset. Called only by a live adapter that reads a reference set, at registration.
-        open_release: Opens the pinned RefSeq release from those resources on first call and answers the same one
-            after (`release.opener`), raising `SystemExit` when it cannot. Called only by a live adapter that
-            reads the release, at registration, so a fixture deployment opens nothing.
+        check_release: Checks on first call that the pinned RefSeq release is whole in those resources, raising
+            `SystemExit` when it is not, and answers the checked release, whose store the first rpc to read it
+            opens; the same one after (`release.checker`). Called only by a live adapter that reads the release,
+            at registration, so a fixture deployment checks nothing.
     """
 
     authorizer: interceptor_mod.Authorizer
     http_client: httpx2.AsyncClient
     stack: contextlib.AsyncExitStack
     open_resources: Callable[[], resources_mod.Resources]
-    open_release: Callable[[], release_mod.Release]
+    check_release: Callable[[], release_mod.CheckedRelease]
 
 
 async def deps_from_env(stack: contextlib.AsyncExitStack) -> Deps:
@@ -83,7 +85,7 @@ async def deps_from_env(stack: contextlib.AsyncExitStack) -> Deps:
         http_client=await stack.enter_async_context(destinations.admitting_client(timeout=_HTTP_TIMEOUT)),
         stack=stack,
         open_resources=open_resources,
-        open_release=release_mod.opener(open_resources),
+        check_release=release_mod.checker(open_resources),
     )
 
 

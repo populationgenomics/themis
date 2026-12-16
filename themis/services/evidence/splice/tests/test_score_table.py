@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import pathlib
+import re
 from collections.abc import Mapping, Sequence
 
 import duckdb
@@ -18,6 +19,7 @@ from google.cloud import storage
 from pyarrow import parquet
 
 from themis.reference_data import spliceai2_scores
+from themis.services.evidence import errors
 from themis.services.evidence.splice import score_table
 from themis.services.evidence.splice.tests import spliceai2_sources
 from themis.testing import spliceai2_table_files as table_files
@@ -159,18 +161,23 @@ def test_a_file_whose_row_groups_state_no_range_of_positions_is_refused(tmp_path
     prefix = _copy(tmp_path, {'chr1': [_ROW]})
     _rewrite(tmp_path / prefix / 'snv' / 'chr1.parquet', _contract_types(), write_statistics=False)
 
-    with pytest.raises(ValueError, match='row group 0 has no statistics for pos'):
+    with pytest.raises(errors.ReferenceDataUnavailableError) as refused:
         _looked_up(tmp_path, prefix)
+    assert isinstance(refused.value.__cause__, ValueError)
+    assert 'row group 0 has no statistics for pos' in str(refused.value.__cause__)
 
 
 def test_a_file_with_a_column_of_another_type_than_the_contracts_is_refused(tmp_path: pathlib.Path) -> None:
     prefix = _copy(tmp_path, {'chr1': [_ROW]})
     _rewrite(tmp_path / prefix / 'snv' / 'chr1.parquet', _contract_types() | {'donor_loss_delta_score_0': pa.float32()})
 
-    with pytest.raises(
-        ValueError, match=r"snv/chr1\.parquet: has the columns .*'donor_loss_delta_score_0': DataType\(float\)"
-    ):
+    with pytest.raises(errors.ReferenceDataUnavailableError) as refused:
         _looked_up(tmp_path, prefix)
+    assert isinstance(refused.value.__cause__, ValueError)
+    assert re.search(
+        r"snv/chr1\.parquet: has the columns .*'donor_loss_delta_score_0': DataType\(float\)",
+        str(refused.value.__cause__),
+    )
 
 
 def test_a_file_with_another_number_of_rows_than_the_manifest_states_is_refused(tmp_path: pathlib.Path) -> None:
@@ -179,8 +186,10 @@ def test_a_file_with_another_number_of_rows_than_the_manifest_states_is_refused(
     empty = tmp_path / prefix / 'snv' / 'chr2.parquet'
     (tmp_path / prefix / 'snv' / 'chr1.parquet').write_bytes(empty.read_bytes())
 
-    with pytest.raises(ValueError, match=r'snv/chr1\.parquet: holds 0 rows where the manifest states 1'):
+    with pytest.raises(errors.ReferenceDataUnavailableError) as refused:
         _looked_up(tmp_path, prefix)
+    assert isinstance(refused.value.__cause__, ValueError)
+    assert 'snv/chr1.parquet: holds 0 rows where the manifest states 1' in str(refused.value.__cause__)
 
 
 def test_two_rows_for_a_variant_on_one_strand_are_refused(tmp_path: pathlib.Path) -> None:

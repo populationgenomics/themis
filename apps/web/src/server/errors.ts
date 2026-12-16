@@ -169,13 +169,14 @@ export class LiteratureUnavailableError extends Error {
 }
 
 /** Thrown when the evidence service answers a SpliceAI2 call UNAVAILABLE: the model's service was
- *  busy with other variants for too long, or the evidence service could not be reached. Asking
- *  again later may succeed. Maps to Connect `Unavailable`; the
- *  message is the evidence service's own, and stays server-side. */
-export class SpliceModelBusyError extends Error {
+ *  busy with other variants for too long, the evidence service could not load the data that the
+ *  answer rests on, or the evidence service could not be reached. Asking again later may succeed.
+ *  Maps to Connect `Unavailable`; the message is the evidence service's own, and stays
+ *  server-side. */
+export class SpliceUnavailableError extends Error {
   constructor(message: string, options?: { cause?: unknown }) {
     super(message, options);
-    this.name = "SpliceModelBusyError";
+    this.name = "SpliceUnavailableError";
   }
 }
 
@@ -318,10 +319,10 @@ export function isLiteratureUnavailableError(
   return named(error, "LiteratureUnavailableError");
 }
 
-export function isSpliceModelBusyError(
+export function isSpliceUnavailableError(
   error: unknown,
-): error is SpliceModelBusyError {
-  return named(error, "SpliceModelBusyError");
+): error is SpliceUnavailableError {
+  return named(error, "SpliceUnavailableError");
 }
 
 export function isSpliceDeadlineError(

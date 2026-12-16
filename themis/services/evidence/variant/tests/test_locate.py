@@ -43,7 +43,7 @@ async def _serving(
 ) -> AsyncIterator[variant_pb2_grpc.VariantAsyncStub]:
     transport = httpx2.MockTransport(_no_network if fake_vep is None else fake_vep.answer)
     async with httpx2.AsyncClient(transport=transport) as http_client:
-        backend = variant_backend.LiveBackend(http_client, release)
+        backend = variant_backend.LiveBackend(http_client, reference_release.checked(release))
 
         def register(server: grpc.aio.Server) -> None:
             variant_pb2_grpc.add_VariantServicer_to_server(servicer_mod.Servicer(backend), server)

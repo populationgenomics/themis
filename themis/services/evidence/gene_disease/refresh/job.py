@@ -1,8 +1,8 @@
 """Orchestrate the weekly reference refresh: the raw dumps, then the PanelApp Australia snapshot.
 
 ``run`` refreshes the GenCC / ClinGen-validity / ClinGen-dosage files conditionally (ETag) and writes
-them to the gene-disease dataset of the resources bucket, which the gene_disease interface loads at
-startup. The object names mirror that loader (``themis/services/evidence/gene_disease/backend.py``),
+them to the gene-disease dataset of the resources bucket, which the gene_disease interface loads on
+its first call. The object names mirror that loader (``themis/services/evidence/gene_disease/backend.py``),
 and the dumps are the parse contract between the job and the loader.
 
 After the dumps, ``run`` crawls all of PanelApp Australia and writes the snapshot of the

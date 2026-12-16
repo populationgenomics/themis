@@ -279,10 +279,10 @@ export interface ProjectFamiliesPort {
  *  scores offline; the live adapter calls the evidence service as the web tier, with no session. */
 export interface SplicePort {
   /** The scores of `variant`, written as `chrom-pos-ref-alt` on GRCh38, or the reason the service
-   *  gives the variant none. Raises `SpliceModelBusyError` where the service is unavailable, as it is
-   *  while the model is busy with other variants, and `SpliceDeadlineError` where the evidence service gave up at
-   *  its deadline; any other failure propagates, to be masked. `signal` is the caller's request:
-   *  the call stops when it goes. */
+   *  gives the variant none. Raises `SpliceUnavailableError` where the service is unavailable, as it
+   *  is while the model is busy with other variants or its data did not load, and
+   *  `SpliceDeadlineError` where the evidence service gave up at its deadline; any other failure
+   *  propagates, to be masked. `signal` is the caller's request: the call stops when it goes. */
   predictSpliceAi2(
     variant: string,
     signal: AbortSignal,

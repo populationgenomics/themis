@@ -31,7 +31,7 @@ import { AuthorizedBackend } from "@/server/authorized-backend";
 import {
   RegistryUnavailableError,
   SpliceDeadlineError,
-  SpliceModelBusyError,
+  SpliceUnavailableError,
   UnauthenticatedError,
   WorkspaceDamagedError,
   WorkspacePublishError,
@@ -764,16 +764,18 @@ describe("the splice look-up surface", () => {
     });
   });
 
-  test("a busy model reaches the caller as unavailable, and the service's words stay server-side", async () => {
+  test("an unavailable SpliceAI2 reaches the caller as unavailable, and the service's words stay server-side", async () => {
     const router = raising(
-      new SpliceModelBusyError("spliceai2-model.internal.example: queue full"),
+      new SpliceUnavailableError(
+        "spliceai2-model.internal.example: queue full",
+      ),
     );
     const { status, body } = await send(router, "ListProjects", {});
     expect(status).toBe(503);
     expect(body).toEqual({
       code: "unavailable",
       message:
-        "SpliceAI2 is unavailable: its model was busy, or its service could not be reached",
+        "SpliceAI2 is unavailable: its model was busy, or its service could not answer",
     });
   });
 

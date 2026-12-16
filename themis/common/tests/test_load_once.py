@@ -84,3 +84,27 @@ def test_a_caller_that_is_cancelled_leaves_the_load_running_for_the_others() -> 
         return await second
 
     assert asyncio.run(run()) == 'loaded chr1'
+
+
+def test_a_load_that_fails_reaches_every_caller_that_waited_for_it() -> None:
+    attempts: list[str] = []
+    let_finish = threading.Event()
+
+    def load(key: str) -> str:
+        attempts.append(key)
+        let_finish.wait(timeout=30)
+        raise OSError('the bucket did not answer')
+
+    async def run() -> tuple[str | BaseException, str | BaseException]:
+        items = load_once.LoadOnce(load)
+        first = asyncio.ensure_future(items.get('chr1'))
+        second = asyncio.ensure_future(items.get('chr1'))
+        # Both callers are waiting before the load may fail.
+        await asyncio.sleep(0)
+        let_finish.set()
+        return await asyncio.gather(first, second, return_exceptions=True)
+
+    first, second = asyncio.run(run())
+    assert isinstance(first, OSError)
+    assert second is first
+    assert attempts == ['chr1']

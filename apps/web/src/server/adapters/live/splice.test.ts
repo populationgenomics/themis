@@ -12,7 +12,7 @@ import {
   createGrpcTransport,
 } from "@connectrpc/connect-node";
 import { Splice, SpliceAi2NotScored_Reason } from "@/models/splice";
-import { isSpliceDeadlineError, isSpliceModelBusyError } from "../../errors";
+import { isSpliceDeadlineError, isSpliceUnavailableError } from "../../errors";
 import { loadSpliceConfig } from "./config";
 import { LiveSplice, SPLICE_DEADLINE_MS } from "./splice";
 import { CLAIM_METADATA } from "./workspace";
@@ -174,14 +174,14 @@ describe("what the service's answer becomes", () => {
     },
   );
 
-  test("UNAVAILABLE is a busy model, to be asked again", async () => {
+  test("UNAVAILABLE is a service that cannot answer now, to be asked again", async () => {
     const splice = await spliceOver({
       predictSpliceAi2() {
         throw new ConnectError("not found in time: invalid", Code.Unavailable);
       },
     });
     const error = await thrown(splice.predictSpliceAi2("1-2000-AT-A", NEVER));
-    expect(isSpliceModelBusyError(error)).toBe(true);
+    expect(isSpliceUnavailableError(error)).toBe(true);
   });
 
   test("the service's own DEADLINE_EXCEEDED is a call that ended at its deadline", async () => {

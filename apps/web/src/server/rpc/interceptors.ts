@@ -9,7 +9,7 @@ import {
   isResourceNotFoundError,
   isSessionBusyError,
   isSpliceDeadlineError,
-  isSpliceModelBusyError,
+  isSpliceUnavailableError,
   isUnauthenticatedError,
   isUnmanagedSessionError,
   isWorkspaceDamagedError,
@@ -110,10 +110,10 @@ function toConnectError(error: unknown): ConnectError {
       Code.Unavailable,
     );
   }
-  if (isSpliceModelBusyError(error)) {
+  if (isSpliceUnavailableError(error)) {
     console.error("SpliceAI2 was unavailable", error);
     return new ConnectError(
-      "SpliceAI2 is unavailable: its model was busy, or its service could not be reached",
+      "SpliceAI2 is unavailable: its model was busy, or its service could not answer",
       Code.Unavailable,
     );
   }

@@ -7,7 +7,9 @@ Opening a table reads its manifest and nothing else, so it costs the service's s
 chromosome's file is opened at its first look-up: its footer is read once and kept, with the range of `pos` in
 each row group. A look-up then finds the row groups whose range holds the position, which is one group unless a
 position's rows lie on a boundary, and reads each with one ranged request. The genes' file is read whole at its
-first use. Concurrent first uses of one file share one load (`load_once`).
+first use. Concurrent first uses of one file share one load (`load_once`). A file that does not open, and a read
+of a row group that fails, is a fault of the service, as any reference data that does not load is
+(`reference_load`).
 
 A file is read as a file object, through the storage client the image holds for a bucket. pyarrow asks such an
 object for each range whole: the footer when a file is opened, and a row group's bytes, joined into one range,
@@ -34,7 +36,12 @@ from pyarrow import compute, parquet
 
 from themis.common import load_once
 from themis.reference_data import spliceai2_scores
+from themis.services.evidence import reference_load
 
+# A file of the table as the caller of a look-up that could not open it, and the log, read it.
+_WHAT = 'a file of the SpliceAI2 score table'
+# The same for the read of a look-up's rows from an opened file.
+_ROWS = 'rows of the SpliceAI2 score table'
 _STRANDS = dict(zip(spliceai2_scores.STRANDS, (1, -1), strict=True))
 # The Arrow type of each column type the contract names.
 _ARROW_TYPES = {'VARCHAR': pa.string(), 'INTEGER': pa.int32(), 'DOUBLE': pa.float64()}
@@ -195,8 +202,8 @@ class ScoreTable:
             **{spliceai2_scores.SNVS.file_name(chromosome): file for chromosome, file in manifest.snvs.items()},
             **{spliceai2_scores.INDELS.file_name(chromosome): file for chromosome, file in manifest.indels.items()},
         }
-        self._score_files = load_once.LoadOnce(self._open_score_file)
-        self._genes = load_once.LoadOnce(self._read_genes)
+        self._score_files = load_once.LoadOnce(reference_load.reported(_WHAT, self._open_score_file, named=str))
+        self._genes = load_once.LoadOnce(reference_load.reported(_WHAT, self._read_genes, named=str))
 
     async def rows(
         self, table: spliceai2_scores.ScoreTable, chromosome: str, pos: int, ref: str, alt: str
@@ -211,12 +218,13 @@ class ScoreTable:
             alt: The alternate allele, as a row would write it.
 
         Raises:
-            ValueError: `table` has no file for `chromosome`, or the file is not the one the manifest states and
-                the contract describes: it has other columns or another number of rows, a row group without
-                statistics for `pos`, two rows for the variant on one strand, or a site that has some of its four
-                fields empty, has a delta score below the cutoff, follows an empty rank or has a higher delta score
-                than the rank before it.
-            FileNotFoundError: The copy lacks the file.
+            errors.ReferenceDataUnavailableError: The chromosome's file did not open: the copy lacks it, or it is
+                not the one the manifest states and the contract describes, with other columns, another number of
+                rows or a row group without statistics for `pos`. Or the read of a row group failed: the bucket's
+                request did, or the file has gone since it was opened. The next look-up opens or reads again.
+            ValueError: `table` has no file for `chromosome`, or the file holds two rows for the variant on one
+                strand, or a site that has some of its four fields empty, has a delta score below the cutoff,
+                follows an empty rank or has a higher delta score than the rank before it.
         """
         file = await self._score_files.get(table.file_name(chromosome))
         # The file is in the order of `pos`, so the groups that can hold it are the run from the first group that
@@ -235,8 +243,8 @@ class ScoreTable:
         """The intervals of `genes` on `chromosome` that hold `pos`, on either strand.
 
         Raises:
-            ValueError: The genes' file is not one the contract describes.
-            FileNotFoundError: The copy lacks the file.
+            errors.ReferenceDataUnavailableError: The genes' file did not open: the copy lacks it, or it is not one
+                the contract describes. The next look-up reads it again.
         """
         genes = await self._genes.get(spliceai2_scores.GENES_FILE_NAME)
         return [gene for gene in genes.get(chromosome, ()) if gene.start <= pos <= gene.end]
@@ -335,8 +343,12 @@ def _require_columns(schema: pa.Schema, columns: Mapping[str, str], name: str) -
 
 
 def _matching_rows(file: _ScoreFile, group: int, pos: int, ref: str, alt: str) -> list[dict[str, object]]:
-    """The rows of one row group that are the variant as written. Blocking: one ranged read."""
-    with file.opener() as source:
+    """The rows of one row group that are the variant as written. Blocking: one ranged read.
+
+    Raises:
+        errors.ReferenceDataUnavailableError: The read failed.
+    """
+    with reference_load.reading(_ROWS, f'{file.name}, row group {group}'), file.opener() as source:
         rows = parquet.ParquetFile(source, metadata=file.metadata, pre_buffer=True).read_row_group(group)
     matching = (
         (compute.field(spliceai2_scores.POS) == pos)

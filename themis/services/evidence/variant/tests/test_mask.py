@@ -246,7 +246,7 @@ def _normalize_recorded(session: auth_pb2.SessionContext) -> variant_pb2.Normali
     async def run() -> variant_pb2.NormalizeResponse:
         async with httpx2.AsyncClient(transport=httpx2.MockTransport(_recorded_upstreams)) as http_client:
             with reference_release.temporary() as release:
-                backend = variant_backend.LiveBackend(http_client, release)
+                backend = variant_backend.LiveBackend(http_client, reference_release.checked(release))
 
                 def register(server: grpc.aio.Server) -> None:
                     variant_pb2_grpc.add_VariantServicer_to_server(servicer_mod.Servicer(backend), server)

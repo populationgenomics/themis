@@ -35,7 +35,7 @@ def _no_network(request: httpx2.Request) -> httpx2.Response:
 @contextlib.asynccontextmanager
 async def _serving(release: release_mod.Release) -> AsyncIterator[transcript_pb2_grpc.TranscriptAsyncStub]:
     async with httpx2.AsyncClient(transport=httpx2.MockTransport(_no_network)) as http_client:
-        backend = transcript_backend.LiveBackend(http_client, release)
+        backend = transcript_backend.LiveBackend(http_client, reference_release.checked(release))
 
         def register(server: grpc.aio.Server) -> None:
             transcript_pb2_grpc.add_TranscriptServicer_to_server(servicer_mod.Servicer(backend), server)

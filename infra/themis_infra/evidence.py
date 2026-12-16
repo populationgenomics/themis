@@ -120,8 +120,7 @@ class EvidenceService(pulumi.ComponentResource):
         member = pulumi.Output.concat('serviceAccount:', service_account.email)
 
         # Read-only where the image only reads: gene_disease loads the gene-disease dumps and the HGNC
-        # complete set from the resources bucket at startup (the jobs that write them hold the write
-        # credentials).
+        # complete set from the resources bucket (the jobs that write them hold the write credentials).
         grants.BucketObjectReader(
             'themis-evidence',
             member=member,
@@ -204,8 +203,8 @@ class EvidenceService(pulumi.ComponentResource):
                 containers=[
                     gcp.cloudrunv2.ServiceTemplateContainerArgs(
                         image=image,
-                        # Measured startup peak ~690 MiB: gene_disease's parsed reference tables
-                        # (~390 MiB resident, ~430 MiB at peak while they parse) and the RefSeq
+                        # Measured peak ~690 MiB once both are loaded: gene_disease's parsed reference
+                        # tables (~390 MiB resident, ~430 MiB at peak while they parse) and the RefSeq
                         # release's in-memory indexes (~150 MiB); sequences are read by range.
                         resources=gcp.cloudrunv2.ServiceTemplateContainerResourcesArgs(
                             limits={'cpu': '1', 'memory': '2Gi'},
@@ -248,10 +247,7 @@ class EvidenceService(pulumi.ComponentResource):
                             _env('THEMIS_CSPEC_BACKEND', 'live'),
                         ],
                         ports=gcp.cloudrunv2.ServiceTemplateContainerPortsArgs(name='h2c', container_port=8080),
-                        # The port binds only after every interface has built its backend: the release
-                        # opens from the resources bucket (~4.5 s) and gene_disease downloads and parses
-                        # its tables (~4 s), ~9 s measured off Cloud Run; 120 s leaves room for 1 vCPU.
-                        startup_probe=cloud_run.grpc_startup_probe(8080, budget_seconds=120),
+                        startup_probe=cloud_run.grpc_startup_probe(8080),
                     )
                 ],
             ),

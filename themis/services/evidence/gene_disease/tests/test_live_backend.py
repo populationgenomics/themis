@@ -9,7 +9,7 @@ import datetime as dt
 import functools
 import pathlib
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 
 import grpc
 import grpc.aio
@@ -20,6 +20,7 @@ from google.cloud import storage
 from themis.common import authored_status
 from themis.rpc import gene_disease_pb2, gene_disease_pb2_grpc
 from themis.services.evidence import deps as deps_mod
+from themis.services.evidence import resources as resources_mod
 from themis.services.evidence.gene_disease import backend as gene_disease_backend
 from themis.services.evidence.gene_disease import interface
 from themis.services.evidence.gene_disease import servicer as servicer_mod
@@ -39,6 +40,10 @@ _ANOTHER_GENE = {'HGNC:5': 'A1BG'}
 # Two disease terms a gene is curated under. MONDO places the second above the first, which the rpc never reads.
 _CURATED_TERM = 'MONDO:0000101'
 _PARENT_TERM = 'MONDO:0000100'
+
+
+# What a live adapter is built on where a test gives it its tables: resources that nothing reads.
+_NEVER_READ = resources_mod.Resources(root='gs://tst-resources-never-read', storage_client=None)
 
 
 def _no_network(request: httpx2.Request) -> httpx2.Response:
@@ -91,7 +96,7 @@ def _describe(
     tables: gene_disease_backend.ReferenceTables, request: gene_disease_pb2.DescribeGeneRequest
 ) -> gene_disease_pb2.DescribeGeneResponse:
     async def run() -> gene_disease_pb2.DescribeGeneResponse:
-        backend = gene_disease_backend.LiveBackend(tables)
+        backend = gene_disease_backend.LiveBackend(_NEVER_READ, lambda _resources: tables)
 
         def register(server: grpc.aio.Server) -> None:
             gene_disease_pb2_grpc.add_GeneDiseaseServicer_to_server(servicer_mod.Servicer(backend), server)
@@ -642,8 +647,8 @@ def test_gene_disease_is_served_from_the_reference_dumps(
                 authorizer=authz.authorizer(),
                 http_client=http_client,
                 stack=stack,
-                open_resources=reference_release.unused_resources,
-                open_release=reference_release.unused,
+                open_resources=resources_mod.opener_from_env(stack),
+                check_release=reference_release.unused,
             )
             async with authz.gated(functools.partial(interface.register, deps=deps)) as channel:
                 return await gene_disease_pb2_grpc.GeneDiseaseStub(channel).DescribeGene(
@@ -659,35 +664,42 @@ def test_gene_disease_is_served_from_the_reference_dumps(
     assert all(e.assertions for e in resp.entities)
 
 
-def test_create_fetches_the_resources_bucket_once(
+@contextlib.asynccontextmanager
+async def _registered_on_the_bucket() -> AsyncIterator[gene_disease_pb2_grpc.GeneDiseaseAsyncStub]:
+    """The interface registered as the image registers it, live, on the bucket the environment names."""
+    async with (
+        contextlib.AsyncExitStack() as stack,
+        destinations.admitting_client(
+            timeout=httpx2.Timeout(10.0), transport=httpx2.MockTransport(_no_network)
+        ) as http_client,
+    ):
+        deps = deps_mod.Deps(
+            authorizer=authz.authorizer(),
+            http_client=http_client,
+            stack=stack,
+            open_resources=resources_mod.opener_from_env(stack),
+            check_release=reference_release.unused,
+        )
+        async with authz.gated(functools.partial(interface.register, deps=deps)) as channel:
+            yield gene_disease_pb2_grpc.GeneDiseaseStub(channel)
+
+
+_BRCA1 = gene_disease_pb2.DescribeGeneRequest(hgnc_id='HGNC:1100')
+
+
+def test_calls_after_the_first_read_nothing_from_the_bucket(
     monkeypatch: pytest.MonkeyPatch,
     gcs_bucket: storage.Bucket,
     gcs_endpoint: str,
 ) -> None:
-    """After startup loads the dumps into memory, serving never touches the bucket again."""
     _seed_live_bucket(monkeypatch, gcs_bucket, gcs_endpoint)
 
     async def run() -> tuple[gene_disease_pb2.DescribeGeneResponse, gene_disease_pb2.DescribeGeneResponse]:
-        async with (
-            contextlib.AsyncExitStack() as stack,
-            destinations.admitting_client(
-                timeout=httpx2.Timeout(10.0), transport=httpx2.MockTransport(_no_network)
-            ) as http_client,
-        ):
-            deps = deps_mod.Deps(
-                authorizer=authz.authorizer(),
-                http_client=http_client,
-                stack=stack,
-                open_resources=reference_release.unused_resources,
-                open_release=reference_release.unused,
-            )
-            async with authz.gated(functools.partial(interface.register, deps=deps)) as channel:
-                for blob in list(gcs_bucket.list_blobs()):
-                    blob.delete()
-                stub = gene_disease_pb2_grpc.GeneDiseaseStub(channel)
-                first = await stub.DescribeGene(gene_disease_pb2.DescribeGeneRequest(hgnc_id='HGNC:1100'))
-                second = await stub.DescribeGene(gene_disease_pb2.DescribeGeneRequest(hgnc_id='HGNC:1100'))
-                return first, second
+        async with _registered_on_the_bucket() as stub:
+            first = await stub.DescribeGene(_BRCA1)
+            for blob in list(gcs_bucket.list_blobs()):
+                blob.delete()
+            return first, await stub.DescribeGene(_BRCA1)
 
     first, second = asyncio.run(run())
     assert first.gene_symbol == 'BRCA1'
@@ -695,8 +707,55 @@ def test_create_fetches_the_resources_bucket_once(
     assert {e.source for e in second.entities} == {'ClinGen Gene Validity', 'GenCC'}
 
 
+def test_a_dump_that_does_not_parse_fails_the_call_as_a_fault_and_never_as_an_uncurated_gene(
+    monkeypatch: pytest.MonkeyPatch,
+    gcs_bucket: storage.Bucket,
+    gcs_endpoint: str,
+) -> None:
+    _seed_live_bucket(monkeypatch, gcs_bucket, gcs_endpoint)
+    gcs_bucket.blob(gene_disease_backend._GENCC_OBJECT).upload_from_string(b'not a GenCC table')
+
+    async def run() -> grpc.aio.AioRpcError:
+        async with _registered_on_the_bucket() as stub:
+            with pytest.raises(grpc.aio.AioRpcError) as failed:
+                await stub.DescribeGene(_BRCA1)
+            return failed.value
+
+    failure = asyncio.run(run())
+    assert failure.code() == grpc.StatusCode.UNAVAILABLE
+    assert authored_status.authored(failure)
+    details = failure.details() or ''
+    assert 'the gene-disease reference tables' in details
+    assert gcs_bucket.name is not None
+    assert gcs_bucket.name not in details
+
+
+def test_the_call_after_a_failed_load_loads_the_dumps_again(
+    monkeypatch: pytest.MonkeyPatch,
+    gcs_bucket: storage.Bucket,
+    gcs_endpoint: str,
+) -> None:
+    _seed_live_bucket(monkeypatch, gcs_bucket, gcs_endpoint)
+    dumps = _reference_blobs()
+
+    async def run() -> tuple[grpc.StatusCode, gene_disease_pb2.DescribeGeneResponse]:
+        async with _registered_on_the_bucket() as stub:
+            gcs_bucket.blob(gene_disease_backend._VALIDITY_OBJECT).delete()
+            with pytest.raises(grpc.aio.AioRpcError) as failed:
+                await stub.DescribeGene(_BRCA1)
+            gcs_bucket.blob(gene_disease_backend._VALIDITY_OBJECT).upload_from_string(
+                dumps[gene_disease_backend._VALIDITY_OBJECT]
+            )
+            return failed.value.code(), await stub.DescribeGene(_BRCA1)
+
+    code, answer = asyncio.run(run())
+    assert code == grpc.StatusCode.UNAVAILABLE
+    assert answer.gene_symbol == 'BRCA1'
+    assert 'ClinGen Gene Validity' in {e.source for e in answer.entities}
+
+
 @pytest.mark.parametrize('missing', gene_disease_backend._REFERENCE_OBJECTS)
-def test_create_fails_when_a_reference_object_is_missing(
+def test_registration_fails_when_a_reference_object_is_missing(
     monkeypatch: pytest.MonkeyPatch,
     gcs_bucket: storage.Bucket,
     gcs_endpoint: str,
@@ -715,8 +774,8 @@ def test_create_fails_when_a_reference_object_is_missing(
                 authorizer=authz.authorizer(),
                 http_client=http_client,
                 stack=stack,
-                open_resources=reference_release.unused_resources,
-                open_release=reference_release.unused,
+                open_resources=resources_mod.opener_from_env(stack),
+                check_release=reference_release.unused,
             )
             async with authz.gated(functools.partial(interface.register, deps=deps)):
                 pass

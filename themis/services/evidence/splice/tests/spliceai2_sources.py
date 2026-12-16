@@ -90,12 +90,12 @@ class LiveSources:
     Attributes:
         root: The directory that stands in for the resources bucket.
         open_resources: Answers `root`, read through no storage client.
-        open_release: Answers the release built under `root`.
+        check_release: Answers the release built under `root`, checked as the service's start checks it.
     """
 
     root: pathlib.Path
     open_resources: Callable[[], resources_mod.Resources]
-    open_release: Callable[[], release_mod.Release]
+    check_release: Callable[[], release_mod.CheckedRelease]
 
 
 @contextlib.contextmanager
@@ -114,12 +114,12 @@ def live_sources(
     with tempfile.TemporaryDirectory() as directory:
         root = build_release(pathlib.Path(directory))
         prefix = write_table(root, snvs=snvs, genes=genes)
-        release = open_release(root)
+        release = release_mod.check_release(str(root), reference_release.BUILDS, storage_client=None)
         monkeypatch.setattr(spliceai2_scores, 'PINNED_BUILD_ID', prefix.rpartition('/')[2])
         monkeypatch.setenv(spliceai2_model.MODEL_URL_VAR, 'https://spliceai2-model.invalid')
         monkeypatch.setattr(spliceai2_model.id_token, 'channel_credentials', lambda _: grpc.ssl_channel_credentials())
         yield LiveSources(
             root=root,
             open_resources=lambda: resources_mod.Resources(root=str(root), storage_client=None),
-            open_release=lambda: release,
+            check_release=lambda: release,
         )

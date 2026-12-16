@@ -51,7 +51,7 @@ def _run[T](
                 http_client=http_client,
                 stack=stack,
                 open_resources=sources.open_resources,
-                open_release=sources.open_release,
+                check_release=sources.check_release,
             )
             async with authz.gated(functools.partial(interface.register, deps=deps)) as channel:
                 return await call(splice_pb2_grpc.SpliceStub(channel))

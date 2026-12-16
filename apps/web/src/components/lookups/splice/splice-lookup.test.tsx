@@ -750,9 +750,9 @@ describe("the splice look-up page", () => {
 
     test.each([
       [
-        "an unavailable model",
+        "an unavailable SpliceAI2",
         Code.Unavailable,
-        "The SpliceAI2 model is busy with other variants, or Themis could not reach the SpliceAI2 service",
+        "The SpliceAI2 model is busy with other variants, or the SpliceAI2 service could not answer just now. Ask again in a moment.",
       ],
       [
         "a call that ended at its deadline",

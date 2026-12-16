@@ -2,7 +2,8 @@
 
 `THEMIS_VARIANT_BACKEND` selects the adapter (required — no silent default): `fixture` (in-memory,
 seeded from `THEMIS_VARIANT_FIXTURE`) or `live` (the ClinGen Allele Registry, VariantValidator and Ensembl VEP, over
-the image's shared HTTP client, and the pinned RefSeq release the image opens from `THEMIS_RESOURCES_BUCKET`).
+the image's shared HTTP client, and the pinned RefSeq release under `THEMIS_RESOURCES_BUCKET`, which the image checks
+is whole when this adapter is built and opens on the first rpc that reads it).
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ def backend_from_env(deps: deps_mod.Deps) -> variant_backend.VariantBackend:
 
     Raises:
         SystemExit: the selector is unset or unknown, the fixture's seed is missing or malformed, or the live
-            adapter's release cannot be opened.
+            adapter's release is not whole in the bucket.
     """
     backend = os.environ.get(_BACKEND_VAR)
     if backend is None:
@@ -29,5 +30,5 @@ def backend_from_env(deps: deps_mod.Deps) -> variant_backend.VariantBackend:
     if backend == 'fixture':
         return variant_backend.fixture_backend_from_json(os.environ.get(_FIXTURE_VAR), var_name=_FIXTURE_VAR)
     if backend == 'live':
-        return variant_backend.LiveBackend(deps.http_client, deps.open_release())
+        return variant_backend.LiveBackend(deps.http_client, deps.check_release())
     raise SystemExit(f'unsupported {_BACKEND_VAR} {backend!r} (expected "fixture" or "live")')
