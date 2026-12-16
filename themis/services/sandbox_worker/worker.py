@@ -536,6 +536,32 @@ async def _ack_to_serve(
     ending.check()
 
 
+def _remove_mirror(root: pathlib.Path, token_file: pathlib.Path) -> None:
+    """Remove the mirror's directory: the token file first, then every entry that can be removed.
+
+    Nothing is raised, so the execution ends as it would have otherwise. A directory that is still there afterwards
+    is logged as an error with the first entry that could not be removed: what is left of it can hold the history
+    of the session's workspace, and the session token where the token file is among what is left.
+    """
+    failures: list[tuple[str, BaseException]] = []
+
+    def note(_function: Callable[..., object], path: str, failure: BaseException) -> None:
+        failures.append((path, failure))
+
+    try:
+        token_file.unlink(missing_ok=True)
+    except OSError as failure:
+        failures.append((os.fspath(token_file), failure))
+    shutil.rmtree(root, onexc=note)
+    if root.exists():
+        _logger.error(
+            "the mirror's directory %s was not removed: %s (the first of %d failures)",
+            root,
+            next((f'{path}: {failure}' for path, failure in failures), None),
+            len(failures),
+        )
+
+
 @contextlib.contextmanager
 def _mirror(sheaf_url: str, session_token: str) -> Iterator[bare.BareRepo]:
     """The bare mirror of the Analysis repository over the Sheaf service, at a host-only path.
@@ -543,7 +569,7 @@ def _mirror(sheaf_url: str, session_token: str) -> Iterator[bare.BareRepo]:
     The token file the mirror and its hook present is written beside the mirror, owner-readable
     only, and removed with the mirror on exit; the root is a fresh private directory the guest is
     never bound to. Exiting closes the store's channel, so a caller closes whatever still serves
-    the mirror before leaving the block.
+    the mirror before leaving the block. A root that the exit could not remove is logged as an error.
     """
     root = pathlib.Path(tempfile.mkdtemp(prefix='themis-mirror-'))
     token_file = root / _TOKEN_FILE
@@ -557,11 +583,7 @@ def _mirror(sheaf_url: str, session_token: str) -> Iterator[bare.BareRepo]:
         with remote_mod.RemoteStore(sheaf_url, token_file, repo=_REPOSITORY) as remote:
             yield bare.BareRepo(remote, root / 'mirror.git')
     finally:
-        try:
-            token_file.unlink(missing_ok=True)
-        except OSError:
-            _logger.exception('the token file %s was not removed', token_file)
-        shutil.rmtree(root, ignore_errors=True)
+        _remove_mirror(root, token_file)
 
 
 def _is_verdict(exc: Exception) -> bool:

@@ -266,6 +266,11 @@ def main() -> None:
     finally:
         if args.root is None:
             shutil.rmtree(root, ignore_errors=True)
+            if root.exists():
+                print(
+                    f'could not delete {root}; delete it yourself, as it holds a copy of the repository',
+                    file=sys.stderr,
+                )
 
 
 if __name__ == '__main__':

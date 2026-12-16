@@ -6,9 +6,11 @@ not sheaf's to get wrong, so a test that stubbed it out would be testing the wro
 
 from __future__ import annotations
 
+import json
 import pathlib
 import threading
 from collections.abc import Iterator
+from typing import override
 
 import pytest
 
@@ -438,6 +440,37 @@ def test_the_mirrors_git_takes_no_inherited_config_above_the_mirrors_own(
     monkeypatch.setenv('GIT_CONFIG_KEY_0', 'core.useReplaceRefs')
     monkeypatch.setenv('GIT_CONFIG_VALUE_0', 'true')
     assert mirror.git('cat-file', 'blob', real) == b'real\n'
+
+
+def _started_by_git(trace: pathlib.Path) -> list[list[str]]:
+    """The command line of every process that a git writing the trace2 event file `trace` started."""
+    events = [json.loads(line) for line in trace.read_text('utf-8').splitlines()]
+    return [event['argv'] for event in events if event['event'] == 'child_start']
+
+
+def test_a_push_starts_no_maintenance_in_the_mirror(backend: sheaf.LocalBackend, tmp_path: pathlib.Path) -> None:
+    """Git ends a push by starting its maintenance, which detaches and repacks after the push has returned.
+
+    Whoever owns the mirror then syncs it, or removes it, under a repack it did not start. Whether that
+    process finds work depends on the packs the mirror holds and on the git version, so the test reads what
+    `receive-pack` started and waits for nothing.
+    """
+    trace = tmp_path / 'trace2.jsonl'
+
+    class TracedServer(server.SheafGitServer):
+        @override
+        def cgi_env(self, bare: bare.BareRepo) -> dict[str, str]:
+            return {**super().cgi_env(bare), 'GIT_TRACE2_EVENT': str(trace)}
+
+    unprotected = protect.Protection.unprotected()
+    with TracedServer.over_backend(backend, tmp_path / 'bare', repos={REPO}, protection=unprotected) as traced:
+        work = _clone(traced, tmp_path, 'work')
+        _commit(work, 'notes.md', 'first\n', 'add notes')
+        conftest.run_git('push', 'origin', 'main', cwd=work)
+
+    started = _started_by_git(trace)
+    assert [argv for argv in started if argv[:2] == ['git', 'receive-pack']], 'the trace holds nothing of the push'
+    assert [argv for argv in started if argv[:2] == ['git', 'maintenance']] == []
 
 
 def test_every_push_writes_a_reflog_entry_that_keeps_its_tip_reachable(

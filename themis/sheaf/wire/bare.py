@@ -155,7 +155,10 @@ class BareRepo:
             git('init', '--bare', '--quiet', '--initial-branch=main', str(self.path), cwd=self.path.parent)
         # Push over HTTP is off by default; a stale push must reach the hook, not a 403.
         git('config', 'http.receivepack', 'true', cwd=self.path)
-        # The repo is a per-session cache, so it needs neither a reflog nor auto-gc.
+        # Off, or git ends a push by starting `git maintenance run --auto`, which detaches and repacks the
+        # mirror while its owner syncs it or removes it.
+        git('config', 'maintenance.auto', 'false', cwd=self.path)
+        # Git before 2.45 ends a push with `git gc --auto` instead, which reads this and not the one above.
         git('config', 'gc.auto', '0', cwd=self.path)
         # Off by default in git; with it on, receive-pack refuses a malformed object before the
         # pre-receive hook is invoked at all.

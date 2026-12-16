@@ -1140,6 +1140,13 @@ def _wire_session_loop(
 
 def _assert_cleaned_up(harness: _Harness) -> None:
     """Assert every resource the worker opens for a session's sandboxes is closed and unlinked on exit."""
+    _assert_cleaned_up_around_the_mirror(harness)
+    assert len(harness.mirrors) == 1
+    assert not harness.mirrors[0].path.parent.exists()
+
+
+def _assert_cleaned_up_around_the_mirror(harness: _Harness) -> None:
+    """Assert the same of every such resource but the directory of the mirror."""
     assert len(harness.sandboxes) == 4
     assert sorted(harness.closed) == sorted(
         [
@@ -1167,8 +1174,6 @@ def _assert_cleaned_up(harness: _Harness) -> None:
     assert not harness.socket_dirs[0].exists()
     assert len(harness.request_dirs) == 1
     assert not harness.request_dirs[0].exists()
-    assert len(harness.mirrors) == 1
-    assert not harness.mirrors[0].path.parent.exists()
 
 
 def _assert_start_cleaned_up(harness: _Harness) -> None:
@@ -1319,6 +1324,81 @@ def test_the_mirror_runs_over_the_sheaf_service_with_a_token_file_of_the_workers
         # Gone with the mirror once the session is over.
         assert not token_file.exists()
         assert not mirror.path.parent.exists()
+
+
+_HELD = 'held'
+
+
+@pytest.fixture
+def hold_an_entry_of_the_mirror_directory() -> Iterator[Callable[[bare.BareRepo], None]]:
+    """What puts an entry the worker cannot remove beside a mirror: a file in a directory that takes no write.
+
+    Whatever the worker left of such a mirror's directory is removed once the test has ended.
+    """
+    roots: list[pathlib.Path] = []
+
+    def hold(mirror: bare.BareRepo) -> None:
+        root = mirror.path.parent
+        roots.append(root)
+        (root / _HELD).mkdir()
+        (root / _HELD / 'entry').write_text('held\n', 'utf-8')
+        (root / _HELD).chmod(stat.S_IRUSR | stat.S_IXUSR)
+
+    yield hold
+    for root in roots:
+        if (root / _HELD).exists():
+            (root / _HELD).chmod(stat.S_IRWXU)
+        if root.exists():
+            shutil.rmtree(root)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason='root removes a file from a directory it cannot write')
+@pytest.mark.usefixtures('_env')
+def test_a_mirror_directory_that_cannot_be_removed_is_logged_as_an_error_and_the_execution_ends_as_it_would_have(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pathlib.Path,
+    caplog: pytest.LogCaptureFixture,
+    hold_an_entry_of_the_mirror_directory: Callable[[bare.BareRepo], None],
+) -> None:
+    with (
+        caplog.at_level(logging.ERROR, logger=worker.__name__),
+        _wired_serve(monkeypatch, tmp_path, on_mirror=hold_an_entry_of_the_mirror_directory) as harness,
+    ):
+        asyncio.run(worker._serve_until_terminated())
+
+    (mirror,) = harness.mirrors
+    reported = [record for record in caplog.records if record.name == worker.__name__]
+    assert [record.levelno for record in reported] == [logging.ERROR]
+    assert str(mirror.path.parent) in reported[0].getMessage()
+    # The session was served to its end and pushed, and everything around the mirror was cleaned up all the same.
+    assert harness.sessions_served == 1
+    assert 'push' in harness.torn_down()
+    _assert_cleaned_up_around_the_mirror(harness)
+    # Of the directory, everything that could be removed was: the token file and the mirror are gone.
+    assert [left.name for left in mirror.path.parent.iterdir()] == [_HELD]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason='root removes a file from a directory it cannot write')
+@pytest.mark.usefixtures('_env')
+def test_what_ended_the_session_is_what_the_worker_ends_on_when_the_mirror_directory_cannot_be_removed(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pathlib.Path,
+    hold_an_entry_of_the_mirror_directory: Callable[[bare.BareRepo], None],
+) -> None:
+    with (
+        _wired_serve(
+            monkeypatch,
+            tmp_path,
+            serve_error=RuntimeError('lease lost'),
+            on_mirror=hold_an_entry_of_the_mirror_directory,
+        ) as harness,
+        pytest.raises(RuntimeError, match='lease lost'),
+    ):
+        asyncio.run(worker._serve_until_terminated())
+
+    # The removal did fail in this run.
+    (mirror,) = harness.mirrors
+    assert [left.name for left in mirror.path.parent.iterdir()] == [_HELD]
 
 
 def _name_a_pack_that_is_gone(harness: _Harness, directory: pathlib.Path) -> None:
