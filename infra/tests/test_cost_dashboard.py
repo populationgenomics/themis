@@ -74,8 +74,8 @@ def _tiles(dashboard: dict[str, object]) -> list[_Tile]:
             _Tile(
                 title=str(widget.get('title', '')),
                 kind=kind,
-                x=_int(tile['xPos']),
-                y=_int(tile['yPos']),
+                x=_int(tile.get('xPos', 0)),
+                y=_int(tile.get('yPos', 0)),
                 width=_int(tile['width']),
                 height=_int(tile['height']),
             )
@@ -88,7 +88,7 @@ def _queries(dashboard: dict[str, object]) -> list[_Query]:
     queries = []
     section = -1
     _, tiles = _layout(dashboard)
-    for tile in sorted(tiles, key=lambda tile: (_int(tile['yPos']), _int(tile['xPos']))):
+    for tile in sorted(tiles, key=lambda tile: (_int(tile.get('yPos', 0)), _int(tile.get('xPos', 0)))):
         widget = _mapping(tile['widget'])
         title = str(widget.get('title', ''))
         if 'sectionHeader' in widget:
@@ -147,7 +147,9 @@ def _section_titles(dashboard: dict[str, object]) -> list[str]:
     """The title of each section header, from the top: a query's `section` indexes this list."""
     _, tiles = _layout(dashboard)
     headers = [tile for tile in tiles if 'sectionHeader' in _mapping(tile['widget'])]
-    return [str(_mapping(tile['widget'])['title']) for tile in sorted(headers, key=lambda tile: _int(tile['yPos']))]
+    return [
+        str(_mapping(tile['widget'])['title']) for tile in sorted(headers, key=lambda tile: _int(tile.get('yPos', 0)))
+    ]
 
 
 def _request_token_selectors(promql_query: str) -> list[str]:
@@ -280,3 +282,20 @@ def test_tiles_fit_the_grid_without_overlap(dashboard: dict[str, object]) -> Non
         disjoint_x = a.x + a.width <= b.x or b.x + b.width <= a.x
         disjoint_y = a.y + a.height <= b.y or b.y + b.height <= a.y
         assert disjoint_x or disjoint_y, (a.title, b.title)
+
+
+def _defaults(value: object, path: str = '') -> list[str]:
+    """The paths under `value` that hold a field's default: zero, false, an empty string or an empty collection."""
+    if isinstance(value, dict):
+        nested = [found for key, item in value.items() for found in _defaults(item, f'{path}.{key}')]
+        return nested if value else [path]
+    if isinstance(value, list):
+        nested = [found for index, item in enumerate(value) for found in _defaults(item, f'{path}[{index}]')]
+        return nested if value else [path]
+    return [] if value else [path]
+
+
+def test_the_dashboard_declares_no_field_at_its_default(dashboard: dict[str, object]) -> None:
+    # The Monitoring API returns no field that is at its default, so a declared one differs from the stored
+    # dashboard at every deploy and each deploy writes the dashboard again.
+    assert _defaults(dashboard) == []

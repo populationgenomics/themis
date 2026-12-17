@@ -314,7 +314,14 @@ def _tiles(sections: Sequence[_Section]) -> list[dict[str, object]]:
             raise ValueError(f'{len(widgets)} widgets do not share {_COLUMNS} columns evenly')
         width = _COLUMNS // len(widgets)
         for i, widget in enumerate(widgets):
-            tiles.append({'xPos': i * width, 'yPos': y, 'width': width, 'height': height, 'widget': widget})
+            tile: dict[str, object] = {'width': width, 'height': height, 'widget': widget}
+            # The API stores no position of zero and returns none, so a declared one differs from the stored
+            # dashboard at every deploy.
+            if i:
+                tile['xPos'] = i * width
+            if y:
+                tile['yPos'] = y
+            tiles.append(tile)
         y += height
 
     for section in sections:
