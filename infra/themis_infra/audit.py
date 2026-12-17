@@ -80,8 +80,6 @@ class Audit(pulumi.ComponentResource):
                 self.log_bucket.bucket_id,
             ),
             filter=DEFAULT_SINK_FILTER,
-            # The destination is in the sink's own project, so the platform's shared writer suffices.
-            unique_writer_identity=False,
             opts=child,
         )
 
