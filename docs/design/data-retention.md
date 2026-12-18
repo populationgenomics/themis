@@ -283,7 +283,7 @@ for up to two years and the scores of that content for up to seven. An arrangeme
 request is processed.
 
 Zero data retention is a goal of this design, and no arrangement is in place yet. Until one is, the 30-day case applies
-in both environments. The design is built so that an arrangement, once granted, covers everything the agent sends:
+in every environment. The design is built so that an arrangement, once granted, covers everything the agent sends:
 
 - Anthropic receives Messages API requests and nothing else. No conversation is hosted there, which matters because the
   agent service that Anthropic hosts cannot come under an arrangement at all

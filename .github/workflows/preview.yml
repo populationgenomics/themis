@@ -3,7 +3,7 @@ name: preview
 # Read-only `pulumi preview` of each stack on PRs, each posted as a comment to inform PR review
 # before merge; for prod it is the plan the merge will apply. Authenticates as each project's
 # preview SA via WIF, whose binding admits this workflow file; write access needs a deployable
-# ref (deploy.yml). PRs never deploy. See docs/design/deployment.md, "Previews against both stacks".
+# ref (deploy.yml). PRs never deploy. See docs/design/deployment.md, "Previews against every stack".
 on:
   pull_request:
     types: [opened, ready_for_review, synchronize, reopened]

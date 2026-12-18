@@ -221,10 +221,11 @@ which at CPG is **Metamist** ([`docs/design/access-control.md`](design/access-co
 
 ## 12. Current scope
 
-Themis runs in two environments, each in its own cloud project. **dev** carries no CaRDinal data; it is where the team
-builds and demonstrates, on synthetic cases and CPG's open datasets. **prod** is built to hold **CaRDinal research
-data** (§3), and carries it once the conditions in [`docs/design/infrastructure.md`](design/infrastructure.md) are met.
-Themis stays research-only in both (§9, §10).
+Themis runs in three environments, each in its own cloud project. **dev** carries no CaRDinal data; it is where the team
+builds, on synthetic cases and CPG's open datasets. **demo** carries none either; it is where Themis is presented and
+where people outside the team try it, on a set of public and synthetic cases of its own. **prod** is built to hold
+**CaRDinal research data** (§3), and carries it once the conditions in
+[`docs/design/infrastructure.md`](design/infrastructure.md) are met. Themis stays research-only in all three (§9, §10).
 
 An Analysis starts from one of three scenarios: a single variant to classify, a family's case to analyse for its
 candidate diagnoses, or an exploratory question. Variant-led ACMG classification against the SVCv4 calculator is the

@@ -275,9 +275,9 @@ The cheaper alternative is a single migration that drops or rewrites in place. D
 readers still on the old schema, and once applied it cannot be undone, because the migration runner is forward-only.
 That is acceptable only where nothing worth keeping is at stake. It is not acceptable here, because every committed
 migration runs against prod, which is built to hold research data, the curators' work on it, and users who would see the
-breakage. One migration history serves dev and prod, and a step that is safe only on dev would still reach prod on its
-next deploy. So no new migration drops or rewrites in place. The destructive migrations already committed run on a fresh
-prod before it holds any data, where they change nothing.
+breakage. One migration history serves every environment, and a step that is safe only on dev would still reach prod on
+its next deploy. So no new migration drops or rewrites in place. The destructive migrations already committed run on a
+fresh prod before it holds any data, where they change nothing.
 
 ### Identity and the ownership bootstrap
 

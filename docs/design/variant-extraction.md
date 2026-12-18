@@ -895,9 +895,9 @@ infrastructure code creates the bucket and owns its name.
 
 The worker refuses to start when a pinned build is missing from the bucket. A worker that started anyway would fail on
 the first paper it validated, and keep failing on every one after it. Because a build is named by a digest of its
-inputs, a pinned build names exactly the files it was built from, and the same name is valid in dev and prod once each
-has built it. [`infrastructure.md`](infrastructure.md#data-prod-starts-with) sets out the order in which a new build
-reaches prod.
+inputs, a pinned build names exactly the files it was built from, and the same name is valid in every environment once
+each has built it. [`infrastructure.md`](infrastructure.md#data-prod-starts-with) sets out the order in which a new
+build reaches prod.
 
 ### A mention is cited by its line
 

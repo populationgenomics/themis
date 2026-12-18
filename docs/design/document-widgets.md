@@ -790,10 +790,10 @@ browser. Of storage's answer the log keeps the status and a reason code, and eac
 ([`access-control.md`](access-control.md) §"The web tier serves a family's reads to a member of the Project"). The rpcs
 behind the family page differ here: their fault is in a family's record, and they pass the service's message on to the
 page ([`project-families.md`](project-families.md) §"The web tier's rpcs"). A refusal by storage almost always means
-that the site has not yet granted the web tier's account read on the dataset, which is the state of a new environment
-until the site's second deploy, so the sentence says that. A read can also break off after the route has answered 206
-and sent the first bytes. No status can report that any more, so the web tier ends the response where it stands and
-writes the same kind of line with the bytes that the answer promised, and the viewer sees a failed request.
+that the site has not granted the web tier's account read on the dataset, so the sentence says that. A read can also
+break off after the route has answered 206 and sent the first bytes. No status can report that any more, so the web tier
+ends the response where it stands and writes the same kind of line with the bytes that the answer promised, and the
+viewer sees a failed request.
 
 A CRAM stores its reads as differences from the reference genome, so the viewer needs the reference as well. A second
 route serves it in the same way. The reference is one fixed pair of files, the sequence and its index, in the stack's

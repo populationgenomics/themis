@@ -10,25 +10,28 @@ the ACL, and how the agent reads a Project's dataset), [`services.md`](services.
 
 ## Overview
 
-Themis runs in two environments. `dev` is shared by the team. It runs synthetic cases and CPG's open datasets, doubles
-as the demo environment, and is deployed by hand from whichever branch someone wants to show. `prod` is built to hold
-CaRDinal research data, carries it once the conditions under [Real data in prod](#real-data-in-prod) hold, and is
-deployed from `main`. Themis is a research tool in both environments.
+Themis runs in three environments. `dev` is shared by the team. It runs synthetic cases and CPG's open datasets, and is
+deployed by hand from whichever branch someone is working on. `demo` is where Themis is shown: a presenter runs it in
+front of an audience, and interested people from outside the team try it there. It serves one dataset of public and
+synthetic cases, which no other environment serves, and it is deployed by hand at a moment its presenters choose. `prod`
+is built to hold CaRDinal research data, carries it once the conditions under [Real data in prod](#real-data-in-prod)
+hold, and is deployed from `main`. Themis is a research tool in all three.
 
 Each environment is a GCP project of its own, driven by its own stack of one Pulumi program in [`infra/`](../../infra/),
-with its own Anthropic workspace and its own Slack app. No resource in one environment names a resource in the other, so
-a mistake in dev cannot reach prod's data, and each environment's spend can be read on its own. The two share only what
-sits above them: the Anthropic organization, the site account that writes each environment's ACL, and the group of
-operators who may act as the operator account.
+with its own Anthropic workspace and its own Slack app. No resource in one environment names a resource in another. So a
+mistake in dev cannot reach prod's data, a person who is let into demo is let into nothing else, and each environment's
+spend can be read on its own. The environments share only what sits above them: the Anthropic organization, the site
+account that writes each environment's ACL, and the group of operators who may act as the operator account.
 
 An environment runs in one region, `australia-southeast1`, with one exception. The SpliceAI2 model service needs a GPU,
 which Cloud Run offers in no Australian region, so it runs in Singapore. A request to it carries one variant and nothing
 about a person, and the only data it reads is public reference sequence.
 
-Because both stacks run the same program, every way in which prod must differ from dev has to be a setting in its stack
-file. The database tier and the minimum and maximum instance counts are constants in the program, so they move into
-stack config, with dev's current values in dev's file. A TLS 1.2 minimum on the load balancer and deletion protection on
-the session-token key go into the program for both stacks, since dev loses nothing by having them.
+Because every stack runs the same program, every way in which one environment must differ from another has to be a
+setting in its stack file. The database tier and the minimum and maximum instance counts are constants in the program,
+so they move into stack config, with dev's current values in dev's file. A TLS 1.2 minimum on the load balancer and
+deletion protection on the session-token key go into the program for every stack, since dev loses nothing by having
+them.
 
 Real data adds controls that dev could do without. Every log entry is stored in Australia, in a regional log bucket the
 program creates. Audit logs record who read a secret, an object or a database row, including the values each query
@@ -59,7 +62,7 @@ keeps the transcript of each Analysis in Cloud SQL ([`session-store.md`](session
 A Pulumi *program* is the code that declares the resources, and a *stack* is one instance of it, with its own state and
 its own config file. [`deployment.md`](deployment.md) explains how a stack is bootstrapped and deployed, why committed
 config holds secrets only as ciphertext, and why dev cannot stand in as a staging environment for prod
-([`deployment.md`](deployment.md#two-environments-from-one-program)).
+([`deployment.md`](deployment.md#one-program-for-every-environment)).
 
 ### Real data
 
@@ -96,9 +99,9 @@ The obvious way to stand up a new environment inside CPG is to reuse an existing
 that already has billing and a budget. That would tie Themis's IAM bindings, service accounts and logs to datasets and
 workloads Themis has no business with, and nobody could say from Themis's config alone what the environment can reach.
 
-So each environment gets a dedicated project in the CPG organization, `cpg-themis-dev` and `cpg-themis-prod`, and its
-own stack. Every resource name is scoped to its project, so the two stacks cannot collide, and no resource points at
-another project. Each environment owns one of each of the following:
+So each environment gets a dedicated project in the CPG organization (`cpg-themis-dev`, `cpg-themis-demo` and
+`cpg-themis-prod`) and its own stack. Every resource name is scoped to its project, so the stacks cannot collide, and no
+resource points at another project. Each environment owns one of each of the following:
 
 | Per environment                      | Why it is not shared                                                                     |
 | ------------------------------------ | ---------------------------------------------------------------------------------------- |
@@ -108,18 +111,19 @@ another project. Each environment owns one of each of the following:
 | Anthropic workspace                  | separate spend limits and federation rules (below)                                       |
 | Slack app, spend and alerts channels | a post shows which environment sent it, and dev's token cannot post into prod's channels |
 
-Some things are shared because they sit above the environments. The Anthropic organization holds both workspaces. The
+Some things are shared because they sit above the environments. The Anthropic organization holds every workspace. The
 site's deploy account, one account at CPG, creates and writes each environment's ACL secret. And one Google group
 decides who may impersonate each project's operator account, `themis-clu`, which
 [`access-control.md`](access-control.md) argues.
 
-The Anthropic workspace (`themis-dev`, `themis-prod`) is where the environment's model requests are made. It holds the
-federation rules of the environment's accounts and carries the environment's spend limit. With one workspace shared
-between dev and prod, both would draw on one limit, so a runaway run in dev could use up what prod's curators need, and
-a dev account's token could make requests that count as prod's. Spend accounting does not depend on the workspace: each
-caller of the model counts its own usage into its own project's metrics ([`cost-monitoring.md`](cost-monitoring.md)).
-Prod's workspace leaves inference geography at the workspace default; what that means for where a model request is
-processed is in [`data-retention.md`](data-retention.md#model-requests-leave-australia).
+The Anthropic workspace (`themis-dev`, `themis-demo`, `themis-prod`) is where the environment's model requests are made.
+It holds the federation rules of the environment's accounts and carries the environment's spend limit. With one
+workspace shared between dev and prod, both would draw on one limit, so a runaway run in dev could use up what prod's
+curators need, and a dev account's token could make requests that count as prod's. Demo's workspace bounds in the same
+way what its visitors can spend. Spend accounting does not depend on the workspace: each caller of the model counts its
+own usage into its own project's metrics ([`cost-monitoring.md`](cost-monitoring.md)). Prod's workspace leaves inference
+geography at the workspace default; what that means for where a model request is processed is in
+[`data-retention.md`](data-retention.md#model-requests-leave-australia).
 
 Each workspace federates the environment's GCP service accounts that call the Messages API: the sandbox job's, for the
 agent's model requests, and the convert worker's. Only an org admin can register a federation rule, and both accounts
@@ -127,14 +131,57 @@ exist only after the first `up`, so a new environment needs org-admin requests b
 [`deployment.md`](deployment.md#bringing-up-a-fresh-environment) owns that sequence, and
 [`../runbooks/claude-api-wif.md`](../runbooks/claude-api-wif.md) has the names and the procedure.
 
-Prod sits directly under the organization, as dev does, rather than in a folder with stricter org policies (see
-Alternatives considered). The organization does not enforce Domain Restricted Sharing on prod's project, the org policy
+Prod and demo sit directly under the organization, as dev does, rather than in a folder with stricter org policies (see
+Alternatives considered). The organization does not enforce Domain Restricted Sharing on these projects, the org policy
 that limits IAM grants to the organization's own domain, and IAP's grant to all authenticated users depends on that.
 
 The cost of this layout is a bootstrap step, two rounds of Anthropic requests and a Slack app for every environment. It
 is paid once per environment.
 
-### What differs between dev and prod
+### An environment for showing Themis
+
+The question is where someone shows Themis to an audience, and where a person from outside the team tries it. The
+obvious answer is dev. It exists, it costs nothing more, and it has the newest work, which is often what a presenter
+wants to show.
+
+Dev fails a presenter in two ways. The first is that nobody decides what dev runs. An operator deploys a branch to dev
+whenever they want to try it ([`deployment.md`](deployment.md#deploy-triggers)), so the build a presenter rehearsed on
+Monday can be another branch by Tuesday's talk, with a migration of that branch applied to the database for good. The
+second is who dev is for. Dev turns on the switches that the team needs for its own work, among them the operator
+account's ability to act as any live session ([`deployment.md`](deployment.md#what-only-devs-stack-turns-on)), and its
+Projects are the datasets the team tests on, whose cases change as the team works.
+
+The other candidate is prod, which runs only reviewed code. It fails on the same two points from the other side. Prod
+deploys every merge, so nobody can hold it still for the week of a conference. And prod is the environment built to hold
+CaRDinal data. The ACL would keep a visitor to the Projects they are listed on, but every person let into prod is one
+authorization defect away from that data, and their runs would draw on the spend limit that prod's curators depend on.
+
+So demo is a third environment, with a project, a stack and a workspace of its own like the other two. What sets it
+apart is its data and the people it admits. The site's ACL for demo lists one Project, a dataset that holds only public
+and synthetic cases and that no other environment's ACL lists. At CPG that is the dataset `themis-demo`, the only one in
+demo's allowlist ([`access-control.md`](access-control.md#the-agent-reads-its-projects-dataset-as-files)). The two role
+lists of that dataset therefore decide who gets into demo, and a person on them gets into nothing else:
+
+```
+                         dev                  demo                 prod
+project                  cpg-themis-dev       cpg-themis-demo      cpg-themis-prod
+datasets in its ACL      open and synthetic   themis-demo only     open and synthetic,
+                                                                   CaRDinal once approved
+a visitor on the role
+lists of themis-demo     not admitted         admitted             not admitted
+deployed                 on request,          on request,          every merge to main
+                         any branch           a chosen commit
+```
+
+Demo's service accounts hold read on that one dataset and on nothing else at the site, so a defect in demo's
+authorization can expose only cases that were chosen to be shown.
+
+The cost is a third environment to bring up and to pay for: the standing cost of a database instance and a load balancer
+([Budget and standing cost](#budget-and-standing-cost)), a third preview on every pull request, and the bootstrap, the
+Anthropic requests and the Slack app that every environment needs. Demo's cases also have to be copied into its dataset
+before it can show anything, because it reads no dataset that already holds some.
+
+### What differs between the stacks
 
 The obvious premise for a second environment is that it is the same program with a second stack file: copy dev's config,
 change the project, the hostname and the keys, and deploy. For resource names that holds. It fails for the settings that
@@ -152,7 +199,7 @@ So those settings become stack config, and dev's file holds the values dev runs 
   the database saturation alerts ([Alerting](#alerting)) are the signal for it. Prod also sets a maintenance window, so
   that the platform's updates restart the instance at a quiet hour.
 - **Minimum instances for the web app and the auth service.** A minimum of one keeps an instance of a service running at
-  all times, for about 27 US dollars a month for the web app and 14 for the auth service. Both stacks stay at zero, and
+  all times, for about 27 US dollars a month for the web app and 14 for the auth service. Every stack stays at zero, and
   a ping keeps an instance of each in memory for under 20 cents
   ([A ping keeps the web app and the auth service in memory](#a-ping-keeps-the-web-app-and-the-auth-service-in-memory)).
   The setting is there for a stack that wants the guarantee a minimum gives and a ping does not.
@@ -160,28 +207,35 @@ So those settings become stack config, and dev's file holds the values dev runs 
   each instance keeps a pool of connections. The tier admits a fixed number of connections, so the caps have to be read
   against it. The session store is one of the holders: every read and commit of every running Analysis passes through
   it, so its cap enters the same sum, while the sandbox jobs themselves hold no connection. The caps live in each
-  stack's config beside its tier, so a larger tier and the caps it allows change together. The caps that both stacks
-  start with do not fit the tier. As an example with those values, three instances of the auth service, two of the web
+  stack's config beside its tier, so a larger tier and the caps it allows change together. The caps that every stack
+  starts with do not fit the tier. As an example with those values, three instances of the auth service, two of the web
   app and two of the session store pool 30 connections between them, the evidence service's connections come on top, and
   the shared-core tier admits 25. The instance therefore has room only while the services are not all at their caps at
   once, and a service that scales out beyond that is refused its next connection. The alert on the instance's
   connections ([Alerting](#alerting)) reports when the count comes near the limit. Whether the tier or the caps change
   is open ([`session-store.md`](session-store.md#open-questions)).
-- **The trace sample ratio**, which is per stack. Prod starts by tracing every request, as dev does, while its traffic
-  is small.
+- **The trace sample ratio**, which is per stack. Prod and demo start by tracing every request, as dev does, while their
+  traffic is small.
 - **The settings of the data path.** Each stack reads one tier of the site's datasets, so each states the two naming
   templates as they read for that tier: one for the storage of a Project's dataset and one for the Project's name in the
   sample registry ([`family-data.md`](family-data.md) §"Two templates name a Project's storage and its registry
   project"). Each also states the registry's address and the audience of the identity token that the sample metadata
   service presents to the registry. All four are plain config, because none of them is a credential.
 
-Some opt-ins are also per stack, and prod keeps them off: the public PR-screenshot bucket, the operator account's
-ability to derive a live session's bearer, and the CI telemetry account. Which of these prod may hold, and the checks
-that enforce it on every PR, are in [`deployment.md`](deployment.md#what-prods-stack-keeps-off). The full-text work
-sweep, which finds papers the conversion queue lost, stays unscheduled in both stacks and runs by hand
-([`evidence-fulltext.md`](evidence-fulltext.md)); its design is about to change, and prod follows dev until it does.
+Some opt-ins are also per stack, and only dev turns them on: the public PR-screenshot bucket, the operator account's
+ability to derive a live session's bearer, and the CI telemetry account. Why prod and demo keep each off, and the checks
+that enforce it on every PR, are in [`deployment.md`](deployment.md#what-only-devs-stack-turns-on). The full-text work
+sweep, which finds papers the conversion queue lost, stays unscheduled in every stack and runs by hand
+([`evidence-fulltext.md`](evidence-fulltext.md)); its design is about to change, and the other stacks follow dev until
+it does.
 
-Where dev loses nothing by a setting, the program changes for both stacks. The load balancer's HTTPS proxy gets an SSL
+Demo's stack takes prod's value for each of these settings, since it serves people who expect it to work and it has
+prod's small load. It differs from prod only in the data path: it reads the test tier of its dataset, as dev does. At
+CPG a dataset's main tier is written by pipelines that run from reviewed commits, and its test tier can be written by
+the dataset's analysts directly, which suits a small set of cases that someone picks by hand. Because demo's dataset
+holds no participant's data in either tier, the choice of tier decides only how its cases get there.
+
+Where dev loses nothing by a setting, the program changes for every stack. The load balancer's HTTPS proxy gets an SSL
 policy with a TLS 1.2 minimum: without one, it gets GCP's default policy, which still admits TLS 1.0. The session-token
 KMS key gets deletion protection. A session's bearer token is derived from the session's id with this key when the
 session starts, and the dispatcher derives it again each time it asks whether the session needs a worker. A replacement
@@ -501,7 +555,7 @@ GCP writes every project's logs to a global log bucket named `_Default` unless t
 entries outside Australia, while the database and its backups are pinned to Australian regions. Several kinds of log
 entry carry case content: the upstream-call log names the variant each call is about, the sandbox worker logs the labels
 the agent gives its commands, and the audit entries below carry query values. So the program creates a regional log
-bucket in `australia-southeast1` and routes the `_Default` sink into it, in both stacks. How long entries stay there is
+bucket in `australia-southeast1` and routes the `_Default` sink into it, in every stack. How long entries stay there is
 decided in [`data-retention.md`](data-retention.md). The `_Required` bucket, which holds Admin Activity audit logs,
 stays global, because the platform fixes its location. The cost falls on whoever reads logs: the console's log explorer
 searches the default buckets unless told otherwise, so a reader selects the regional bucket explicitly.
@@ -521,7 +575,7 @@ binding or a deleted bucket. The obvious position is that these are enough. They
 prod, an operator who reads a CaRDinal Analysis's working document out of the sheaf bucket, or a secret out of Secret
 Manager, would leave no trace.
 
-So the program gains an audit module, in both stacks, that turns on Data Access audit logs for Secret Manager, Cloud
+So the program gains an audit module, in every stack, that turns on Data Access audit logs for Secret Manager, Cloud
 KMS, Cloud SQL and GCS. For Cloud SQL that is not enough on its own, because its Data Access audit logs record calls to
 the Cloud SQL Admin API, such as a connection or the issue of a client certificate, and not the queries run once
 connected. The module therefore also turns on pgAudit, PostgreSQL's audit extension, for every database role, logging
@@ -580,7 +634,7 @@ until someone sees an old date in an Analysis. The only alerts so far are the sp
 ([`cost-monitoring.md`](cost-monitoring.md)) and one on the ACL, raised when the auth service rejects a new ACL version
 ([`access-control.md`](access-control.md)).
 
-So the program adds Cloud Monitoring alert policies, in both stacks, for the failures a curator would otherwise find
+So the program adds Cloud Monitoring alert policies, in every stack, for the failures a curator would otherwise find
 first. Every policy reads a metric, never a log line: a log-match alert depends on the exact wording and severity a
 process happens to print, which nothing tests.
 
@@ -663,7 +717,7 @@ worker, which is the alert above ([`session-store.md`](session-store.md#what-hap
 who sees a failed-job incident for the sandbox worker therefore checks whether the alert above has opened as well.
 Failures of one job within about ten minutes share an incident, and the incident's text says how to list them. The work
 sweep, the job that reads the literature store and queues the papers still to convert for the convert worker, has its
-schedule paused in both stacks, so it runs only by hand and takes the same policy.
+schedule paused in every stack, so it runs only by hand and takes the same policy.
 
 A deploy and an ACL load take the "latest" form too. Every deploy records its outcome, so a failed deploy's incident
 closes when a later deploy succeeds. With the same seven-and-a-half-day look back, a failed deploy that no later deploy
@@ -711,6 +765,14 @@ loads ([`family-data.md`](family-data.md#labels-for-phenotype-terms)). That serv
 start without it, as the convert worker does with its builds, so a new build of the table takes the same two merges. The
 mirror also holds the reference genome that the sandbox worker serves to the guest of every session.
 
+Demo starts with the same data as prod, and a fresh environment can only get the reference data by copy. Its services do
+not start without the builds they pin, and the job that makes those builds is itself created by the deploy that starts
+the services. So before the first deploy of a fresh environment, an operator copies the mirror and the built stores,
+genomes and term table from the bucket of an environment that has them, where the builds keep the names the code pins.
+After that the job keeps demo's bucket current as it does dev's: it runs in demo only when it is dispatched, and it
+mirrors the manifest of the image that demo runs at that moment. So a deploy to demo of a commit that pins a new build
+is preceded by a deploy that carries the new manifest and by a dispatched run of the job.
+
 ### Budget and standing cost
 
 Each project has a GCP budget, set in CPG's infrastructure repository rather than in this program, so that the budget
@@ -720,10 +782,10 @@ billing stays disabled, which includes the Cloud SQL instance and its backups. S
 after the budget trips. The GCP budget also does not cover Anthropic: what prod's agent can spend is capped by the prod
 workspace's spend limit, and tracked by the cost monitor ([`cost-monitoring.md`](cost-monitoring.md)).
 
-Cloud Run services and jobs scale to zero when idle in both environments. The ping holds an instance of the web app and
+Cloud Run services and jobs scale to zero when idle in every environment. The ping holds an instance of the web app and
 of the auth service in memory, and Cloud Run charges for those two only while they answer it
 ([What the ping costs](#what-the-ping-costs)). The standing cost is resources that run whether or not anyone uses
-Themis, chiefly the Cloud SQL instance and the load balancer, and it is about the same in both.
+Themis, chiefly the Cloud SQL instance and the load balancer, and it is about the same in every environment.
 
 ### Real data in prod
 
@@ -843,6 +905,12 @@ partial isolation inside one project. Schema migrations stay forward-only and re
   but it can still send requests. Rate-based Cloud Armor rules would bound a flood of such requests before it reaches
   Themis code. It lost because what such a flood costs is compute, which the services' instance caps already bound.
 - **Copying dev's images into prod instead of rebuilding them.** [`deployment.md`](deployment.md) argues this one.
+- **Giving demo the datasets that dev serves, with role lists of its own.** Demo would then show every case dev can, and
+  nothing would have to be copied. It lost for two reasons. Those datasets are where the team works, so a case that a
+  presenter rehearsed on can change or disappear before the talk, and demo's accounts would hold read on all of them for
+  the sake of the few cases that are shown. The site would also have to keep a second pair of role lists for every
+  dataset and tell its writer which pair each deployment reads, where a dataset of demo's own needs no change to the
+  site's tooling.
 
 ## Open questions
 

@@ -856,7 +856,8 @@ and it has to answer inside the deadline of an evidence RPC, which is 75 seconds
 CPUs in Sydney, one variant took 42 to 44 seconds. On an NVIDIA L4 GPU the model's pass took about one second. Cloud Run
 offers the L4 in no Australian region
 ([GPU support for services](https://docs.cloud.google.com/run/docs/configuring/services/gpu)). So the model's region is
-a setting of each stack, and both stacks name Singapore, which is the nearest to Sydney of the regions that have the L4.
+a setting of each stack, and every stack names Singapore, which is the nearest to Sydney of the regions that have the
+L4.
 
 The cost of the arrangement is a second region in a design that otherwise has one. The time that the hop adds to a
 computed score has not been measured by itself. With the hop, a computed score on dev took under 2 seconds end to end

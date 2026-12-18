@@ -405,10 +405,10 @@ worker").
 
 The service costs one more network hop on every commit, after the hop from the harness to the worker. In return the jobs
 hold no database connections. The database tier admits a fixed number of connections
-([`infrastructure.md`](infrastructure.md#what-differs-between-dev-and-prod)), and a connection for each running job
-would grow with the number of concurrent runs. The session store's connections are bounded by its number of instances
-and the pool of each, whatever the number of runs. That bound is not yet sized against the tier: the pools of the
-services that hold a login add up to more connections than the tier admits (§Open questions).
+([`infrastructure.md`](infrastructure.md#what-differs-between-the-stacks)), and a connection for each running job would
+grow with the number of concurrent runs. The session store's connections are bounded by its number of instances and the
+pool of each, whatever the number of runs. That bound is not yet sized against the tier: the pools of the services that
+hold a login add up to more connections than the tier admits (§Open questions).
 
 The order of a deploy has a consequence for the service. A deploy rolls every service to its new revision before it runs
 the migrations ([`migrations.md`](migrations.md#how-it-runs)). On the deploy that first brings the session store, the
@@ -1391,7 +1391,7 @@ release pins a version of the library that is two minor versions behind the one 
 
 ## Open questions
 
-- The database tier is the smallest shared-core one in both environments, and the pools of the services that hold a
+- The database tier is the smallest shared-core one in every environment, and the pools of the services that hold a
   login add up to more connections than it admits ([`infra/Pulumi.dev.yaml`](../../infra/Pulumi.dev.yaml) has the tier's
   limit and the instance caps). The sum is reached only when every service is at its cap of instances with every pool
   full. Whether to lower the caps, shrink the pools or take a larger tier waits for a measurement of the connections in

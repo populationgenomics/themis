@@ -509,7 +509,10 @@ The permissions follow from this flow:
   out of a deployment that must not hold it. The site's allowlist of datasets does that: a dataset left out of the
   development deployment's ACL is not a Project there, and nothing in development reads it. At CPG the allowlist is each
   deployment's `project_allowlist` of `projects.yaml` projects, and development's names only `cpg-open-datasets`, the
-  project of CPG's open datasets.
+  project of CPG's open datasets. The same allowlist keeps the people of one deployment out of another. The demo
+  deployment's names one project, `themis-demo`, which no other deployment's allowlist names. A person who is on that
+  dataset's role lists and on no other dataset's is therefore let into demo and refused by every other deployment
+  ([`infrastructure.md`](infrastructure.md#an-environment-for-showing-themis)).
 - **Within its tier, the sandbox account reads only the dataset's primary bucket**, because that is where the sample
   registry points. Files are found only through the registry, so a bucket that the registry never names would be read
   access that nothing uses. At CPG, Metamist registers the outputs a case analysis needs in `cpg-<dataset>-<namespace>`:
@@ -1058,19 +1061,20 @@ fails at the site, where it can be fixed, and the auth service needs no size lim
 size before it deploys, so the failure comes even earlier there.
 
 A fresh deployment has to be brought up in a fixed order. Before Themis's stack can come up, the site's deploy grants
-read to three of Themis's accounts: the auth service's on the secret, the sandbox job's on each Project's dataset
-storage, and the sample metadata account on each Project's registry records. Google Cloud refuses a grant to an account
-that does not exist, so all three accounts have to exist before the site's first deploy. The auth service in turn
-refuses to start without a valid ACL. The first deploy therefore runs in three steps: a deploy of Themis's stack limited
-to the three accounts, then the site's deploy, which creates the secret, adds the first version and makes the grants,
-and then the rest of Themis's stack. The sample metadata account is created in the first step, ahead of its service, so
-that the site's deploy can name it.
+read to four of Themis's accounts: the auth service's on the secret, the sandbox job's and the web tier's on each
+Project's dataset storage, and the sample metadata account on each Project's registry records. Google Cloud refuses a
+grant to an account that does not exist, so all four accounts have to exist before the site's first deploy. The auth
+service in turn refuses to start without a valid ACL. The first deploy therefore runs in three steps: a deploy of
+Themis's stack limited to the four accounts, then the site's deploy, which creates the secret, adds the first version
+and makes the grants, and then the rest of Themis's stack. Each of the four accounts is created in the first step, ahead
+of its service, so that the site's deploy can name it.
 
-The web tier's account is not one of the three. The stack creates it together with the web service, in the last of the
-three steps, so it does not exist when the site first deploys, and a site deploy that named it then would fail on that
-grant. The site therefore makes the web account's grant on the dataset storage in a second deploy, once Themis's stack
-is up (§The web tier serves a family's reads to a member of the Project). Until that second grant, a new environment
-works except for the reads view: storage refuses the web tier's read, and the view says that the grant is missing.
+The obvious place for the web tier's account is with the web service, in the last of the three steps, and a site that
+could leave the account out of its first deploy would then grant it in a second one. That breaks where the site's config
+for a deployment names all four accounts at once, as CPG's does: its deploy fails on the grant to an account that does
+not exist yet, while Themis's last step waits for the ACL that this deploy writes. So the web tier's account is created
+in the first step with the other three ([`deployment.md`](deployment.md#bringing-up-a-fresh-environment)), and a new
+environment's reads view works from its first day (§The web tier serves a family's reads to a member of the Project).
 
 At CPG, cpg-infrastructure is the writer, and the figure at the top of the doc follows it. A CI check requires everyone
 on a dataset's Themis role lists to be on a `projects.yaml` project that holds the dataset, so nobody gets a role on

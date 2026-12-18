@@ -10,17 +10,20 @@ check); [`review-policy.md`](review-policy.md) (who merges what, which decides w
 
 ## Overview
 
-Themis runs two environments, `dev` and `prod`. Each is its own GCP project and its own Pulumi stack, and both are built
-from one Pulumi program in [`infra/`](../../infra/). They are used very differently. `dev` is a shared demonstration
-environment, and operators often deploy unreviewed branches to it to show work in progress. `prod` is meant for research
-data and runs only reviewed code. This doc decides how code reaches each of them, which runs are able to make that
-happen, and how a change to either stack is reviewed before it applies.
+Themis runs three environments, `dev`, `demo` and `prod`. Each is its own GCP project and its own Pulumi stack, and all
+three are built from one Pulumi program in [`infra/`](../../infra/). They are used very differently. `dev` is the team's
+shared environment, and operators often deploy unreviewed branches to it to try work in progress. `demo` is where Themis
+is presented to an audience and tried by people from outside the team, so it has to stay as its presenters left it.
+`prod` is meant for research data and runs only reviewed code. This doc decides how code reaches each of them, which
+runs are able to make that happen, and how a change to a stack is reviewed before it applies.
 
 The difference in use decides the triggers. Deploying `dev` on every merge would overwrite whatever a teammate is
-demonstrating, so `dev` deploys only when an operator asks for it. `prod` deploys every merge to `main`. It waits for
-the tests of the merged commit, because two pull requests that each pass on their own can still combine into a broken
-`main`. Because `dev` usually runs branch code, it cannot serve as a staging step for `prod` (§"Two environments from
-one program"), so each environment builds its images from the commit it deploys.
+trying, so `dev` deploys only when an operator asks for it. `demo` deploys on request too, for a reason of its own: a
+deploy in the middle of a presentation is what the environment exists to avoid, so an operator picks the commit and the
+moment. `prod` deploys every merge to `main`. It waits for the tests of the merged commit, because two pull requests
+that each pass on their own can still combine into a broken `main`. Because `dev` usually runs branch code, it cannot
+serve as a staging step for `prod` (§"One program for every environment"), so each environment builds its images from
+the commit it deploys.
 
 A deploy runs as a service account that can grant itself any role in its project, so this doc has to decide which GitHub
 Actions runs can obtain that account. A run obtains cloud credentials by presenting a token that GitHub signs, and the
@@ -32,10 +35,10 @@ read from a branch that deploys that environment.
 
 Infrastructure changes are reviewed on their pull request, which carries a `pulumi preview` against each stack. That
 preview runs as a separate read-only account. The account can still decrypt the stack's secrets, because Pulumi decrypts
-on every operation. We accept that in both environments on the condition that every collaborator with write access is
+on every operation. We accept that in every environment on the condition that every collaborator with write access is
 trusted with `prod`'s research data, and a separate secrets stack is the remedy if that condition stops holding.
 Previews are not a required check, so checks that need no cloud access run the program against every stack file and
-reject a `prod` stack that turns on a setting `prod` must keep off.
+reject any stack other than `dev`'s that turns on a setting only `dev` may have.
 
 The rest of the doc is the machinery that makes those decisions hold: how IAM grants are written so that review sees
 what an identity can do, where state and secrets live given that every tracked file is mirrored to a public repository,
@@ -51,11 +54,11 @@ id or a service account's email, or Cloud KMS ciphertext. Knowing either gives a
 requires GCP IAM permissions that only members of the projects hold. Workflow runs, their logs and pull request comments
 stay in the private repository.
 
-### Two environments from one program
+### One program for every environment
 
-The Pulumi program in [`infra/__main__.py`](../../infra/__main__.py) is the same for both environments. Each environment
+The Pulumi program in [`infra/__main__.py`](../../infra/__main__.py) is the same for every environment. Each environment
 has a stack file that gives it its own values: its project, its hostname, its Anthropic identifiers, and the settings in
-which `prod` differs from `dev` ([`infrastructure.md`](infrastructure.md) owns those settings).
+which the environments differ ([`infrastructure.md`](infrastructure.md) owns those settings).
 
 The obvious way to test a change before `prod` is to run it on `dev` first and treat `dev` as staging. That breaks on
 where `dev`'s code comes from. An operator deploys a branch to `dev` to demonstrate it, and that branch carries its own
@@ -63,6 +66,9 @@ copy of the infrastructure program and its own migrations. `dev`'s database sche
 `main` describes. The image that ran on `dev` was usually built from a branch commit that `main` never received, and a
 `main` commit usually never ran on `dev` at all. A green deploy to `dev` says little about what deploying `main` to
 `prod` will do, so `prod`'s assurance has to come from checks that run against `main` itself.
+
+`demo` is no staging step either, for the opposite reason. It normally runs a commit that `main` already holds and that
+`prod` has already deployed, so it trails `prod` and tests nothing ahead of it.
 
 ### How a workflow obtains cloud credentials
 
@@ -105,19 +111,19 @@ operator with Owner on the project. Everything else is the Pulumi program.
 
 ### Deploy triggers
 
-The deploy is one workflow file that carries both environments' triggers. The trigger decides a run's environment, and
+The deploy is one workflow file that carries every environment's triggers. The trigger decides a run's environment, and
 the environment decides the stack, the state bucket, the identity pool, the deploy account, the image registry and the
 concurrency group, so no step names a project directly.
 
 ```
-dev                                                prod
-───                                                ────
-operator pushes a commit to deployed/dev ─┐        merge to main (push) ──────┐
-operator dispatches deploy on main ───────┤        operator dispatches on main ┤
-                                          │                                   ├─► lint, tests, web, harness, storage
-                                          │                                   │   package and schema checks on that
-                                          │                                   │   same commit (all must pass)
-                                          └───────────────┬───────────────────┘
+dev, demo                                          prod
+─────────                                          ────
+operator pushes a commit to deployed/dev  ─┐       merge to main (push) ──────┐
+  (for demo, to deployed/demo)             │       operator dispatches on main ┤
+operator dispatches deploy on main,        │                                  ├─► lint, tests, web, harness, storage
+  naming the environment ──────────────────┤                                  │   package and schema checks on that
+                                           │                                  │   same commit (all must pass)
+                                           └──────────────┬───────────────────┘
                                                           ▼
                        1. check the migration ledger against the tree
                        2. build images from the commit, push to this environment's registry
@@ -127,19 +133,41 @@ operator dispatches deploy on main ───────┤        operator disp
 
 #### `dev` deploys on request
 
-The obvious trigger is to deploy on every merge to `main`. That breaks for `dev`, because it doubles as the shared
-demonstration environment and often runs an unreviewed branch. Merging an unrelated pull request would overwrite what a
-teammate is showing, without warning. So `dev` has two explicit triggers, and a merge is neither.
+The obvious trigger is to deploy on every merge to `main`. That breaks for `dev`, because the team shares it and it
+often runs an unreviewed branch. Merging an unrelated pull request would overwrite what a teammate is trying, without
+warning. So `dev` has two explicit triggers, and a merge is neither.
 
 - An operator force-pushes a commit to the `deployed/dev` branch. Because the push is what triggers the deploy,
   `deployed/dev` always names what is live in `dev`, and the running revision's image tag matches that commit.
 - An operator dispatches the workflow on `main` to deploy reviewed code without moving a branch.
 
+#### `demo` deploys on request, at a commit its operator chooses
+
+`demo` runs reviewed code, so the trigger that suits `prod` looks right for it: deploy every merge. It breaks on what
+`demo` is for. A merge that lands during a presentation would roll the services under the presenter, and one that lands
+the evening before would change what they rehearsed. A person from outside the team who was shown a feature on Monday
+would find another interface on Tuesday. `demo` needs somebody to decide when it changes.
+
+So `demo` has `dev`'s two triggers, with a branch of its own. An operator force-pushes a commit to `deployed/demo`, or
+dispatches the workflow on `main` and names `demo`. The two differ in which commit they deploy. A dispatch deploys the
+head of `main` at that moment. The branch can name any commit, so an operator can deploy the commit that `prod` ran
+without trouble last week even though `main` has moved on since.
+
+The operator normally points `deployed/demo` at a commit of `main`. Nothing checks that: the branch accepts whatever
+commit an admin pushes, as `deployed/dev` does, and `demo`'s deploy runs none of the checks that `prod`'s runs. An
+unreviewed branch pushed there would deploy. Whether the workflow should refuse such a commit is an open question
+([Open questions](#open-questions)).
+
+Pointing the branch back at an older commit restores that commit's program and images, but not its schema. The database
+keeps every migration that a later deploy applied, and the ledger check lets the older tree pass
+([`migrations.md`](migrations.md#checking-the-ledger-against-the-tree)), so the older services then run against a schema
+that is ahead of them. A migration only adds to the schema, so this usually works, but nothing tests it.
+
 #### `prod` deploys every merge, after its tests
 
 For `prod` the obvious trigger is the right one: a deploy on every push to `main`, plus a dispatch on `main` to
-redeploy. Nobody demonstrates unreviewed work on `prod`, and an environment that lags `main` until someone remembers to
-deploy hides which change broke it.
+redeploy. Nobody tries unreviewed work on `prod`, and an environment that lags `main` until someone remembers to deploy
+hides which change broke it.
 
 The trigger alone is not enough, because `main`'s required checks are not strict. GitHub does not require a pull request
 to be tested against the latest `main` before it merges, so two pull requests can each pass and still combine into a
@@ -212,8 +240,8 @@ image, with the new system text and skills, and continues the stored conversatio
 ### Images are rebuilt for each environment
 
 The obvious way to give `prod` tested images is to promote them: copy the image that ran on `dev` into `prod`'s
-registry, so that `prod` runs exactly the bytes that were exercised. That breaks for the reason §"Two environments from
-one program" gives: a `main` commit usually has no `dev` image, and where one exists, it was exercised against a stack
+registry, so that `prod` runs exactly the bytes that were exercised. That breaks for the reason §"One program for every
+environment" gives: a `main` commit usually has no `dev` image, and where one exists, it was exercised against a stack
 whose program and schema may differ from `main`'s. Making promotion work would need every `main` commit built and pushed
 into `dev`'s registry, and an identity that reaches both projects' registries, which would join the two environments at
 their most privileged point.
@@ -309,19 +337,24 @@ deploy account, yet every action and package either of them pulls in could take 
 So each deploy account binds to the token's `workflow_ref` claim instead, which names the workflow file that started the
 run and the branch it was read from. `prod`'s deploy account admits the deploy workflow read from `main`, such as
 `populationgenomics/themis-internal/.github/workflows/deploy.yml@refs/heads/main`, and nothing else. `dev`'s admits that
-value and the same file read from `deployed/dev`. The mirror and docs jobs start from other files and are refused. A
-feature branch's copy of the deploy workflow names its own branch and is refused too, and so is a workflow that calls
-the deploy workflow as a reusable one, because the claim names the file that started the run, which is the caller's.
+value and the same file read from `deployed/dev`, and `demo`'s admits that value and the same file read from
+`deployed/demo`. So a branch pushed to `deployed/dev` cannot deploy to `demo`, although one workflow file serves both.
+The mirror and docs jobs start from other files and are refused. A feature branch's copy of the deploy workflow names
+its own branch and is refused too, and so is a workflow that calls the deploy workflow as a reusable one, because the
+claim names the file that started the run, which is the caller's.
 
 A re-run of an earlier deploy run keeps that run's commit and claims, so the binding admits it, and it deploys that
 commit again. Re-running takes write access, which §"The threat" trusts, so the deploy does not refuse it. The cost is
 that a mis-click on an old run in the Actions list rolls the environment's program and images back to that commit. The
-migration ledger check stops it only where a migration has merged since.
+migration ledger check does not stop it: a migration that a later deploy applied stays applied, the check lets a tree
+that lacks it pass ([`migrations.md`](migrations.md#checking-the-ledger-against-the-tree)), and the older services then
+run against the newer schema.
 
-One workflow file deploys both environments. That is safe, because the copy on `main` is reviewed code, and it alone
-decides which environment a run deploys. Inside a deploy run, the jobs that run the test suites get no permission to
-request tokens, so the deploy job is the only one that can. The binding value contains an `@`, which the implementation
-confirms GCP accepts by exchanging a real token.
+One workflow file deploys every environment. That is safe, because the copy on `main` is reviewed code, and it alone
+decides which environment a run on `main` deploys. A copy on a `deployed/*` branch can name any environment, but only
+the account of that branch's own environment admits it. Inside a deploy run, the jobs that run the test suites get no
+permission to request tokens, so the deploy job is the only one that can. The binding value contains an `@`, which the
+implementation confirms GCP accepts by exchanging a real token.
 
 Moving `dev`'s account from the branch binding to this one is additive: the new member joins the old ones, and the old
 ones go once a deploy has succeeded under the new.
@@ -330,24 +363,26 @@ The binding leaves one path open. The deploy job's own actions and packages can 
 job needs them to deploy. Packages wait out the repository's seven-day release-age gate before a lockfile can take them.
 Actions are pinned to moving major tags, such as `@v3`, which their publisher can point at a new commit at any time, so
 a compromised action reaches the deploy job on its next run. That exposure is accepted. The preview account carries a
-larger one of the same kind (§"Previews against both stacks"), so hardening the deploy binding further would buy little.
+larger one of the same kind (§"Previews against every stack"), so hardening the deploy binding further would buy little.
 
 #### Protecting the deploying branches
 
-The binding admits the deploy workflow as read from two branches, so both branches must be write-protected in GitHub.
-`main` requires a pull request. `deployed/*` is covered by a ruleset that restricts creating, updating and deleting
-those branches, and whose bypass list holds only the repository-admin role. Naming a role rather than people keeps the
-list of deployers out of tracked files, and expresses "admins only" even though GitHub's token carries no claim about
-the actor's role. Organisation owners inherit the admin role. Gating them would buy nothing, since they can rewrite the
-repository and its rulesets anyway. What the ruleset keeps to admins is pushing unreviewed code to the shared
-environment. That is a guard on what reaches `dev`, not a judgement that collaborators with write access are untrusted:
-the preview account rests on trusting every one of them (§"Previews against both stacks").
+The bindings admit the deploy workflow as read from `main` and from the `deployed/*` branches, so each of those branches
+must be write-protected in GitHub. `main` requires a pull request. `deployed/*` is covered by a ruleset that restricts
+creating, updating and deleting those branches, and whose bypass list holds only the repository-admin role. Naming a
+role rather than people keeps the list of deployers out of tracked files, and expresses "admins only" even though
+GitHub's token carries no claim about the actor's role. Organisation owners inherit the admin role. Gating them would
+buy nothing, since they can rewrite the repository and its rulesets anyway. What the ruleset keeps to admins is pushing
+unreviewed code to the shared environment, and deciding what `demo` runs and when. That is a guard on what reaches `dev`
+and `demo`, not a judgement that collaborators with write access are untrusted: the preview account rests on trusting
+every one of them (§"Previews against every stack").
 
 The order of enabling an ad-hoc branch matters. If `deployed/dev` is admitted by the binding before the ruleset covers
-it, any collaborator with write access can push that branch and become the deploy account in the meantime. A ruleset
-that restricts creation also does nothing for a branch that already exists, so no `deployed/*` branch may exist before
-the ruleset does. [`../runbooks/fresh-environment.md`](../runbooks/fresh-environment.md) orders those steps. `prod` has
-no ad-hoc branch, and its binding admits the deploy workflow on `main` alone.
+it, any collaborator with write access can push that branch and become the deploy account in the meantime. The same
+holds for `deployed/demo`, which the same ruleset covers. A ruleset that restricts creation also does nothing for a
+branch that already exists, so no `deployed/*` branch may exist before the ruleset does.
+[`../runbooks/fresh-environment.md`](../runbooks/fresh-environment.md) orders those steps. `prod` has no ad-hoc branch,
+and its binding admits the deploy workflow on `main` alone.
 
 #### The other CI accounts
 
@@ -365,13 +400,14 @@ federated into an environment's Anthropic workspace are runtime accounts: the sa
 ([`../runbooks/claude-api-wif.md`](../runbooks/claude-api-wif.md)). The deploy account reaches Anthropic only as it
 reaches everything else in its project, by being able to run a workload as one of those accounts.
 
-### Previews against both stacks
+### Previews against every stack
 
-Every pull request that is ready for review gets a `pulumi preview` against `dev` and one against `prod`, each posted as
-a comment. A preview shows what the pull request's version of the program would change in that stack: which resources it
-would create, replace or delete. For `prod` it is the only point at which a person sees an infrastructure change before
-it applies, because merging deploys it. `prod`'s state can still move between a pull request's preview and its deploy,
-when another pull request merges first.
+Every pull request that is ready for review gets a `pulumi preview` against each stack, each posted as a comment. A
+preview shows what the pull request's version of the program would change in that stack: which resources it would
+create, replace or delete. For `prod` it is the only point at which a person sees an infrastructure change before it
+applies, because merging deploys it. `prod`'s state can still move between a pull request's preview and its deploy, when
+another pull request merges first. The previews of `dev` and `demo` compare against whatever those stacks last deployed,
+so each also shows the changes of every merge since then.
 
 Each preview runs as its stack's preview account. The obvious binding admits any run that a pull request starts, and it
 admits too much for the same reason binding the deploy account to a branch did: the review and follow-up workflows also
@@ -394,7 +430,7 @@ can decrypt the stack's secrets. That code could come from a malicious release o
 the threat §"Who may obtain the deploy account" describes. It would reach every encrypted value in the stack: the
 sign-in client's secret, the Slack app's bot token, the literature APIs' keys and the list of model ids.
 
-We accept that in both environments on one condition: the repository is private, forking is disabled, and every
+We accept that in every environment on one condition: the repository is private, forking is disabled, and every
 collaborator with write access is trusted with `prod`'s research data. The dependency release-age gate narrows the
 dependency path without closing it. This is a larger exposure than the one the deploy binding leaves open: the deploy
 account reaches more, but only the deploy workflow's own actions and packages can act as it, while any pull request's
@@ -406,24 +442,31 @@ considered").
 Previews are skipped for drafts and are not a required check, so they cannot be what keeps a broken `prod` config out of
 `main`. Checks that need no cloud access do that instead. The test that runs the program under Pulumi's mocks, which
 already enforces the rule on IAM grants below, runs once for each stack file, so a key missing from any stack's file
-fails the pull request. A second check reads `prod`'s stack file and fails if it turns on a setting `prod` must keep
-off: the public bucket for PR screenshots ([`pr-screenshots.md`](pr-screenshots.md#a-stack-opts-in)), the operator's
-ability to derive session bearers, or the CI telemetry account (§"What `prod`'s stack keeps off"). Both checks cover
-whichever stack files exist, so they start covering `prod` on the pull request that commits its file.
+fails the pull request. A second check reads every stack file but `dev`'s and fails if one turns on a setting that only
+`dev` may have: the public bucket for PR screenshots ([`pr-screenshots.md`](pr-screenshots.md#a-stack-opts-in)), the
+operator's ability to derive session bearers, or the CI telemetry account (§"What only `dev`'s stack turns on"). Both
+checks cover whichever stack files exist, so they start covering an environment on the pull request that commits its
+file.
 
-### What `prod`'s stack keeps off
+### What only `dev`'s stack turns on
 
-Some per-stack switches exist because `dev` needs something that `prod` must not have.
+Some per-stack switches exist because `dev` needs something that no other environment may have.
 
 The CI telemetry account is the identity the Claude Code workflows write their token usage to Cloud Monitoring as. Any
 run of the repository may obtain it, whatever its branch or event, and all its writers report to `dev`. In `prod` the
 account would serve no workflow, and any pull request could use it to write `prod` metrics, including the spend metrics
-that `prod`'s alerts read. So the account exists only in a stack that opts in, and `prod` does not.
+that `prod`'s alerts read. The same holds for `demo`. So the account exists only in a stack that opts in, and `dev`'s is
+the only one that does.
 
 `themis-clu` is the operator account used to call a deployed service by hand
 ([`access-control.md`](access-control.md#programmatic-callers) owns who may act as it). In `dev` it may also derive the
 bearer token of any live session, which lets an operator act as that session while debugging. That reach is acceptable
-over synthetic cases and not over research data, so it is a per-stack switch, off in `prod`.
+over the team's own sessions on synthetic cases and not over research data, so it is a per-stack switch, off in `prod`.
+`demo` keeps it off as well. Its cases are public or synthetic, but its sessions belong to people outside the team, and
+a defect seen there can be reproduced in `dev`, where the switch is on.
+
+The public bucket for PR screenshots belongs to code review, which happens against `dev`
+([`pr-screenshots.md`](pr-screenshots.md#a-stack-opts-in)).
 
 ### Capability-based IAM grants
 
@@ -572,6 +615,11 @@ So the first bring-up is a script, run once per environment, that builds the env
 1. A full `pulumi up` with the real images.
 1. The migrations.
 
+The script asks for none of the reference builds, although the full `up` fails without them: four services pin builds
+that only the reference build job makes, and that job is created by the same `up`
+([`infrastructure.md`](infrastructure.md#data-prod-starts-with)). The operator copies them into the bucket before the
+run, from an environment that has them.
+
 The full `up` can fail once more for a reason outside the script. A project starts without GPU quota in the model's
 region. The `up` files the request for it and then creates the SpliceAI2 model service, and Cloud Run does not create
 the service until Google has granted the request. The script is run again after that.
@@ -585,16 +633,19 @@ and once, after the full `up`, for a whole deploy, which runs the migrations. Un
 environment's deploy runs only when dispatched; deploying every merge starts afterwards, so that no merge meets an
 environment that does not exist yet.
 
-Three accounts come before all of that. The site's deploy creates the ACL secret, writes the ACL into it, and grants
-read on it to the auth service's account and read on the datasets to the sandbox job's. It also grants read on its
-sample registry to the account the sample metadata service will run as. Google Cloud refuses a grant to an account that
-does not exist, so the first targeted `up` creates all three accounts, and the bring-up waits for the site's first
-version, because the auth service refuses to start without a valid ACL
-([`access-control.md`](access-control.md#the-site-owns-the-acls-secret)). The site makes a fourth grant, read on the
-datasets to the web app's account, which reads a family's aligned reads for the reads view. That account is not among
-the three. The full `up` creates it with the web service, so the site cannot grant it anything while the bring-up waits.
-The site makes that grant in a second deploy of its own, after the bring-up, and the reads view of a new environment
-works from then on. Nothing else waits for it.
+Four accounts come before all of that. The site's deploy creates the ACL secret, writes the ACL into it, and grants read
+on it to the auth service's account. It grants read on the datasets to the sandbox job's account and to the web app's,
+which reads a family's aligned reads for the reads view, and read on its sample registry to the account the sample
+metadata service will run as. Google Cloud refuses a grant to an account that does not exist, and the site makes all of
+these grants in one deploy. So the program declares the four accounts on their own, outside the components of their
+services, where a targeted `up` can create them before anything else exists, and the first targeted `up` does. The
+bring-up then waits for the site's first version, because the auth service refuses to start without a valid ACL
+([`access-control.md`](access-control.md#the-site-owns-the-acls-secret)).
+
+An account declared inside its service's component cannot come first. Pulumi registers a component only after everything
+the component waits for, and the web service's component waits for the database, the auth service, the session store and
+sheaf. The auth service in turn does not start without the ACL. With the web app's account inside that component, the
+site's deploy would wait for the full `up` and the full `up` for the site's deploy.
 
 Some config values name things only the first `up` creates. Anthropic federation rules pin GCP service accounts, and the
 sandbox job's and the convert worker's accounts are created by the program. Only an Anthropic org admin can create those
@@ -612,7 +663,7 @@ reports any other failure, such as a failed deletion of the default network.
 
 Every operator tool that acts on a project, such as the tools that act as `themis-clu`, the resource mirror and the
 literature deposit tool, requires the project as an argument instead of defaulting to `dev`'s. The same people can act
-as `themis-clu` in both projects, so a silent default is the likeliest way to run a command meant for `dev` against
+as `themis-clu` in every project, so a silent default is the likeliest way to run a command meant for `dev` against
 `prod`.
 
 ## Alternatives considered
@@ -638,6 +689,11 @@ as `themis-clu` in both projects, so a silent default is the likeliest way to ru
 
 ## Open questions
 
+- Whether `demo`'s deploy should refuse a commit that `main` does not hold. `demo` is meant to run reviewed code, and
+  today that rests on what an operator pushes to `deployed/demo`. The deploy workflow could check that the pushed commit
+  is an ancestor of `main` and stop otherwise, which would turn the habit into a property at the cost of one fetch. It
+  could also run `prod`'s checks on that commit, although a commit that `prod` has deployed has passed them already.
+  Neither is built, because `demo` starts with `dev`'s mechanics and an admin is the only one who can push the branch.
 - A second approver for `prod` deploys. Under the review policy, a maintainer merges their own implementation pull
   request after their own read of it ([`review-policy.md`](review-policy.md)), and the merge deploys to `prod` without a
   second person seeing the change or its plan. The options are accepting that, or an admin-only promotion branch for
