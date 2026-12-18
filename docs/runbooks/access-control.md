@@ -17,6 +17,7 @@ The ACL is the latest version of a Secret Manager secret named `acl` in the depl
 | Deployment | ACL secret                             |
 | ---------- | -------------------------------------- |
 | dev        | `projects/cpg-themis-dev/secrets/acl`  |
+| demo       | `projects/cpg-themis-demo/secrets/acl` |
 | prod       | `projects/cpg-themis-prod/secrets/acl` |
 
 The site creates the secret, adds the ACL as a new version on every change, as compact JSON, and grants read on it to
@@ -28,8 +29,8 @@ stack itself grants anything on the ACL secret. The repository holds only the se
 because the ACL names people.
 
 A fresh deployment's auth service refuses to start without a valid ACL, and the site's grants name the auth service's
-account, the sandbox job's, and the sample metadata service's. So the stack deploys those three accounts alone first,
-and the site deploys before the rest of the stack
+account, the sandbox job's, the web app's and the sample metadata service's. So the stack deploys those four accounts
+alone first, and the site deploys before the rest of the stack
 ([`fresh-environment.md`](fresh-environment.md#2-first-bring-up-once-per-environment)).
 
 ## Giving someone access
@@ -48,13 +49,14 @@ that dataset in Themis, and each deployment's `project_allowlist` under `themis`
 the `projects.yaml` projects whose datasets the deployment may hold. Every allowed dataset with either list non-empty
 becomes a Project of the same name, its managers and curators those lists' people. Each deployment's `namespace` picks
 which of a dataset's two CPG namespaces the sandbox job's account, whose worker serves a family's files to the agent's
-sandbox, reads: `test` (`cpg-<ds>-test` and Metamist project `<ds>-test`) for dev, `main` (`cpg-<ds>-main` and Metamist
-project `<ds>`) for prod. A test namespace can hold a real subset of participant data, so the allowlist, not the
-namespace, is what keeps dev to open datasets. The pipeline creates each deployment's secret,
-`projects/cpg-themis-<env>/secrets/acl`, adds each new version to it, and grants the deployment's auth service account
-read on it. Giving someone access is therefore a PR there. It takes effect once that pipeline has written a new version
-and the auth service has read it, which takes up to a minute: the service reads the ACL before any answer for which its
-last read is more than a minute old.
+sandbox, reads: `test` (`cpg-<ds>-test` and Metamist project `<ds>-test`) for dev and demo, `main` (`cpg-<ds>-main` and
+Metamist project `<ds>`) for prod. A test namespace can hold a real subset of participant data, so the allowlist, not
+the namespace, is what keeps dev to open datasets. Demo's allowlist holds one project, `themis-demo`, which no other
+deployment allows, so the two lists of its dataset admit a person to demo and to nothing else. The pipeline creates each
+deployment's secret, `projects/cpg-themis-<env>/secrets/acl`, adds each new version to it, and grants the deployment's
+auth service account read on it. Giving someone access is therefore a PR there. It takes effect once that pipeline has
+written a new version and the auth service has read it, which takes up to a minute: the service reads the ACL before any
+answer for which its last read is more than a minute old.
 
 The whole path, from CPG's records to what a backend service may read, with made-up names:
 

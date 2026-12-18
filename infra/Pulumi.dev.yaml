@@ -1,6 +1,6 @@
-# Dev environment. Prod runs the same program from Pulumi.prod.yaml in cpg-themis-prod;
-# docs/design/infrastructure.md says what the two stacks set differently. State and KMS
-# are isolated per environment.
+# Dev environment. Demo and prod run the same program from their own stack files, each in
+# its own project; docs/design/infrastructure.md says what the stacks set differently. State
+# and KMS are isolated per environment.
 #
 # gcpkms secrets provider (Cloud KMS key, IAM-gated). The wrapped data key
 # (`encryptedkey`) was generated on the first secret encryption against the key

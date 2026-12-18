@@ -66,7 +66,7 @@ def resources_bucket(
     granted at bucket level — each dataset has one writing job by convention, not by IAM: the
     writers are this deployment's own automation and nearly every object is re-derivable, so a
     misdirected write is a bug to fix, not a boundary to defend. Its name carries the deployment's
-    project, so dev and prod never read each other's data. Unversioned: re-derivable objects need
+    project, so no two environments read each other's data. Unversioned: re-derivable objects need
     no history, and the GCS-default soft delete covers an accidental deletion. The exception is the
     weekly PanelApp Australia snapshots under `panelapp-australia/`, which cannot be re-derived
     because PanelApp serves its current state only. No browser reads the bucket: the web service

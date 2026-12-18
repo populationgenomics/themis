@@ -6,7 +6,7 @@ run-name: reference build ${{ inputs.environment || 'prod' }}
 # - prod: after a successful deploy of a push to `main` that changed the manifest since the previous
 #   successful one. After the deploy, not on the push: the Job runs the image that deploy put live, and
 #   that image carries the manifest, so starting it any earlier would mirror the old pins.
-# - dev or prod: by dispatch on `main`, to rerun after a failure or to fill dev.
+# - any environment: by dispatch on `main`, to rerun after a failure or to fill dev or demo.
 # Starts the Job and returns; the Job takes hours, and a failed execution pages through the alerts channel.
 # Authenticates as the environment's reference-dispatch account, which may only start the Job; its WIF
 # binding admits this workflow read from `main` alone.
@@ -20,7 +20,7 @@ on:
       environment:
         description: The environment whose reference-build Job to start
         type: choice
-        options: [dev, prod]
+        options: [dev, demo, prod]
         default: dev
 
 concurrency:
@@ -29,7 +29,7 @@ concurrency:
 
 jobs:
   start:
-    # A deploy run that was dispatched (a dev deploy, an images-only run) is not a prod deploy of `main`.
+    # A deploy run that was dispatched (a dev or demo deploy, an images-only run) is not a prod deploy of `main`.
     if: |
       github.repository == 'populationgenomics/themis-internal'
       && (github.event_name == 'workflow_dispatch'
@@ -46,6 +46,7 @@ jobs:
         run: |
           case "${NAME}" in
             dev) PROJECT=cpg-themis-dev; PROJECT_NUMBER=698160839187 ;;
+            demo) PROJECT=cpg-themis-demo; PROJECT_NUMBER=413683198569 ;;
             prod) PROJECT=cpg-themis-prod; PROJECT_NUMBER=186726836905 ;;
             *) echo "::error::no environment ${NAME}"; exit 1 ;;
           esac

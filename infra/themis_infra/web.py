@@ -126,6 +126,29 @@ def reserve_address(*, project: str) -> gcp.compute.GlobalAddress:
     )
 
 
+def runtime_account(*, project: str, opts: pulumi.ResourceOptions | None = None) -> gcp.serviceaccount.Account:
+    """The web service's runtime service account, `themis-web`.
+
+    Top-level, so a fresh environment's targeted `up` creates it before the site grants it read on the storage of
+    the deployment's datasets.
+    """
+    return gcp.serviceaccount.Account(
+        'themis-web-runtime',
+        project=project,
+        account_id='themis-web',
+        display_name='Themis web service runtime',
+        opts=pulumi.ResourceOptions.merge(
+            opts,
+            # Aliased to its URN as `WebService`'s child `themis-runtime`, so the account is kept, not replaced.
+            pulumi.ResourceOptions(
+                aliases=[
+                    pulumi.Alias(name='themis-runtime', parent=pulumi.create_urn('themis', 'themis:infra:WebService'))
+                ]
+            ),
+        ),
+    )
+
+
 class WebService(pulumi.ComponentResource):
     """Cloud Run web service with IAP, fronted by an external HTTPS LB.
 
@@ -159,6 +182,7 @@ class WebService(pulumi.ComponentResource):
         region: str,
         domain: str,
         address: gcp.compute.GlobalAddress,
+        service_account: gcp.serviceaccount.Account,
         image: pulumi.Input[str],
         sql_instance: gcp.sql.DatabaseInstance,
         sql_connection_name: pulumi.Input[str],
@@ -189,13 +213,6 @@ class WebService(pulumi.ComponentResource):
         super().__init__('themis:infra:WebService', 'themis', None, opts)
         child = pulumi.ResourceOptions(parent=self)
 
-        service_account = gcp.serviceaccount.Account(
-            'themis-runtime',
-            project=project,
-            account_id='themis-web',
-            display_name='Themis web service runtime',
-            opts=child,
-        )
         self.service_account_email = service_account.email
 
         # The SA's Cloud SQL IAM DB-user login and its connect roles; the analyses and

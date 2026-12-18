@@ -1,8 +1,8 @@
 # infra
 
-Cloud infrastructure for Themis: a Pulumi program (Python), **one stack per environment** (`dev` and `prod`), each its
-own GCP project. Cloud-only — no application code (that's `apps/`). The same program runs every environment; all
-differences live in `Pulumi.<stack>.yaml`.
+Cloud infrastructure for Themis: a Pulumi program (Python), **one stack per environment** (`dev`, `demo` and `prod`),
+each its own GCP project. Cloud-only — no application code (that's `apps/`). The same program runs every environment;
+all differences live in `Pulumi.<stack>.yaml`.
 
 ## Layout
 
@@ -197,8 +197,8 @@ shows no spurious diff — except on a first bring-up, when no live service exis
    one `up` creates the registry and brings the edge up.
 1. Set the values that now exist (§3) and `up` again; hand the LB IP to IT for the A record.
 1. Thereafter CI owns deploys: PRs get a read-only `pulumi preview` comment (`preview.yml`); `deploy.yml` builds the
-   images and runs `pulumi up` when the `deployed/<env>` branch is pushed, or when dispatched on `main`. Merging does
-   not deploy — see [`docs/design/deployment.md`](../docs/design/deployment.md).
+   images and runs `pulumi up` when the `deployed/<env>` branch is pushed, or when dispatched on `main`. A merge to
+   `main` deploys `prod` and no other environment — see [`docs/design/deployment.md`](../docs/design/deployment.md).
 
 ## Adding an environment
 
@@ -220,10 +220,10 @@ worker deploys healthy and fails only when it first tries to transcribe. `themis
 names the OAuth client IAP signs people in through for one deployment, and each environment has its own.
 `themis:aclSecret` names the secret the site creates in the deployment's project and writes the ACL into
 ([`access-control.md`](../docs/runbooks/access-control.md)); the site grants the auth service's account read on it, the
-sandbox job's account read on the datasets, and the sample metadata service's account read on its sample registry, so a
-new environment's first `up` deploys those accounts alone. The registry's address and token audience are the site's and
-plain config, as are the two naming templates, which differ with the tier of each dataset the environment reads. The
-full sequence is [`fresh-environment.md`](../docs/runbooks/fresh-environment.md).
+sandbox job's and the web app's accounts read on the datasets, and the sample metadata service's account read on its
+sample registry, so a new environment's first `up` deploys those accounts alone. The registry's address and token
+audience are the site's and plain config, as are the two naming templates, which differ with the tier of each dataset
+the environment reads. The full sequence is [`fresh-environment.md`](../docs/runbooks/fresh-environment.md).
 
 ## Local development
 

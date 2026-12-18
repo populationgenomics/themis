@@ -31,9 +31,9 @@ Svacs, issuers and rules are **organization-level** objects; a workspace only ac
 Anthropic org is CPG's own, so names carry the product prefix `themis-` and nothing more. A GCP project id needs its
 `cpg-` prefix to be globally unique, but nothing in the org competes for these names.
 
-**Workspaces carry the environment.** Each deploy environment has its own workspace (`themis-dev`, `themis-prod`), so
-that dev and prod have separate spend limits and rate limits. CI runs in a workspace of its own, `themis-ci`, which
-holds nothing else. That gives CI its own limits, and it means that a token minted for a PR-driven Claude Code run
+**Workspaces carry the environment.** Each deploy environment has its own workspace (`themis-dev`, `themis-demo`,
+`themis-prod`), so that each has its own spend limit and rate limits. CI runs in a workspace of its own, `themis-ci`,
+which holds nothing else. That gives CI its own limits, and it means that a token minted for a PR-driven Claude Code run
 cannot spend an environment's.
 
 **Svac names follow the workspace.** An environment's svac is `themis-<env>-<workload>`, derived from the GCP service
@@ -56,6 +56,7 @@ the workflows for Paths A and C and in each environment's stack file (`Pulumi.<s
 | ------------------------------------------- | -------------------------------------- |
 | Organization                                | `e10fa9c3-34d4-42e7-a1ac-1d13dc023d88` |
 | Workspace `themis-dev`                      | `wrkspc_01LQBHT9sifFeFz3DQiuJKB7`      |
+| Workspace `themis-demo`                     | `wrkspc_01VnVtnYAhSaQBEG7QUuwGrC`      |
 | Workspace `themis-prod`                     | `wrkspc_01AXDCXV8JPE3m5J3KnEeFGh`      |
 | Workspace `themis-ci`                       | `wrkspc_01AeNbnez7whNdJhimodKZN9`      |
 | Issuer `github-actions`                     | `fdis_01Gntx6scBrAeJtcxCq5nLBx`        |
@@ -67,6 +68,9 @@ the workflows for Paths A and C and in each environment's stack file (`Pulumi.<s
 | rule `themis-dev-sandbox-job-rule`          | `fdrl_01HH2QnuZ8GE56CkGcvYSE3E`        |
 | svac `themis-dev-convert-worker` (Path B)   | `svac_016CYiKBMujVhnR8WYnRuWDU`        |
 | rule `themis-dev-convert-worker-rule`       | `fdrl_01Xjz2ApMWww5fKrB3H83AGY`        |
+| svac `themis-demo-sandbox-job` (Path B)     | `svac_01Wj9Vv7sMMTXXTjLAY4wJiS`        |
+| rule `themis-demo-sandbox-job-rule`         | `fdrl_01PWT94sYw6qz5Ua9veK6Pht`        |
+| svac `themis-demo-convert-worker` (Path B)  | `svac_015qfLvpDAQd7SoUdhx7ZCqJ`        |
 | svac `themis-prod-sandbox-job` (Path B)     | `svac_017dmv3KxDqAEie8gdiHB6PV`        |
 | rule `themis-prod-sandbox-job-rule`         | `fdrl_01VkHgMC23JJkar5Ld5LdL5t`        |
 | svac `themis-prod-convert-worker` (Path B)  | `svac_01XcUM233gL7enrV7SbNmzam`        |
@@ -79,9 +83,9 @@ refused, and the sandbox worker ends each start before it asks for one, with the
 configured. The sandbox job's keys are `themis:anthropicSandboxJobServiceAccountId` and
 `themis:anthropicSandboxJobFederationRuleId`.
 
-CI only ever runs against the repo, never a deploy target, so prod adds no CI counterpart. It adds a `themis-prod`
-workspace and the two Path B svacs and rules (`themis-prod-sandbox-job`, `themis-prod-convert-worker`), each pinned to
-the prod project's own service account.
+CI only ever runs against the repo, never a deploy target, so an environment after dev adds no CI counterpart. It adds
+its workspace and the two Path B svacs and rules (`themis-prod-sandbox-job` and `themis-prod-convert-worker` for prod),
+each pinned to its own project's service account.
 
 ## Registering through the Admin API
 

@@ -74,9 +74,10 @@ def test_dev_turns_on_every_opt_in(key: str) -> None:
     assert capture.stack_config('dev')[key] == 'true'
 
 
+@pytest.mark.parametrize('stack', [stack for stack in capture.stack_names() if stack != 'dev'])
 @pytest.mark.parametrize('key', sorted(capture.OPT_INS))
-def test_prod_keeps_every_opt_in_off(key: str) -> None:
-    assert capture.stack_config('prod')[key] == 'false'
+def test_every_other_stack_keeps_every_opt_in_off(stack: str, key: str) -> None:
+    assert capture.stack_config(stack)[key] == 'false'
 
 
 @pytest.mark.parametrize('value', ['true', 'false', 'True', 'False', True, False])

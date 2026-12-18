@@ -7,8 +7,8 @@ ingress, and the networks it egresses on. The exhaustiveness test and the grants
 run, which turns on every opt-in, so the two cannot disagree about what the program does.
 
 The mocks synthesise the outputs the program reads off resources it creates. A service account's email
-follows GCP's form, `<account_id>@<project>.iam.gserviceaccount.com`, so two accounts that share a
-Pulumi resource name (the web and auth runtime SAs are both `themis-runtime`) stay distinct principals.
+follows GCP's form, `<account_id>@<project>.iam.gserviceaccount.com`, so an account is the principal its
+`account_id` names, whatever its Pulumi resource name.
 """
 
 from __future__ import annotations
@@ -40,9 +40,9 @@ _PROJECT = _INFRA / 'Pulumi.yaml'
 BINDING_TYPE = re.compile(r'^gcp:[^:]+:\w*(IAMMember|IamMember|IAMBinding|IamBinding|IAMPolicy|IamPolicy)$')
 GRANT_TYPE_PREFIX = 'themis:grants:'
 # The stack switches that add a grant: dev turns each on, so its run is the maximal program the grants rule and the
-# diagrams read, and prod keeps each off.
+# diagrams read, and every other stack keeps each off.
 OPT_INS = frozenset({'themis:cluDerivesSessionTokens', 'themis:enablePrScreenshotBucket', 'themis:enableCiTelemetry'})
-# The stack switches that add no grant, so neither the dev-on nor the prod-off rule applies.
+# The stack switches that add no grant, so neither the dev-on nor the off-elsewhere rule applies.
 NON_GRANT_SWITCHES = frozenset({'themis:workSweepScheduled'})
 # The secrets whose form the program checks, each with a placeholder of that form; any other is `mock-secret`.
 _SECRET_PLACEHOLDERS = {model_ids.CONFIG_KEY: '["mock-model"]'}
@@ -204,7 +204,7 @@ def check_switches_classified(config: Mapping[str, object], source: str) -> None
 
     A switch is a value YAML reads as a boolean, or a string Pulumi reads as one (`true`, `false`, `True`,
     `False`), which is how the stack files quote theirs. Classifying it decides whether dev must turn it on
-    and prod keep it off.
+    and every other stack keep it off.
 
     Raises:
         ValueError: Naming the first unclassified switch and both sets it could join.

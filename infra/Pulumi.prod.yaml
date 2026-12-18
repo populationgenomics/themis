@@ -19,7 +19,7 @@ config:
   themis:sampleMetadataMetamistAudience: 313488420322-5l74h33pn88m9hl9t9ffvoqe6vs62lg2.apps.googleusercontent.com
   themis:sampleMetadataRegistryProjectTemplate: "{project}"
   themis:datasetStorageTemplate: "gs://cpg-{project}-main"
-  # Shared with dev: the same operators administer both projects (docs/design/access-control.md).
+  # Shared with dev and demo: the same operators administer every project (docs/design/access-control.md).
   themis:cluGroup: themis-clu@populationgenomics.org.au
   themis:cluDerivesSessionTokens: "false"
   themis:traceSampleRatio: "1.0"

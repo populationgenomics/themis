@@ -1,0 +1,72 @@
+# Demo environment, in cpg-themis-demo; docs/design/infrastructure.md says what it sets
+# differently from dev and prod. Every value reading `placeholder` is one demo does not have yet;
+# docs/runbooks/fresh-environment.md says which must be real before which `up`. Never copy an
+# Anthropic id from another stack's file.
+secretsprovider: gcpkms://projects/cpg-themis-demo/locations/australia-southeast1/keyRings/themis/cryptoKeys/pulumi
+config:
+  gcp:project: cpg-themis-demo
+  gcp:region: australia-southeast1
+  themis:domain: themis-demo.populationgenomics.org.au
+  # The site creates this secret, writes the ACL into it, and grants the auth service read on it.
+  themis:aclSecret: projects/cpg-themis-demo/secrets/acl
+  themis:aclStalenessLimitSeconds: "1800"
+  # The site's Metamist, at dev's address and audience. Demo reads the test tier of its datasets, as dev does:
+  # Metamist keeps it under the dataset's name with `-test` after it, and its files lie in the tier's primary bucket.
+  themis:sampleMetadataBackend: metamist
+  themis:sampleMetadataMetamistUrl: https://metamist.populationgenomics.org.au
+  themis:sampleMetadataMetamistAudience: 313488420322-5l74h33pn88m9hl9t9ffvoqe6vs62lg2.apps.googleusercontent.com
+  themis:sampleMetadataRegistryProjectTemplate: "{project}-test"
+  themis:datasetStorageTemplate: "gs://cpg-{project}-test"
+  # Shared with dev and prod: the same operators administer every project (docs/design/access-control.md).
+  themis:cluGroup: themis-clu@populationgenomics.org.au
+  themis:cluDerivesSessionTokens: "false"
+  themis:traceSampleRatio: "1.0"
+  themis:workSweepScheduled: "false"
+  themis:enablePrScreenshotBucket: "false"
+  themis:enableCiTelemetry: "false"
+  # Dev's shared-core, single-zone tier. It admits 25 connections. The instance caps below match dev's, and at them
+  # the pools can ask for 30 (Pulumi.dev.yaml). The excess is accepted until the database is seen to refuse
+  # connections.
+  themis:sqlTier: db-f1-micro
+  themis:sqlAvailabilityType: ZONAL
+  # Monday 03:00 Sydney summer time (02:00 in winter).
+  themis:sqlMaintenanceWindow: Sun 16:00 UTC
+  themis:authMinInstances: "0"
+  themis:authMaxInstances: "3"
+  themis:webMinInstances: "0"
+  themis:webMaxInstances: "2"
+  themis:evidenceMaxInstances: "2"
+  themis:sessionStoreMaxInstances: "2"
+  # Where the SpliceAI2 model runs. This is not the environment's region, because Cloud Run offers no GPU in
+  # Australia. A request to the model carries one variant (chromosome, position, alleles, strand) and names no
+  # person, family or session, so no sensitive data leaves the environment's region.
+  themis:spliceai2ModelRegion: asia-southeast1
+  # The address Google writes to about a quota request. A group address, since this file reaches the public mirror.
+  themis:quotaContactEmail: themis-dev@populationgenomics.org.au
+  # Starting at dev's tuning until demo's own spend has a baseline.
+  themis:costSpikeAlertCents: "10000"
+  themis:costSpikeWindowMinutes: "30"
+  themis:anthropicOrganizationId: e10fa9c3-34d4-42e7-a1ac-1d13dc023d88
+  themis:iapOauthClientId: 413683198569-p4jde6npa11sbkt7mgut840b7vccv963.apps.googleusercontent.com
+  themis:anthropicWorkspaceId: wrkspc_01VnVtnYAhSaQBEG7QUuwGrC
+  # The sandbox job's and the convert worker's svacs and rules, each registered against demo's own account
+  # (docs/runbooks/claude-api-wif.md).
+  themis:anthropicSandboxJobFederationRuleId: fdrl_01PWT94sYw6qz5Ua9veK6Pht
+  themis:anthropicSandboxJobServiceAccountId: svac_01Wj9Vv7sMMTXXTjLAY4wJiS
+  themis:anthropicWorkerFederationRuleId: placeholder
+  themis:anthropicWorkerServiceAccountId: svac_015qfLvpDAQd7SoUdhx7ZCqJ
+  themis:slackChannel: '#themis-demo-cost'
+  themis:slackChannelId: C0CTSQJKKUJ
+  # The operational alerts' channel; the same Slack app posts to both (docs/design/infrastructure.md, Alerting).
+  themis:alertsSlackChannel: '#themis-demo-alerts'
+  themis:iapOauthClientSecret:
+    secure: v1:E+hcnfXbUYvMIbhl:PFZjBamo/+ks4SNiraaKXpQU22vYhcdbEPkqgaCAZF3+L1BbFm3dABGy3W7M7PK4nrm5
+  themis:semanticScholarApiKey:
+    secure: v1:wbgYf67V5y1kax9b:+nZ6gQpO0MLMAlGu9WwDklyJ9d2Tr4DMNXPUSwvtaKdswINdlmOukjKGSR1pYfp1tXgIjMZzJ+jAREDalH9m+A9O5Uw=
+  themis:openalexApiKey:
+    secure: v1:OyRZ6e7H5kbRT1hg:tDrnuq8Nl5iKMLNotx0Qvk8TM/FYiN2+Nvngpkgj17+HF+NkxXA=
+  themis:slackBotToken:
+    secure: v1:AdU6A2hvLbM5JHXw:Ab6ukgs27tD6wDZOD2/JzHd0DGZLVUxuueO6Hwzw7VS9UpW22szbhEzdNEzHgO9t6ajAw46cUOdsDS1C8ofUSxZ5yAtl/cIDe8A=
+  themis:anthropicAgentModelIds:
+    secure: v1:SHOCUdJeBNTcVybq:GFI2CDZVgQ/8XEg9t9ylkmGrXmDkFZjyXWijpwkW7TajXvEypEoxDHia7GQTW5f7BODg9LyJ74HDkFp+FKrLIXQGGjQN9qA9UILC6PFNUy5B7VIgNR2C8LYgP4Vu
+encryptedkey: CiQAuxlVWF8kNJLTsFhRinVpvixHXiy4yQh5d2UNhtNWMVYrZb8SSQAjgn/0E2bRp0Y+AubQ9OYFvDR6TRk2+ycYx7ndJ2efgZw1oCtWVlh09C0Snw8uNUQIn7ZZfKYkGPlAmbO7Z+OsX9TmkLue0cY=

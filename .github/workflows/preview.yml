@@ -30,6 +30,9 @@ jobs:
           - stack: dev
             project: cpg-themis-dev
             project_number: '698160839187'
+          - stack: demo
+            project: cpg-themis-demo
+            project_number: '413683198569'
           - stack: prod
             project: cpg-themis-prod
             project_number: '186726836905'

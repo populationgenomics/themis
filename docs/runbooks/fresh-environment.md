@@ -1,13 +1,15 @@
 # Runbook: bring up a fresh environment
 
-Stand up a Themis environment (`dev` or `prod`) from nothing. Two tiers: a one-time `bootstrap.sh` (the substrate Pulumi
-depends on), then `pulumi up` (everything else). Design: [`infrastructure.md`](../design/infrastructure.md),
-[`deployment.md`](../design/deployment.md). Program layout: [`infra/README.md`](../../infra/README.md).
+Stand up a Themis environment (`dev`, `demo` or `prod`) from nothing. Two tiers: a one-time `bootstrap.sh` (the
+substrate Pulumi depends on), then `pulumi up` (everything else). Design:
+[`infrastructure.md`](../design/infrastructure.md), [`deployment.md`](../design/deployment.md). Program layout:
+[`infra/README.md`](../../infra/README.md).
 
-Examples below use `dev` / `cpg-themis-dev`; for prod substitute `prod` / `cpg-themis-prod`. On an empty project the
-first bring-up below fails: it overrides only the web image, and the program looks up the running image of every other
-service and job. [`deployment.md`](../design/deployment.md#bringing-up-a-fresh-environment) describes the registry-first
-bring-up that replaces it.
+Examples below use `dev` / `cpg-themis-dev`; for another environment substitute its name and project, such as `prod` /
+`cpg-themis-prod`. On an empty project the first bring-up below fails: it overrides only the web image, and the program
+looks up the running image of every other service and job.
+[`deployment.md`](../design/deployment.md#bringing-up-a-fresh-environment) describes the registry-first bring-up that
+replaces it.
 
 ## Prerequisites
 
@@ -54,8 +56,9 @@ enabled ad-hoc branch, may take it; the script removes any branch-scoped binding
 `themis-preview` service account (read-only; only the preview workflow, whatever triggers it, may take it, and the
 script removes the binding that admitted every pull-request workflow; a custom role holds only the program's lookups),
 and network hardening (drops the default VPC + its permissive rules). Idempotent: it passes over anything that already
-exists or is already gone, and stops on any other error. The deploy/preview SA emails and the WIF provider path it
-prints are already wired into `.github/workflows/{deploy,preview}.yml`.
+exists or is already gone, and stops on any other error. The workflows build the deploy and preview accounts' emails and
+the WIF provider's path from an environment's project id and project number. For a new environment, add the pair to
+`deploy.yml`, `reference.yml` and the matrix of `preview.yml`, in the change that commits its stack file.
 
 ## 2. First bring-up (once per environment)
 
@@ -139,12 +142,10 @@ not satisfy. These come from outside the repo:
   scopes `chat:write` and `files:write` (the morning report uploads its chart), and the bot has to be invited to both
   channels, since Slack refuses a post from a bot that is not in the channel and Cloud Monitoring does not report it.
 - The site's config for the environment: it creates `projects/<project>/secrets/acl`, writes the ACL into it, and grants
-  read on it to the auth service's account and read on the datasets to the sandbox job's. It also grants read on its
-  sample registry to the sample metadata service's account. Google Cloud refuses a grant to an account that does not
-  exist, so the site deploys once the tool's first step has created all three accounts; the tool waits for the first
-  version. The web app's account is not one of the three: the full `up` creates it. Once the bring-up has finished, the
-  site deploys a second time and grants that account read on the datasets. Until then the reads view of a case analysis
-  shows no reads and says that the grant is missing; everything else works.
+  read on it to the auth service's account and read on the datasets to the sandbox job's and the web app's. It also
+  grants read on its sample registry to the sample metadata service's account. Google Cloud refuses a grant to an
+  account that does not exist, so the site deploys once the tool's first step has created all four accounts; the tool
+  waits for the first version.
 - The settings that describe the site's sample registry and its naming rules
   ([`family-data.md`](../design/family-data.md)). `themis:sampleMetadataBackend` names the registry the sample metadata
   service reads. For `metamist` the service needs the registry's address (`themis:sampleMetadataMetamistUrl`), the
@@ -168,8 +169,8 @@ The images-only and the full deploy are dispatched on `main`, so the tool needs 
 dispatch workflows, and it refuses to run from anything but a clean checkout of `main`'s head: the program it applies
 and the images the workflow builds come from the same commit. Every merge to `main` deploys prod, so hold merges while
 the tool runs: a merge would start a full deploy ahead of the step the tool is on. Every prod run, the images-only one
-included, first runs lint, the tests, the web checks and both schema checks on that commit, and deploys only if they
-pass, so a dispatch takes as long as the slowest of them on top of the deploy.
+included, first runs lint, the tests, the web, harness and storage-package checks and both schema checks on that commit,
+and deploys only if they pass, so a dispatch takes as long as the slowest of them on top of the deploy.
 
 `stack init` writes a generated `encryptedkey` line into `Pulumi.dev.yaml`; commit it (inert without KMS access, safe on
 the mirror). Requires the operator KMS grant from the prerequisites above.
@@ -270,26 +271,28 @@ gcloud compute addresses describe themis-ip --global --project=<project> --forma
 ## 4. Hand off to CI
 
 Once bootstrap + the first bring-up are done, CI owns deploys: PRs get a read-only preview comment, and `deploy` builds
-the images and `pulumi up`s. Every push to `main`, which each merge is, deploys `prod`, once lint, the tests, the web
-checks and both schema checks pass on that commit. A push to `deployed/dev` deploys `dev`, and a dispatch on `main`
-deploys the environment it names. Merging does not deploy `dev`
-([`../design/deployment.md`](../design/deployment.md#deploy-triggers)).
+the images and `pulumi up`s. Every push to `main`, which each merge is, deploys `prod`, once lint, the tests, the web,
+harness and storage-package checks and both schema checks pass on that commit. A push to `deployed/dev` deploys `dev`, a
+push to `deployed/demo` deploys `demo`, and a dispatch on `main` deploys the environment it names. Merging deploys
+neither `dev` nor `demo` ([`../design/deployment.md`](../design/deployment.md#deploy-triggers)).
 
 ### Enabling the ad-hoc deploy branch
 
-Optional, and dev-only — `prod` should deploy from `main` alone. The steps are ordered: the WIF member is the credential
-and the ruleset is the only thing in front of it, so granting the member first opens a window in which any repo write
-can take the deploy SA ([`../design/deployment.md`](../design/deployment.md)).
+Optional, and for `dev` and `demo` only, each with a branch of its own (`deployed/dev`, `deployed/demo`) — `prod` should
+deploy from `main` alone. The steps are ordered: the WIF member is the credential and the ruleset is the only thing in
+front of it, so granting the member first opens a window in which any repo write can take the deploy SA
+([`../design/deployment.md`](../design/deployment.md)). The examples enable `deployed/dev`.
 
-1. **Confirm the branch does not exist yet.** `git ls-remote origin 'refs/heads/deployed/*'` must print nothing. A ref
-   created before the ruleset is not retroactively covered by it — `Restrict creations` only blocks future creations, so
-   an existing branch is simply frozen with whatever it already points at. If anything comes back, find out who pushed
-   it before going further.
-1. **Create the ruleset**, targeting `deployed/*` — rules `Restrict creations`, `Restrict updates`,
-   `Restrict deletions`; bypass list: the **repository-admin role**, a role rather than named people. Bypass covers the
-   whole ruleset, so admins keep the force-push that repointing the branch needs while everyone else cannot even create
-   it. Do **not** add `Require a pull request before merging`: it would let a non-admin land content through a PR that
-   `Restrict updates` would otherwise refuse.
+1. **Confirm the branch does not exist yet.** `git ls-remote origin refs/heads/deployed/dev` must print nothing, and
+   before the ruleset exists so must `git ls-remote origin 'refs/heads/deployed/*'`. A ref created before the ruleset is
+   not retroactively covered by it — `Restrict creations` only blocks future creations, so an existing branch is simply
+   frozen with whatever it already points at. If anything comes back, find out who pushed it before going further.
+1. **Create the ruleset**, unless an earlier environment's branch already has it: one ruleset covers every branch. It
+   targets `deployed/*` — rules `Restrict creations`, `Restrict updates`, `Restrict deletions`; bypass list: the
+   **repository-admin role**, a role rather than named people. Bypass covers the whole ruleset, so admins keep the
+   force-push that repointing the branch needs while everyone else cannot even create it. Do **not** add
+   `Require a pull request before merging`: it would let a non-admin land content through a PR that `Restrict updates`
+   would otherwise refuse.
 1. **Check the ruleset actually matches.** The ruleset UI lists matching branches; a pattern that silently matches
    nothing looks configured and enforces nothing. Confirm a non-admin can neither push nor merge into `deployed/dev`.
 1. **Only then grant the WIF member:**

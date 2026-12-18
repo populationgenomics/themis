@@ -279,6 +279,7 @@ sandbox_job_account = sandbox.job_account(project=project, opts=pulumi.ResourceO
 sample_metadata_account = sample_metadata.runtime_account(
     project=project, opts=pulumi.ResourceOptions(depends_on=[base])
 )
+web_account = web.runtime_account(project=project, opts=pulumi.ResourceOptions(depends_on=[base]))
 # Every caller of an internal-ingress service attaches here (Direct VPC egress): the web tier and the data-plane
 # services reach auth over it, the web tier evidence, sheaf, sample metadata and the session store too, the sandbox
 # worker auth, hello, evidence, sheaf, sample metadata and the session store, the dispatcher the session store, and
@@ -833,6 +834,7 @@ site = web.WebService(
     region=region,
     domain=domain,
     address=web.reserve_address(project=project),
+    service_account=web_account,
     image=_image(_WEB_IMAGE_ENV, lambda: _live_service_image('themis-web', location=region)),
     sql_instance=database.instance,
     sql_connection_name=database.instance_connection_name,

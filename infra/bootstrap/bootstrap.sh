@@ -223,6 +223,6 @@ Bootstrap complete for ${PROJECT}.
 Next (first bring-up — see docs/runbooks/fresh-environment.md):
   cd infra
   pulumi login "gs://${STATE_BUCKET}"
-  pulumi stack init ${PROJECT##*-}    # 'dev' / 'prod' from the project suffix
+  pulumi stack init ${PROJECT##*-}    # the stack's name is the project's suffix, e.g. 'dev'
   uv run python -m tools.bring_up --project ${PROJECT}
 EOF

@@ -168,9 +168,9 @@ def first_targets(env: Environment) -> list[str]:
 
     The registry depends on every API the baseline enables, so the whole baseline comes with it. The resources
     bucket goes now, because the image build copies the objects a person places out of it. The auth
-    service's, the sandbox job's and the sample metadata service's accounts go now, because the site's deploy,
-    which runs while the images build, grants them read on the ACL secret, on the datasets and on its sample
-    registry. The deploy account's registry role goes now so the workflow can push the images.
+    service's, the sandbox job's, the sample metadata service's and the web service's accounts go now, because
+    the site's deploy, which runs while the images build, grants them read on the ACL secret, on the datasets
+    and on its sample registry. The deploy account's registry role goes now so the workflow can push the images.
     """
     return [
         env.urn('themis:infra:Baseline'),
@@ -178,6 +178,7 @@ def first_targets(env: Environment) -> list[str]:
         env.urn('gcp:serviceaccount/account:Account', 'themis-auth-runtime'),
         env.urn('gcp:serviceaccount/account:Account', 'themis-sandbox-job'),
         env.urn('gcp:serviceaccount/account:Account', 'themis-sample-metadata-runtime'),
+        env.urn('gcp:serviceaccount/account:Account', 'themis-web-runtime'),
         env.urn('themis:grants:DeployAccountBuilder', 'themis-deploy-builds-the-project'),
         env.urn(
             'themis:grants:DeployAccountBuilder$gcp:projects/iAMMember:IAMMember',
