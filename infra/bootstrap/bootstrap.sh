@@ -54,16 +54,28 @@ PREVIEW_SA="themis-preview@${PROJECT}.iam.gserviceaccount.com"
 
 # Runs a gcloud command, treating only the named benign outcome as success, so a
 # re-run passes over what an earlier run did while any other failure stops it.
+# A just-enabled API refuses some calls for a while as never used or disabled,
+# also after it has answered others, so that one refusal is retried for up to
+# five minutes.
 tolerating() {
-  local pattern="$1" err
+  local pattern="$1" err attempt
   shift
-  if ! err="$("$@" 2>&1 >/dev/null)"; then
+  for attempt in $(seq 1 30); do
+    if err="$("$@" 2>&1 >/dev/null)"; then
+      return 0
+    fi
     if grep -qiE "${pattern}" <<< "${err}"; then
       return 0
     fi
-    echo "${err}" >&2
-    return 1
-  fi
+    if ! grep -qiE 'has not been used in project|SERVICE_DISABLED' <<< "${err}"; then
+      break
+    fi
+    if [[ "${attempt}" -lt 30 ]]; then
+      sleep 10
+    fi
+  done
+  echo "${err}" >&2
+  return 1
 }
 create_if_absent() { tolerating 'ALREADY_EXISTS|already exists' "$@"; }
 delete_if_present() { tolerating 'NOT_FOUND|not found' "$@"; }

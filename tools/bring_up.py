@@ -283,7 +283,14 @@ class BringUp:
         return self._shell.run(args, cwd=cwd).decode('utf-8')
 
     def _pulumi(self, *args: str, images: Mapping[str, str] | None = None, echo: bool = False) -> str:
-        env = {'PULUMI_BACKEND_URL': self._env.backend, **(images or {})}
+        env = {
+            'PULUMI_BACKEND_URL': self._env.backend,
+            # The provider bills each API call to this project; the quota API refuses a person's credentials
+            # without one.
+            'USER_PROJECT_OVERRIDE': 'true',
+            'GOOGLE_BILLING_PROJECT': self._env.project,
+            **(images or {}),
+        }
         command = ['uv', 'run', '--locked', '--group', 'infra', 'pulumi', *args, '--stack', self._env.stack]
         return self._shell.run(command, cwd=_INFRA, env=env, echo=echo).decode('utf-8')
 
@@ -383,11 +390,19 @@ class BringUp:
     def _wait_for_acl(self) -> None:
         """Wait for the version the auth service reads, the latest, and validate it the way the service does."""
         secret = self._env.acl_secret
-        access = ['gcloud', 'secrets', 'versions', 'access', 'latest', f'--secret={secret}']
+        # The version by its own path: gcloud does not take the secret's path as `--secret`.
+        access = [
+            'gcloud',
+            'secrets',
+            'versions',
+            'access',
+            f'{secret}/versions/latest',
+            f'--project={self._env.project}',
+        ]
         waited = datetime.timedelta(0)
         while True:
             try:
-                raw = self._shell.run([*access, f'--project={self._env.project}'])
+                raw = self._shell.run(access)
                 break
             except CommandError as e:
                 if 'NOT_FOUND' not in e.stderr:

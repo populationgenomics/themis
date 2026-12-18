@@ -56,9 +56,10 @@ enabled ad-hoc branch, may take it; the script removes any branch-scoped binding
 `themis-preview` service account (read-only; only the preview workflow, whatever triggers it, may take it, and the
 script removes the binding that admitted every pull-request workflow; a custom role holds only the program's lookups),
 and network hardening (drops the default VPC + its permissive rules). Idempotent: it passes over anything that already
-exists or is already gone, and stops on any other error. The workflows build the deploy and preview accounts' emails and
-the WIF provider's path from an environment's project id and project number. For a new environment, add the pair to
-`deploy.yml`, `reference.yml` and the matrix of `preview.yml`, in the change that commits its stack file.
+exists or is already gone, waits out the refusals of an API it has only just enabled, and stops on any other error. The
+workflows build the deploy and preview accounts' emails and the WIF provider's path from an environment's project id and
+project number. For a new environment, add the pair to `deploy.yml`, `reference.yml` and the matrix of `preview.yml`, in
+the change that commits its stack file.
 
 ## 2. First bring-up (once per environment)
 

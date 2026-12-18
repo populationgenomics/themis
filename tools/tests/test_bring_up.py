@@ -103,7 +103,8 @@ class _World(bring_up.Shell):
             self.refreshed = True
             return ''
         if command[:4] == ['gcloud', 'secrets', 'versions', 'access']:
-            assert f'--secret={_ENV.acl_secret}' in command
+            # gcloud takes the version by its own path, and bills the call to the project it is told.
+            assert command[4:] == [f'{_ENV.acl_secret}/versions/latest', f'--project={_ENV.project}']
             version = self.acl.pop(0) if len(self.acl) > 1 else self.acl[0]
             if version is None:
                 raise bring_up.CommandError(command, 1, 'NOT_FOUND: Secret has no versions.')
@@ -352,16 +353,38 @@ def test_every_image_override_is_set_on_every_up() -> None:
     ups = [env for command, env in world.invocations if 'pulumi' in command and 'up' in command]
     assert len(ups) == 3
     first_up, refresh_up, full_up = ups
-    assert first_up == {
-        'PULUMI_BACKEND_URL': 'gs://p-pulumi-state',
-        **dict.fromkeys(declared, 'gcr.io/cloudrun/hello'),
-    }
+    assert {var: first_up[var] for var in declared} == dict.fromkeys(declared, 'gcr.io/cloudrun/hello')
     built_expected = {
-        'PULUMI_BACKEND_URL': 'gs://p-pulumi-state',
-        **{var: f'australia-southeast1-docker.pkg.dev/p/themis/{name}:{_MAIN}' for var, name in declared.items()},
+        var: f'australia-southeast1-docker.pkg.dev/p/themis/{name}:{_MAIN}' for var, name in declared.items()
     }
-    assert refresh_up == built_expected
-    assert full_up == built_expected
+    assert {var: refresh_up[var] for var in declared} == built_expected
+    assert {var: full_up[var] for var in declared} == built_expected
+
+
+@pytest.mark.usefixtures('values')
+def test_every_pulumi_command_reads_the_environments_own_state_bucket() -> None:
+    # Without it Pulumi uses whichever backend the operator last logged in to, another environment's included.
+    world = _World()
+    _bring_up(world)
+
+    backends = [env.get('PULUMI_BACKEND_URL') for command, env in world.invocations if 'pulumi' in command]
+    assert backends
+    assert set(backends) == {'gs://p-pulumi-state'}
+
+
+@pytest.mark.usefixtures('values')
+def test_every_pulumi_command_bills_its_api_calls_to_the_environments_project() -> None:
+    # An Owner's own credentials name no project to bill, and the quota API refuses a call without one.
+    world = _World()
+    _bring_up(world)
+
+    billed = [
+        (env.get('USER_PROJECT_OVERRIDE'), env.get('GOOGLE_BILLING_PROJECT'))
+        for command, env in world.invocations
+        if 'pulumi' in command
+    ]
+    assert billed
+    assert set(billed) == {('true', 'p')}
 
 
 def _workflow() -> dict[object, object]:
