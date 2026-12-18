@@ -71,6 +71,7 @@ the workflows for Paths A and C and in each environment's stack file (`Pulumi.<s
 | svac `themis-demo-sandbox-job` (Path B)     | `svac_01Wj9Vv7sMMTXXTjLAY4wJiS`        |
 | rule `themis-demo-sandbox-job-rule`         | `fdrl_01PWT94sYw6qz5Ua9veK6Pht`        |
 | svac `themis-demo-convert-worker` (Path B)  | `svac_015qfLvpDAQd7SoUdhx7ZCqJ`        |
+| rule `themis-demo-convert-worker-rule`      | `fdrl_01JrCVweSnKebEP2w98bWuUS`        |
 | svac `themis-prod-sandbox-job` (Path B)     | `svac_017dmv3KxDqAEie8gdiHB6PV`        |
 | rule `themis-prod-sandbox-job-rule`         | `fdrl_01VkHgMC23JJkar5Ld5LdL5t`        |
 | svac `themis-prod-convert-worker` (Path B)  | `svac_01XcUM233gL7enrV7SbNmzam`        |

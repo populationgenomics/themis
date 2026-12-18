@@ -1,7 +1,5 @@
 # Demo environment, in cpg-themis-demo; docs/design/infrastructure.md says what it sets
-# differently from dev and prod. Every value reading `placeholder` is one demo does not have yet;
-# docs/runbooks/fresh-environment.md says which must be real before which `up`. Never copy an
-# Anthropic id from another stack's file.
+# differently from dev and prod. Never copy an Anthropic id from another stack's file.
 secretsprovider: gcpkms://projects/cpg-themis-demo/locations/australia-southeast1/keyRings/themis/cryptoKeys/pulumi
 config:
   gcp:project: cpg-themis-demo
@@ -53,7 +51,7 @@ config:
   # (docs/runbooks/claude-api-wif.md).
   themis:anthropicSandboxJobFederationRuleId: fdrl_01PWT94sYw6qz5Ua9veK6Pht
   themis:anthropicSandboxJobServiceAccountId: svac_01Wj9Vv7sMMTXXTjLAY4wJiS
-  themis:anthropicWorkerFederationRuleId: placeholder
+  themis:anthropicWorkerFederationRuleId: fdrl_01JrCVweSnKebEP2w98bWuUS
   themis:anthropicWorkerServiceAccountId: svac_015qfLvpDAQd7SoUdhx7ZCqJ
   themis:slackChannel: '#themis-demo-cost'
   themis:slackChannelId: C0CTSQJKKUJ
