@@ -107,5 +107,5 @@ config:
   themis:openalexApiKey:
     secure: v1:5DdJLE9zKkP4ABsJ:+45Cks4XLJoeVGn/A4dgt7AKNjKquVG7Q4v9GNigOO8DeHOcqF8=
   themis:anthropicAgentModelIds:
-    secure: v1:p+UNP2gut9OImBvu:+DqKLgn9Ka+UzIbn/KYxJhA1yif/qtgIsK8cDIrkDZ67m2+6rzmjnn9VDAjHZu1wSdHVMs+v5Cx7dD9q1prFzvZcj7v4aWMabq8jvvPWyxunAk/Z6SBOHTTkRPa0
+    secure: v1:je2lgpVEH3rsU84H:mqC3yrWa0qfX+cSLcJ1X9iR5wVT1uGydZNvptXMVH9ggvAllKKsUYghQeLgGCC4iniissn5W+U7Vb7Fv4B/InU6dJxxVGIxCpJnrQEkWLm5fxFZbJ5JI659x9C3fv3yBYgrv7h09JWYYc2Wx+sA1
 encryptedkey: CiQA/ULBFfYDJS61pUB787l/Qu+QA9pFzNFSRaLPav6qpmmRgGcSSQDEj9vLseVFweRjjy01ICeH7b9oUPReXXfNlYA9QE1kDuj+gHR/ESbi1IWidwuSLlxzfxt/MVP16YPn+0ve42N9xqgHVlJUrcI=

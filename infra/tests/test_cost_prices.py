@@ -10,7 +10,13 @@ import pytest
 from themis_infra import cost_metrics, cost_prices
 
 # `cacheRead` is the input rate over this, per model; a tenth for a model not named here.
-_CACHE_READ_DIVISOR = {'claude-sonnet-5-5': 20, 'claude-fable-5-1': 40, 'claude-fable-5-2': 40}
+_CACHE_READ_DIVISOR = {
+    'claude-sonnet-5-5': 20,
+    'claude-opus-5-5': 20,
+    'claude-opus-5-6': 20,
+    'claude-fable-5-1': 40,
+    'claude-fable-5-2': 40,
+}
 _DEFAULT_CACHE_READ_DIVISOR = 10
 # A write that the cache keeps five minutes (`cacheCreation`) is five quarters of the input rate, and one that it
 # keeps an hour (`cacheCreation1h`) is twice the input rate.

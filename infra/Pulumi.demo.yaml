@@ -66,5 +66,5 @@ config:
   themis:slackBotToken:
     secure: v1:AdU6A2hvLbM5JHXw:Ab6ukgs27tD6wDZOD2/JzHd0DGZLVUxuueO6Hwzw7VS9UpW22szbhEzdNEzHgO9t6ajAw46cUOdsDS1C8ofUSxZ5yAtl/cIDe8A=
   themis:anthropicAgentModelIds:
-    secure: v1:SHOCUdJeBNTcVybq:GFI2CDZVgQ/8XEg9t9ylkmGrXmDkFZjyXWijpwkW7TajXvEypEoxDHia7GQTW5f7BODg9LyJ74HDkFp+FKrLIXQGGjQN9qA9UILC6PFNUy5B7VIgNR2C8LYgP4Vu
+    secure: v1:3brBeFUCLRw1XtrH:rc6D0tvpLA2xMv1cxXbvpCYYPBO6i/pFm9lqIY5bQpp/ubKqnE1yP4wrVoqx9fsxGPhzljRPVrCwfS+kaHtrIkftR/KeYMukAqluiNzkM4kO6SXeTf2hS9bdGGIUaqspMpvQLkmu8t5klq2+vNfr
 encryptedkey: CiQAuxlVWF8kNJLTsFhRinVpvixHXiy4yQh5d2UNhtNWMVYrZb8SSQAjgn/0E2bRp0Y+AubQ9OYFvDR6TRk2+ycYx7ndJ2efgZw1oCtWVlh09C0Snw8uNUQIn7ZZfKYkGPlAmbO7Z+OsX9TmkLue0cY=

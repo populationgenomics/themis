@@ -14,12 +14,12 @@ card on every token of it, so the counter says which side each request fell on (
 each card prices the tokens counted under its side. A model is in one table or the other, never both
 (`priced_models`).
 
-On every card `cacheRead` is a tenth of the input rate, except Sonnet 5.5 at a twentieth and Fable 5.1 and 5.2 at a
-fortieth. A cache write is priced by how long the cache keeps it: `cacheCreation` counts the writes kept five minutes,
-at 1.25 times the input rate, and `cacheCreation1h` the writes kept an hour, at twice the input rate. A price that is
-not a whole number of cents is a `decimal.Decimal`, never a float: the published prices are decimal, and a float
-cannot hold most of them exactly. Every card names exactly the `type` values (`cost_metrics.TOKEN_TYPES`) and follows
-those derivations; a test holds the tables to both.
+On every card `cacheRead` is a tenth of the input rate, except Sonnet 5.5, Opus 5.5 and Opus 5.6 at a
+twentieth and Fable 5.1 and 5.2 at a fortieth. A cache write is priced by how long the cache keeps it: `cacheCreation`
+counts the writes kept five minutes, at 1.25 times the input rate, and `cacheCreation1h` the writes kept an hour, at
+twice the input rate. A price that is not a whole number of cents is a `decimal.Decimal`, never a float: the published
+prices are decimal, and a float cannot hold most of them exactly. Every card names exactly the `type` values
+(`cost_metrics.TOKEN_TYPES`) and follows those derivations; a test holds the tables to both.
 """
 
 from __future__ import annotations
@@ -34,6 +34,8 @@ LIST_PRICES_CENTS_PER_MTOK: Mapping[str, RateCard] = {
     'claude-sonnet-5': {'input': 200, 'output': 1000, 'cacheRead': 20, 'cacheCreation': 250, 'cacheCreation1h': 400},
     'claude-sonnet-5-5': {'input': 200, 'output': 1000, 'cacheRead': 10, 'cacheCreation': 250, 'cacheCreation1h': 400},
     'claude-opus-5': {'input': 500, 'output': 2500, 'cacheRead': 50, 'cacheCreation': 625, 'cacheCreation1h': 1000},
+    'claude-opus-5-5': {'input': 400, 'output': 2000, 'cacheRead': 20, 'cacheCreation': 500, 'cacheCreation1h': 800},
+    'claude-opus-5-6': {'input': 400, 'output': 2000, 'cacheRead': 20, 'cacheCreation': 500, 'cacheCreation1h': 800},
     'claude-opus-4-8': {'input': 500, 'output': 2500, 'cacheRead': 50, 'cacheCreation': 625, 'cacheCreation1h': 1000},
     'claude-fable-5-1': {
         'input': 1000,
