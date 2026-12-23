@@ -11,7 +11,7 @@
  * format rises, and the test beside this module fails until `PI_DURABLE_VERSION` names the
  * installed version.
  */
-export const STORAGE_FORMAT = 1;
+export const STORAGE_FORMAT = 2;
 
 /** The version of `@earendil-works/pi-durable` whose records `STORAGE_FORMAT` stands for. */
-export const PI_DURABLE_VERSION = "1.8.0";
+export const PI_DURABLE_VERSION = "1.11.0";
